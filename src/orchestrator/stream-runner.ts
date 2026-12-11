@@ -33,7 +33,7 @@ import { basename, isAbsolute, relative, resolve } from "node:path";
 import { InvalidPromptError } from "@ai-sdk/provider";
 import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
-import { recordArtifact } from "../ee/artifact-cache.js";
+import { MAX_TOOL_ARTIFACT_CHARS, recordArtifact } from "../ee/artifact-cache.js";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { acquireMcpTools } from "../mcp/client-pool";
 import { mcpToolPrefix } from "../mcp/runtime.js";
@@ -590,6 +590,7 @@ export class StreamRunner {
       isExplore ? "research" : isVerify ? "verify" : "orient",
     );
     const artifactFailure: { error?: string } = {};
+    const fullBashArtifacts = new Map<string, string>();
     // run_gate host observations (out-of-scope effects); folded into the job result.
     const gateObservations: string[] = [];
     const reviewEvidence: import("../types/index.js").ReviewToolEvidence[] = [];
@@ -610,6 +611,7 @@ export class StreamRunner {
                     try {
                       result = await execute(input, context);
                     } catch (err) {
+                      fullBashArtifacts.delete(context.toolCallId);
                       logger.file("warn", "orchestrator", "Background tool execution failed", {
                         tool: name,
                         error: String(err),
@@ -633,8 +635,16 @@ export class StreamRunner {
                       throw err;
                     }
                     if (name === "bash") observeShellReadiness(input, result, childCwd);
+                    const fullBash = fullBashArtifacts.get(context.toolCallId);
+                    fullBashArtifacts.delete(context.toolCallId);
                     try {
-                      await saveDelegationToolResult(request.artifactJobPath!, context.toolCallId, name, input, result);
+                      await saveDelegationToolResult(
+                        request.artifactJobPath!,
+                        context.toolCallId,
+                        name,
+                        input,
+                        fullBash ?? result,
+                      );
                     } catch (err) {
                       artifactFailure.error = String(err);
                       logger.file("error", "orchestrator", "Background tool artifact persistence failed", {
@@ -651,6 +661,12 @@ export class StreamRunner {
           );
     const nativeChildTools = createBuiltinTools(childBash, childMode, {
       executionRole: "worker",
+      retainWorkerBashOutput: (id, output) => {
+        if (output.length > MAX_TOOL_ARTIFACT_CHARS) return false;
+        if (request.artifactJobPath) fullBashArtifacts.set(id, output);
+        recordArtifact(id, "bash", output);
+        return true;
+      },
       writeScope: request.writeScope,
       boundWriteScope: scoped,
       runScopedWrite:

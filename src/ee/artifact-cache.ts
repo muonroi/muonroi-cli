@@ -26,7 +26,7 @@ import { muonroiHome } from "../utils/muonroi-home.js";
 
 const DEFAULT_MAX_ENTRIES = 100;
 /** Per-entry cap so one giant output can't dominate the footprint. */
-const MAX_CONTENT_CHARS = 200_000;
+export const MAX_TOOL_ARTIFACT_CHARS = 200_000;
 /** Disk-file size cap; on overflow the file is reset (EE retains older artifacts). */
 const DISK_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -60,7 +60,7 @@ function extractArtifactId(query: string): string | null {
  */
 export function recordArtifact(toolCallId: string, toolName: string, content: string): void {
   if (!toolCallId || typeof content !== "string" || content.length === 0) return;
-  const capped = content.slice(0, MAX_CONTENT_CHARS);
+  const capped = content.slice(0, MAX_TOOL_ARTIFACT_CHARS);
   if (store.has(toolCallId)) store.delete(toolCallId); // refresh recency
   store.set(toolCallId, { toolName: toolName || "", content: capped });
   while (store.size > maxEntries) {

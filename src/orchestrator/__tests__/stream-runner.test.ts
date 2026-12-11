@@ -389,6 +389,60 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       handle.uninstall();
     }
   });
+  it("persists the full worker command output behind a bounded model preview", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "worker-command-preview-"));
+    const jobPath = join(cwd, "job.json");
+    writeFileSync(
+      jobPath,
+      JSON.stringify({
+        id: "worker-command-preview",
+        parentSessionId: "owner",
+        status: "running",
+        agent: "general",
+        cwd,
+        startedAt: new Date().toISOString(),
+        outputPath: join(cwd, "out.md"),
+      }),
+    );
+    const runner = new StreamRunner(makeDeps({ getPermissionMode: () => "yolo" }));
+    const setup = await runner.setup({
+      agent: "general",
+      cwd,
+      artifactJobPath: jobPath,
+      description: "Command preview fixture",
+      prompt: "Capture fixture output",
+    });
+    try {
+      expect(setup.kind).toBe("prepared");
+      if (setup.kind !== "prepared") return;
+      const tools = setup.prepared.childTools;
+      const toolCallId = "worker-stdout-preview-fixture";
+      const marker = "DURABLE_MIDDLE_SENTINEL";
+      const result = await tools.bash!.execute!(
+        { command: `node -e "['x'.repeat(6000),'${marker}','y'.repeat(6000)].forEach(line => console.log(line))"` },
+        { toolCallId, messages: [] },
+      );
+      expect(String(result)).not.toContain(marker);
+      expect(String(result)).toContain('retrieve_tool_result(tool_call_id="worker-stdout-preview-fixture")');
+      const capture = (await loadDelegation(jobPath)).toolArtifacts?.find((entry) => entry.toolCallId === toolCallId);
+      expect(capture).toBeDefined();
+      const saved = JSON.parse(readFileSync(join(cwd, "job.tools", capture!.fileName), "utf8"));
+      expect(saved.output).toContain(marker);
+
+      const recovered = await tools.retrieve_tool_result!.execute!(
+        { tool_call_id: toolCallId, max_chars: 8_000 },
+        { toolCallId: "rehydrate-stdout-fixture", messages: [] },
+      );
+      expect(String(recovered)).toContain(marker);
+    } finally {
+      if (setup.kind === "prepared") {
+        await setup.prepared.closeMcp?.();
+        await setup.prepared.childBash.cleanup();
+      }
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
   it("safe native read/edit/command await exact allow-once and retain catastrophic safety", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "safe-native-"));
     const jobPath = join(cwd, "job.json");

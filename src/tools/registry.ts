@@ -180,6 +180,8 @@ interface ToolRegistryOpts {
    */
   askUser?: (info: AskUserAskInfo) => Promise<string>;
   resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
+  /** Retain the original text before trimming a worker's command result. */
+  retainWorkerBashOutput?: (toolCallId: string, output: string) => boolean;
   /**
    * Feature B2 — when provided, the `enter_ideal` tool is registered so the agent
    * can request entry into /ideal product-loop mode after the user agreed to start
@@ -318,11 +320,12 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
   }
 }
 
-function formatResult(result: ToolResult, maxChars?: number, recovery?: string): string {
-  if (result.success) {
-    return truncateOutput(result.output ?? "OK", maxChars, recovery);
-  }
-  return truncateOutput(`ERROR: ${result.error ?? result.output ?? "Unknown error"}`, maxChars, recovery);
+function toolResultText(result: ToolResult): string {
+  return result.success ? (result.output ?? "OK") : `ERROR: ${result.error ?? result.output ?? "Unknown error"}`;
+}
+
+function formatResult(result: ToolResult): string {
+  return truncateOutput(toolResultText(result));
 }
 
 /**
@@ -984,10 +987,23 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       const runCwd = bash.getCwd();
       const runStartSeq = nextGitSafetySeq();
       const result = await runBashWithEffectGuard(bash, input.command, input.timeout ?? 30000, extra?.abortSignal);
-      const preview =
-        opts?.executionRole === "worker" && result.bashRunId
-          ? formatResult(result, WORKER_COMMAND_PREVIEW_CHARS, "use bash_output_get with the run ID below")
-          : formatResult(result);
+      const commandText = toolResultText(result);
+      const workerRun = opts?.executionRole === "worker" && result.bashRunId;
+      const toolCallId = extra?.toolCallId;
+      const retained =
+        workerRun &&
+        toolCallId &&
+        commandText.length > WORKER_COMMAND_PREVIEW_CHARS &&
+        opts?.retainWorkerBashOutput?.(toolCallId, commandText);
+      const preview = workerRun
+        ? truncateOutput(
+            commandText,
+            WORKER_COMMAND_PREVIEW_CHARS,
+            retained
+              ? `retrieve_tool_result(tool_call_id=${JSON.stringify(toolCallId)})`
+              : "use bash_output_get with the run ID below",
+          )
+        : truncateOutput(commandText);
       const formatted = pushGate?.warning ? `${preview}\n\n[git-safety warning: ${pushGate.warning}]` : preview;
 
       // Record verification outcome so a later `git push` can be gated on it.
