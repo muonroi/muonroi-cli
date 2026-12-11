@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { createCompactionSummaryMessage } from "../orchestrator/compaction";
+import { createCompactionSummaryMessage, retainOriginalUserRequest } from "../orchestrator/compaction";
 import { applyPersistedShrink, type PersistedShrinkSpec } from "../orchestrator/compaction-budget";
 
 export interface PersistedCompaction {
@@ -69,10 +69,11 @@ export function buildEffectiveTranscript(
     keptMessages = view.messages;
   }
 
+  const original = options.applyShrink === false ? null : retainOriginalUserRequest(messages, keptMessages);
   return {
-    messages: [createCompactionSummaryMessage(compaction.summary), ...keptMessages],
-    seqs: [null, ...keptSeqs],
-    timestamps: [compaction.createdAt, ...keptTimestamps],
+    messages: [createCompactionSummaryMessage(compaction.summary), ...(original ? [original] : []), ...keptMessages],
+    seqs: [null, ...(original ? [null] : []), ...keptSeqs],
+    timestamps: [compaction.createdAt, ...(original ? [compaction.createdAt] : []), ...keptTimestamps],
     compaction,
   };
 }

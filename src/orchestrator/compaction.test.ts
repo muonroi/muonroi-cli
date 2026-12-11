@@ -11,6 +11,8 @@ import {
   isCompactionThrash,
   metaCompactionMaxTokens,
   prepareCompaction,
+  reconcileCheckpointSummary,
+  retainOriginalUserRequest,
   serializeConversation,
   shouldCompactContext,
 } from "./compaction";
@@ -194,8 +196,8 @@ describe("compaction helpers", () => {
 
     const transcript = buildEffectiveTranscript(rawMessages, seqs, timestamps, checkpoint);
 
-    expect(transcript.messages).toHaveLength(3);
-    expect(transcript.seqs).toEqual([null, 4, 5]);
+    expect(transcript.messages).toHaveLength(4);
+    expect(transcript.seqs).toEqual([null, null, 4, 5]);
     expect(transcript.messages[0]).toEqual(createCompactionSummaryMessage("Summarized old work"));
     expect(
       transcript.messages[0]?.role === "system" && typeof transcript.messages[0].content === "string"
@@ -217,22 +219,44 @@ describe("compaction helpers", () => {
     expect(summaryMsg.role).toBe("system");
   });
 
-  it("buildCheckpointReminder now includes PRESERVE + KEEP_TOOL_IDS + tool-artifact query for anti-mù (ideas 3+4)", () => {
-    const r = buildCheckpointReminder(3, true);
+  it("keeps verbatim protected blocks outside historical checkpoint prose", () => {
+    const pin = "<!-- preserve -->\n## Current State\n  User wording, unchanged.\n<!-- /preserve -->";
+    const checkpoint = reconcileCheckpointSummary(
+      `# Checkpoint\n${pin}\n## Current State\nGENERATED_STALE_STATUS\n## Decision\nKeep exact IDs.`,
+      { workingRevision: 11 },
+    );
+    expect(checkpoint).toContain(pin);
+    expect(checkpoint).toContain("Keep exact IDs.");
+    expect(checkpoint).not.toContain("GENERATED_STALE_STATUS");
+  });
+
+  it("keeps original user whitespace and skips the host's wake trigger", () => {
+    const raw = "  Keep the original wording.\n\n  Use only the local fixture.  ";
+    const request = user(raw);
+    const wake = user("[background jobs finished]\nContinue from the notice above.");
+    expect(retainOriginalUserRequest([wake, request])?.content).toBe(
+      `[Original user request — verbatim historical text]\n${raw}`,
+    );
+    expect(retainOriginalUserRequest([wake, request], [request])).toBeNull();
+  });
+
+  it("includes preservation controls and the local evidence reader", () => {
+    const r = buildCheckpointReminder(3);
     expect(r).toContain("PRESERVE");
     expect(r).toContain("KEEP_TOOL_IDS");
-    expect(r).toContain("tool-artifact");
+    expect(r).toContain("retrieve_tool_result");
+    expect(r).not.toContain("EE persisted");
   });
 
   it("buildCheckpointReminder teaches the EXACT literals context-preservation.ts parses (M14)", () => {
     // The veto syntax is taught only here (pre-compaction warning / compaction
     // note), so it must be the literal the parser accepts: the old "Emit
     // PRESERVE" never matched /^\s*PRESERVE_FULL_CONTEXT\s*$/m.
-    const r = buildCheckpointReminder(123, true);
+    const r = buildCheckpointReminder(123);
     expect(r).toContain("PRESERVE_FULL_CONTEXT");
     expect(r).toContain("KEEP_TOOL_IDS: id1,id2");
     expect(r.length).toBeLessThanOrEqual(220);
-    expect(r.endsWith('"tool-artifact id=XXX".')).toBe(true);
+    expect(r.endsWith('retrieve_tool_result({tool_call_id:"<id>"}).')).toBe(true);
   });
 });
 

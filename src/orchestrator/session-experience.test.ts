@@ -72,10 +72,9 @@ describe("session-experience tracker", () => {
     expect(formatElisionManifest()).toBe("");
     recordElision("0123456789abcdefXYZ", "read_file", 4096, 7);
     const m = formatElisionManifest();
-    // id is shortened, tool + char count present, and points at ee_query.
-    expect(m).toContain("id=0123456789ab");
+    expect(m).toContain("id=0123456789abcdefXYZ");
     expect(m).toContain("read_file (4096c)");
-    expect(m).toMatch(/ee_query "tool-artifact id=XXX"/);
+    expect(m).toContain('retrieve_tool_result({tool_call_id:"<id>"})');
   });
 
   it("stores and retrieves elision summaries", () => {

@@ -274,8 +274,9 @@ describe("B — absolute compaction budgets are split from the real context-wind
     });
   });
 
-  it("outside /ideal nothing changes", () => {
-    expect(getTopLevelCompactThresholdChars(1_000_000)).toBe(200_000);
+  it("uses relative B4 and post-turn defaults for large models outside /ideal", () => {
+    expect(getTopLevelCompactThresholdChars(1_000_000)).toBe(1_400_000);
+    expect(getAutoCompactAbsoluteFloorTokens(1_000_000)).toBe(0);
     expect(getSubAgentCompactThresholdChars(128_000)).toBe(40_000);
     expect(effectiveCompactionWindowTokens(256_000, true)).toBe(45_000);
     expect(effectiveCompactionWindowTokens(256_000, false)).toBe(256_000);

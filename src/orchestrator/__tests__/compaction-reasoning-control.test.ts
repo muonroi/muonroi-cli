@@ -29,6 +29,7 @@ import {
   type PreparedCompaction,
   widerSummaryBudget,
 } from "../compaction.js";
+import { countTokens } from "../token-counter.js";
 
 const MODEL_ID = "step-3.7-flash";
 const bodies: Array<Record<string, unknown>> = [];
@@ -99,6 +100,29 @@ function preparation(overrides: Partial<PreparedCompaction> = {}): PreparedCompa
 }
 
 describe("compaction reasoning control (StepFun step-3.7-flash)", () => {
+  it("uses one bounded provider request for a split checkpoint backed by a ledger", async () => {
+    replyFor = () => ({
+      content: `## Current State\nSTALE_STATUS_FIXTURE\n## Evidence\n${"Exact evidence line.\n".repeat(1000)}`,
+      reasoning: "",
+      finish: "stop",
+      prompt: 200,
+      completion: 5000,
+    });
+    const result = await generateCompactionSummary(
+      MODEL_ID,
+      preparation({
+        checkpointLedger: { workingRevision: 11 },
+        isSplitTurn: true,
+        turnPrefixMessages: [{ role: "assistant", content: "PREFIX-EVIDENCE-FIXTURE" }],
+      }),
+    );
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.max_tokens).toBeLessThanOrEqual(4024);
+    expect(JSON.stringify(bodies[0]?.messages)).toContain("PREFIX-EVIDENCE-FIXTURE");
+    expect(result.summary).toContain("working-set revision 11");
+    expect(result.summary).not.toContain("STALE_STATUS_FIXTURE");
+    expect(countTokens(result.summary)).toBeLessThanOrEqual(3000);
+  });
   it("catalog declares the documented reasoning_effort knob for step-3.7-flash", () => {
     const info = getModelInfo(MODEL_ID);
     expect(info?.provider).toBe("stepfun");

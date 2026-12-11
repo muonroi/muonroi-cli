@@ -130,7 +130,7 @@ export function evaluateCompactionConsult(input: CompactionConsultInput): Compac
     return {
       action: "compact-at-turn-start",
       ctxFill,
-      note: `[auto-compaction notice — turn start] History carried in from earlier turns was at ${sizeText}, over the compaction threshold, so older tool results were compressed before this step. Rehydrate any result you still need with ee_query "tool-artifact id=…" (ids are in the stubs).`,
+      note: `[auto-compaction notice — turn start] History carried in from earlier turns was at ${sizeText}, over the compaction threshold, so older tool results were compressed before this step. Use retrieve_tool_result({tool_call_id:"<id>"}) for a tool result or delegation_read({id:"<jobId>",resultVersion:"<version>"}) for a worker result.`,
     };
   }
 
@@ -148,7 +148,7 @@ export function evaluateCompactionConsult(input: CompactionConsultInput): Compac
   return {
     action: "ask-and-compact",
     ctxFill,
-    note: `[auto-compaction notice — step ${stepNumber}] The prompt reached ${sizeText}, past the ${Math.round(maxFillRatio * 100)}% line where deferring a compaction by one step would risk overflowing the window — so history was compressed THIS step, already. Older tool results are now stubs; rehydrate any you still need with ee_query "tool-artifact id=…". ${ANSWER_INSTRUCTION}`,
+    note: `[auto-compaction notice — step ${stepNumber}] The prompt reached ${sizeText}, past the ${Math.round(maxFillRatio * 100)}% line where deferring a compaction by one step would risk overflowing the window — so history was compressed THIS step, already. Use retrieve_tool_result({tool_call_id:"<id>"}) for a tool result or delegation_read({id:"<jobId>",resultVersion:"<version>"}) for a worker result. ${ANSWER_INSTRUCTION}`,
   };
 }
 

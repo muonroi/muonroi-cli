@@ -1181,15 +1181,11 @@ export function getAutoCompactMinNewTokens(): number {
  * that re-bills FRESH on every call and never trips compaction, because it stays
  * under 40% of the huge window (measured: session 47b3a8a546ca carried ~57K of
  * tool-result history for 15 turns at 8% cache on a 256K model, 0 compactions).
- * The absolute floor bounds that: no matter how big the window, compaction is
- * evaluated once accumulated context passes this token count.
- *
- * Small-window models are UNAFFECTED — a 128K model's 40% (51.2K) is already
- * below the default floor, so `min()` leaves it unchanged. Only genuinely large
- * windows are pulled down. Env override: MUONROI_AUTO_COMPACT_ABS_FLOOR (0 =
- * disable the absolute cap, restoring pure window-relative behavior).
+ * An explicit absolute bound can limit this cost. Large models default to
+ * their window-relative threshold. Preserve the historical bound for small
+ * and unknown windows. MUONROI_AUTO_COMPACT_ABS_FLOOR=0 disables the bound.
  */
-export function getAutoCompactAbsoluteFloorTokens(): number {
+export function getAutoCompactAbsoluteFloorTokens(contextWindowTokens = 0): number {
   // `/ideal` has no limits (user decision). This floor is an absolute token count
   // chosen for cost ("bounds windows > 200K"), not a property of the model's
   // window, so it is off inside an `/ideal` run. The window-relative trigger
@@ -1205,7 +1201,9 @@ export function getAutoCompactAbsoluteFloorTokens(): number {
   const val = loadUserSettings().autoCompactAbsoluteFloorTokens;
   if (typeof val === "number" && val === 0) return 0;
   if (typeof val === "number" && val >= 2_000 && val <= 1_000_000) return Math.floor(val);
-  return 80_000; // ~= the Phase-B per-call target line; bounds windows > 200K, no-ops for ≤ 200K.
+  // Large-window sessions default to the relative threshold. An explicitly
+  // configured absolute bound still applies when a user prefers shorter history.
+  return contextWindowTokens > 200_000 ? 0 : 80_000;
 }
 
 /**
@@ -1481,12 +1479,12 @@ export function getTopLevelCompactThresholdChars(contextWindowTokens?: number): 
   // For small-context models (e.g. DeepSeek 64K), scale threshold proportionally
   // to prevent linear token growth during tool loops. A model with 64K context
   // gets threshold = 64000 * 4 * 0.35 = 89,600 chars (~22K tokens = 35% of window).
-  // Large-context models (128K+) keep the original 200K default.
+  // Use the full model-relative threshold for large context windows.
   if (contextWindowTokens && contextWindowTokens > 0) {
     const configuredFraction = getTopLevelCompactWindowFraction();
     if (configuredFraction !== undefined) return Math.floor(contextWindowTokens * 4 * configuredFraction);
     const dynamicThreshold = Math.floor(contextWindowTokens * 4 * 0.35);
-    return Math.min(200_000, dynamicThreshold);
+    return contextWindowTokens > 200_000 ? dynamicThreshold : Math.min(200_000, dynamicThreshold);
   }
   return 200_000;
 }

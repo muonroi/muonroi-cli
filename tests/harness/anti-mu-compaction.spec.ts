@@ -7,8 +7,8 @@
  * under a ceiling. They do NOT prove the anti-mù SEMANTICS the agent depends on:
  * that in the SAME multi-round loop a high-value early `read_file` result
  * survives VERBATIM while a low-value result is rewritten to the elision stub,
- * that the elided (not the kept) result is handed to `persistArtifact` for EE
- * rehydration, and that a checkpoint reminder is injected at the compaction
+ * that the elided (not the kept) result is handed to `persistArtifact` for local
+ * recovery, and that a checkpoint reminder is injected at the compaction
  * boundary. This spec drives a scripted 5-round mock-model `streamText`
  * prepareStep loop through the REAL `compactSubAgentMessages` and asserts those
  * invariants — the first end-to-end coverage of "going blind after compaction".
@@ -16,9 +16,7 @@
  * Altitude: in-process, no TUI/Driver/transport, no real LLM, no real EE. The
  * prepareStep closure REPRODUCES (does not import) the persistArtifact +
  * checkpoint-reminder wiring from message-processor.ts:1803-1825 / :1914-1919 at
- * unit altitude — see the DRIFT RISK note on prepareStep below. Increment 2 (the
- * ee_query rehydrate READ leg) is deferred pending the searchEE/getDefaultEEClient
- * seam decision.
+ * unit altitude — see the DRIFT RISK note on prepareStep below.
  */
 
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
@@ -35,7 +33,7 @@ import { cumulativePromptChars, inspectByRole } from "./recording.js";
 // keeps that result verbatim it MUST appear (untouched) in the final prompt.
 const HIGH_SENTINEL = "HV_SENTINEL_8f3a2b_kept_verbatim";
 // Distinctive slice of buildCheckpointReminder (scope-reminder.ts:227).
-const REMINDER_NEEDLE = "tool-artifact id=XXX";
+const REMINDER_NEEDLE = "retrieve_tool_result";
 
 function toolCallChunks(id: string, toolName: string): LanguageModelV3StreamPart[] {
   return [
@@ -138,7 +136,7 @@ async function runAntiMuLoop(opts: { withCompactor?: boolean } = {}): Promise<Lo
             });
             const didElide = JSON.stringify(compacted).includes("elided by sub-agent compactor");
             if (!didElide) return { messages: compacted };
-            const note = `[context compacted at step ${stepNumber} — older low-value tool results rewritten to stubs. ${buildCheckpointReminder(stepNumber, true)}]`;
+            const note = `[context compacted at step ${stepNumber} — older low-value tool results rewritten to stubs. ${buildCheckpointReminder(stepNumber)}]`;
             return { messages: attachReminderToMessages(compacted, note) };
           },
         }
@@ -195,7 +193,7 @@ describe("issue #3 — anti-mù compaction loop (cognitive-loop self-verify, inc
     // The very first call (step 0, no prior tool results) has no compaction and
     // therefore no reminder.
     expect(JSON.stringify(calls[0]!.options.prompt)).not.toContain(REMINDER_NEEDLE);
-    // A later call (after compaction fired) carries the ee_query rehydrate hint.
+    // A later call carries the local evidence recovery hint.
     expect(calls.some((c) => JSON.stringify(c.options.prompt).includes(REMINDER_NEEDLE))).toBe(true);
   });
 

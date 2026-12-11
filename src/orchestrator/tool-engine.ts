@@ -2535,7 +2535,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // when the window is approaching its ceiling.
             const contextWindowTokens = runtime.modelInfo?.contextWindow ?? 0;
             // Idea 4: fire-and-forget persist of elided tool outputs to EE (source=tool-artifact)
-            // so later layer3/ee.query "tool-artifact id=xxx" or "full tool result id=..." can re-hydrate.
+            // so retrieve_tool_result can rehydrate the full result from its ID.
             // Use process-level fallbacks (prepareStep closure does not directly expose outer cwd/session in this scope).
             const _cwd = process.cwd();
             const _sess: string | undefined = undefined; // best-effort; EE artifact still indexable by content + meta.toolCallId
@@ -2762,7 +2762,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // NOT compact this step (compacted === stripped, restored by the
             const _preWarnChars = cumulativeMessageChars(stripped) + envelopeChars;
             if (coalesced === stripped && shouldPreWarnCompaction(_preWarnChars, topLevelCompactThreshold)) {
-              const _cp = buildCheckpointReminder(sn, true);
+              const _cp = buildCheckpointReminder(sn);
               const _pre = `[pre-compaction warning at step ${sn} — next step(s) will likely rewrite older tool results to stubs (threshold ${topLevelCompactThreshold}, keepLast=${topLevelCompactKeepLast}). ${_cp} Keep working toward the goal: the host compacts and continues by itself, and the compact tool sheds old history now if useful.]`;
               return withSteers({ messages: attachReminderToMessages(stripped, _pre) });
             }
@@ -2913,7 +2913,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     // by persistArtifact above — so the rehydrate round-trip is
                     // informed, not blind.
                     const _m = formatElisionManifest();
-                    return `[context compacted at step ${sn} — older or low-value tool results rewritten to stubs to fit budget. High-value evidence (file reads, bash, your previous responses) is kept verbatim. ${buildCheckpointReminder(sn, true)}${_m ? ` ${_m}` : ""}]`;
+                    return `[context compacted at step ${sn} — older or low-value tool results rewritten to stubs to fit budget. High-value evidence (file reads, bash, your previous responses) is kept verbatim. ${buildCheckpointReminder(sn)}${_m ? ` ${_m}` : ""}]`;
                   })()
                 : null;
             if (_compactNote) {

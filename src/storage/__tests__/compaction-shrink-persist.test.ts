@@ -123,7 +123,7 @@ describe("compaction shrink is durable", () => {
     const reloaded = loadTranscriptState(sessionId).messages;
     expect(text(reloaded)).toContain("RESULT_5");
     expect(text(reloaded)).toContain("REASONING_3");
-    expect(reloaded.length).toBe(1 + (48 - 4));
+    expect(reloaded.length).toBe(2 + (48 - 4));
   });
 
   it("reload keeps history bounded: dropped turns gone, protected turn shrunk, tail and current turn verbatim", () => {
@@ -152,8 +152,9 @@ describe("compaction shrink is durable", () => {
     // Seqs stay aligned with the surviving rows.
     expect(state.seqs).toHaveLength(view.length);
     expect(state.seqs[0]).toBeNull();
-    expect(state.seqs.slice(1, 5)).toEqual([5, 6, 7, 8]);
-    expect(state.seqs.slice(5)).toEqual(seqs.slice(32));
+    expect(state.seqs[1]).toBeNull();
+    expect(state.seqs.slice(2, 6)).toEqual([5, 6, 7, 8]);
+    expect(state.seqs.slice(6)).toEqual(seqs.slice(32));
   });
 
   it("level 2 shrinks the tail too, but never the current turn", () => {
@@ -201,11 +202,11 @@ describe("compaction shrink is durable", () => {
     getDatabase().prepare("UPDATE compactions SET shrink_json = ? WHERE session_id = ?").run("{not json", sessionId);
     const state = loadTranscriptState(sessionId);
     expect(state.compaction?.shrink).toBeUndefined();
-    expect(state.messages.length).toBe(1 + 44);
+    expect(state.messages.length).toBe(2 + 44);
     getDatabase()
       .prepare("UPDATE compactions SET shrink_json = ? WHERE session_id = ?")
       .run(JSON.stringify({ v: 2, nonsense: true }), sessionId);
-    expect(loadTranscriptState(sessionId).messages.length).toBe(1 + 44);
+    expect(loadTranscriptState(sessionId).messages.length).toBe(2 + 44);
   });
 
   it("setLatestCompactionShrink targets only the newest compaction row", () => {

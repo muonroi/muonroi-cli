@@ -34,6 +34,7 @@ vi.mock("../compaction.js", async (importOriginal) => {
   };
 });
 
+import { estimateConversationTokens, proposeCompaction } from "../compaction.js";
 import { __resetCompactionModelCooldownForTests } from "../compaction-model-cooldown.js";
 import { DELEGATION_LEDGER_HEADER, isDelegationLedgerMessage } from "../delegation-ledger.js";
 import {
@@ -101,6 +102,18 @@ const compact = (a: { compactForContext: (...args: unknown[]) => Promise<boolean
   a.compactForContext("deepseek", "You are a helpful assistant.", 8000, new AbortController().signal, undefined, true);
 
 describe("compactForContext carries the live delegation ledger (session 4edc02516a92, compaction id=343)", () => {
+  it("does not buy a proposer or summary call around 12% of a 1M window", async () => {
+    const a = makeAgent(async () => [RUNNING]);
+    a.messages = a.messages.slice(0, 60);
+    a.messageSeqs = a.messageSeqs.slice(0, 60);
+    const used = estimateConversationTokens("system", a.messages);
+    expect(used).toBeGreaterThan(100_000);
+    expect(used).toBeLessThan(150_000);
+    await a.postTurnCompact("deepseek", "system", 1_000_000, new AbortController().signal);
+    expect(await a.compactForContext("deepseek", "system", 1_000_000, new AbortController().signal)).toBe(false);
+    expect(proposeCompaction).not.toHaveBeenCalled();
+  });
+
   it("appends the ledger right after the summary even though the summary omits the running job", async () => {
     const a = makeAgent(async () => [RUNNING]);
     expect(await compact(a)).toBe(true);
@@ -119,6 +132,22 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
     const a = makeAgent(async () => []);
     expect(await compact(a)).toBe(true);
     expect((a.messages as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
+  }, 15_000);
+
+  it("omits an acknowledged completion without dropping a version still awaiting acknowledgement", async () => {
+    const version = "b".repeat(64);
+    const done = { ...RUNNING, status: "complete" as const, resultVersion: version, acknowledged: true };
+    const pending = { ...done, id: "pending-fixture", acknowledged: false };
+    const notice = (id: string) => ({
+      role: "system" as const,
+      content: `Background agent complete: \`${id}\`\njobId=${id}\nresultVersion=${version}`,
+    });
+    const a = makeAgent(async () => [done, pending]);
+    a.messages.push(notice(done.id), notice(pending.id));
+    a.messageSeqs.push(null, null);
+    expect(await compact(a)).toBe(true);
+    expect(a.messages).not.toContainEqual(notice(done.id));
+    expect(a.messages).toContainEqual(notice(pending.id));
   }, 15_000);
 
   it("still compacts, without a ledger, when the registry read fails", async () => {

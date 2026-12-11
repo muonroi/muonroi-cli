@@ -190,11 +190,15 @@ import {
   extractUserContent,
   generateCompactionSummary,
   getBilledCompactionUsage,
+  getCompactionSummaryText,
   isCompactionSummaryMessage,
   isCompactionThrash,
+  isOriginalRequestMessage,
   POST_TURN_MIN_TOKENS,
   prepareCompaction,
   proposeCompaction,
+  reconcileCheckpointSummary,
+  retainOriginalUserRequest,
   shouldCompactContext,
 } from "./compaction";
 import {
@@ -3040,18 +3044,17 @@ export class Agent {
    * is not a main session, nothing is live, or the registry cannot be read.
    * Never throws: a ledger fault must not block the compaction it follows.
    */
-  private async buildDelegationLedgerMessage(): Promise<ModelMessage | null> {
-    if (this.executionRole !== "orchestrator" || process.env.MUONROI_BACKGROUND_CHILD === "1") return null;
+  private async loadCompactionDelegations(): Promise<Awaited<ReturnType<DelegationManager["ledgerSnapshot"]>>> {
+    if (this.executionRole !== "orchestrator" || process.env.MUONROI_BACKGROUND_CHILD === "1") return [];
     try {
-      const text = formatDelegationLedger(await this.delegations.ledgerSnapshot());
-      return text ? createDelegationLedgerMessage(text) : null;
+      return await this.delegations.ledgerSnapshot();
     } catch (err) {
       logger.warn("orchestrator", "[compaction] delegation ledger snapshot failed; compacting without it", {
         sessionId: this.session?.id,
         error: err instanceof Error ? err.message : String(err),
         stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
       });
-      return null;
+      return [];
     }
   }
 
@@ -3062,13 +3065,52 @@ export class Agent {
    * compaction summary.
    */
   async carryDelegationLedgerAfterCompaction(): Promise<void> {
-    const ledger = await this.buildDelegationLedgerMessage();
-    const keep = this.messages.map((m) => !isDelegationLedgerMessage(m));
+    const delegations = await this.loadCompactionDelegations();
+    const ledger = formatDelegationLedger(delegations);
+    const acknowledged = new Set(
+      delegations
+        .filter((entry) => entry.acknowledged && entry.resultVersion)
+        .map((entry) => `${entry.id}:${entry.resultVersion}`),
+    );
+    const keep = this.messages.map(
+      (m) =>
+        !isDelegationLedgerMessage(m) &&
+        !(m.role === "system" && acknowledged.has(delegationNoticeIdentity(m.content) ?? "")),
+    );
     const messages = this.messages.filter((_, i) => keep[i]);
     const seqs = this.messageSeqs.filter((_, i) => keep[i]);
+    if (isCompactionSummaryMessage(messages[0]) && this.session) {
+      const cwd = this.bash.getCwd();
+      const { WorkingContext, retainWorkingContext } = await import("./working-context.js");
+      const history = messages.some((message) => message.role === "user" || isOriginalRequestMessage(message))
+        ? messages
+        : loadRawTranscript(this.session.id);
+      const original = retainOriginalUserRequest(history, messages);
+      if (original && !messages.includes(original)) {
+        messages.splice(1, 0, original);
+        seqs.splice(1, 0, null);
+      }
+      const workingReceipt =
+        process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0" ? retainWorkingContext(history, this.session.id, cwd) : null;
+      if (workingReceipt && history !== messages) {
+        messages.splice(1, 0, workingReceipt);
+        seqs.splice(1, 0, null);
+      }
+      if (workingReceipt || delegations.length) {
+        const summary = getCompactionSummaryText(messages[0])!;
+        messages[0] = createCompactionSummaryMessage(
+          reconcileCheckpointSummary(summary, {
+            workingRevision: workingReceipt
+              ? new WorkingContext(this.session.id, cwd, history).snapshot().revision
+              : undefined,
+            hasDelegationLedger: delegations.length > 0,
+          }),
+        );
+      }
+    }
     if (ledger) {
       const at = isCompactionSummaryMessage(messages[0]) ? 1 : 0;
-      messages.splice(at, 0, ledger);
+      messages.splice(at, 0, createDelegationLedgerMessage(ledger));
       seqs.splice(at, 0, null);
     }
     this.messages = messages;
@@ -3115,14 +3157,15 @@ export class Agent {
     }
     const pruningEnabled = process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0" && working.active();
     const projectedHistory = pruningEnabled ? working.project(this.messages) : this.messages;
-    const workingReceipt = pruningEnabled
-      ? retainWorkingContext(this.messages, this.session.id, this.bash.getCwd())
-      : null;
+    const workingReceipt =
+      process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0"
+        ? retainWorkingContext(this.messages, this.session.id, this.bash.getCwd())
+        : null;
     const sourceMessages = workingReceipt ? [workingReceipt, ...projectedHistory] : projectedHistory;
     // A final prepared request also includes tool schemas and output reserve.
     // Its explicit overflow retry must not be vetoed by this history-only check.
     if (
-      pruningEnabled &&
+      (pruningEnabled || contextWindow > 200_000) &&
       !force &&
       !shouldCompactContext(estimateConversationTokens(system, sourceMessages), contextWindow, settings)
     ) {
@@ -3154,7 +3197,17 @@ export class Agent {
       }
     }
 
-    const preparation = prepareCompaction(sourceMessages, system, settings);
+    const delegationEntries = await this.loadCompactionDelegations();
+    const acknowledged = new Set(
+      delegationEntries
+        .filter((entry) => entry.acknowledged && entry.resultVersion)
+        .map((entry) => `${entry.id}:${entry.resultVersion}`),
+    );
+    const keepCheckpointInput = (message: ModelMessage) =>
+      !isOriginalRequestMessage(message) &&
+      !(message.role === "system" && acknowledged.has(delegationNoticeIdentity(message.content) ?? ""));
+    const compactableMessages = sourceMessages.filter(keepCheckpointInput);
+    const preparation = prepareCompaction(compactableMessages, system, settings);
     if (!preparation) {
       logger.file("info", "orchestrator", "[compaction] nothing older than the kept tail to summarize", {
         // Key names avoid "token": the file logger redacts any key matching it.
@@ -3173,7 +3226,7 @@ export class Agent {
       const kept = new Set([...preparation.keptMessages, ...protectedEvidence]);
       preparation.messagesToSummarize = preparation.messagesToSummarize.filter((m) => !protectedEvidence.has(m));
       preparation.turnPrefixMessages = preparation.turnPrefixMessages.filter((m) => !protectedEvidence.has(m));
-      preparation.keptMessages = sourceMessages.filter((m) => kept.has(m));
+      preparation.keptMessages = compactableMessages.filter((m) => kept.has(m));
     }
     // A ledger from an earlier compaction is a stale registry snapshot: never
     // feed it to the summarizer (it would launder old job state into the new
@@ -3189,6 +3242,16 @@ export class Agent {
         (m) => m === workingReceipt || !isWorkingContextReceiptMessage(m),
       );
     }
+    if (workingReceipt || delegationEntries.length) {
+      const ledger = {
+        workingRevision: workingReceipt ? working.snapshot().revision : undefined,
+        hasDelegationLedger: delegationEntries.length > 0,
+      };
+      preparation.checkpointLedger = ledger;
+      if (preparation.previousSummary)
+        preparation.previousSummary = reconcileCheckpointSummary(preparation.previousSummary, ledger);
+    }
+    const originalRequest = retainOriginalUserRequest(this.messages, preparation.keptMessages);
 
     const trigger = force ? "manual" : "auto";
 
@@ -3416,6 +3479,8 @@ export class Agent {
       });
     });
 
+    if (preparation.checkpointLedger) summary = reconcileCheckpointSummary(summary, preparation.checkpointLedger);
+
     // Highest seq the live view knew about; rows appended later (the working
     // receipt below, the next turns) are outside the persisted shrink spec.
     const throughSeq = getNextMessageSequence(this.session.id) - 1;
@@ -3478,12 +3543,14 @@ export class Agent {
     // Host-carried live delegation state (session 4edc02516a92, compaction
     // id=343): placed right after the summary, independent of what the
     // summarizer chose to keep. See delegation-ledger.ts.
-    const delegationLedger = await this.buildDelegationLedgerMessage();
+    const ledgerText = formatDelegationLedger(await this.loadCompactionDelegations());
+    const delegationLedger = ledgerText ? createDelegationLedgerMessage(ledgerText) : null;
 
     this.messages = [
       createCompactionSummaryMessage(summary),
       ...(delegationLedger ? [delegationLedger] : []),
       ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
+      ...(originalRequest ? [originalRequest] : []),
       ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
       ...pinnedReinjections,
       ...preparation.keptMessages,
@@ -3492,6 +3559,7 @@ export class Agent {
       null,
       ...(delegationLedger ? [null] : []),
       ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [null] : []),
+      ...(originalRequest ? [null] : []),
       ...(taggedSessionStartReinjection ? [null] : []),
       ...pinnedReinjectionSeqs,
       ...keptSeqs,
@@ -3674,7 +3742,7 @@ export class Agent {
     // below 40% of its window and never trip compaction. min() leaves small
     // windows (128K → 51.2K < 80K floor) unchanged. absFloor=0 disables the cap.
     const windowFloor = Math.floor(contextWindow * thresholdPct);
-    const absFloor = getAutoCompactAbsoluteFloorTokens();
+    const absFloor = getAutoCompactAbsoluteFloorTokens(contextWindow);
     const effectiveFloor = absFloor > 0 ? Math.min(windowFloor, absFloor) : windowFloor;
     const minMeaningfulTokens = Math.max(POST_TURN_MIN_TOKENS, effectiveFloor);
     if (tokens < minMeaningfulTokens) {

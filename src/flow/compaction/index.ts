@@ -24,9 +24,8 @@ import { type CompactProgressFn, type CompactStage, stageProgress } from "./prog
  * compaction which persists every elided tool output via persistArtifact.
  *
  * deliberateCompact rewrites the whole history into a prose summary, so without
- * this the model loses the ability to `ee_query "tool-artifact id=<id>"` a
- * specific tool result after /compact. We record each tool result into the
- * in-process + disk artifact cache (the tier ee_query reads FIRST, before EE),
+ * this the model loses the ability to recover a specific result with
+ * retrieve_tool_result after /compact. We record each result in the local artifact cache
  * and fire a best-effort EE extract so cross-session rehydrate also survives.
  * Fail-open: a cache/EE hiccup never blocks the compaction.
  */
@@ -128,7 +127,7 @@ export async function deliberateCompact(
   report("artifacts");
   // Anti-mù parity: persist every tool result to the artifact cache (+ EE)
   // BEFORE we summarize the history away, so the model can still rehydrate a
-  // specific tool output via ee_query "tool-artifact id=<id>" after /compact.
+  // specific tool output via retrieve_tool_result after /compact.
   recordToolArtifactsForRehydrate(messages, flowDir);
 
   // Pass 1: Extract decisions/facts/constraints

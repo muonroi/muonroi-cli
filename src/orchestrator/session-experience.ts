@@ -176,21 +176,14 @@ export function isSessionExperienceEmpty(): boolean {
   );
 }
 
-function shortId(id: string): string {
-  return id.length > 12 ? id.slice(0, 12) : id;
-}
-
 /**
- * A compact manifest of the most-recently elided tool outputs, for the
- * post-compaction checkpoint note: turns the generic "high-value elided? use
- * ee_query" prose into a concrete, actionable list so the agent's rehydrate
- * round-trip is informed rather than blind.
+ * Recent elisions with exact IDs accepted by the local evidence reader.
  */
 export function formatElisionManifest(n = 5): string {
   const recent = recentElisions(n);
   if (recent.length === 0) return "";
-  const items = recent.map((e) => `id=${shortId(e.toolCallId)} ${e.toolName || "tool"} (${e.chars}c)`).join(" · ");
-  return `Elided this turn: ${items}. ee_query "tool-artifact id=XXX" to rehydrate the one you need.`;
+  const items = recent.map((e) => `id=${e.toolCallId} ${e.toolName || "tool"} (${e.chars}c)`).join(" · ");
+  return `Elided this turn: ${items}. Use retrieve_tool_result({tool_call_id:"<id>"}) for the full result.`;
 }
 
 /**

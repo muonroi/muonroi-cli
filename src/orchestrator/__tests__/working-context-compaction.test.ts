@@ -20,6 +20,7 @@ import {
 import { estimateConversationTokens } from "../compaction.js";
 import { HOST_COMPACTION_STUB_PREFIX } from "../compaction-budget.js";
 import { __resetCompactionModelCooldownForTests, markCompactionModelCooldown } from "../compaction-model-cooldown.js";
+import { countTokens } from "../token-counter.js";
 import { WorkingContext } from "../working-context.js";
 
 const captured = vi.hoisted(() => ({
@@ -126,6 +127,53 @@ async function fixture(archiveHistory = true) {
 }
 
 describe("pruning before narrative compaction", () => {
+  it("retains the exact first request and the owned receipt without stale or oversized checkpoint prose", async () => {
+    const { agent, a, source, receipt } = await fixture();
+    const stale = "steady-teal-badger is still running";
+    captured.summary.mockResolvedValueOnce({
+      summary: [
+        "## Decisions",
+        "- Keep exact file paths and evidence IDs.",
+        "## Current State",
+        stale,
+        "### Nested status",
+        "Last actions both refused",
+        "## Evidence",
+        ...Array.from({ length: 850 }, (_, i) => `- Evidence line ${i}: retained exact local observation.`),
+        "## Next steps",
+        "- Read report:findings.json.",
+      ].join("\n"),
+      usage: { promptTokens: 30, completionTokens: 7000 },
+    });
+    try {
+      await a.compactForContext(
+        "fixture",
+        "system",
+        1_000_000,
+        new AbortController().signal,
+        { reserveTokens: 1000, keepRecentTokens: 400 },
+        true,
+      );
+      const id = agent.getSessionId()!;
+      const checkpoint = loadLatestCompaction(id)!.summary;
+      expect(countTokens(checkpoint)).toBeLessThanOrEqual(3000);
+      expect(checkpoint).toContain("working-set revision 1");
+      expect(checkpoint).not.toContain(stale);
+      expect(checkpoint).not.toContain("Last actions both refused");
+      expect(checkpoint).toContain("report:findings.json");
+      const first = source[0]!.content;
+      const original = `[Original user request — verbatim historical text]\n${first}`;
+      expect(a.messages.filter((message: ModelMessage) => message.content === original)).toHaveLength(1);
+      closeDatabase();
+      const reloaded = loadTranscriptState(id);
+      expect(reloaded.messages.filter((message) => message.content === original)).toHaveLength(1);
+      expect(reloaded.seqs).toHaveLength(reloaded.messages.length);
+      expect(new WorkingContext(id, home, reloaded.messages).snapshot()).toEqual(receipt);
+      expect(loadRawTranscript(id).find((message) => message.role === "user")?.content).toBe(first);
+    } finally {
+      await agent.cleanup();
+    }
+  });
   it.each([false, true])("bounds actual SDK overflow recovery with protectedHistory=%s", async (protectedHistory) => {
     const { agent, a, source } = await fixture(false);
     const previousCwd = process.cwd();

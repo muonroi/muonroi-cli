@@ -66,7 +66,8 @@ describe("surfaceCompactionArtifacts (issue #4 — meta-turn auto-surface)", () 
     const out = await surfaceCompactionArtifacts(ctx);
 
     expect(out.enriched).toContain("[artifact]"); // artifact-typed line
-    expect(out.enriched).toContain("ee.query tool"); // how to rehydrate the full output
+    expect(out.enriched).toContain("retrieve_tool_result");
+    expect(out.enriched).toContain("historical evidence");
     expect(out.enriched).toContain("call_7"); // the concrete tool-artifact id the agent can fetch
     const layer = out.layers.find((l) => l.name === "ee-meta-artifacts");
     expect(layer?.applied).toBe(true);

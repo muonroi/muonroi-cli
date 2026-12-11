@@ -268,12 +268,14 @@ describe("getAutoCompactAbsoluteFloorTokens", () => {
     vi.stubEnv("MUONROI_AUTO_COMPACT_ABS_FLOOR", "");
     const { getAutoCompactAbsoluteFloorTokens } = await import("./settings");
     expect(getAutoCompactAbsoluteFloorTokens()).toBe(80_000);
+    expect(getAutoCompactAbsoluteFloorTokens(1_000_000)).toBe(0);
   });
 
   it("honors an in-band env override", async () => {
     vi.stubEnv("MUONROI_AUTO_COMPACT_ABS_FLOOR", "45000");
     const { getAutoCompactAbsoluteFloorTokens } = await import("./settings");
     expect(getAutoCompactAbsoluteFloorTokens()).toBe(45_000);
+    expect(getAutoCompactAbsoluteFloorTokens(1_000_000)).toBe(45_000);
   });
 
   it("treats 0 as an explicit disable (not clamped away)", async () => {

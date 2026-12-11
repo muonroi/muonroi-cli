@@ -245,7 +245,7 @@ function formatTaskCheckpoints(points: EEPoint[]): string {
     })
     .filter((l) => l !== "- ");
   if (lines.length === 0) return "";
-  return `[task checkpoints — prior compactions: use to answer "task finished?", "compacted yet?". Artifacts: use ee.query tool with "tool-artifact id=XXX" for full elided tool output.] \n${lines.join("\n")}`;
+  return `[task checkpoints — historical evidence. Check the current working set and delegation ledger for live status. Recover exact evidence with retrieve_tool_result({tool_call_id:"<id>"}) or delegation_read({id:"<jobId>",resultVersion:"<version>"}).] \n${lines.join("\n")}`;
 }
 
 export async function layer3EeInjection(ctx: PipelineContext): Promise<PipelineContext> {

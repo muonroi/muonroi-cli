@@ -40,6 +40,7 @@ const ENV_KEYS = [
   "MUONROI_SUBAGENT_COMPACT_THRESHOLD_CHARS",
   "MUONROI_SUBAGENT_COMPACT_KEEP_LAST",
   "MUONROI_TOP_LEVEL_COMPACT_THRESHOLD_CHARS",
+  "MUONROI_TOP_LEVEL_COMPACT_WINDOW_FRACTION",
   "MUONROI_TOP_LEVEL_COMPACT_KEEP_LAST",
   "MUONROI_TOP_LEVEL_COMPACT_TAIL_BUDGET_CHARS",
   "MUONROI_TOP_LEVEL_TOOL_BUDGET_CHARS",
@@ -107,6 +108,14 @@ describe("compaction cap getters — production contract (G4 drift guard)", () =
       expect(getTopLevelCompactThresholdChars()).toBe(250_000);
       process.env.MUONROI_TOP_LEVEL_COMPACT_KEEP_LAST = "8";
       expect(getTopLevelCompactKeepLast()).toBe(8);
+    });
+
+    it("allows choosing the window fraction and retains explicit absolute triggers", () => {
+      expect(getTopLevelCompactThresholdChars(1_000_000)).toBe(1_400_000);
+      process.env.MUONROI_TOP_LEVEL_COMPACT_WINDOW_FRACTION = "0.25";
+      expect(getTopLevelCompactThresholdChars(1_000_000)).toBe(1_000_000);
+      process.env.MUONROI_TOP_LEVEL_COMPACT_THRESHOLD_CHARS = "400000";
+      expect(getTopLevelCompactThresholdChars(1_000_000)).toBe(400_000);
     });
   });
 
