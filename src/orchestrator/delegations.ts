@@ -1034,6 +1034,13 @@ export class DelegationManager {
     };
   }
 
+  async ownedJobTitle(id: string): Promise<string | undefined> {
+    const owner = this.getOwnerId();
+    if (!owner) return undefined;
+    const record = await this.getById(id);
+    return record?.parentSessionId === owner ? record.description?.trim() || record.title?.trim() : undefined;
+  }
+
   async list(): Promise<DelegationRun[]> {
     const items = await Promise.all((await this.jobPaths()).map((jobPath) => this.reconcile(jobPath)));
 

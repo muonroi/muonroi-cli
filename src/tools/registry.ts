@@ -9,7 +9,12 @@
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import { displayedRecallEntries } from "../ee/native-context.js";
 import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
-import type { AskUserAskInfo, AskUserOption } from "../orchestrator/ask-user.js";
+import {
+  type AskUserAskInfo,
+  type AskUserOption,
+  askUserVisibleText,
+  resolveAskUserJobReferences,
+} from "../orchestrator/ask-user.js";
 import { requestProactiveCompact } from "../orchestrator/compact-request.js";
 import { requestCouncilConvene } from "../orchestrator/council-request.js";
 import { findInternalId, nonToolCallIdKind, wrongIdKindPointer } from "../orchestrator/internal-ids.js";
@@ -174,6 +179,7 @@ interface ToolRegistryOpts {
    * that can never be answered.
    */
   askUser?: (info: AskUserAskInfo) => Promise<string>;
+  resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
   /**
    * Feature B2 — when provided, the `enter_ideal` tool is registered so the agent
    * can request entry into /ideal product-loop mode after the user agreed to start
@@ -685,18 +691,17 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             value: typeof o.value === "string" ? o.value : undefined,
           }))
           .filter((o) => o.label.length > 0);
-        const info: AskUserAskInfo = {
-          question,
-          context: typeof obj.context === "string" ? obj.context : undefined,
-          options: options.length > 0 ? options : undefined,
-          defaultIndex: typeof obj.defaultIndex === "number" ? obj.defaultIndex : undefined,
-        };
-        // Internal coordination IDs mean nothing to the user and asking about
-        // them is a recorded failure (the contract's "never ask the user for
-        // internal IDs"); the host refuses before a card is shown.
-        const internalId = findInternalId(
-          [question, info.context ?? "", ...options.flatMap((o) => [o.label, o.description ?? ""])].join("\n"),
+        const info = await resolveAskUserJobReferences(
+          {
+            question,
+            context: typeof obj.context === "string" ? obj.context : undefined,
+            options: options.length > 0 ? options : undefined,
+            defaultIndex: typeof obj.defaultIndex === "number" ? obj.defaultIndex : undefined,
+          },
+          opts?.resolveAskUserJobTitle,
         );
+        // Unknown IDs, hashes and other internal fields still cannot reach the card.
+        const internalId = findInternalId(askUserVisibleText(info));
         if (internalId)
           return formatResult({
             success: false,

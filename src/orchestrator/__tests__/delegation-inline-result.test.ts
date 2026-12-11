@@ -72,6 +72,13 @@ describe("completion notice carries the saved result", () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it("resolves a job title only for the current owner", async () => {
+    writeJob("local-task", { description: "Parser repair" });
+    writeJob("foreign-task", { description: "Other user's work", parentSessionId: "another-owner" });
+    expect(await manager.ownedJobTitle("local-task")).toBe("Parser repair");
+    expect(await manager.ownedJobTitle("foreign-task")).toBeUndefined();
+  });
+
   it("surfaces a native write conflict to the owner without attributing the outside edit", async () => {
     const jobPath = writeJob("contended-worker");
     fs.mkdirSync(cwd);

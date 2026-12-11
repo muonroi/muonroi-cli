@@ -504,6 +504,7 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
   askSafetyOverride?: (info: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>;
   /** ask_user handler — invoked when the model calls the `ask_user` tool; resolves the human's answer. */
   askUser?: (info: AskUserAskInfo) => Promise<string>;
+  resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
   /** Feature B2 — enter_ideal handler; records a pending product-loop request on the orchestrator. */
   enterIdeal?: (idea: string) => void;
   runCouncilV2(
@@ -1206,6 +1207,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           councilConfigured,
           readPilContext: args.pilSupplement ? () => args.pilSupplement.read() : undefined,
           askUser: deps.askUser,
+          resolveAskUserJobTitle: deps.resolveAskUserJobTitle,
           enterIdeal: deps.enterIdeal,
           runDebate: async (topic: string, abortSignal?: AbortSignal, synthesisOutputContract?: string) => {
             abortSignal?.throwIfAborted();
