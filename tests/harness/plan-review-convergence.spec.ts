@@ -126,7 +126,9 @@ describe("plan review stops at the round allowance and the turn proceeds", { ret
               body: "# Docs MCP server v2\n1. Index docs\n2. Redact secrets with value-context rules\n## Acceptance\n- zero redactions on real docs",
             }),
             toolRound("start-2", "flow_plan_review", { action: "start" }),
-            textRound("Plan council 2 is running in the background."),
+            // The second dispatch exhausts the native allowance. The host ends
+            // the turn with the saved pending receipt, so the next model call
+            // belongs to wake 2 and reads the second council's result.
             // Wake 2: read + complete council #2 → allowance spent, same F1 → host settles.
             ...readResult(2),
             complete(2),

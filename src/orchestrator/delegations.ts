@@ -2425,14 +2425,6 @@ export const INLINE_RESULT_BEGIN = "<<<delegation-result";
 export const INLINE_RESULT_END = "delegation-result>>>";
 const FULL_INLINE_RESULT_LABEL = "Result (complete, inline below; no delegation_read needed):";
 
-export function delegationNoticeIdentity(notice: string): string | undefined {
-  const match =
-    /^Background agent (?:complete|failed|cancelled): `[^`\r\n]+`\r?\njobId=([^\r\n]+)\r?\nresultVersion=([a-f0-9]{64})(?:\r?\n|$)/u.exec(
-      notice,
-    );
-  return match ? `${match[1]}:${match[2]}` : undefined;
-}
-
 /**
  * Plan-review councils and their revalidations keep the explicit read: reading
  * them records `planReviewReadVersion` and the main must go through the dossier

@@ -63,10 +63,18 @@ describe("auto-wake", () => {
     expect(isBackgroundAutoWakeEnabled({ MUONROI_BACKGROUND_AUTOWAKE: "off" })).toBe(false);
   });
 
-  it("puts every notice into the wake prompt", () => {
+  it("puts unversioned notices into the wake prompt", () => {
     const p = buildBackgroundWakePrompt(["Background agent complete: `a`", "Background process finished: id 2"]);
     expect(p).toContain("Background agent complete: `a`");
     expect(p).toContain("Background process finished: id 2");
+  });
+
+  it("uses the persisted transcript for versioned completion notices", () => {
+    const notice = `Background agent complete: \`demo\`\njobId=demo\nresultVersion=${"f".repeat(64)}\nTitle: completed task`;
+    const wake = buildBackgroundWakePrompt([notice, "Background process finished: id 2"]);
+    expect(wake).toContain("[background jobs finished]");
+    expect(wake).toContain("Background process finished: id 2");
+    expect(wake).not.toContain("jobId=demo");
   });
 });
 

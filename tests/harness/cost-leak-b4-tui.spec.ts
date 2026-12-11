@@ -14,9 +14,8 @@
  * fires under real workloads, so this exercises the production wiring end
  * to end — only the trigger is synthetic.
  *
- * Verification: after the run, the dumped doStreamCalls show messages
- * containing the literal "[elided by top-level compactor]" marker on at
- * least one main-agent (orchestrator) call after round 1.
+ * Verification: the first turn retains its own reads. On the second turn,
+ * older reads are compacted while the current read remains visible.
  *
  * Permission mode: the top-level agent is the orchestrator (b014c9b9). It keeps
  * native read_file, but in safe mode main's read_file/grep carry
@@ -57,11 +56,11 @@ function buildToolCallRound(callId: string, filePath: string): unknown[] {
   ];
 }
 
-function buildFinalTextRound(): unknown[] {
+function buildFinalTextRound(text: string): unknown[] {
   return [
     { type: "stream-start", warnings: [] },
     { type: "text-start", id: "final" },
-    { type: "text-delta", id: "final", delta: "done" },
+    { type: "text-delta", id: "final", delta: text },
     { type: "text-end", id: "final" },
     {
       type: "finish",
@@ -74,7 +73,7 @@ function buildFinalTextRound(): unknown[] {
   ];
 }
 
-describe("B4 TUI: top-level compactor reduces cumulative prompt size", () => {
+describe("B4 TUI: top-level compaction preserves current-turn evidence", () => {
   let handle: CostLeakHarness | null = null;
   let payloadDir: string;
 
@@ -110,8 +109,9 @@ describe("B4 TUI: top-level compactor reduces cumulative prompt size", () => {
           buildToolCallRound("c1", join(payloadDir, "big1.txt")),
           buildToolCallRound("c2", join(payloadDir, "big2.txt")),
           buildToolCallRound("c3", join(payloadDir, "big3.txt")),
+          buildFinalTextRound("B4_FIRST_TURN_DONE"),
           buildToolCallRound("c4", join(payloadDir, "big4.txt")),
-          buildFinalTextRound(),
+          buildFinalTextRound("B4_SECOND_TURN_DONE"),
         ],
       },
       { permission: "auto-edit" },
@@ -123,54 +123,26 @@ describe("B4 TUI: top-level compactor reduces cumulative prompt size", () => {
     bestEffortRemoveSync(payloadDir, "tests/harness/cost-leak-b4-tui.spec.ts");
   });
 
-  it("dumped calls contain the top-level compactor elision marker on a later round", async () => {
+  it("elides older reads and preserves the current result on the wire", async () => {
     if (!handle) throw new Error("harness failed to spawn");
 
-    // Drive the multi-round loop with a single prompt — the model emits
-    // tool-calls in rounds 1..4 then final text in round 5.
     handle.driver.type("please read the project source files and summarize the architecture for me");
     handle.driver.press("Enter");
-
-    await handle.driver.wait_for({ selector: "role=log", timeoutMs: 30_000 });
-    // Give the multi-round loop time to complete all 5 rounds. Each round
-    // executes read_file → 30k content appended → next streamText call.
-    // Poll the dump file for >=3 recorded calls (event-driven, not wall-clock).
-    // The dump is written after every doStream call by writeDumpAlways.
-    // Count MAIN-agent rounds only — the session-title, classifier and
-    // compaction-proposer calls are recorded too and would satisfy a raw count.
-    const deadline_b4 = Date.now() + 60_000;
-    while (Date.now() < deadline_b4) {
-      if (existsSync(handle.dumpPath)) {
-        try {
-          if (loadDumpedRecordings(handle.dumpPath).filter(isMainAgentCall).length >= 3) break;
-        } catch (err) {
-          // Dump mid-rotation — the atomic rename means the next read is clean.
-          console.debug(`[b4 spec] dump not readable yet: ${(err as Error).message}`);
-        }
-      }
-      await new Promise((r) => setTimeout(r, 2000));
-    }
+    await handle.driver.wait_for({ selector: 'role=listitem name~="B4_FIRST_TURN_DONE"', timeoutMs: 60_000 });
+    handle.driver.type("read a fourth source file and compare it to the prior three reads");
+    handle.driver.press("Enter");
+    await handle.driver.wait_for({ selector: 'role=listitem name~="B4_SECOND_TURN_DONE"', timeoutMs: 60_000 });
 
     await exitTuiAndWaitForDump(handle, 30_000);
 
     expect(existsSync(handle.dumpPath)).toBe(true);
     const calls = loadDumpedRecordings(handle.dumpPath).filter(isMainAgentCall);
-    // Expect at least 3 main rounds to have happened (compaction needs prior
-    // tool turns to elide). The exact count depends on maxToolRounds + finish
-    // reasons — we just need enough rounds for compaction to fire.
-    expect(calls.length).toBeGreaterThanOrEqual(3);
-
-    // Find any main call whose serialized prompt contains the top-level marker.
-    // Dumped prompts are parsed JSON, so re-serialising them cannot throw.
-    const elidedCalls = calls.filter((c) => JSON.stringify(c.options.prompt).includes("elided by top-level compactor"));
-    if (elidedCalls.length === 0) {
-      // Helpful diagnostic if the assertion is about to fail.
-      const lastPrompt = JSON.stringify(calls[calls.length - 1]?.options.prompt ?? "").slice(0, 500);
-      throw new Error(
-        `No top-level compaction marker found across ${calls.length} calls. ` +
-          `Last-call prompt prefix: ${lastPrompt}`,
-      );
-    }
-    expect(elidedCalls.length).toBeGreaterThanOrEqual(1);
-  }, 90_000);
+    expect(calls.length).toBeGreaterThanOrEqual(6);
+    const firstTurnFinal = JSON.stringify(calls[3]?.options.prompt ?? "");
+    expect(firstTurnFinal).toContain("payload-1-");
+    expect(firstTurnFinal).not.toContain("elided by top-level compactor");
+    const secondTurnFinal = JSON.stringify(calls.at(-1)?.options.prompt ?? "");
+    expect(secondTurnFinal).toContain("elided by top-level compactor");
+    expect(secondTurnFinal).toContain("payload-4-");
+  }, 150_000);
 });

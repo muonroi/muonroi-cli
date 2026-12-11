@@ -129,18 +129,30 @@ export function isBackgroundAutoWakeEnabled(env: NodeJS.ProcessEnv = process.env
   return !(v === "0" || v === "false" || v === "off" || v === "no");
 }
 
-/** The user turn that wakes the agent with finished background jobs' notices. */
+/** Immutable key for a host-written completion notice. */
+export function delegationNoticeIdentity(notice: string): string | undefined {
+  const match =
+    /^Background agent (?:complete|failed|cancelled): `[^`\r\n]+`\r?\njobId=([^\r\n]+)\r?\nresultVersion=([a-f0-9]{64})(?:\r?\n|$)/u.exec(
+      notice,
+    );
+  return match ? `${match[1]}:${match[2]}` : undefined;
+}
+
+/** The user turn that wakes the agent once background work has reported progress. */
 export function buildBackgroundWakePrompt(notices: string[]): string {
+  // The host has already persisted versioned completion notices as system
+  // messages. The wake is a trigger and must not carry a duplicate notice.
+  const wakeNotices = notices.filter((notice) => !delegationNoticeIdentity(notice));
   if (notices.some((notice) => /^\[Worker messages jobId=[\w-]+ status=running\]/.test(notice)))
     return [
       "[background worker messages]",
-      ...notices,
+      ...wakeNotices,
       "",
       "A worker is still running and sent progress or a question (notices above). Handle the update or answer its exact question with delegation_send; other notices may report terminal results. Messages do not complete or accept work. When only pending work remains, end the turn so the user can keep talking.",
     ].join("\n\n");
   return [
     "[background jobs finished]",
-    ...notices,
+    ...wakeNotices,
     "",
     "Background work you launched earlier has finished (notices above). Continue the task that was waiting " +
       "on it, using these results. If nothing depends on them, give the user a brief summary of the outcome.",

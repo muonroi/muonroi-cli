@@ -94,6 +94,7 @@ import { appendDecisionLog } from "../usage/decision-log.js";
 import { projectCostUSD, sanitizeInputTokens } from "../usage/estimator.js";
 import {
   type BackgroundJobSnapshot,
+  delegationNoticeIdentity,
   isBackgroundAutoWakeEnabled,
   maxParallelBackgroundAgents,
   parallelLimitRefusal,
@@ -217,7 +218,7 @@ import {
   formatDelegationLedger,
   isDelegationLedgerMessage,
 } from "./delegation-ledger.js";
-import { DelegationManager, delegationNoticeIdentity, withoutInlineResults } from "./delegations";
+import { DelegationManager, withoutInlineResults } from "./delegations";
 import { collectDeliverableReport, type DeliverableReport, readHeadCommit } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
 import { buildHelperReceipt } from "./helper-receipt.js";
@@ -1802,8 +1803,8 @@ export class Agent {
           logger.warn("orchestrator", "Background notification hook failed", { error: String(err) });
         });
       }
-      // Callers (the TUI wake prompt) repeat these strings; the full notice,
-      // including any inline result, is already in the transcript above.
+      // The TUI displays these strings. The wake prompt references the full
+      // versioned notices already persisted in the transcript above.
       // A worker the user stopped with /ideal abort is in the transcript too (the
       // model learns it was cancelled) but must not WAKE the model: the wake
       // prompt says "continue the task that was waiting on it", i.e. resume the
