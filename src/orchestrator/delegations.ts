@@ -2625,6 +2625,16 @@ function formatNotification(record: StoredDelegation, output?: string, inlineCha
 
   if (record.error) {
     lines.push(`Error: ${record.error}`);
+    if (record.failureKind === "budget_exhausted") {
+      lines.push("failureKind=budget_exhausted");
+      if (record.writtenPaths?.length) {
+        const listed = record.writtenPaths.slice(0, 10);
+        const remaining = record.writtenPaths.length - listed.length;
+        lines.push(
+          `Host-recorded writes before stop: ${JSON.stringify(listed)}${remaining ? ` (+${remaining} in the saved result)` : ""}`,
+        );
+      }
+    }
     lines.push(
       "Read the version-bound tool captures and current files before assigning only the remaining repair. Do not replay edits or infer that the root cause was fixed from a later success.",
     );
