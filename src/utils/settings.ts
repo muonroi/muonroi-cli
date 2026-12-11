@@ -1229,13 +1229,8 @@ export function getProjectDocFallbackFilenames(): string[] {
 }
 
 export function getSubAgentBudgetChars(): number {
-  // No budget inside an `/ideal` run (user decision: no limits). `Infinity` makes
-  // `wrapToolSetWithCap` pass every result through untouched (its tiers compare
-  // `cumulative / max`, which stays 0). This counter is not a context-window
-  // guard: it only ever grows — compaction removes results from the model's view
-  // but never decrements it — so it measures effort spent, not what is in context.
-  // Measured cost: run mtwnfp8p3869 logged "Tool-output budget reached for
-  // sub-agent (410846/240000 chars)" and the sub-agent stopped with the build red.
+  // Workers trim against the visible result history and stop at twice this
+  // amount of total served output. /ideal disables both limits.
   if (isIdealRunUnlimited()) return Number.POSITIVE_INFINITY;
   const envRaw = process.env.MUONROI_SUB_AGENT_BUDGET_CHARS;
   if (envRaw) {

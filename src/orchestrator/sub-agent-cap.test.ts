@@ -1,7 +1,13 @@
-import type { ToolSet } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
 import { describe, expect, it, vi } from "vitest";
 
-import { compressForCap, type SubAgentCapState, wrapToolSetWithCap } from "./sub-agent-cap.js";
+import {
+  compressForCap,
+  refreshWorkerToolOutputBudget,
+  type SubAgentCapState,
+  wrapToolSetWithCap,
+} from "./sub-agent-cap.js";
+import { compactSubAgentMessages } from "./subagent-compactor.js";
 
 function freshState(max: number, dedupEnabled = true): SubAgentCapState {
   return {
@@ -21,6 +27,41 @@ function freshState(max: number, dedupEnabled = true): SubAgentCapState {
     label: "sub-agent",
   };
 }
+
+it("releases worker trimming pressure after compaction while keeping the invocation cap", () => {
+  const { state } = wrapToolSetWithCap({}, { maxCumulativeChars: 100_000 });
+  const oldOutput = compressForCap(state, "old ".repeat(18_750));
+  const call = (toolCallId: string): ModelMessage => ({
+    role: "assistant",
+    content: [{ type: "tool-call", toolCallId, toolName: "read_file", input: {} }],
+  });
+  const result = (toolCallId: string, value: string): ModelMessage => ({
+    role: "tool",
+    content: [{ type: "tool-result", toolCallId, toolName: "read_file", output: { type: "text", value } }],
+  });
+  const history: ModelMessage[] = [
+    { role: "user", content: "Inspect the source." },
+    call("older-read"),
+    result("older-read", oldOutput),
+    call("recent-read"),
+    result("recent-read", "ok"),
+  ];
+  refreshWorkerToolOutputBudget(state, history);
+  const nextOutput = "next".repeat(2_000);
+  const trimmed = compressForCap(state, nextOutput);
+  expect(trimmed.length).toBeLessThan(nextOutput.length);
+
+  const compacted = compactSubAgentMessages(history, { keepLastTurns: 1, thresholdChars: 1 });
+  expect(compacted).not.toBe(history);
+  refreshWorkerToolOutputBudget(state, compacted);
+  expect(compressForCap(state, "new ".repeat(2_000))).toHaveLength(8_000);
+  expect(state.cumulative).toBe(oldOutput.length + trimmed.length + 8_000);
+
+  // Refreshing the visible context cannot make spent lifetime budget available.
+  expect(compressForCap(state, "large ".repeat(20_000))).toHaveLength(120_000);
+  refreshWorkerToolOutputBudget(state, []);
+  expect(compressForCap(state, "one more read")).toContain("tool budget exhausted");
+});
 
 /**
  * Wordings that tell a mid-task agent to wind up. Asserted against the string

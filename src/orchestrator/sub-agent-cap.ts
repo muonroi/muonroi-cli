@@ -3,19 +3,17 @@
  *
  * Background: when the orchestrator delegates work to a `task` sub-agent
  * (runTaskRequest / runTaskRequestBatch), the AI SDK drives an internal
- * tool loop that accumulates *every* tool result into the LLM context for
- * the next iteration. There is no auto-compact inside that loop —
- * `postTurnCompact()` only runs in the top-level orchestrator turn. So
- * one sub-agent reading 4 medium files can balloon the context past 500k
- * billed input tokens (real-world repro: session b58603caceb9).
+ * tool loop that accumulates tool results for the next iteration. Without
+ * compaction and output limits, four medium reads grew one worker run past
+ * 500k billed input tokens (session b58603caceb9).
  *
- * Fix: wrap each tool's `execute` with a cumulative-cost tracker. As the
+ * Wrap each tool's `execute` with a cumulative-cost tracker. As the
  * sub-agent burns through its budget, returns are truncated more
  * aggressively, and the agent is told that trimming got harder so it can
  * choose narrower calls. What the budget governs is how much tool output
  * the agent can afford to pull in — NOT whether its task is finished.
- * Until the hard ceiling, tools keep working; "done" stays the agent's
- * call, not the counter's.
+ * Worker prompt preparation refreshes the trimming tiers from the visible
+ * outputs. The hard ceiling still counts all output served in the invocation.
  *
  * This is per-invocation state: each call to createSubAgentToolCap()
  * returns a fresh wrapper with its own counters. Don't share across
@@ -43,7 +41,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { ToolSet } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
 import { isGuardRejectableCall } from "../tools/arg-guard.js";
 import { isContextUpdateRefusal } from "../tools/context-load.js";
 import { anchorIsProvablyGone, type DedupCallContext, readCallContext, toIdSet } from "./tool-result-visibility.js";
@@ -128,6 +126,8 @@ const DEFAULT_HIGH_TIER_CHARS = 2_000;
 export interface SubAgentCapState {
   /** Running sum of characters returned to the sub-agent so far. */
   cumulative: number;
+  /** Worker trimming tier input, refreshed from the prepared model history. */
+  visibleCumulative?: number;
   /** Configured ceiling. */
   max: number;
   /** Hard cap ceiling (e.g. max * 2). */
@@ -188,6 +188,23 @@ function shortHash(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 12);
 }
 
+export function refreshWorkerToolOutputBudget(state: SubAgentCapState, history: readonly ModelMessage[]): void {
+  if (!Number.isFinite(state.max)) return;
+  let chars = 0;
+  for (const message of history) {
+    if (message.role !== "tool") continue;
+    for (const part of message.content) {
+      if (part.type === "tool-result") chars += JSON.stringify(part.output ?? "").length;
+    }
+  }
+  state.visibleCumulative = chars;
+}
+
+function recordServedChars(state: SubAgentCapState, chars: number): void {
+  state.cumulative += chars;
+  if (state.visibleCumulative !== undefined) state.visibleCumulative += chars;
+}
+
 export function compressForCap(state: SubAgentCapState, raw: string, call?: DedupCallContext): string {
   const hardCeiling = state.hardMax ?? state.max;
   if (state.exhausted || state.cumulative >= hardCeiling) {
@@ -232,15 +249,16 @@ export function compressForCap(state: SubAgentCapState, raw: string, call?: Dedu
       // marker again: dropping the id restores a pointer to nowhere.
       const id = anchor.anchorToolCallId ? ` (id=${anchor.anchorToolCallId})` : "";
       const stub = `[dup of call #${anchor.callIndex}${id} — reuse it]`;
-      state.cumulative += stub.length;
+      recordServedChars(state, stub.length);
       return stub;
     }
     state.seenHashes.set(hash, { callIndex: state.callIndex, anchorToolCallId: call?.toolCallId });
   }
 
-  const ratio = state.cumulative / state.max;
+  const usedForTrim = state.visibleCumulative ?? state.cumulative;
+  const ratio = usedForTrim / state.max;
   let out: string;
-  if (state.cumulative >= state.max) {
+  if (usedForTrim >= state.max) {
     const trimmed = trimHead(raw, state.highTierChars, state.label);
     // This cap is REAL (cumulative/max are actual chars) and must be announced —
     // but it governs how much tool OUTPUT the agent can pull in, not whether its
@@ -251,7 +269,7 @@ export function compressForCap(state: SubAgentCapState, raw: string, call?: Dedu
     // down to 6 wrote "Top-level budget exceeded. I need to mak…", stopped, and
     // committed a tree with 6 compile errors still in it. Say what is true — the
     // trim got harder — and leave "done" where it belongs: with the agent.
-    out = `${trimmed}\n\n[Tool-output budget reached for ${state.label} (${state.cumulative}/${state.max} chars). Every tool result is now trimmed to its first ${state.highTierChars} chars, so prefer narrow, targeted calls (one file, one line range, one precise pattern) over broad ones. Tool calls still run and the task is not blocked on this message: keep working until the work itself is done.]`;
+    out = `${trimmed}\n\n[Tool-output budget reached for ${state.label} (${usedForTrim}/${state.max} chars). Every tool result is now trimmed to its first ${state.highTierChars} chars, so prefer narrow, targeted calls (one file, one line range, one precise pattern) over broad ones. Tool calls still run and the task is not blocked on this message: keep working until the work itself is done.]`;
   } else if (ratio >= state.highTierRatio) {
     out = trimHead(raw, state.highTierChars, state.label);
   } else if (ratio >= state.midTierRatio) {
@@ -259,7 +277,7 @@ export function compressForCap(state: SubAgentCapState, raw: string, call?: Dedu
   } else {
     out = raw;
   }
-  state.cumulative += out.length;
+  recordServedChars(state, out.length);
   if (state.cumulative >= hardCeiling) state.exhausted = true;
   return out;
 }

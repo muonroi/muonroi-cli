@@ -141,6 +141,7 @@ import {
 } from "./stall-watchdog.js";
 import {
   noteElidedForCap,
+  refreshWorkerToolOutputBudget,
   type SubAgentCapState,
   workerToolBudgetExhausted,
   wrapToolSetWithCap,
@@ -1477,6 +1478,7 @@ export class StreamRunner {
         if (stepNumber < 1) {
           const projected = fitToGateCeiling(projectTaskContext(messages, taskContext), stepNumber);
           checkChildContext(projected, stepNumber);
+          refreshWorkerToolOutputBudget(prepared.subAgentCapState, projected);
           lastStepView = { messages: projected, responseCount: responseCountAtStep };
           return { messages: projected };
         }
@@ -1576,6 +1578,7 @@ export class StreamRunner {
         const preparedMessages = prepareSubAgentPromptMessages(finalMessagesWithMirror, childRuntime.modelId);
         const projected = fitToGateCeiling(projectTaskContext(preparedMessages, taskContext), stepNumber);
         checkChildContext(projected, stepNumber);
+        refreshWorkerToolOutputBudget(prepared.subAgentCapState, projected);
         lastStepView = { messages: projected, responseCount: responseCountAtStep };
         return { messages: projected };
       },
