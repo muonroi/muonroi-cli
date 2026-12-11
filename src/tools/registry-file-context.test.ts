@@ -6,6 +6,41 @@ import { BashTool } from "./bash.js";
 import { createBuiltinTools } from "./registry.js";
 
 describe("native file context controls", () => {
+  it("returns an outline for large unranged worker reads and preserves targeted excerpts", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "worker-file-outline-"));
+    const bash = new BashTool(cwd);
+    const lines = Array.from({ length: 2_500 }, (_, index) => `  ordinary line ${index + 1}`);
+    lines[1_999] = "export function locateMe() {}";
+    writeFileSync(join(cwd, "large.ts"), lines.join("\n"));
+    try {
+      const worker = createBuiltinTools(bash, "agent", { executionRole: "worker" });
+      const outline = String(await worker.read_file.execute!({ file_paths: ["large.ts"] }, {} as never));
+      expect(outline).toContain("2500 lines. Outline only.");
+      expect(outline).toContain("2000 | export function locateMe()");
+      expect(outline).not.toContain("ordinary line");
+      const edit = await worker.edit_file.execute!(
+        { file_path: "large.ts", old_string: "ordinary line 2001", new_string: "replacement" },
+        {} as never,
+      );
+      expect(edit).toMatchObject({ success: false, output: expect.stringContaining("File must be read first") });
+      const excerpt = String(
+        await worker.read_file.execute!(
+          { file_paths: [{ file_path: "large.ts", start_line: 2000, end_line: 2001 }] },
+          {} as never,
+        ),
+      );
+      expect(excerpt).toContain("2001 |   ordinary line 2001");
+
+      const main = createBuiltinTools(bash, "agent", { executionRole: "orchestrator" });
+      const mainRead = String(await main.read_file.execute!({ file_path: "large.ts" }, {} as never));
+      expect(mainRead).toContain("ordinary line 1");
+      expect(mainRead).not.toContain("Outline only");
+    } finally {
+      await bash.cleanup();
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
   it("bounds a single excerpt, continues at the named line, previews, and rejects a stale application", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "native-file-context-"));
     const bash = new BashTool(cwd);

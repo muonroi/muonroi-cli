@@ -45,6 +45,30 @@ describe("Bước 3-1 — always-on runId footer", () => {
     const out = await runBash(tools, { command: cmd, timeout: 10_000 });
     expect(out).toMatch(/\[bash_run_id: bash-\d+ — \d+ chars cached; use bash_output_get/);
   }, 20_000);
+
+  it("limits the worker preview but keeps omitted command output available by run ID", async () => {
+    const bash = new BashTool(os.tmpdir());
+    try {
+      const tools = createBuiltinTools(bash, "agent", { executionRole: "worker" });
+      const output = await runBash(tools, {
+        command: `node -e "['START_SENTINEL','x'.repeat(6000),'MIDDLE_SENTINEL','y'.repeat(6000),'END_SENTINEL'].forEach(line => console.log(line))"`,
+        timeout: 10_000,
+      });
+      expect(output.length).toBeLessThan(8_500);
+      expect(output).toContain("START_SENTINEL");
+      expect(output).toContain("END_SENTINEL");
+      expect(output).not.toContain("MIDDLE_SENTINEL");
+      const runId = output.match(/bash_run_id: (bash-\d+)/)?.[1];
+      expect(runId).toBeDefined();
+      const middle = await tools.bash_output_get.execute!(
+        { run_id: runId, mode: "grep", pattern: "MIDDLE_SENTINEL" },
+        {} as never,
+      );
+      expect(String(middle)).toContain("MIDDLE_SENTINEL");
+    } finally {
+      await bash.cleanup();
+    }
+  }, 20_000);
 });
 
 describe("Bước 3-3 — inline reminder on canonical hash match", () => {

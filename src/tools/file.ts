@@ -69,12 +69,35 @@ function mtimeMsOf(absolutePath: string): number {
   }
 }
 
+const WORKER_OUTLINE_ABOVE_LINES = 2_000;
+const WORKER_OUTLINE_MAX_ANCHORS = 16;
+const DECLARATION =
+  /^\s*(?:(?:export|default|async|public|private|static)\s+)*(?:class|function|interface|type|enum|const|def|fn|struct)\s+[\w$]/u;
+
+function largeWorkerFileOutline(filePath: string, lines: string[]): FileResult {
+  const anchors: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    if (!DECLARATION.test(line)) continue;
+    anchors.push(`${i + 1} | ${line.trim().slice(0, 120)}`);
+    if (anchors.length === WORKER_OUTLINE_MAX_ANCHORS) break;
+  }
+  return {
+    success: true,
+    output: [
+      `[${filePath}: ${lines.length} lines. Outline only.]`,
+      "Use grep to locate a symbol, then read_file with explicit start_line and end_line.",
+      ...anchors,
+    ].join("\n"),
+  };
+}
+
 export function readFile(
   filePath: string,
   cwd: string,
   startLine?: number,
   endLine?: number,
   tracker?: FileTracker,
+  outlineLargeUnranged = false,
 ): FileResult {
   try {
     const full = resolvePath(filePath, cwd);
@@ -84,6 +107,13 @@ export function readFile(
     const content = readFileSync(full, "utf-8");
     const lines = content.split("\n");
     const totalLines = lines.length;
+    if (
+      outlineLargeUnranged &&
+      startLine === undefined &&
+      endLine === undefined &&
+      totalLines > WORKER_OUTLINE_ABOVE_LINES
+    )
+      return largeWorkerFileOutline(filePath, lines);
 
     const start = Math.max(0, (startLine ?? 1) - 1);
     const end = Math.min(totalLines, endLine ?? totalLines);
@@ -123,6 +153,7 @@ export function readFiles(
   cwd: string,
   tracker?: FileTracker,
   perFileCap?: number,
+  outlineLargeUnranged = false,
 ): FileResult {
   if (filePaths.length === 0) {
     return { success: false, output: "read_file: no paths provided (file_path or file_paths required)" };
@@ -144,7 +175,7 @@ export function readFiles(
     ) {
       return { success: false, output: "Invalid file range: use a path and positive inclusive start_line/end_line." };
     }
-    const r = readFile(filePath, cwd, start, end, tracker);
+    const r = readFile(filePath, cwd, start, end, tracker, outlineLargeUnranged);
     let out = r.output;
     if (perFileCap && perFileCap > 0 && out.length > perFileCap) {
       // Head-truncate this ONE file with an explicit, self-describing marker.
