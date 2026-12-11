@@ -1683,21 +1683,18 @@ export class MessageProcessor {
         // recall-ledger.ts). The nag would otherwise instruct a sub-agent whose
         // only job is to emit a verdict marker to go do EE bookkeeping first.
         if (isRecallLedgerEnabled() && !isRecallNagSuppressed()) {
-          const pending = sessionRecallLedger.pending();
+          const pending = sessionRecallLedger.takeReminderIds(deps.session?.id ?? null, 10);
           if (pending.length > 0) {
-            const hintLines = pending
-              .slice(0, 10)
-              .map(
-                (p) =>
-                  `  - ee_feedback(id="${p.id}", collection="${p.collection ?? "?"}", verdict=followed|ignored|noise)`,
-              );
-            const more = pending.length > 10 ? `\n  ...and ${pending.length - 10} more` : "";
+            const hintLines = pending.map(
+              (p) =>
+                `  - ee_feedback(id="${p.id}", collection="${p.collection ?? "?"}", verdict=followed|ignored|noise)`,
+            );
             recallContent =
               `↳ ${pending.length} earlier EE hint(s) still unrated. Rate the one(s) you actually ` +
               `acted on so the brain keeps what helped — this does NOT block the task; batch the ` +
               `ee_feedback call(s) alongside your work, don't stall the user's request on it.\n` +
               `Verdict: followed (you used it) | ignored (topical, didn't apply) | noise (wrong — needs reason).\n` +
-              `${hintLines.join("\n")}${more}\n` +
+              `${hintLines.join("\n")}\n` +
               `Rate once and move on — a hint you can't judge yet, leave for later; re-rating the same ` +
               `id does not help. If the brain is unreachable the verdict is queued, so never retry-loop on it.`;
           }

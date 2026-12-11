@@ -71,6 +71,7 @@ describe("background PIL ownership", () => {
     const result = await prepare();
     expect(result.pilCtx.enriched).toBe(context.raw);
     await vi.waitFor(() => expect(mocks.runPipeline).toHaveBeenCalledOnce());
+    expect(mocks.runPipeline).toHaveBeenCalledWith(context.raw, expect.objectContaining({ deferRecallReminder: true }));
     expect(result.pilSupplement.read().output).toContain("pending");
     resolvePil({
       ...context,

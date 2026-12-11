@@ -41,6 +41,8 @@ export interface RecallLedger {
   isPending(id: string): boolean;
   /** Oldest-first list of still-unrated recalls. */
   pending(): PendingRecall[];
+  /** Claim only the pending IDs that will be shown by this session's next reminder. */
+  takeReminderIds(sessionId: string | null, limit: number): PendingRecall[];
   /** Pending entry for an id (exact, or a unique prefix as ee_feedback accepts), optionally in one collection. */
   find(id: string, collection?: string): PendingRecall | undefined;
   pendingCount(): number;
@@ -49,6 +51,7 @@ export interface RecallLedger {
 
 export function createRecallLedger(): RecallLedger {
   const map = new Map<string, PendingRecall>();
+  const reminded = new Map<string | null, Set<string>>();
   // Tracks ids that have been fed back, so PIL Layer 3 can suppress re-injection.
   const cleared = new Set<string>();
   return {
@@ -87,6 +90,22 @@ export function createRecallLedger(): RecallLedger {
     pending() {
       return [...map.values()].sort((a, b) => a.ts - b.ts);
     },
+    takeReminderIds(sessionId, limit) {
+      if (!map.size || limit <= 0) return [];
+      let seen = reminded.get(sessionId);
+      if (!seen) {
+        seen = new Set();
+        reminded.set(sessionId, seen);
+      }
+      const next: PendingRecall[] = [];
+      for (const entry of map.values()) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        next.push(entry);
+        if (next.length >= limit) break;
+      }
+      return next;
+    },
     find(id, collection) {
       const nid = String(id ?? "").trim();
       if (!nid) return undefined;
@@ -103,6 +122,7 @@ export function createRecallLedger(): RecallLedger {
     reset() {
       map.clear();
       cleared.clear();
+      reminded.clear();
     },
   };
 }

@@ -263,7 +263,7 @@ async function runLayers(ctx: PipelineContext, options?: PipelineOptions): Promi
     // path there is no pipeline timeout (see runPipeline), and each EE layer is
     // internally timeout-bounded, so meta turns just carry the same EE budget as
     // a normal turn.
-    await timed("layer3-ee-injection", layer3EeInjection);
+    await timed("layer3-ee-injection", (current) => layer3EeInjection(current, options?.deferRecallReminder));
     await timed("layer4-flow-structuring", layer4Flow);
     await timed("layer5-context-enrichment", layer5Context);
     if (isMetaAnalysisPrompt(ctx.raw)) {
@@ -354,6 +354,8 @@ export interface PipelineOptions {
   resumeDigest?: string | null;
   activeRunId?: string | null;
   sessionId?: string | null;
+  /** The foreground turn owns the reminder, so this enrichment only records debt. */
+  deferRecallReminder?: boolean;
   interactionHandler?: import("./discovery-types.js").DiscoveryInteractionHandler | null;
   /**
    * Optional LLM classifier fallback used by Layer 1 Pass 4 when the EE brain

@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { createRecallLedger } from "../recall-ledger.js";
 
+it("shows each pending ID once per session and leaves undisplayed IDs eligible", () => {
+  const ledger = createRecallLedger();
+  ledger.record(
+    ["a", "b", "c"].map((id) => ({ id, collection: "experience-principles" })),
+    "fixture recall",
+  );
+  expect(ledger.takeReminderIds("main", 2).map((entry) => entry.id)).toEqual(["a", "b"]);
+  expect(ledger.takeReminderIds("main", 2).map((entry) => entry.id)).toEqual(["c"]);
+  expect(ledger.takeReminderIds("main", 2)).toEqual([]);
+  expect(ledger.takeReminderIds("other", 1).map((entry) => entry.id)).toEqual(["a"]);
+  expect(ledger.pendingCount()).toBe(3);
+});
+
 describe("recall-ledger", () => {
   it("records entries as pending and counts them", () => {
     const l = createRecallLedger();

@@ -75,6 +75,7 @@ function startPilSupplement(
         const ctx = await runPipeline(raw, {
           signal: controller.signal,
           sessionId,
+          deferRecallReminder: true,
           resumeDigest,
           activeRunId,
           recentTurnsSummary,
