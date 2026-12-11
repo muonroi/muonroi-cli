@@ -271,7 +271,7 @@ export class WorkingContext {
     return turns;
   }
 
-  inspect(offset = 0) {
+  inspect(offset = 0, includeToolIds = false) {
     const turns = this.inventoryTurns();
     const through = turns.findIndex((t) => t.id === this.state.archive_through?.turn_id);
     return {
@@ -282,7 +282,7 @@ export class WorkingContext {
         id: t.id,
         preview: textOf(t.messages[0]!).slice(0, 200),
         chars: JSON.stringify(t.messages).length,
-        tool_ids: t.tool_ids.slice(0, 32),
+        ...(includeToolIds ? { tool_ids: t.tool_ids.slice(0, 32) } : {}),
         tool_id_count: t.tool_ids.length,
         protected: t.protected,
         archived: this.state.archive.some((a) => a.turn_id === t.id) || (through >= 0 && offset + i <= through),
@@ -296,10 +296,10 @@ export class WorkingContext {
     completionFacts?: () => RootCompletionFacts | null,
     /** Unmet deliverable requirements measured by the host (deliverable-gate.ts); non-empty refuses "complete". */
     deliverableRefusals: readonly string[] = [],
-  ): WorkingContextState & { error?: string } {
-    const fail = (error: string) => ({ ...this.snapshot(), error });
+  ): WorkingContextState & { success?: false; error?: string; computed_total?: number; violations?: string[] } {
+    const fail = (error: string) => ({ ...this.snapshot(), success: false as const, error });
     if (input.expected_revision !== this.state.revision)
-      return fail("expected_revision must match the inspected working-set revision.");
+      return fail(`expected_revision must match the inspected working-set revision (current: ${this.state.revision}).`);
     const pinned = this.state.root_status === "open" ? this.state.root_goal : "";
     if (input.action === "reset") {
       const reason = input.release_root_reason;
@@ -380,10 +380,56 @@ export class WorkingContext {
           `Refused root_status="complete" for root goal "${next.root_goal}": ${[unverified, remaining, deliverables].filter(Boolean).join("; ")}. A completed wave, worker, commit or approved plan does not complete the root goal. Report partial progress and the remaining deliverables instead.`,
         );
     }
-    if (!this.valid(next) || !next.task_id.trim() || !next.goal.trim())
-      return fail(
-        "Invalid/bloated working set: task_id and goal required; lists<=32, archive<=64, total<=10000 chars. Replace stale ledger fields rather than appending history.",
-      );
+    if (!this.valid(next) || !next.task_id.trim() || !next.goal.trim()) {
+      const computed_total = JSON.stringify(next).length;
+      const violations: string[] = [];
+      for (const [field, max] of [
+        ["task_id", 120],
+        ["goal", 1000],
+        ["root_goal", 1000],
+      ] as const) {
+        if (typeof next[field] !== "string" || !next[field].trim() || next[field].length > max)
+          violations.push(`${field} must contain 1–${max} characters`);
+      }
+      for (const field of ["constraints", "decisions", "open_items", "keep_tool_ids", "keep_turn_ids"] as const) {
+        const items = next[field];
+        if (
+          !Array.isArray(items) ||
+          items.length > 32 ||
+          items.some((item) => typeof item !== "string" || item.length > 500)
+        )
+          violations.push(`${field} accepts up to 32 entries of 500 characters each`);
+      }
+      if (
+        !Array.isArray(next.archive) ||
+        next.archive.length > 64 ||
+        next.archive.some(
+          (item) =>
+            !item ||
+            !/^turn-[a-f0-9]{24}$/.test(item.turn_id) ||
+            typeof item.reason !== "string" ||
+            !item.reason.length ||
+            item.reason.length > 160,
+        )
+      )
+        violations.push("archive requires valid turn IDs and reasons (1–160 characters), up to 64 entries");
+      if (typeof next.replace_checkpoint !== "boolean") violations.push("replace_checkpoint must be boolean");
+      if (
+        next.archive_through !== null &&
+        (!next.archive_through ||
+          !/^turn-[a-f0-9]{24}$/.test(next.archive_through.turn_id) ||
+          typeof next.archive_through.reason !== "string" ||
+          !next.archive_through.reason.length ||
+          next.archive_through.reason.length > 160)
+      )
+        violations.push("archive_through requires a valid turn ID and a reason of 1–160 characters");
+      if (computed_total > MAX_STATE_CHARS) violations.push(`total exceeds ${MAX_STATE_CHARS} characters`);
+      return {
+        ...fail(`Invalid working set (${computed_total}/${MAX_STATE_CHARS} characters). ${violations.join("; ")}`),
+        computed_total,
+        violations,
+      };
+    }
     const previous = this.state;
     this.state = next;
     const turns = this.inventoryTurns();

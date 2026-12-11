@@ -1,7 +1,8 @@
 /**
  * Unit spec for src/orchestrator/subagent-compactor.ts (Phase B3).
  */
-import type { ModelMessage } from "ai";
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText, type ModelMessage } from "ai";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -619,6 +620,111 @@ describe("subagent-compactor: compactSubAgentMessages", () => {
       const hasReasoning = content.some((p) => p.type === "reasoning");
       expect(hasReasoning).toBe(true);
     }
+  });
+
+  it.each([true, "all"] as const)("preserves replay reasoning in old turns and tail mode %s", (stripTailReasoning) => {
+    const replayParts = [
+      { type: "reasoning", text: "summary", providerOptions: { openai: { itemId: "rs_fixture" } } },
+      { type: "reasoning", text: "", providerOptions: { openai: { reasoningEncryptedContent: "opaque" } } },
+      { type: "reasoning", text: "", providerOptions: { anthropic: { signature: "signed" } } },
+      { type: "reasoning", text: "", providerOptions: { anthropic: { redactedData: "opaque" } } },
+    ] as const;
+    const messages = buildHistory(6, 1).map((message): ModelMessage => {
+      if (message.role !== "assistant" || !Array.isArray(message.content)) return message;
+      return {
+        ...message,
+        content: [...replayParts, { type: "reasoning", text: "discardable" }, ...message.content],
+      };
+    });
+    const original = structuredClone(messages);
+    const options = { thresholdChars: 0, keepLastTurns: 2, stripOldReasoning: true, stripTailReasoning };
+    const compacted = compactSubAgentMessages(messages, options);
+    expect(compactSubAgentMessages(compacted, options)).toEqual(compacted);
+    expect(messages).toEqual(original);
+    for (const [index, message] of compacted.entries()) {
+      if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+      const toolCallId = `call_${Math.floor(index / 2)}`;
+      expect(message.content.at(-1)).toMatchObject({ type: "tool-call", toolCallId });
+      expect(compacted[index + 1]?.content).toMatchObject([{ type: "tool-result", toolCallId }]);
+      const keepNewestPlain = stripTailReasoning === true && index === compacted.length - 2;
+      expect(message.content.slice(0, -1)).toEqual(
+        keepNewestPlain ? [...replayParts, { type: "reasoning", text: "discardable" }] : replayParts,
+      );
+    }
+  });
+
+  it.each([
+    true,
+    false,
+  ])("replays reasoning before the function call on the Responses wire (store=%s)", async (store) => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "Read the fixture." },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "",
+            providerOptions: { openai: { itemId: "rs_fixture", reasoningEncryptedContent: "opaque" } },
+          },
+          {
+            type: "tool-call",
+            toolCallId: "call_fixture",
+            toolName: "read_file",
+            input: { path: "fixture.txt" },
+            providerOptions: { openai: { itemId: "fc_fixture" } },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call_fixture",
+            toolName: "read_file",
+            output: { type: "text", value: "contents" },
+          },
+        ],
+      },
+    ];
+    const compacted = compactSubAgentMessages(messages, {
+      thresholdChars: 0,
+      keepLastTurns: 1,
+      stripOldReasoning: true,
+    });
+    let input: unknown;
+    const provider = createOpenAI({
+      apiKey: "offline-fixture",
+      fetch: async (_url, init) => {
+        input = JSON.parse(String(init?.body)).input;
+        return Response.json({ error: { message: "end of fixture" } }, { status: 400 });
+      },
+    });
+    await expect(
+      generateText({
+        model: provider.responses("gpt-5.4"),
+        messages: compacted,
+        providerOptions: { openai: { store } },
+        maxRetries: 0,
+      }),
+    ).rejects.toThrow("end of fixture");
+    expect(input).toEqual([
+      expect.objectContaining({ role: "user" }),
+      store
+        ? { type: "item_reference", id: "rs_fixture" }
+        : { type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "opaque" },
+      expect.objectContaining(
+        store
+          ? { type: "item_reference", id: "fc_fixture" }
+          : { type: "function_call", id: "fc_fixture", call_id: "call_fixture" },
+      ),
+      expect.objectContaining({
+        type: "function_call_output",
+        call_id: "call_fixture",
+        output: expect.stringContaining("contents"),
+      }),
+    ]);
   });
 
   it("T1.1 — does NOT strip reasoning when stripOldReasoning is false (default)", () => {

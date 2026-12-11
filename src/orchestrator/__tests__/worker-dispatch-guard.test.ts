@@ -70,6 +70,25 @@ describe("detectCommandRequirements", () => {
 });
 
 describe("workerCommandCapabilityError", () => {
+  it("reads directives outside a complete verbatim file body", () => {
+    const request = {
+      agent: "general",
+      description: "Write the report",
+      writeScope: ["reports/friction.md"],
+      prompt:
+        "Input: Write the Markdown below verbatim.\n\n---BEGIN FILE---\n" +
+        "- Impact: research task re-run on another model (`eager-violet-lynx`).\n---END FILE---",
+    } as const;
+    const scoped = { ...request, writeScope: [...request.writeScope] };
+    expect(workerCommandCapabilityError(scoped)).toBeUndefined();
+    expect(workerCommandCapabilityError({ ...scoped, prompt: scoped.prompt + "\nRun `git diff`." })).toContain(
+      "git diff",
+    );
+    expect(
+      workerCommandCapabilityError({ ...scoped, prompt: scoped.prompt.replace("\n---END FILE---", "") }),
+    ).toContain("eager-violet-lynx");
+  });
+
   it("refuses a writeScope worker asked to run a build gate and names an execution-capable route", () => {
     const error = workerCommandCapabilityError({
       agent: "general",

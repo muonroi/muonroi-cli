@@ -76,7 +76,7 @@ describe("workflow/paths — state dir relocation (gap a)", () => {
     expect(planningRoot(cwd)).toBe(path.join(cwd, "relocated-state"));
   });
 
-  it("project setting stateDir (.muonroi-cli/settings.json) relocates state when no env override is set", async () => {
+  it("uses the selected workspace's project stateDir without changing process cwd", async () => {
     await fs.mkdir(path.join(cwd, ".planning"), { recursive: true });
     await fs.mkdir(path.join(cwd, ".muonroi-cli"), { recursive: true });
     await fs.writeFile(
@@ -84,7 +84,7 @@ describe("workflow/paths — state dir relocation (gap a)", () => {
       JSON.stringify({ stateDir: "shipd-agent-state" }),
       "utf8",
     );
-    process.chdir(cwd);
+    expect(process.cwd()).not.toBe(cwd);
     expect(planningRoot(cwd)).toBe(canonicalize(path.join(cwd, "shipd-agent-state")));
   });
 

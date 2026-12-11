@@ -8,7 +8,7 @@ vi.mock("../../storage/index.js", () => ({ sessionUsedFlowWorkflow: owns }));
 
 import { ensurePlanningWorkspace } from "../../workflow/config-bridge.js";
 import { planningArtifact } from "../../workflow/paths.js";
-import { completionScopeGuidance, ownedCompletionScope } from "../completion-scope.js";
+import { completionScopeGuidance, ownedCompletionScope, ownedFlowTaskStage } from "../completion-scope.js";
 
 describe("host completion scope boundary", () => {
   let cwd: string;
@@ -54,5 +54,12 @@ describe("host completion scope boundary", () => {
     expect(ownedCompletionScope(cwd, undefined, "orchestrator")).toBeNull();
     vi.stubEnv("MUONROI_FLOW_NATIVE", "0");
     expect(ownedCompletionScope(cwd, "owner", "orchestrator")).toBeNull();
+  });
+  it("restores implementation guidance from an owned execute phase", () => {
+    writeFileSync(planningArtifact(cwd, "STATE.md"), "Phase: execute\n");
+    expect(ownedFlowTaskStage(cwd, "owner", "orchestrator")).toBe("implement");
+    expect(ownedFlowTaskStage(cwd, "owner", "worker")).toBe("orient");
+    owns.mockReturnValue(false);
+    expect(ownedFlowTaskStage(cwd, "another-session", "orchestrator")).toBe("orient");
   });
 });

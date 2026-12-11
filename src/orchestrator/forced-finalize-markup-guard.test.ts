@@ -83,11 +83,13 @@ const MESSAGES = [
 describe("forcedFinalize + P0-5b guard — case (b), no `tools` key at all", () => {
   it("sends the case-(b) shape: no tools reach the provider", async () => {
     const { model, seen } = leakingModel();
-    await forcedFinalize({ model, messages: MESSAGES, system: "be brief" });
+    const providerOptions = { openai: { store: false, instructions: "fixture" } };
+    await forcedFinalize({ model, messages: MESSAGES, system: "be brief", providerOptions });
     expect(seen).toHaveLength(1);
     // The measured leak precondition: an empty tool set on a turn whose history
     // already carries tool usage. `undefined` (not `[]`) is what this path sends.
     expect(seen[0].tools).toBeUndefined();
+    expect(seen[0].providerOptions).toEqual(providerOptions);
   });
 
   it("UNGUARDED: the markup comes back as the final answer (the bug being fixed)", async () => {

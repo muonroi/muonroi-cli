@@ -1278,7 +1278,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
     // task
     if (opts?.runTask) {
-      tools.task = dynamicTool({
+      const task = dynamicTool({
         description:
           "Launch a native worker for implementation, commands or verification. In the interactive TUI it runs in the background and returns a launch receipt; you are woken with the result when it finishes. " +
           "background=false waits (an interim correlated worker question can return first); headless callers wait by default. Use delegate for read-only research.",
@@ -1293,7 +1293,8 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             brief: WORKER_BRIEF_SCHEMA,
             prompt: {
               type: "string",
-              description: "Free-form instructions; appended after brief when both are given.",
+              description:
+                "Free-form instructions. Required when brief is omitted. Appended after brief when both are given.",
             },
             modelId: workerModelIdSchema(opts?.workerModelIds),
             reasoningEffort: {
@@ -1344,8 +1345,14 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             },
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
-          anyOf: [{ required: ["brief"] }, { required: ["prompt"] }],
+          // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
         }),
+        toModelOutput: ({ output }) => {
+          if (output && typeof output === "object" && "error" in output) {
+            return { type: "error-text", value: String(output.error) };
+          }
+          return { type: "text", value: String(output) };
+        },
         execute: async (input: any) => {
           if (mode !== "agent" && input.agent !== "explore") {
             return "worker_role_refused: ask/plan mode permits read-only explore workers only. Switch to agent mode for implementation.";
@@ -1364,7 +1371,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
           const executor = useBackgroundResearch ? runDelegationFn : runTaskFn;
 
           if (!executor) {
-            return { success: false, output: "No delegation executor available." };
+            return { success: false, error: "No delegation executor available." };
           }
 
           const result = await executor({
@@ -1385,9 +1392,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
                 ? { background: true }
                 : {}),
           });
-          return formatResult(result);
+          const output = formatResult(result);
+          return result.success ? output : { success: false, error: output };
         },
       });
+      tools.task = { ...task, strict: false };
     }
 
     // consult_parent_session
@@ -1428,7 +1437,8 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             brief: WORKER_BRIEF_SCHEMA,
             prompt: {
               type: "string",
-              description: "Free-form instructions; appended after brief when both are given.",
+              description:
+                "Free-form instructions. Required when brief is omitted. Appended after brief when both are given.",
             },
             cwd: { type: "string", description: "Explicit worker workspace; never inferred from query text." },
             modelId: workerModelIdSchema(opts?.workerModelIds),
@@ -1446,7 +1456,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             },
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
-          anyOf: [{ required: ["brief"] }, { required: ["prompt"] }],
+          // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
         }),
         execute: async (input: any) => {
           const assembled = assembleWorkerPrompt(input);
@@ -1792,7 +1802,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
           description: "Optional chunk index if splitting the output by max_chars (0-based, default 0).",
         },
       },
-      anyOf: [{ required: ["tool_call_id"] }, { properties: { view: { const: "index" } }, required: ["view"] }],
+      // execute checks the ID requirement after handling view=index.
     }),
     execute: async (input: any) => {
       if (input.view === "index") {
@@ -2097,6 +2107,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
     registerFlowWorkflowTools(tools, {
       cwd: bash.getCwd(),
+      getCwd: () => bash.getCwd(),
       sessionModelId: opts?.modelId ?? "unknown",
       sessionId: opts?.sessionId,
       planReviewBudget: opts?.planReviewBudget,

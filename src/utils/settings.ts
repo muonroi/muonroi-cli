@@ -1460,6 +1460,12 @@ export function getSubAgentCompactKeepLast(): number {
  * top-level loops typically carry more useful early context.
  * Env override: MUONROI_TOP_LEVEL_COMPACT_THRESHOLD_CHARS.
  */
+/** Optional model-window fraction for in-turn compaction. */
+export function getTopLevelCompactWindowFraction(): number | undefined {
+  const fraction = Number(process.env.MUONROI_TOP_LEVEL_COMPACT_WINDOW_FRACTION);
+  return Number.isFinite(fraction) && fraction >= 0.05 && fraction <= 0.5 ? fraction : undefined;
+}
+
 export function getTopLevelCompactThresholdChars(contextWindowTokens?: number): number {
   // Inside `/ideal` only the window-relative part applies (35% of the real
   // window, in chars). The 200K-char absolute cap below is a budget that makes a
@@ -1477,6 +1483,8 @@ export function getTopLevelCompactThresholdChars(contextWindowTokens?: number): 
   // gets threshold = 64000 * 4 * 0.35 = 89,600 chars (~22K tokens = 35% of window).
   // Large-context models (128K+) keep the original 200K default.
   if (contextWindowTokens && contextWindowTokens > 0) {
+    const configuredFraction = getTopLevelCompactWindowFraction();
+    if (configuredFraction !== undefined) return Math.floor(contextWindowTokens * 4 * configuredFraction);
     const dynamicThreshold = Math.floor(contextWindowTokens * 4 * 0.35);
     return Math.min(200_000, dynamicThreshold);
   }

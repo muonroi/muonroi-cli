@@ -81,7 +81,6 @@ describe("actual root SDK plan review loop", () => {
               ]
             : []),
         ]),
-        textOnlyStream("UNRESOLVED_REVIEW: stop and report the remaining acceptance concern."),
       ];
       handle = installMockModel({ fixture: { autoClassify: true, stream: streams } });
       root = new Agent("offline-fixture-key", undefined, model.id, 20, {
@@ -127,13 +126,14 @@ describe("actual root SDK plan review loop", () => {
       ))
         chunks.push(chunk);
       expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
-      expect(chunks.map((chunk) => chunk.content ?? "").join("")).toContain("UNRESOLVED_REVIEW");
+      const reply = chunks.map((chunk) => chunk.content ?? "").join("");
+      expect(reply).toContain("Plan review is running in the background");
+      expect(reply).not.toContain("Task incomplete");
       expect(council).not.toHaveBeenCalled();
       expect(dispatch).toHaveBeenCalledTimes(3);
       expect(collect).toHaveBeenCalledTimes(2);
       const final = handle.model.doStreamCalls.at(-1)!;
-      expect(final.tools ?? []).toHaveLength(0);
-      expect(JSON.stringify(final.prompt)).toContain("await_background_result");
+      expect(final.tools?.some((tool) => tool.name === "flow_plan_review")).toBe(true);
       expect(readFileSync(planningArtifact(home, "PLAN-REVIEW.md"), "utf8")).toContain("Revision cycle: 1");
       expect(readFileSync(planningArtifact(home, "PLAN-VERIFY.md"), "utf8")).toContain("verdict: revise");
       streams.push(

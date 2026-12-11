@@ -43,6 +43,7 @@ export interface TurnRunnerDepsBase {
   readonly bash: BashTool;
   readonly mode: AgentMode;
   readonly maxToolRounds: number;
+  readonly explicitStepLimit?: number;
   /** Absolute non-bumpable ceiling per turn — fires after the user bumps past maxToolRounds. */
   readonly hardMaxToolRounds: number;
   readonly schedules: import("../tools/schedule").ScheduleManager;

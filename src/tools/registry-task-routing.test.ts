@@ -1,4 +1,7 @@
+import { createOpenAI } from "@ai-sdk/openai";
+import { asSchema, generateText } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { extractToolResultFromOutput } from "../storage/tool-results.js";
 import { BashTool } from "./bash.js";
 import { createBuiltinTools } from "./registry.js";
 
@@ -8,6 +11,63 @@ afterEach(() => {
 });
 
 describe("task executor compatibility", () => {
+  it("keeps optional dispatch fields optional on the Responses wire and records a refusal as an error", async () => {
+    const bash = new BashTool(process.cwd());
+    const runTask = vi.fn(async (_request: unknown) => ({
+      success: false,
+      output: "worker_write_scope_contradiction: no worker started",
+    }));
+    const { task } = createBuiltinTools(bash, "agent", { executionRole: "orchestrator", runTask });
+    const provider = createOpenAI({
+      apiKey: "offline-fixture",
+      fetch: async (_url, init) => {
+        const definition = JSON.parse(String(init?.body)).tools[0];
+        expect(definition).toMatchObject({
+          strict: false,
+          parameters: { required: ["agent", "description", "modelId"] },
+        });
+        return Response.json({
+          id: "resp_fixture",
+          created_at: 1700000000,
+          model: "gpt-6-astra",
+          output: [
+            {
+              type: "function_call",
+              id: "fc_fixture",
+              call_id: "call_fixture",
+              name: "task",
+              arguments: JSON.stringify({
+                agent: "verify",
+                description: "fixture",
+                modelId: "fixture-model",
+                prompt: "run checks",
+                sharedExecution: true,
+              }),
+            },
+          ],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        });
+      },
+    });
+    try {
+      const result = await generateText({
+        model: provider.responses("gpt-6-astra"),
+        prompt: "offline fixture",
+        tools: { task },
+        maxRetries: 0,
+      });
+      expect(runTask).toHaveBeenCalledOnce();
+      expect(runTask.mock.calls[0]?.[0]).not.toHaveProperty("writeScope");
+      const toolMessage = result.response.messages.find((message) => message.role === "tool");
+      const output = toolMessage?.content[0];
+      expect(output?.type === "tool-result" && extractToolResultFromOutput(output.output)).toEqual({
+        success: false,
+        error: "ERROR: worker_write_scope_contradiction: no worker started",
+      });
+    } finally {
+      await bash.cleanup();
+    }
+  });
   it.each([
     "general",
     "explore",
@@ -96,11 +156,13 @@ describe("task executor compatibility", () => {
     }
   });
 
-  it("assembles the structured brief into the worker prompt and keeps a plain prompt working", async () => {
-    const runTask = vi.fn(async () => ({ success: true, output: "done" }));
+  it.each(["task", "delegate"])("validates and assembles worker inputs for %s", async (name) => {
+    const executor = vi.fn(async (_request: { prompt: string }) => ({ success: true, output: "done" }));
     const bash = new BashTool(process.cwd());
     try {
-      const tools = createBuiltinTools(bash, "agent", { runTask });
+      const tools = createBuiltinTools(bash, "agent", { runTask: executor, runDelegation: executor });
+      const execute = tools[name]!.execute!;
+      const base = { agent: "explore", description: "fix", background: false };
       const brief = {
         role: "implementer",
         scope: "src/a.ts",
@@ -110,25 +172,63 @@ describe("task executor compatibility", () => {
         budget: "10 steps",
         evidence: "file:line of the change",
       };
-      await tools.task.execute!(
-        { agent: "general", description: "fix", brief, prompt: "keep tabs", writeScope: ["src/a.ts"] },
-        {} as never,
+      const expectedBrief = [
+        "Role: implementer",
+        "Scope/workspace: src/a.ts",
+        "Input: issue #1",
+        "Question: fix the parser",
+        "Exclusions: no refactors",
+        "Budget: 10 steps",
+        "Return evidence: file:line of the change",
+      ].join("\n");
+      expect(await execute(base, {} as never)).toMatch(/^worker_prompt_required:/);
+      expect(await execute({ ...base, prompt: "  " }, {} as never)).toMatch(/^worker_prompt_required:/);
+      expect(await execute({ ...base, brief: { ...brief, budget: " " } }, {} as never)).toMatch(
+        /^worker_brief_incomplete: brief is missing budget/,
       );
-      const prompt = (runTask.mock.calls[0] as unknown as [{ prompt: string }])[0].prompt;
-      expect(prompt).toContain(
-        "Role: implementer\nScope/workspace: src/a.ts\nInput: issue #1\nQuestion: fix the parser",
-      );
-      expect(prompt).toContain("Return evidence: file:line of the change\n\nAdditional instructions:\nkeep tabs");
+      expect(executor).not.toHaveBeenCalled();
 
-      await tools.task.execute!({ agent: "verify", description: "t", prompt: "plain prompt" }, {} as never);
-      expect((runTask.mock.calls[1] as unknown as [{ prompt: string }])[0].prompt).toBe("plain prompt");
+      await execute({ ...base, prompt: "plain prompt" }, {} as never);
+      await execute({ ...base, brief }, {} as never);
+      await execute({ ...base, brief, prompt: "keep tabs" }, {} as never);
+      expect(executor.mock.calls.map(([request]) => request.prompt)).toEqual([
+        "plain prompt",
+        expectedBrief,
+        `${expectedBrief}\n\nAdditional instructions:\nkeep tabs`,
+      ]);
+    } finally {
+      await bash.cleanup();
+    }
+  });
 
-      const incomplete = await tools.task.execute!(
-        { agent: "general", description: "t", brief: { ...brief, budget: " " } },
-        {} as never,
+  it("keeps native tool schema roots compatible and preserves nested constraints", async () => {
+    const executor = vi.fn(async () => ({ success: true, output: "" }));
+    const bash = new BashTool(process.cwd());
+    try {
+      const tools = createBuiltinTools(bash, "agent", {
+        executionRole: "orchestrator",
+        runTask: executor,
+        runDelegation: executor,
+      });
+      const schemas = Object.fromEntries(
+        Object.entries(tools).map(([name, tool]) => [name, asSchema(tool.inputSchema).jsonSchema]),
       );
-      expect(String(incomplete)).toMatch(/^worker_brief_incomplete: brief is missing budget/);
-      expect(runTask).toHaveBeenCalledTimes(2);
+      expect(
+        Object.entries(schemas)
+          .filter(([, schema]) => ["oneOf", "allOf", "anyOf"].some((keyword) => Object.hasOwn(schema, keyword)))
+          .map(([name]) => name),
+      ).toEqual([]);
+      for (const name of ["task", "delegate"]) {
+        expect(schemas[name]).toMatchObject({
+          type: "object",
+          required: ["agent", "description", "modelId"],
+          properties: {
+            brief: { required: ["role", "scope", "input", "question", "exclusions", "budget", "evidence"] },
+          },
+        });
+      }
+      expect(schemas.retrieve_tool_result).toMatchObject({ type: "object" });
+      expect(schemas.read_file).toHaveProperty("properties.file_paths.items.anyOf", expect.any(Array));
     } finally {
       await bash.cleanup();
     }

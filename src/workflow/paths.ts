@@ -51,7 +51,7 @@ export function resolveStateDirOverride(cwd: string): string | undefined {
     return resolved;
   }
 
-  const projectDir = loadProjectSettings().stateDir;
+  const projectDir = loadProjectSettings(cwd).stateDir;
   if (projectDir?.trim()) {
     if (isAbsolute(projectDir)) {
       console.error(

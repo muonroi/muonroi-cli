@@ -20,6 +20,60 @@ const inside = (root: string, file: string) => {
   return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
 };
 const execFileAsync = promisify(execFile);
+const MAX_DIAGNOSTIC_PATHS = 10000;
+type PathDigests = Record<string, string>;
+
+export async function captureSourceSnapshot(cwd: string): Promise<{ fingerprint: string; paths?: PathDigests }> {
+  const entries = new Map<string, ReturnType<typeof createHash>>();
+  const fingerprint = await sourceFingerprint(cwd, undefined, (name, value) => {
+    let digest = entries.get(name);
+    if (!digest && entries.size <= MAX_DIAGNOSTIC_PATHS) {
+      digest = createHash("sha256");
+      entries.set(name, digest);
+    }
+    digest?.update(value);
+  });
+  return {
+    fingerprint,
+    paths:
+      entries.size <= MAX_DIAGNOSTIC_PATHS
+        ? Object.fromEntries([...entries].map(([name, hash]) => [name, hash.digest("hex")]))
+        : undefined,
+  };
+}
+
+export function describeSourceChanges(before?: PathDigests, after?: PathDigests): string {
+  if (!before || !after) return "";
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const changed = [...names]
+    .filter((name) => !Object.hasOwn(before, name) || !Object.hasOwn(after, name) || before[name] !== after[name])
+    .sort();
+  if (!changed.length) return " No path-level difference was isolated in the source snapshot.";
+  const display = changed.slice(0, 12).map((name) => redactSecrets(JSON.stringify(name)).slice(0, 240));
+  return ` Changed paths: ${display.join(", ")}${changed.length > display.length ? ` (+${changed.length - display.length} more)` : ""}.`;
+}
+
+/** Pair patch hunks with the names from Git's NUL-delimited raw listing. */
+function captureWorkingDiff(raw: string, patch: string, record: (name: string, value: string) => void): void {
+  const entries = raw.split("\0");
+  const patches = patch.split(/(?=^diff --git )/m);
+  const working: string[][] = [];
+  for (let i = 0; i < entries.length && entries[i]; ) {
+    const header = entries[i++]!;
+    const status = header.split(" ").at(-1)?.[0];
+    const names = entries.slice(i, i + (status === "R" || status === "C" ? 2 : 1));
+    i += names.length;
+    for (const name of names) record(name, header);
+    if (status !== "D") working.push(names);
+  }
+  // Git can omit a patch for a raw entry (e.g. an unmerged index). Keep the
+  // aggregate snapshot authoritative whenever these auxiliary views differ.
+  if (patches.length === working.length) {
+    for (const [i, names] of working.entries()) {
+      for (const name of names) record(name, patches[i]!);
+    }
+  }
+}
 
 /** Git runs off the host event loop; deadlines and byte limits remain enforced. */
 async function snapshotGit(root: string, args: string[], timeout: number): Promise<string> {
@@ -52,7 +106,11 @@ async function snapshotGit(root: string, args: string[], timeout: number): Promi
 }
 
 /** Snapshot identity, not a security sandbox. Unknown or over-budget snapshots fail closed. */
-export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Promise<string> {
+export async function sourceFingerprint(
+  cwd: string,
+  parent?: SnapshotState,
+  recordPath?: (name: string, value: string | Buffer) => void,
+): Promise<string> {
   const root = await fs.realpath(cwd);
   if (parent?.ancestors.has(root) || (parent?.depth ?? 0) >= 8)
     throw new Error("Source snapshot linked-root cycle/depth limit exceeded.");
@@ -141,10 +199,13 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
     // No index refresh/write, checkout, external diff or textconv runs here.
     const manifest = await gitRead(["ls-files", "--stage", "-z", "--", "."]);
     const flags = await gitRead(["ls-files", "-v", "-z", "--", "."]);
-    files = (await gitRead(["ls-files", "--others", "--exclude-standard", "-z", "--", "."]))
+    const untracked = (await gitRead(["ls-files", "--others", "--exclude-standard", "-z", "--", "."]))
       .split("\0")
       .filter(Boolean);
-    if (!manifest && !files.length) files = await walkFiles();
+    // Apply the runtime-product exclusion to untracked paths in Git mode too.
+    // Tracked files remain part of the index and working-diff proof.
+    files = untracked.filter((name) => !excluded(name));
+    if (!manifest && !untracked.length) files = await walkFiles();
     else {
       if (flags.split("\0").some((line) => line && line[0] !== "s" && line[0] === line[0]!.toLowerCase())) {
         throw new Error(
@@ -158,13 +219,17 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
         const location = path.resolve(root, name);
         if (!inside(root, location)) throw new Error("Source snapshot gitlink escaped workspace.");
         hash.update(`\0gitlink:${name}\0`);
+        const update = (value: string) => {
+          hash.update(value);
+          recordPath?.(name, value);
+        };
         let stat: Awaited<ReturnType<typeof fs.lstat>>;
         try {
           stat = await fs.lstat(location);
         } catch (err) {
           logger.file("debug", "orchestrator", "Source snapshot gitlink lookup", { error: String(err) });
           if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-            hash.update("absent");
+            update("absent");
             return;
           }
           throw err;
@@ -175,15 +240,16 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
         if (!inside(state.boundary, real)) throw new Error(`External gitlink source refused: ${name}`);
         const ownRoot = (await snapshotGit(real, ["rev-parse", "--show-toplevel"], 10000)).trim();
         if (path.relative(await fs.realpath(ownRoot), real) === "") {
-          hash.update("initialized");
-          hash.update(await sourceFingerprint(real, state));
-        } else if ((await fs.readdir(real)).length === 0) hash.update("uninitialized-empty");
+          update("initialized");
+          update(await sourceFingerprint(real, state));
+        } else if ((await fs.readdir(real)).length === 0) update("uninitialized-empty");
         else throw new Error(`Nonempty uninitialized gitlink source is unknown: ${name}`);
       };
       for (const entry of manifest.split("\0")) {
         if (!entry) continue;
         const match = /^(100644|100755|120000|160000) [a-f0-9]+ [0-3]\t([\s\S]+)$/.exec(entry);
         if (!match) throw new Error("Source snapshot unsupported index entry.");
+        recordPath?.(match[2]!, `${entry}\0`);
         if (match[1] === "120000") files.push(match[2]!);
         if (match[1] === "160000") await captureGitlink(match[2]!);
       }
@@ -213,7 +279,9 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
       // binary patch skips deletions (--diff-filter=d): a 117k-deletion patch alone took
       // 8.5-9.4s of the 30s Git deadline unloaded and timed out under load (1.6s filtered).
       hash.update(workingModes);
-      hash.update(await gitRead(["diff", "--no-ext-diff", "--no-textconv", "--binary", "--diff-filter=d", "--", "."]));
+      const patch = await gitRead(["diff", "--no-ext-diff", "--no-textconv", "--binary", "--diff-filter=d", "--", "."]);
+      hash.update(patch);
+      if (recordPath) captureWorkingDiff(workingModes, patch, recordPath);
       // Sparse absent paths retain their index blob identity. Present S/s paths
       // need byte hashing because Git deliberately suppresses their working diff.
       for (const entry of flags.split("\0")) {
@@ -239,7 +307,13 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
     const rel = path.relative(root, file);
     if (path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`))
       throw new Error("Source snapshot escaped workspace.");
-    hash.update(`\0${name.replaceAll("\\", "/")}\0`);
+    const normalized = name.split(path.sep).join("/");
+    const update = (value: string | Buffer) => {
+      hash.update(value);
+      recordPath?.(normalized, value);
+    };
+    // Keep the aggregate's established path encoding for stored proofs.
+    update(`\0${name.replaceAll("\\", "/")}\0`);
     let stat: Awaited<ReturnType<typeof fs.lstat>>;
     try {
       stat = await fs.lstat(file);
@@ -249,7 +323,7 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
         error: String(err),
       });
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        hash.update("missing");
+        update("missing");
         continue;
       }
       throw err;
@@ -257,7 +331,7 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
     if (stat.isSymbolicLink()) {
       const target = await fs.realpath(file);
       if (!inside(state.boundary, target)) throw new Error(`External source symlink refused: ${name}`);
-      hash.update(`\0symlink:${await fs.readlink(file)}:${target}\0`);
+      update(`\0symlink:${await fs.readlink(file)}:${target}\0`);
       stat = await fs.stat(file);
       if (!stat.isFile()) throw new Error(`Source snapshot unsupported entry: ${name}`);
     }
@@ -269,8 +343,8 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
       const gitRoot = (await snapshotGit(real, ["rev-parse", "--show-toplevel"], 10000)).trim();
       if (path.relative(await fs.realpath(gitRoot), real) !== "")
         throw new Error(`Unknown source directory refused: ${name}`);
-      hash.update("nested-git-root");
-      hash.update(await sourceFingerprint(real, state));
+      update("nested-git-root");
+      update(await sourceFingerprint(real, state));
       continue;
     }
     if (!stat.isFile()) throw new Error(`Source snapshot unsupported entry: ${name}`);
@@ -290,7 +364,7 @@ export async function sourceFingerprint(cwd: string, parent?: SnapshotState): Pr
         state.budget.fileBytes += chunk.bytesRead;
         if (state.budget.fileBytes > 256 * 1024 * 1024)
           throw new Error(`Source snapshot byte limit exceeded while reading ${name}; shared limit=256MiB.`);
-        hash.update(buffer.subarray(0, chunk.bytesRead));
+        update(buffer.subarray(0, chunk.bytesRead));
       }
       const after = await handle.stat();
       const current = await fs.stat(file);

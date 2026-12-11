@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +38,43 @@ describe("flow workflow tools registry", () => {
     expect(tools.flow_plan_review).toBeDefined();
     expect(tools.flow_execute).toBeDefined();
     expect(tools.flow_ship).toBeDefined();
+  });
+
+  it("binds a plan and its status to the live working directory without writing to the previous workspace", async () => {
+    const target = join(tmp, "target");
+    mkdirSync(target);
+    const bash = new BashTool(tmp);
+    const startPlanReview = vi.fn(async () => ({ success: true, output: "queued" }));
+    const tools = createBuiltinTools(bash, "agent", {
+      modelId: "test-model",
+      depthTier: "standard",
+      executionRole: "orchestrator",
+      startPlanReview,
+      readPlanReview: async () => {
+        throw new Error("This test only starts a review");
+      },
+    });
+    const options = { toolCallId: "scope-change", messages: [] };
+    try {
+      const refused = await tools.flow_plan!.execute!({ cwd: target, body: "# Target plan" }, options);
+      expect(JSON.parse(String(refused))).toMatchObject({ ok: false, code: "flow_workspace_mismatch" });
+      expect(existsSync(planningArtifact(tmp, "PLAN.md"))).toBe(false);
+      bash.setCwd(target);
+      const planned = await tools.flow_plan!.execute!({ cwd: target, body: "# Target plan" }, options);
+      expect(JSON.parse(String(planned))).toMatchObject({ ok: true, path: planningArtifact(target, "PLAN.md") });
+      expect(readFileSync(planningArtifact(target, "PLAN.md"), "utf8")).toBe("# Target plan");
+      const status = await tools.flow_status!.execute!({}, options);
+      expect(JSON.parse(String(status))).toMatchObject({ cwd: target });
+      const review = await tools.flow_plan_review!.execute!({ cwd: tmp }, options);
+      expect(JSON.parse(String(review))).toMatchObject({ ok: false, code: "flow_workspace_mismatch", cwd: target });
+      expect(startPlanReview).not.toHaveBeenCalled();
+      const started = await tools.flow_plan_review!.execute!({ cwd: target, action: "start" }, options);
+      expect(JSON.parse(String(started))).toMatchObject({ ok: true, pending: true });
+      expect(startPlanReview).toHaveBeenCalledWith(expect.objectContaining({ expectedCwd: target }), undefined);
+      expect(existsSync(planningArtifact(tmp, "PLAN.md"))).toBe(false);
+    } finally {
+      await bash.cleanup();
+    }
   });
   it("returns bounded machine-readable review concerns and a recovery action without unlocking or writing state", () => {
     ensurePlanningWorkspace(tmp, "test-model");

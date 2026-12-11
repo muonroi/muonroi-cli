@@ -25,6 +25,8 @@
  * changing role ordering — no consecutive same-role pairs are introduced, so
  * no provider's alternation rule is disturbed.
  */
+
+import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
 import type { ModelMessage } from "ai";
 
 /** Marker prefix so a folded block is still legible as machine guidance. */
@@ -62,10 +64,8 @@ function prependText(content: ModelMessage["content"], text: string): ModelMessa
  *   mid-turn, between tool rounds, has no later user message).
  *
  * Leading system messages are left exactly where they are — the AI SDK hoists
- * those into the provider's native system field, which is the supported shape.
- * A system message with no user message to fold into is also left alone:
- * there is nothing to merge it with, and dropping it would lose guidance
- * silently.
+ * those into the provider's native system field. If there is no user message
+ * to fold into, a standalone user note carries the guidance.
  *
  * Pure; never mutates the input.
  */
@@ -109,11 +109,7 @@ export function foldMidConversationSystemMessages(messages: readonly ModelMessag
       continue;
     }
     const text = typeof msg.content === "string" ? msg.content : "";
-    if (text.trim().length === 0) {
-      // Nothing to fold — keep it rather than silently discarding it.
-      out.push(msg);
-      continue;
-    }
+    if (text.trim().length === 0) continue;
     let next = index + 1;
     while (messages[next]?.role === "system") next++;
     if (messages[next]?.role === "user") {
@@ -122,9 +118,8 @@ export function foldMidConversationSystemMessages(messages: readonly ModelMessag
     }
     const target = lastUserIndex >= 0 ? out[lastUserIndex] : undefined;
     if (!target) {
-      // No user message to fold into — keep it rather than silently
-      // discarding guidance.
-      out.push(msg);
+      lastUserIndex = out.length;
+      out.push({ role: "user", content: [{ type: "text", text: `${FOLDED_SYSTEM_PREFIX}\n${text}` }] });
       continue;
     }
     out[lastUserIndex] = {
@@ -134,4 +129,9 @@ export function foldMidConversationSystemMessages(messages: readonly ModelMessag
   }
 
   return out;
+}
+
+export function foldProviderSystemMessages(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
+  // The fold only reads system text and inserts standard text parts into user content.
+  return foldMidConversationSystemMessages(prompt as ModelMessage[]) as LanguageModelV3Prompt;
 }

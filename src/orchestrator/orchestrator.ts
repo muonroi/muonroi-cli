@@ -196,7 +196,12 @@ import {
   proposeCompaction,
   shouldCompactContext,
 } from "./compaction";
-import { enforceCompactionBudget, type PersistedShrinkSpec, toSeqRanges } from "./compaction-budget.js";
+import {
+  enforceCompactionBudget,
+  HOST_COMPACTION_STUB_PREFIX,
+  type PersistedShrinkSpec,
+  toSeqRanges,
+} from "./compaction-budget.js";
 import { buildCompactionCustomInstructions } from "./compaction-consult.js";
 import {
   clearCompactionModelCooldown,
@@ -212,7 +217,7 @@ import {
   formatDelegationLedger,
   isDelegationLedgerMessage,
 } from "./delegation-ledger.js";
-import { DelegationManager, withoutInlineResults } from "./delegations";
+import { DelegationManager, delegationNoticeIdentity, withoutInlineResults } from "./delegations";
 import { collectDeliverableReport, type DeliverableReport, readHeadCommit } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
 import { buildHelperReceipt } from "./helper-receipt.js";
@@ -519,6 +524,7 @@ export class Agent {
   private _steersInFlight: string[] = [];
   private maxToolRounds: number;
   private hardMaxToolRounds: number;
+  private readonly explicitStepLimit?: number;
   /** Original hard ceiling at construction — bounds auto-compaction extension. */
   private _initialHardMaxToolRounds = 0;
   private mode: AgentMode = "agent";
@@ -774,6 +780,7 @@ export class Agent {
     options: AgentOptions = {},
   ) {
     this.authMode = options.authMode;
+    this.explicitStepLimit = options.explicitStepLimit;
     this.baseURL = baseURL || null;
     this.bash = new BashTool(process.cwd(), {
       workerScope: options.executionRole === "worker",
@@ -1742,13 +1749,16 @@ export class Agent {
       const persistNotification = (notification: { message: string; messageId?: string }) => {
         if (notification.messageId && !this.session)
           throw new Error("Worker message delivery requires a durable owner transcript; message remains pending.");
+        const completionKey = delegationNoticeIdentity(notification.message);
         const matches = (m: { role: string; content: unknown }) =>
           m.role === "system" &&
           typeof m.content === "string" &&
           (notification.messageId
             ? m.content.includes(`[worker-message:${notification.messageId}]`)
-            : m.content === notification.message);
-        const alreadyInContext = this.messages.some(matches);
+            : completionKey
+              ? delegationNoticeIdentity(m.content) === completionKey
+              : m.content === notification.message);
+        const existing = this.messages.findIndex(matches);
         let seq: number | null = null;
         if (this.session) {
           // The process can stop after SQLite commits but before the job claim
@@ -1756,9 +1766,17 @@ export class Agent {
           const persisted = loadRawTranscript(this.session.id).some(matches);
           if (!persisted) seq = appendSystemMessage(this.session.id, notification.message);
         }
-        if (!alreadyInContext) {
+        if (existing < 0) {
           this.messages.push({ role: "system", content: notification.message });
           this.messageSeqs.push(seq);
+        } else if (
+          completionKey &&
+          typeof this.messages[existing]?.content === "string" &&
+          (this.messages[existing]!.content as string).includes(HOST_COMPACTION_STUB_PREFIX) &&
+          !notification.message.includes(HOST_COMPACTION_STUB_PREFIX)
+        ) {
+          this.messages[existing] = { role: "system", content: notification.message };
+          if (seq !== null) this.messageSeqs[existing] = seq;
         }
       };
       const delegationNotices = await this.delegations.consumeNotifications(persistNotification);
@@ -2160,7 +2178,7 @@ export class Agent {
       });
       return {
         input: parsedInput,
-        result: toToolResult(output),
+        result: toToolResult(output, toolCall.function.name),
       };
     } catch (error) {
       if (signal?.aborted) {
@@ -2882,7 +2900,17 @@ export class Agent {
           : delegation.deliveryStatus === "acknowledged"
             ? "acknowledged"
             : "pending";
-        return `- \`${delegation.id}\` [execution=${delegation.status}] [delivery=${delivery}] [ack=${acknowledgement}] ${title}\n  ${delegation.summary}${delegation.writeScope !== undefined ? `\n  writeScopeVersion=${delegation.writeScopeVersion} writeScope=${JSON.stringify(delegation.writeScope)}` : ""}${delegation.resultVersion ? `\n  resultVersion=${delegation.resultVersion}` : ""}`;
+        const details = [
+          delegation.summary,
+          ...(delegation.failureKind ? [`failureKind=${delegation.failureKind}`] : []),
+          ...(delegation.effects ? [`effects=${JSON.stringify(delegation.effects)}`] : []),
+          ...(delegation.writtenPaths ? [`writtenPaths=${JSON.stringify(delegation.writtenPaths)}`] : []),
+          ...(delegation.writeScope !== undefined
+            ? [`writeScopeVersion=${delegation.writeScopeVersion} writeScope=${JSON.stringify(delegation.writeScope)}`]
+            : []),
+          ...(delegation.resultVersion ? [`resultVersion=${delegation.resultVersion}`] : []),
+        ];
+        return `- \`${delegation.id}\` [execution=${delegation.status}] [delivery=${delivery}] [ack=${acknowledgement}] ${title}\n  ${details.join("\n  ")}`;
       });
 
       return {
@@ -5976,6 +6004,9 @@ export class Agent {
       },
       get batchApi() {
         return self.batchApi;
+      },
+      get explicitStepLimit() {
+        return self.explicitStepLimit;
       },
       get permissionMode() {
         return self.permissionMode;

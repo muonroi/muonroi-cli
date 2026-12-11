@@ -49,10 +49,36 @@ async function acquireFileLock<T>(filePath: string, fn: () => Promise<T>, opts: 
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const startedAt = Date.now();
   let attempt = 0;
-  let lastCode: string | undefined;
+  let finalAttempt = false;
   while (true) {
+    let handle: Awaited<ReturnType<typeof fs.open>>;
     try {
-      const handle = await fs.open(lockPath, "wx");
+      handle = await fs.open(lockPath, "wx");
+    } catch (err) {
+      // EEXIST = lock exists (POSIX); EPERM = lock exists and locked (Windows).
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "EEXIST" && code !== "EPERM") throw err;
+      if (finalAttempt) {
+        throw new Error(
+          `withFileLock: timed out waiting for ${lockPath} after ${Date.now() - startedAt}ms (${await describeLockHolder(lockPath, code)})`,
+        );
+      }
+      if (opts.staleMs !== undefined && (await breakStaleLock(lockPath, opts.staleMs))) continue;
+      if (await reclaimDeadOwnerLock(lockPath)) continue;
+      const remaining = timeoutMs - (Date.now() - startedAt);
+      if (remaining <= 0) {
+        // The previous holder may have released after the failed open.
+        // One final exclusive open resolves that race without dropping a lock.
+        finalAttempt = true;
+        continue;
+      }
+      const delay = retryDelays[Math.min(attempt, retryDelays.length - 1)] ?? remaining;
+      attempt++;
+      await new Promise((r) => setTimeout(r, Math.min(delay, remaining)));
+      continue;
+    }
+
+    try {
       try {
         // Record the holder so a waiter that times out can name it. Best
         // effort: the lock is already held, so a failed write must not leak it.
@@ -66,33 +92,16 @@ async function acquireFileLock<T>(filePath: string, fn: () => Promise<T>, opts: 
       } finally {
         await handle.close();
       }
-      try {
-        return await fn();
-      } finally {
-        await fs.unlink(lockPath).catch((err: NodeJS.ErrnoException) => {
-          // A lock file that outlives its holder blocks every other waiter for
-          // the full timeout — this must never be silent.
-          logger.file("warn", "storage", "withFileLock: failed to release lock file", {
-            lockPath,
-            code: err?.code,
-            error: err?.message,
-          });
+      return await fn();
+    } finally {
+      await fs.unlink(lockPath).catch((err: NodeJS.ErrnoException) => {
+        // A lock file that outlives its holder blocks other waiters.
+        logger.file("warn", "storage", "withFileLock: failed to release lock file", {
+          lockPath,
+          code: err?.code,
+          error: err?.message,
         });
-      }
-    } catch (e: any) {
-      // EEXIST = lock exists (POSIX); EPERM = lock exists and locked (Windows)
-      if (e?.code !== "EEXIST" && e?.code !== "EPERM") throw e;
-      lastCode = e.code;
-      if (opts.staleMs !== undefined && (await breakStaleLock(lockPath, opts.staleMs))) continue;
-      if (await reclaimDeadOwnerLock(lockPath)) continue;
-      if (Date.now() - startedAt > timeoutMs) {
-        throw new Error(
-          `withFileLock: timed out waiting for ${lockPath} after ${Date.now() - startedAt}ms (${await describeLockHolder(lockPath, lastCode)})`,
-        );
-      }
-      const delay = retryDelays[Math.min(attempt, retryDelays.length - 1)];
-      attempt += 1;
-      await new Promise((r) => setTimeout(r, delay));
+      });
     }
   }
 }

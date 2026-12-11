@@ -62,6 +62,7 @@
 import { createHash } from "node:crypto";
 import type { ToolSet } from "ai";
 import { isGuardRejectableCall } from "../tools/arg-guard.js";
+import { isContextUpdateRefusal } from "../tools/context-load.js";
 import { rawForDedup } from "./sub-agent-cap";
 import { anchorIsProvablyGone, type DedupCallContext, readCallContext, toIdSet } from "./tool-result-visibility.js";
 
@@ -374,6 +375,7 @@ export function wrapToolSetWithDedup(tools: ToolSet, dedup: CrossTurnDedup | nul
         // deduped exactly as before.
         if (isGuardRejectableCall(tool, name, input)) return await innerExecute(input, ctx);
         const result = await innerExecute(input, ctx);
+        if (isContextUpdateRefusal(name, result)) return result;
         return dedupResult(dedup, name, result, readCallContext(ctx));
       },
     } as ToolSet[string];

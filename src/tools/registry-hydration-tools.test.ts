@@ -50,6 +50,13 @@ describe("retrieve_tool_result tool", () => {
     __resetArtifactCacheForTests();
   });
 
+  it.each([undefined, "result", "arguments"])("requires a non-blank ID for view %s", async (view) => {
+    const tool = createBuiltinTools(new BashTool(os.tmpdir()), "agent").retrieve_tool_result as ToolWithExecute;
+    expect(await tool.execute?.({ view })).toBe("ERROR: tool_call_id is required.");
+    expect(await tool.execute?.({ view, tool_call_id: "  " })).toBe("ERROR: tool_call_id is required.");
+    expect(mockPrepare).not.toHaveBeenCalled();
+  });
+
   it("discovers bounded local evidence IDs without needing an ID or EE", async () => {
     mockGetSessionChain.mockReturnValue(["session_root", "session_child"]);
     const all = vi.fn().mockReturnValue([

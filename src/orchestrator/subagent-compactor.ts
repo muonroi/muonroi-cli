@@ -107,11 +107,8 @@ export interface SubAgentCompactorOptions {
     summary?: string,
   ) => void;
   /**
-   * T1.1 — strip reasoning parts from old assistant turns (older than
-   * keepLastTurns). Reasoning tokens (CoT / <think>) from prior turns are
-   * never re-read by the model but accumulate O(N) chars per turn, costing
-   * full input billing on every subsequent step. Default true for reasoning
-   * models, false otherwise.
+   * Strip reasoning without provider replay metadata from assistant turns
+   * older than keepLastTurns.
    */
   stripOldReasoning?: boolean;
   /**
@@ -169,12 +166,9 @@ export interface SubAgentCompactorOptions {
    */
   forceElide?: boolean;
   /**
-   * Ceiling pressure — also strip reasoning from assistant messages INSIDE the
-   * kept tail, except the most recent assistant message (provider thinking
-   * replay — e.g. Anthropic signed thinking — needs the latest tool-use turn's
-   * reasoning intact). `"all"` strips that one too — the last resort when the
-   * latest reasoning alone keeps a request over the ceiling. Set only by
-   * `fitSubAgentMessagesToCeiling`.
+   * Under ceiling pressure, also strip reasoning without replay metadata from
+   * assistant messages inside the kept tail. `"all"` includes the most recent
+   * assistant message. Set only by `fitSubAgentMessagesToCeiling`.
    */
   stripTailReasoning?: boolean | "all";
 }
@@ -872,12 +866,7 @@ export function compactSubAgentMessages(
       continue;
     }
     if (msg.role === "assistant" && Array.isArray(msg.content)) {
-      // T1.1 — strip reasoning parts from older assistant turns. DeepSeek V4
-      // Flash / R1 emit 2K-5K reasoning tokens per turn that accumulate
-      // across the multi-step loop. These are never re-read by the model
-      // but cost full input billing on every subsequent round. Strip them
-      // from turns older than keepLastTurns to cut ~30-50% of input tokens.
-      // Then F1 — strip args off older assistant tool-call shells.
+      // Trim optional reasoning and large tool arguments from older turns.
       let processed = resolved.stripOldReasoning ? stripAssistantReasoning(msg) : msg;
       processed = stripAssistantToolCallArgs(processed);
       out.push(processed);
@@ -914,10 +903,9 @@ export interface CeilingFitResult {
  * `measureTokens` must count in the gate's own units (callers use the gate's
  * `analyzePrompt` over system + messages). Levels, weakest first:
  *   1. stub every older tool result regardless of keep-verbatim preferences,
- *      strip reasoning everywhere except the most recent assistant message;
+ *      strip optional reasoning everywhere except the most recent assistant message;
  *   2. as 1 with a single verbatim tool turn;
- *   3. as 2, also stripping the most recent reasoning (only reached when the
- *      request would otherwise certainly be refused by the gate).
+ *   3. as 2, also stripping optional reasoning from the most recent assistant message.
  * Full content of everything stubbed goes to `persistArtifact`. The gate itself
  * is untouched: when nothing fits, the smallest view is returned with
  * `fitted:false` and the gate's throw still bounds the call.
@@ -984,25 +972,24 @@ function reportElidedToolResults(
   }
 }
 
-/**
- * T1.1 — strip reasoning parts from an assistant message. Reasoning tokens
- * (CoT / `<think>`) from older turns have zero re-read value for the model
- * on subsequent steps but they accumulate O(N) chars per turn and are billed
- * as full input tokens. Removing them from turns older than keepLastTurns
- * cuts ~30-50% of cumulative input in multi-step loops with reasoning models
- * (DeepSeek V4 Flash, R1, etc.).
- *
- * Preserves text + tool-call parts (the structural skeleton the model needs
- * to maintain coherent tool-call↔tool-result pairing).
- */
+export function hasReasoningReplayMetadata(providerOptions: unknown): boolean {
+  if (!providerOptions || typeof providerOptions !== "object") return false;
+  // Provider adapters replay these fields even when the reasoning text is empty.
+  return Object.values(providerOptions).some((options: unknown) => {
+    if (!options || typeof options !== "object") return false;
+    const { itemId, reasoningEncryptedContent, signature, redactedData } = options as Record<string, unknown>;
+    return [itemId, reasoningEncryptedContent, signature, redactedData].some(
+      (value) => typeof value === "string" && value.length > 0,
+    );
+  });
+}
+
 function stripAssistantReasoning(msg: ModelMessage): ModelMessage {
-  if (!Array.isArray(msg.content)) return msg;
-  const parts = msg.content as ReadonlyArray<Record<string, unknown>>;
-  const filtered = parts.filter((part) => part.type !== "reasoning");
-  if (filtered.length === parts.length) return msg; // nothing stripped
-  // Edge case: if ALL parts were reasoning (no text/tool-call), keep the
-  // message with an empty content array to preserve message-count pairing.
-  return { ...msg, content: filtered } as unknown as ModelMessage;
+  if (msg.role !== "assistant" || !Array.isArray(msg.content)) return msg;
+  const content = msg.content.filter(
+    (part) => part.type !== "reasoning" || hasReasoningReplayMetadata(part.providerOptions),
+  );
+  return content.length === msg.content.length ? msg : { ...msg, content };
 }
 
 /** Marker text shared by the elided-args object and the legacy string form. */

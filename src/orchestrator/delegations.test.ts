@@ -65,6 +65,18 @@ afterEach(() => {
 });
 
 describe("DelegationManager sandbox propagation", () => {
+  it("retries a transient Windows rename failure without losing the manifest update", async () => {
+    const directory = makeTempDir("delegation-atomic-retry-");
+    const output = path.join(directory, "job.json");
+    const { writeDelegationRecord } = await importDelegationsModule();
+    const rename = vi
+      .spyOn(fs.promises, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("target busy"), { code: "EPERM" }));
+    await writeDelegationRecord(output, { id: "fixture", status: "complete" } as never);
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fs.readFileSync(output, "utf8"))).toEqual({ id: "fixture", status: "complete" });
+    expect(fs.readdirSync(directory)).toEqual(["job.json"]);
+  });
   it("launches in the explicit target workspace while preserving owner-scoped storage", async () => {
     const home = makeTempDir("muonroi-target-home-");
     const ownerCwd = makeTempDir("muonroi-owner-cwd-");

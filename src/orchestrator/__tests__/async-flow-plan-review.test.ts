@@ -939,6 +939,9 @@ describe("durable nonblocking root Flow plan review", () => {
     expect(await manager.acknowledgeProcessed(manager.currentDeliverySeq(), [])).toEqual([]);
     const page = (await manager.readResult(id, true, { offset: 0, maxChars: 1 })).output!;
     expect(await manager.acknowledgeProcessed(0, [page])).toEqual([]);
+    const missingVersion = await manager.readToolArtifact(id, "report:findings.json");
+    expect(missingVersion.success).toBe(false);
+    expect(missingVersion.output).toContain(`resultVersion="${record.resultVersion}"`);
     const dossier = await manager.readToolArtifact(id, "report:findings.json", record.resultVersion);
     expect(dossier.success).toBe(true);
     expect(await manager.acknowledgeProcessed(0, [dossier.output!])).toEqual([id]);

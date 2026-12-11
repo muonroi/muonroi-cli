@@ -6,6 +6,10 @@ import { TASK_STAGES } from "../pil/context-modules.js";
 import { nativeCapabilitiesReference } from "../pil/native-capabilities-workbook.js";
 import { discoverSkills } from "../utils/skills.js";
 
+export function isContextUpdateRefusal(toolName: string | undefined, output: unknown): output is string {
+  return toolName === "context_load" && typeof output === "string" && output.startsWith('{"success":false,');
+}
+
 // Fields only WorkingContext.update reads. Session 4edc02516a92 sent 72 context_load calls with
 // action="update" + goal/decisions/open_items but no topic; topic defaulted to "stage", so every one of
 // those fields was silently discarded while the call "succeeded". Refuse instead of dropping them.
@@ -34,7 +38,7 @@ export function registerContextLoader(
   executionRole?: ExecutionRole,
 ): void {
   if (!context.enabled) return;
-  tools.context_load = dynamicTool({
+  const contextLoad = dynamicTool({
     description:
       'Select task-stage guidance or a task-aware working_set without granting permission. working_set inspect returns stable closed-turn IDs and protections; update replaces the current task ledger and archives explicitly irrelevant completed turns from future requests only. The first update pins root_goal (the user\'s whole task) and the host refuses rewriting it; goal is the current wave. root_status="complete" is refused while open_items remain or a native FLOW plan lacks a recorded passing implementation verification. Keep constraints, unresolved failures, negative evidence and dependency tool/turn IDs. reset restores available history and keeps an open root_goal unless release_root_reason is given. Ledger fields require topic="working_set"; topic "stage" accepts only stage, expected_revision and handoff. Use at task/stage boundaries or after noisy work, not every step. Also search/page skills and the CLI reference.',
     inputSchema: jsonSchema({
@@ -102,6 +106,10 @@ export function registerContextLoader(
         },
         query: { type: "string", maxLength: 256 },
         offset: { type: "integer", minimum: 0 },
+        include_tool_ids: {
+          type: "boolean",
+          description: "Include up to 32 tool IDs per turn for a working_set inspect.",
+        },
       },
       additionalProperties: false,
     }),
@@ -116,14 +124,23 @@ export function registerContextLoader(
           const offset = input?.offset ?? 0;
           if (!Number.isSafeInteger(offset) || offset < 0)
             return JSON.stringify({ error: "offset must be a non-negative integer" });
-          return JSON.stringify(context.working.inspect(offset));
+          return JSON.stringify(context.working.inspect(offset, input?.include_tool_ids === true));
         }
         if (action !== "update" && action !== "reset")
           return JSON.stringify({ error: "working_set action must be inspect, update or reset" });
         // Measured only when main asks to close the root goal: it reads the repository and the workers' writes.
         const deliverableRefusals =
           input?.root_status === "complete" ? ((await context.deliverableRefusals?.()) ?? []) : [];
-        return JSON.stringify(context.working.update(input, context.completionFacts, deliverableRefusals));
+        const result = context.working.update(input, context.completionFacts, deliverableRefusals);
+        if (result.error)
+          return JSON.stringify({
+            success: false,
+            error: result.error,
+            revision: result.revision,
+            computed_total: result.computed_total,
+            violations: result.violations,
+          });
+        return JSON.stringify(result);
       }
       if (topic === "stage") {
         const misplaced = WORKING_SET_ONLY_FIELDS.filter((field) => input?.[field] !== undefined);
@@ -175,4 +192,5 @@ export function registerContextLoader(
       });
     },
   });
+  tools.context_load = { ...contextLoad, strict: false };
 }

@@ -3,7 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { completeDelegation, DelegationManager, failDelegation, type StoredDelegation } from "../delegations.js";
+import {
+  completeDelegation,
+  DelegationManager,
+  delegationNoticeIdentity,
+  failDelegation,
+  type StoredDelegation,
+  saveDelegationToolResult,
+} from "../delegations.js";
 
 describe("durable delegation delivery", () => {
   let home: string;
@@ -98,6 +105,32 @@ describe("durable delegation delivery", () => {
     expect(await manager.acknowledgeProcessed(watermark - 1, [])).toEqual([]);
     expect(await manager.acknowledgeProcessed(watermark, [])).toEqual(["owned-worker"]);
     expect(stored(jobPath).acknowledgedVersion).toBe(stored(jobPath).resultVersion);
+    expect(await manager.consumeNotifications(() => undefined)).toEqual([]);
+    expect(delegationNoticeIdentity(notices[0]!.message)).toBe(`owned-worker:${stored(jobPath).resultVersion}`);
+  });
+
+  it("exposes budget failure and host-observed write paths while excluding denied writes", async () => {
+    const record = stored(jobPath);
+    record.status = "running";
+    fs.writeFileSync(jobPath, JSON.stringify(record));
+    await saveDelegationToolResult(jobPath, "write-1", "write_file", { file_path: "src/actual.ts" }, { success: true });
+    await saveDelegationToolResult(
+      jobPath,
+      "write-2",
+      "write_file",
+      { file_path: "src/denied.ts" },
+      { success: false },
+    );
+    await failDelegation(jobPath, "budget_exhausted: Tool-output budget", "", { failureKind: "budget_exhausted" });
+    expect(await manager.list()).toMatchObject([
+      {
+        status: "error",
+        failureKind: "budget_exhausted",
+        effects: { edits: 2, commands: 0 },
+        writtenPaths: ["src/actual.ts"],
+      },
+    ]);
+    expect(fs.readFileSync(outputPath, "utf8")).toContain('**Host-recorded write paths:** ["src/actual.ts"]');
   });
 
   it("refuses to return content for a running job", async () => {

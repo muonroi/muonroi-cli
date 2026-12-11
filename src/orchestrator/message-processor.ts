@@ -217,7 +217,7 @@ import {
   recordCompaction,
   recordElision,
 } from "./session-experience.js";
-import { refreshSessionGuidance } from "./session-guidance.js";
+import { refreshRecallNag, refreshSessionGuidance } from "./session-guidance.js";
 import { shouldRunGate } from "./should-run-gate.js";
 import { attemptStallRescue, pushStallToolResult, type StallToolResult } from "./stall-rescue.js";
 import {
@@ -277,12 +277,6 @@ import {
   toToolResult,
 } from "./tool-utils";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
-
-/**
- * Dedup cache for recall-feedback reminders. Current guidance is reconciled
- * against the transcript itself by refreshSessionGuidance.
- */
-const _injectedRecallSha = new Map<string, string>();
 
 /**
  * Stable marker prefix for the SessionStart-hook system message (round 2,
@@ -1678,7 +1672,8 @@ export class MessageProcessor {
       // model can actually see. Previously recall reminders were yield-content
       // (UI-only) — the model never read them. Inject at turn start so the
       // agent can batch-rate hints at the beginning of its next response,
-      // before diving into the user's new task. Deduped by sha like guidance.
+      // before diving into the user's new task. Keep one current snapshot.
+      let recallContent: string | undefined;
       try {
         const { sessionRecallLedger, isRecallLedgerEnabled, isRecallNagSuppressed } = await import(
           "../ee/recall-ledger.js"
@@ -1696,7 +1691,7 @@ export class MessageProcessor {
                   `  - ee_feedback(id="${p.id}", collection="${p.collection ?? "?"}", verdict=followed|ignored|noise)`,
               );
             const more = pending.length > 10 ? `\n  ...and ${pending.length - 10} more` : "";
-            const recallContent =
+            recallContent =
               `↳ ${pending.length} earlier EE hint(s) still unrated. Rate the one(s) you actually ` +
               `acted on so the brain keeps what helped — this does NOT block the task; batch the ` +
               `ee_feedback call(s) alongside your work, don't stall the user's request on it.\n` +
@@ -1704,21 +1699,12 @@ export class MessageProcessor {
               `${hintLines.join("\n")}${more}\n` +
               `Rate once and move on — a hint you can't judge yet, leave for later; re-rating the same ` +
               `id does not help. If the brain is unreachable the verdict is queued, so never retry-loop on it.`;
-
-            const sid = deps.session?.id ?? "_anon";
-            const { createHash: _recallHash } = await import("node:crypto");
-            const recallSha = _recallHash("sha256").update(recallContent).digest("hex").slice(0, 16);
-            const recallKey = `recall_${sid}`;
-            if (_injectedRecallSha.get(recallKey) !== recallSha) {
-              _injectedRecallSha.set(recallKey, recallSha);
-              deps.messages.push({ role: "system", content: recallContent });
-              deps.messageSeqs.push(null);
-            }
           }
         }
-      } catch {
-        /* fail-open — EE unreachable is never a blocker */
+      } catch (err) {
+        logger.file("debug", "orchestrator", "Recall feedback reminder unavailable", { error: String(err) });
       }
+      refreshRecallNag(deps.messages, deps.messageSeqs, recallContent);
 
       const provider = turnProvider;
       const subagents = loadValidSubAgents();

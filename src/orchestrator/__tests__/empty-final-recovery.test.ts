@@ -52,11 +52,18 @@ describe("session81 empty main finalization", () => {
     }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
-  async function run(persistent: boolean, cap = 4, failure: "markup" | "empty" | "error" | "cancel" = "markup") {
+  async function run(
+    persistent: boolean,
+    cap = 4,
+    failure: "markup" | "empty" | "error" | "cancel" = "markup",
+    explicitStepLimit?: number,
+    stream?: StreamChunks[],
+    initialMessages?: Parameters<Agent["setMessages"]>[0],
+  ) {
     const handle = installMockModel({
       fixture: {
         autoClassify: true,
-        stream: [
+        stream: stream ?? [
           toolCallStream({
             toolCallId: "current-proof-read",
             toolName: "retrieve_tool_result",
@@ -78,7 +85,11 @@ describe("session81 empty main finalization", () => {
       throw new ToolCallMarkupLeakError("<tool_call><function=bash>not executed</function></tool_call>");
     });
     try {
-      agent = new Agent("test-key", undefined, getModelIds()[0], cap, { persistSession: true });
+      agent = new Agent("test-key", undefined, getModelIds()[0], cap, {
+        persistSession: true,
+        explicitStepLimit,
+      });
+      if (initialMessages) agent.setMessages(initialMessages);
       const id = agent.getSessionId()!;
       const chunks = [];
       for await (const chunk of agent.processMessage("Retrieve worker-proof and summarize its evidence."))
@@ -105,6 +116,65 @@ describe("session81 empty main finalization", () => {
       handle.uninstall();
     }
   }
+  it("honors an explicit headless step limit before final synthesis", async () => {
+    const result = await run(false, 2, "markup", 2);
+    expect(result.calls).toHaveLength(2);
+    expect(result.finalizeCalls).toHaveLength(0);
+    expect(result.text).toContain("--max-tool-rounds 2");
+    expect(result.text).not.toContain("Task incomplete:");
+  }, 15000);
+  it("halts a continuing tool loop at the headless limit", async () => {
+    const stream = [1, 2, 3].map((i) =>
+      toolCallStream({
+        toolCallId: `fixture-${i}`,
+        toolName: "retrieve_tool_result",
+        input: { tool_call_id: "worker-proof" },
+      }),
+    );
+    const result = await run(false, 20, "markup", 2, stream);
+    expect(result.calls).toHaveLength(2);
+    expect(result.finalizeCalls).toHaveLength(0);
+    expect(result.stored).toContain("CURRENT_TOOL_EVIDENCE");
+    expect(result.text).toContain("--max-tool-rounds 2");
+  }, 15000);
+  it("preserves the pinned root goal and folded notices through the main prepareStep path", async () => {
+    const result = await run(
+      false,
+      4,
+      "markup",
+      undefined,
+      [
+        toolCallStream({
+          toolCallId: "pin-root",
+          toolName: "context_load",
+          input: {
+            topic: "working_set",
+            action: "update",
+            expected_revision: 0,
+            task_id: "system-fold-fixture",
+            goal: "Verify the current wave",
+            root_goal: "ROOT_GOAL_FIXTURE",
+            open_items: ["Verify the next wave"],
+          },
+        }),
+        textOnlyStream("Acknowledge the pinned goal."),
+      ],
+      [
+        { role: "user", content: "Start the repair." },
+        { role: "assistant", content: "First wave recorded." },
+        { role: "system", content: "MAIN_BACKGROUND_NOTICE_FIXTURE" },
+      ],
+    );
+    expect(result.calls).toHaveLength(2);
+    const prompt = result.calls.at(-1)!.prompt;
+    const firstUser = prompt.findIndex((message) => message.role !== "system");
+    expect(prompt.slice(firstUser).some((message) => message.role === "system")).toBe(false);
+    const userContent = prompt
+      .filter((message) => message.role === "user")
+      .map((message) => JSON.stringify(message.content));
+    expect(userContent.some((text) => text.includes("MAIN_BACKGROUND_NOTICE_FIXTURE"))).toBe(true);
+    expect(userContent.some((text) => text.includes("ROOT_GOAL_FIXTURE") && text.includes("host-pinned"))).toBe(true);
+  }, 15000);
   it("recovers once without a user continue and keeps completed tool evidence", async () => {
     const result = await run(false);
     expect(result.text).toContain("VERIFIED_FINAL");

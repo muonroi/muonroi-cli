@@ -35,6 +35,7 @@
 import type { ModelMessage } from "ai";
 import { logger } from "../utils/logger.js";
 import { estimateConversationTokens, estimateMessageTokens } from "./compaction.js";
+import { hasReasoningReplayMetadata } from "./subagent-compactor.js";
 
 /** Tool outputs at or below this size are left verbatim (a stub would not be much smaller). */
 const STUB_MIN_CHARS = 600;
@@ -110,6 +111,9 @@ function shrinkMessage(
       content: truncateMiddle(
         msg.content,
         "elided to fit the context window; delegation_read(jobId) or retrieve_tool_result returns full results",
+      ).replace(
+        "Result (complete, inline below; no delegation_read needed):",
+        "Result (partial inline; use delegation_read for the full result):",
       ),
     };
   }
@@ -152,7 +156,7 @@ function shrinkMessage(
     let changed = false;
     const parts: Array<Record<string, unknown>> = [];
     for (const part of msg.content as unknown as Array<Record<string, unknown>>) {
-      if (part.type === "reasoning") {
+      if (part.type === "reasoning" && !hasReasoningReplayMetadata(part.providerOptions)) {
         counters.reasoning++;
         changed = true;
         continue;

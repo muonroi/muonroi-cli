@@ -26,6 +26,7 @@
  * receives the already-resolved model from its caller.
  */
 
+import type { SharedV3ProviderOptions } from "@ai-sdk/provider";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { getProviderStallTimeoutMs } from "../utils/settings.js";
 
@@ -182,6 +183,7 @@ export interface ForcedFinalizeOptions {
   messages: unknown[];
   /** Optional system prompt — caller passes the SAME prompt used during the run. */
   system?: string;
+  providerOptions?: SharedV3ProviderOptions;
   /**
    * Test-only injection. Production callers MUST omit this. When present, the
    * implementation skips the AI SDK call and returns the value verbatim — used
@@ -223,6 +225,7 @@ export async function forcedFinalize(opts: ForcedFinalizeOptions): Promise<Force
     maxRetries: 0,
   };
   if (opts.system) callArgs.system = opts.system;
+  if (opts.providerOptions) callArgs.providerOptions = opts.providerOptions;
   // Bound the forced-finalize call: a wedged provider response must not freeze
   // the orchestrator silently (no streamText stall watchdog covers this call).
   const { signal: timedSignal, cleanup: cleanupTimeout } = withTimeoutSignal(undefined, getProviderStallTimeoutMs());

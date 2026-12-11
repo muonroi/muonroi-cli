@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { wrapLanguageModel } from "ai";
 import { getModelInfo } from "../models/registry.js";
+import { foldProviderSystemMessages } from "../orchestrator/system-message-fold.js";
 import type { ModelInfo, ModelRateLimits, ReasoningEffort } from "../types/index.js";
 import { logger } from "../utils/logger.js";
 import { getReasoningEffortForModel, loadUserSettings, type RateLimitOverride } from "../utils/settings.js";
@@ -393,6 +395,19 @@ export function resolveModelRuntime(modelId: string, opts?: ResolveRuntimeOpts):
     modelId: resolved.modelId,
     sessionId: opts?.sessionId,
   });
+
+  // Provider-boundary fold: EVERY provider rejects or degrades on a system message
+  // that follows user/assistant turns. Applied outermost so no call path (sub-agent
+  // step 0, follow-ups, reminders pushed after prepareStep) can bypass it. Idempotent.
+  if (resolved.model) {
+    resolved.model = wrapLanguageModel({
+      model: resolved.model,
+      middleware: {
+        specificationVersion: "v3",
+        transformParams: async ({ params }) => ({ ...params, prompt: foldProviderSystemMessages(params.prompt) }),
+      },
+    });
+  }
 
   return resolved;
 }

@@ -139,7 +139,13 @@ import {
   STALL_ERROR_MESSAGE,
   TOOL_FAILURE_LOOP_ABORT_REASON,
 } from "./stall-watchdog.js";
-import { noteElidedForCap, type SubAgentCapState, wrapToolSetWithCap } from "./sub-agent-cap.js";
+import {
+  noteElidedForCap,
+  type SubAgentCapState,
+  workerToolBudgetExhausted,
+  wrapToolSetWithCap,
+  wrapWorkerToolBudget,
+} from "./sub-agent-cap.js";
 import {
   applyAnthropicPromptCaching,
   compactSubAgentMessages,
@@ -753,6 +759,7 @@ export class StreamRunner {
     const subAgentCapBudget = getSubAgentBudgetChars();
     const subAgentCap = wrapToolSetWithCap(childBaseToolsRaw, {
       maxCumulativeChars: subAgentCapBudget,
+      maxHardRefusals: 5,
       // Opt-out toggle (default ON). The cap dedups identical tool outputs by
       // content hash; set MUONROI_SUBAGENT_CAP_DEDUP=0 to disable. Used by the
       // B3 compaction E2E, where the harness re-processes each tool result and
@@ -1023,6 +1030,7 @@ export class StreamRunner {
     // only calls that really executed are recorded) to ground its final answer.
     const workerEvidence = request.artifactJobPath && !request.reviewOf ? new WorkerEvidence() : undefined;
     if (workerEvidence) childTools = workerEvidence.wrap(childTools);
+    childTools = wrapWorkerToolBudget(childTools, subAgentCap.state);
 
     const childPrompt =
       isVerify && verifyPreparedRecipe
@@ -1112,6 +1120,7 @@ export class StreamRunner {
     stalled?: boolean;
     /** Set when the failing-tool-loop guard terminated the turn; carries the reason. */
     failureLoop?: string;
+    budgetExhausted?: boolean;
     incomplete?: string;
   }> {
     const { childRuntime, childSystem, childMessages, childTools, maxSteps } = prepared;
@@ -1427,7 +1436,10 @@ export class StreamRunner {
       system: childSystem,
       messages: subMessagesForCall,
       tools: toolsForCall,
-      stopWhen: _subStopWhen ?? stepCountIs(maxSteps),
+      stopWhen: [
+        () => workerToolBudgetExhausted(prepared.subAgentCapState),
+        ...(_subStopWhen ? (Array.isArray(_subStopWhen) ? _subStopWhen : [_subStopWhen]) : [stepCountIs(maxSteps)]),
+      ],
       maxRetries: 0,
       abortSignal: combineAbortSignals(signal, stall.signal, failureLoopController.signal),
       onError: ({ error }) =>
@@ -1773,6 +1785,8 @@ export class StreamRunner {
             failureLoopController.abort(new DOMException(TOOL_FAILURE_LOOP_ABORT_REASON, "AbortError"));
             break;
           }
+          if (prepared.subAgentCapState?.hardRefusals && errorText?.startsWith("[sub-agent tool budget exhausted"))
+            continue;
           const outcome = failureLoopDetector.record(toolName, payload, isErrorPart);
           if (outcome.tripped) {
             failureLoopMessage = buildToolFailureLoopMessage(
@@ -1875,6 +1889,12 @@ export class StreamRunner {
       });
     } finally {
       stall.dispose();
+    }
+
+    if (workerToolBudgetExhausted(prepared.subAgentCapState)) {
+      const output = "budget_exhausted: Worker stopped after repeated tool-output budget refusals.";
+      logger.file("warn", "orchestrator", output, { callId: subCallId, toolCallCount });
+      return { output, lastActivity, cancelled: false, assistantText, budgetExhausted: true };
     }
 
     const stalledResult = () => {
@@ -2182,6 +2202,14 @@ export class StreamRunner {
       if (streamResult.cancelled) {
         return { success: false, output: "[Cancelled]" };
       }
+      if (streamResult.budgetExhausted) {
+        return {
+          success: false,
+          failureKind: "budget_exhausted",
+          error: streamResult.output,
+          output: assistantText.trim() ? `${assistantText.trim()}\n\n${streamResult.output}` : streamResult.output,
+        };
+      }
       // N3 — the failing-tool-loop guard terminated the turn. Surface it as a
       // FAILED ToolResult whose `output` names the reason, so the caller's
       // reason resolver (product-loop `resolveImplFailureReason`, which reads
@@ -2242,15 +2270,36 @@ export class StreamRunner {
       if (signal?.aborted) throw err;
       assistantText = progress.text;
       const providerError = getProviderErrorDetails(err);
+      const rejection =
+        err !== null && typeof err === "object"
+          ? (err as { message?: unknown; code?: unknown; type?: unknown; finishReason?: unknown; error?: unknown })
+          : undefined;
+      const nested =
+        rejection?.error !== null && typeof rejection?.error === "object"
+          ? (rejection.error as { message?: unknown; code?: unknown; type?: unknown })
+          : undefined;
+      const message = [rejection?.message, nested?.message, rejection?.error].find(
+        (value): value is string => typeof value === "string" && value.trim().length > 0,
+      );
+      const msg = redactSecrets(message ?? (rejection ? "Provider rejected the worker request" : String(err))).slice(
+        0,
+        1000,
+      );
+      const metadata = Object.entries({
+        code: rejection?.code ?? nested?.code,
+        type: rejection?.type ?? nested?.type,
+        traceId: providerError.traceId,
+        requestId: providerError.requestId,
+        finishReason: rejection?.finishReason,
+      }).filter(([, value]) => typeof value === "string" || typeof value === "number");
       logger.error("orchestrator", "[stream-runner] delegated task failed", {
         model: prepared.childRuntime.modelId,
         agent: request.agent,
         stage: "subagent",
         promptIssues: workerPromptSchemaIssues(err),
-        message: err instanceof Error ? err.message : String(err),
+        message: msg,
         statusCode: providerError?.statusCode,
-        traceId: providerError.traceId,
-        requestId: providerError.requestId,
+        ...Object.fromEntries(metadata),
         responseHeaders: providerError.responseHeaders,
         responseBody:
           typeof providerError?.responseBody === "string" ? providerError.responseBody.slice(0, 2000) : undefined,
@@ -2265,14 +2314,13 @@ export class StreamRunner {
           throw err;
         }
       }
-      const msg = redactSecrets(err instanceof Error ? err.message : String(err));
       // G1 diagnostic: surface the full error shape under
       // MUONROI_DEBUG_SUBAGENT=1 so we can see whether `msg` is "No output
       // generated" (AI SDK validation failure on empty assistant response)
       // or a deeper provider error.
       const debugCatch = process.env.MUONROI_DEBUG_SUBAGENT === "1";
       if (debugCatch) {
-        const e = err as {
+        const e = (err ?? {}) as {
           name?: string;
           message?: string;
           cause?: unknown;
@@ -2283,7 +2331,7 @@ export class StreamRunner {
         };
         writeSubagentDebug(
           true,
-          `catch: name=${e.name ?? "?"} statusCode=${e.statusCode ?? "?"} message=${(e.message ?? "").slice(0, 400)}`,
+          `catch: name=${e.name ?? "?"} statusCode=${e.statusCode ?? "?"} message=${msg.slice(0, 400)}`,
         );
         if (e.cause !== undefined) {
           try {
@@ -2316,7 +2364,8 @@ export class StreamRunner {
         if (e.stack) writeSubagentDebug(true, `stack: ${e.stack.split("\n").slice(0, 6).join(" | ")}`);
       }
       const status = typeof providerError?.statusCode === "number" ? `HTTP ${providerError.statusCode}: ` : "";
-      const failure = `Task failed: ${status}${msg}`;
+      const detail = metadata.map(([key, value]) => `${key}=${redactSecrets(String(value)).slice(0, 160)}`).join(", ");
+      const failure = `Task failed: ${status}${msg}${detail ? ` (${detail})` : ""}`;
       const output = assistantText.trim() ? `${assistantText.trim()}\n\n${failure}` : failure;
       return {
         success: false,

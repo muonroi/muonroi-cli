@@ -1,10 +1,23 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import { refreshSessionGuidance } from "../session-guidance.js";
+import { refreshRecallNag, refreshSessionGuidance } from "../session-guidance.js";
 
 const snapshot = (revision: string) => `[EE Session Guidance — avoid these patterns when using tools]\n${revision}`;
 
 describe("current EE session guidance snapshot", () => {
+  it("replaces overlapping recall nags with one current list and removes it when debt clears", () => {
+    const old: ModelMessage = { role: "system", content: "↳ 1 earlier EE hint(s) still unrated. hint-a" };
+    const current: ModelMessage = { role: "system", content: "↳ 2 earlier EE hint(s) still unrated. hint-a hint-b" };
+    const user: ModelMessage = { role: "user", content: "Keep my message." };
+    const messages = [old, user, current];
+    const seqs: Array<number | null> = [6, 7, 8];
+    refreshRecallNag(messages, seqs, current.content);
+    expect(messages).toEqual([user, current]);
+    expect(seqs).toEqual([7, 8]);
+    refreshRecallNag(messages, seqs);
+    expect(messages).toEqual([user]);
+    expect(seqs).toEqual([7]);
+  });
   it("keeps only the current revision and preserves unrelated history and row sequences", () => {
     const user: ModelMessage = { role: "user", content: "USER_GOAL" };
     const assistant: ModelMessage = { role: "assistant", content: "VERIFIED_PROGRESS" };

@@ -18,7 +18,7 @@ import {
   type StoredDelegation,
   saveDelegationToolResult,
 } from "../delegations.js";
-import { sourceFingerprint } from "../review-evidence.js";
+import { captureSourceSnapshot, describeSourceChanges, sourceFingerprint } from "../review-evidence.js";
 
 vi.mock("child_process", async (original) => {
   const actual = await original<typeof import("child_process")>();
@@ -450,6 +450,37 @@ describe("source snapshot coverage", () => {
     const second = await sourceFingerprint(cwd);
     fs.writeFileSync(path.join(cwd, "extra.test.cjs"), "new source");
     expect(await sourceFingerprint(cwd)).not.toBe(second);
+  });
+  it("ignores untracked workflow run artifacts while still detecting source changes", async () => {
+    execFileSync("git", ["init", cwd], { stdio: "ignore" });
+    execFileSync("git", ["-C", cwd, "add", "value.cjs"], { stdio: "ignore" });
+    const before = await sourceFingerprint(cwd);
+    const runs = path.join(cwd, ".quick-codex-flow", "sessions", "fixture", "runs");
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, "review.md"), "Active workflow update.");
+    expect(await sourceFingerprint(cwd)).toBe(before);
+    fs.writeFileSync(path.join(cwd, "value.cjs"), "module.exports=3;");
+    expect(await sourceFingerprint(cwd)).not.toBe(before);
+  });
+  it("identifies the changed paths when an already-dirty tracked file changes again", async () => {
+    execFileSync("git", ["init", cwd], { stdio: "ignore" });
+    execFileSync("git", ["-C", cwd, "add", "value.cjs", "value.test.cjs"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(cwd, "value.cjs"), "module.exports=3;\n");
+    const before = await captureSourceSnapshot(cwd);
+    fs.writeFileSync(path.join(cwd, "value.cjs"), "module.exports=4;\n");
+    fs.writeFileSync(path.join(cwd, "extra.cjs"), "module.exports=0;\n");
+    const after = await captureSourceSnapshot(cwd);
+    expect(after.fingerprint).not.toBe(before.fingerprint);
+    expect(describeSourceChanges(before.paths, after.paths)).toBe(' Changed paths: "extra.cjs", "value.cjs".');
+  });
+  it("uses Git attributes for tracked EOL normalization", async () => {
+    execFileSync("git", ["init", cwd], { stdio: "ignore" });
+    fs.writeFileSync(path.join(cwd, ".gitattributes"), "*.cjs text eol=lf\n");
+    fs.writeFileSync(path.join(cwd, "value.cjs"), "module.exports=2;\n");
+    execFileSync("git", ["-C", cwd, "add", ".gitattributes", "value.cjs"], { stdio: "ignore" });
+    const before = await sourceFingerprint(cwd);
+    fs.writeFileSync(path.join(cwd, "value.cjs"), "module.exports=2;\r\n");
+    expect(await sourceFingerprint(cwd)).toBe(before);
   });
   it("distinguishes deleting different tracked files although the patch omits deletions", async () => {
     execFileSync("git", ["init", cwd], { stdio: "ignore" });

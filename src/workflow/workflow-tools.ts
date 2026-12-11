@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, posix, relative, sep } from "node:path";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
+import { runAnchoredStateRoot } from "../flow/run-root.js";
 import type { DeliverableReport as DeliverableGateReport } from "../orchestrator/deliverable-gate.js";
 import type { ExecutionRole } from "../orchestrator/orchestration-policy.js";
 import { canonicalize } from "../tools/write-scope.js";
@@ -42,6 +43,7 @@ import {
 export interface FlowWorkflowToolOpts extends AsyncPlanReviewHost {
   executionRole?: ExecutionRole;
   cwd: string;
+  getCwd?: () => string;
   sessionModelId: string;
   sessionId?: string;
   depth?: string;
@@ -142,7 +144,43 @@ export function readImplementationDiff(cwd: string): string {
 
 export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowToolOpts): ToolSet {
   if (!isFlowNativeEnabled()) return tools;
+  const initial = registerWorkspaceFlowTools({}, opts);
+  if (!opts.getCwd) return Object.assign(tools, initial);
 
+  const getCwd = opts.getCwd;
+  const scoped = new Map([[opts.cwd, initial]]);
+  for (const [name, tool] of Object.entries(initial)) {
+    tools[name] = {
+      ...tool,
+      execute: async (input, context) => {
+        const cwd = getCwd();
+        let current = scoped.get(cwd);
+        if (!current) {
+          current = registerWorkspaceFlowTools({}, { ...opts, cwd });
+          scoped.set(cwd, current);
+        }
+        return current[name]!.execute!(input, context);
+      },
+    };
+  }
+  return tools;
+}
+
+function flowWorkspaceMismatch(cwd: string, requested: unknown): string | undefined {
+  if (typeof requested !== "string" || !requested.trim()) return undefined;
+  const expected = canonicalize(runAnchoredStateRoot(resolve(cwd, requested)));
+  const active = canonicalize(runAnchoredStateRoot(cwd));
+  if (relative(active, expected) === "") return undefined;
+  return json({
+    ok: false,
+    code: "flow_workspace_mismatch",
+    cwd,
+    expectedCwd: expected,
+    message: "Change the session working directory to the intended workspace before writing or reviewing its plan.",
+  });
+}
+
+function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts): ToolSet {
   const depth = opts.depth ?? "standard";
   const { cwd, sessionModelId, sessionId, runTask } = opts;
   const reviewBudget = opts.planReviewBudget ?? createPlanReviewBudget(cwd);
@@ -259,6 +297,8 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
       // owns bootstrap; inspecting a workflow must never create or unlock it.
       const status = {
         ...buildFlowStatusPayload(cwd, depth),
+        cwd,
+        planningRoot: planningRoot(cwd),
         reviewBudget: planReviewBudgetStatus(reviewBudget),
         gateScope: {
           canExecute:
@@ -312,19 +352,22 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
     },
   });
 
-  tools.flow_plan = dynamicTool({
+  const flowPlan = dynamicTool({
     description:
       opts.executionRole === "orchestrator"
-        ? "Write PLAN.md for a multi-step task. Resolve required review through available planning/review tools, then dispatch eligible workers within the resulting workflow gate."
-        : "Write PLAN.md for a multi-step task (leader-tier draft). Call before flow_plan_review and flow_execute.",
+        ? "Write PLAN.md in the session's current workspace. Supply cwd to confirm the intended workspace, especially when changing repositories. Resolve required review before dispatch."
+        : "Write PLAN.md in the session's current workspace. Supply cwd to confirm the intended workspace. Call before flow_plan_review and flow_execute.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         body: { type: "string", description: "Full PLAN.md markdown body" },
+        cwd: { type: "string", description: "Expected active workspace. Change the session cwd first if it differs." },
       },
       required: ["body"],
     }),
     execute: async (input: any) => {
+      const mismatch = flowWorkspaceMismatch(cwd, input?.cwd);
+      if (mismatch) return mismatch;
       if (reviewBudget.used >= reviewBudget.max) return exhaustedReview();
       if (!input.body?.trim()) {
         return json({ ok: false, error: "flow_plan requires non-empty body" });
@@ -347,11 +390,12 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
       return json({ ok: true, path: planningArtifact(cwd, "PLAN.md") });
     },
   });
+  tools.flow_plan = { ...flowPlan, strict: false };
 
   // A resumed owner must still be able to complete its durable heavy review
   // when the new short wake-up message is classified as quick.
   if (depth !== "quick" || opts.executionRole === "orchestrator") {
-    tools.flow_plan_review = dynamicTool({
+    const flowPlanReview = dynamicTool({
       description:
         opts.executionRole === "orchestrator"
           ? "Start a durable background plan council and return immediately. Read the result and dossier with delegation_read, verify material claims, then complete with exact jobId/resultVersion, assessment and per-finding decisions. Exhaustion permits unchanged bound completion. Changed plan: action=revalidate with original council jobId/resultVersion, reason and optional amended planBody launches one independent verify worker per exact planning/source snapshot without another council/reset. Read its fresh result/dossier, then complete that verification job with main decisions. Stale/failed verification never unlocks the gate. End the turn when only background work remains; no polling."
@@ -367,6 +411,7 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
                   description:
                     "start=council; revalidate=one fresh independent verify worker for changed inputs, including at exhausted council allowance; complete=main evidence decisions after reading the exact result and dossier.",
                 },
+                cwd: { type: "string", description: "Expected active workspace containing the plan." },
                 jobId: { type: "string" },
                 resultVersion: { type: "string" },
                 reason: {
@@ -401,10 +446,12 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
                   },
                 },
               }
-            : {},
+            : { cwd: { type: "string", description: "Expected active workspace containing the plan." } },
         additionalProperties: false,
       }),
       execute: async (input: any, context) => {
+        const mismatch = flowWorkspaceMismatch(cwd, input?.cwd);
+        if (mismatch) return mismatch;
         const abortSignal = context?.abortSignal;
         abortSignal?.throwIfAborted();
         let completed: CompletedPlanReview | undefined;
@@ -428,6 +475,7 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
                 {
                   depth,
                   revisionCycle: reviewBudget.used,
+                  expectedCwd: cwd,
                   revalidation: {
                     jobId: input.jobId,
                     resultVersion: input.resultVersion,
@@ -464,7 +512,11 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
               if (input.jobId && input.resultVersion) {
                 // Also surface the review-binding problem (unread/mismatched result) so it is not hidden behind the missing fields.
                 try {
-                  await opts.readPlanReview({ jobId: input.jobId, resultVersion: input.resultVersion });
+                  await opts.readPlanReview({
+                    jobId: input.jobId,
+                    resultVersion: input.resultVersion,
+                    expectedCwd: cwd,
+                  });
                 } catch (err) {
                   console.error(`[flow] plan review completion pre-check failed: ${(err as Error).message}`);
                   problems.push((err as Error).message.replace(/^plan_review_refused:\s*/, ""));
@@ -477,7 +529,11 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
               });
             }
             try {
-              completed = await opts.readPlanReview({ jobId: input.jobId, resultVersion: input.resultVersion });
+              completed = await opts.readPlanReview({
+                jobId: input.jobId,
+                resultVersion: input.resultVersion,
+                expectedCwd: cwd,
+              });
               await completed.assertCurrent();
               if (completed.requiresAdjudication)
                 MainReviewAssessmentSchema.parse({
@@ -528,7 +584,7 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
         const reviewDepth = completed?.binding.depth ?? depth;
         if (!completed && reviewBudget.used >= reviewBudget.max) reviewBudget.stopRequested = true;
         if (opts.executionRole === "orchestrator" && !completed) {
-          const receipt = await opts.startPlanReview!({ depth, revisionCycle }, abortSignal);
+          const receipt = await opts.startPlanReview!({ depth, revisionCycle, expectedCwd: cwd }, abortSignal);
           return json({
             ok: receipt.success,
             pending: receipt.success,
@@ -594,6 +650,7 @@ export function registerFlowWorkflowTools(tools: ToolSet, opts: FlowWorkflowTool
         });
       },
     });
+    tools.flow_plan_review = { ...flowPlanReview, strict: false };
   }
 
   tools.flow_execute = dynamicTool({

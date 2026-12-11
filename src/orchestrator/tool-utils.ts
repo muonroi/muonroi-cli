@@ -1,3 +1,4 @@
+import { isContextUpdateRefusal } from "../tools/context-load.js";
 import type { Plan, ToolCall, ToolResult } from "../types/index";
 import { logger } from "../utils/logger.js";
 import type { ProcessMessageFinishReason, ProcessMessageUsage } from "./agent-options";
@@ -14,13 +15,15 @@ export function toToolCall(part: { toolCallId: string; toolName: string; args?: 
   };
 }
 
-export function toToolResult(output: unknown): ToolResult {
+export function toToolResult(output: unknown, toolName?: string): ToolResult {
+  if (isContextUpdateRefusal(toolName, output)) return { success: false, output, error: output };
   if (output && typeof output === "object" && "success" in output) {
     const r = output as {
       success: boolean;
       preview?: boolean;
       output?: string;
       error?: string;
+      failureKind?: ToolResult["failureKind"];
       diff?: ToolResult["diff"];
       plan?: Plan;
       task?: ToolResult["task"];
@@ -35,6 +38,7 @@ export function toToolResult(output: unknown): ToolResult {
       ...(r.preview === true ? { preview: true } : {}),
       output: r.output,
       error: r.error ?? (r.success ? undefined : r.output),
+      ...(r.failureKind ? { failureKind: r.failureKind } : {}),
       diff: r.diff,
       plan: r.plan,
       task: r.task,

@@ -9,6 +9,7 @@ import {
   isRateLimitFailureText,
   isRateLimitRetryExhausted,
 } from "../providers/rate-limit-backoff.js";
+import { retryBackoffMs } from "../storage/atomic-io.js";
 import { resolveGateCatalog } from "../tools/run-gate.js";
 import { WorkerWriteScope, type WorkerWriteScopeBinding } from "../tools/worker-write-scope.js";
 import type { DelegationFailureKind, DelegationRun, DelegationStatus, TaskRequest, ToolResult } from "../types/index";
@@ -58,7 +59,12 @@ import {
   parsePlanRevalidationVerdict,
   readRevalidationSource,
 } from "./plan-revalidation.js";
-import { parseReviewVerdict, sourceFingerprint } from "./review-evidence.js";
+import {
+  captureSourceSnapshot,
+  describeSourceChanges,
+  parseReviewVerdict,
+  sourceFingerprint,
+} from "./review-evidence.js";
 import { STALL_ERROR_MESSAGE } from "./stall-watchdog.js";
 import {
   applyWorkerPermissionMode,
@@ -80,6 +86,7 @@ import {
   attemptedWritePaths,
   failureRecoveryGuidance,
   isMutationTool,
+  isWorkerCommandTool,
   workerFailureRecovery,
 } from "./worker-failure-recovery.js";
 
@@ -103,6 +110,7 @@ export interface StoredDelegation {
     capturedAt: string;
   }>;
   toolArtifactsDigest?: string;
+  writtenPaths?: string[];
   artifactError?: string;
   id: string;
   agent: string;
@@ -117,6 +125,7 @@ export interface StoredDelegation {
   hostReview?: {
     contextId: string;
     sourceFingerprint: string;
+    sourcePaths?: Record<string, string>;
     sourceUnchanged?: boolean;
     toolEvidence?: ReviewToolEvidence[];
     verdict?: ReviewVerdict;
@@ -493,12 +502,14 @@ export class DelegationManager {
     signal?.throwIfAborted();
     if (!this.getOwnerId()) return { success: false, output: "Plan review requires an owning main session." };
     const cwd = this.getCwd();
+    if (request.expectedCwd && path.relative(cwd, request.expectedCwd) !== "")
+      return { success: false, output: "Plan review workspace changed before dispatch." };
     const dir = await ensureDelegationsDir(this.getStorageCwd());
     // Serialize dispatch only, never the debate. Duplicate calls reuse the one
     // owned current review rather than spending another paid council.
     return withFileLock(path.join(dir, "plan-review-dispatch"), async () => {
       signal?.throwIfAborted();
-      if (request.revalidation) return this.startPlanRevalidation(request, options, signal);
+      if (request.revalidation) return this.startPlanRevalidation(cwd, request, options, signal);
       const binding = planReviewBinding(cwd, request);
       for (const jobPath of await this.jobPaths()) {
         const job = await this.reconcile(jobPath);
@@ -523,7 +534,7 @@ export class DelegationManager {
       assertPlanReviewCurrent(cwd, binding);
       signal?.throwIfAborted();
       return this.spawnWorker(
-        { agent: "council", description: "Flow plan review", prompt: "", modelId: options.model },
+        { agent: "council", description: "Flow plan review", prompt: "", modelId: options.model, cwd },
         options,
         "council",
         {
@@ -540,12 +551,12 @@ export class DelegationManager {
   }
 
   private async startPlanRevalidation(
+    cwd: string,
     request: PlanReviewDispatch,
     options: StartDelegationOptions,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     const input = request.revalidation!;
-    const cwd = this.getCwd();
     if (!input.reason?.trim() || (input.planBody !== undefined && !input.planBody.trim()))
       throw new Error(
         "plan_revalidation_refused: Supply the concrete finding amendment/verification reason and a non-empty optional plan.",
@@ -665,6 +676,7 @@ export class DelegationManager {
         agent: "verify",
         description: "Independent current-plan revalidation",
         prompt,
+        cwd,
         modelId: await hostWorkerModel(options.model),
         reviewOf: { jobId: source.id, resultVersion: input.resultVersion },
       },
@@ -681,6 +693,8 @@ export class DelegationManager {
     // Collect every failing condition so the refusal names them all at once.
     const problems: string[] = [];
     if (!this.getOwnerId()) problems.push("no owning session");
+    if (input.expectedCwd && path.relative(this.getCwd(), input.expectedCwd) !== "")
+      problems.push("workspace changed before reading the review");
     if (!record) problems.push(`job ${input.jobId} not found`);
     else {
       if (record.parentSessionId !== this.getOwnerId()) problems.push("job is not owned by this session");
@@ -724,8 +738,12 @@ export class DelegationManager {
       );
     const assertCurrent = async () => {
       if (record.planRevalidation) {
-        if ((await sourceFingerprint(record.cwd)) !== record.hostReview?.sourceFingerprint)
-          throw new Error("stale_plan_review: Source changed since independent plan verification.");
+        const snapshot = await captureSourceSnapshot(record.cwd);
+        if (snapshot.fingerprint !== record.hostReview?.sourceFingerprint)
+          throw new Error(
+            "stale_plan_review: Source changed since independent plan verification." +
+              describeSourceChanges(record.hostReview?.sourcePaths, snapshot.paths),
+          );
         readRevalidationSource(
           await this.jobPath(record.planRevalidation.sourceJobId),
           this.getOwnerId(),
@@ -851,7 +869,8 @@ export class DelegationManager {
             `review_workspace_mismatch: target cwd=${target.cwd}; requested cwd=${cwd}. Omit cwd to inherit the owned target workspace, or pass cwd=${JSON.stringify(target.cwd)} explicitly. No review was launched.`,
           );
         verifyResultVersion(target, await fs.readFile(target.outputPath, "utf8"));
-        hostReview = { contextId: randomUUID(), sourceFingerprint: await sourceFingerprint(cwd) };
+        const snapshot = await captureSourceSnapshot(cwd);
+        hostReview = { contextId: randomUUID(), sourceFingerprint: snapshot.fingerprint, sourcePaths: snapshot.paths };
       } catch (err) {
         logger.file("warn", "orchestrator", "Review dispatch refused", { error: String(err) });
         return { success: false, output: `review_refused: ${String(err)}` };
@@ -1322,8 +1341,10 @@ export class DelegationManager {
         throw new Error("Artifact job is not owned by this session.");
       if (record.status === "running") return runningRefusal(id);
       if (toolCallId.startsWith("report:")) {
-        if (!version || version !== record.resultVersion)
-          throw new Error("Council dossier requires the exact resultVersion.");
+        if (!version || version !== record.resultVersion) {
+          const expected = record.resultVersion ? ` Use resultVersion=${JSON.stringify(record.resultVersion)}.` : "";
+          throw new Error(`Council dossier requires the exact resultVersion.${expected}`);
+        }
         if (
           !Number.isSafeInteger(offset) ||
           offset < 0 ||
@@ -1470,9 +1491,12 @@ export class DelegationManager {
             throw new Error(
               "review_evidence_required: Successful host workspace inspection or bound artifact corroboration is required. Static document review does not require executable tests and does not prove tests ran.",
             );
-          const fingerprint = await sourceFingerprint(target.cwd);
+          const { fingerprint, paths } = await captureSourceSnapshot(target.cwd);
           if (fingerprint !== proof.sourceFingerprint)
-            throw new Error("Source changed since review dispatch; dispatch a fresh review.");
+            throw new Error(
+              "Source changed since review dispatch; dispatch a fresh review." +
+                describeSourceChanges(proof.sourcePaths, paths),
+            );
           if (target.acceptance) throw new Error("This saved implementation result has already been accepted.");
           target.acceptance = {
             ...input,
@@ -1617,7 +1641,8 @@ export class DelegationManager {
           // outstanding forever (4 of the 10 unacked jobs in c2fda568be6b).
           if (
             persistDelivery &&
-            ((inlineChars > 0 && inlinesResult(record) && output.length <= inlineChars) || record.status !== "complete")
+            ((inlineChars > 0 && inlinesResult(record) && resultModelView(record, output).length <= inlineChars) ||
+              record.status !== "complete")
           )
             this.noteFullDelivery(record.id, record.resultVersion, "notice");
           notifications.push(notification);
@@ -2005,6 +2030,13 @@ export async function saveDelegationToolResult(
     await fs.mkdir(toolArtifactDir(jobPath), { recursive: true });
     await fs.writeFile(path.join(toolArtifactDir(jobPath), fileName), body, "utf8");
     entries.push({ toolCallId, toolName, fileName, digest, bytes, capturedAt: new Date().toISOString() });
+    if (isMutationTool(toolName) && output && typeof output === "object") {
+      const mutation = output as { success?: boolean; preview?: boolean };
+      const paths = mutation.success && !mutation.preview ? attemptedWritePaths([{ toolName, input }]) : undefined;
+      if (paths?.length) {
+        record.writtenPaths = [...new Set([...(record.writtenPaths ?? []), ...paths])].slice(-WRITTEN_PATHS_PER_JOB);
+      }
+    }
     await writeRecord(jobPath, record);
   });
 }
@@ -2035,13 +2067,17 @@ export async function completeDelegation(
     if (record.kind === "council") record.councilReport = writeCouncilReport(jobPath, record, output);
     if (record.reviewOf) {
       if (!record.hostReview) throw new Error("Review is missing its host source snapshot.");
-      record.hostReview.sourceUnchanged = (await sourceFingerprint(record.cwd)) === record.hostReview.sourceFingerprint;
+      const snapshot = await captureSourceSnapshot(record.cwd);
+      record.hostReview.sourceUnchanged = snapshot.fingerprint === record.hostReview.sourceFingerprint;
       record.hostReview.toolEvidence = toolEvidence ?? [];
       record.hostReview.verdict = record.planRevalidation
         ? parsePlanRevalidationVerdict(output)
         : parseReviewVerdict(output);
       if (!record.hostReview.sourceUnchanged)
-        throw new Error("Review modified source or source changed during review; fresh review required.");
+        throw new Error(
+          "Review modified source or source changed during review; fresh review required." +
+            describeSourceChanges(record.hostReview.sourcePaths, snapshot.paths),
+        );
     }
     if (record.planRevalidation) {
       assertPlanReviewCurrent(record.cwd, record.planReview!);
@@ -2146,8 +2182,8 @@ export async function failDelegation(
     if (record.status !== "running") return;
     if (opts.failureKind === "rate-limited") {
       error = rateLimitedDelegationError(error);
-      record.failureKind = "rate-limited";
     }
+    if (opts.failureKind) record.failureKind = opts.failureKind;
     // `error` is a caught failure's text from the delegated run. It reaches TWO
     // durable artifacts — the job JSON (`record.error`, via writeRecord) and the
     // rendered `.md` (`renderOutput`'s `**Error:**` line + the body fallback) —
@@ -2208,7 +2244,19 @@ async function writeRecord(filePath: string, record: StoredDelegation): Promise<
   const tempPath = `${filePath}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(tempPath, JSON.stringify(record, null, 2), "utf8");
-    await fs.rename(tempPath, filePath);
+    // Retry the rename while this writer still owns the job lock. Retrying the
+    // whole locked callback could repeat side effects already performed.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(tempPath, filePath);
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (attempt >= 2 || (code !== "EPERM" && code !== "EBUSY")) throw err;
+        logger.file("debug", "storage", "Retrying delegation manifest rename", { filePath, code, attempt });
+        await new Promise((resolve) => setTimeout(resolve, retryBackoffMs(attempt)));
+      }
+    }
   } finally {
     await fs.rm(tempPath, { force: true });
   }
@@ -2319,6 +2367,7 @@ function renderOutput(record: StoredDelegation, content: string): string {
         ]
       : []),
     ...(record.failureRecovery ? [failureRecoveryGuidance(record.failureRecovery)] : []),
+    ...(record.writtenPaths?.length ? [`**Host-recorded write paths:** ${JSON.stringify(record.writtenPaths)}`] : []),
     ...(record.councilReport
       ? [
           `**Council dossier digest:** ${record.councilReport.digest}`,
@@ -2374,6 +2423,15 @@ export function inlineResultChars(env: NodeJS.ProcessEnv = process.env): number 
 
 export const INLINE_RESULT_BEGIN = "<<<delegation-result";
 export const INLINE_RESULT_END = "delegation-result>>>";
+const FULL_INLINE_RESULT_LABEL = "Result (complete, inline below; no delegation_read needed):";
+
+export function delegationNoticeIdentity(notice: string): string | undefined {
+  const match =
+    /^Background agent (?:complete|failed|cancelled): `[^`\r\n]+`\r?\njobId=([^\r\n]+)\r?\nresultVersion=([a-f0-9]{64})(?:\r?\n|$)/u.exec(
+      notice,
+    );
+  return match ? `${match[1]}:${match[2]}` : undefined;
+}
 
 /**
  * Plan-review councils and their revalidations keep the explicit read: reading
@@ -2548,7 +2606,7 @@ function formatNotification(record: StoredDelegation, output?: string, inlineCha
     const view = resultModelView(record, output);
     lines.push(
       view.length <= inlineChars
-        ? "Result (complete, inline below; no delegation_read needed):"
+        ? FULL_INLINE_RESULT_LABEL
         : "Result (first part inline below; read only the remainder via the next-page delegation_read it names):",
     );
     lines.push(INLINE_RESULT_BEGIN, pageResultText(record.id, view, 0, inlineChars), INLINE_RESULT_END);
@@ -2579,6 +2637,11 @@ function toDelegationRun(record: StoredDelegation): DelegationRun {
           : "pending",
     ...(record.failureKind ? { failureKind: record.failureKind } : {}),
     ...(record.failureRecovery ? { failureRecovery: record.failureRecovery } : {}),
+    effects: {
+      edits: record.toolArtifacts?.filter(({ toolName }) => isMutationTool(toolName)).length ?? 0,
+      commands: record.toolArtifacts?.filter(({ toolName }) => isWorkerCommandTool(toolName)).length ?? 0,
+    },
+    ...(record.writtenPaths?.length ? { writtenPaths: [...record.writtenPaths] } : {}),
     ...(record.writeScope !== undefined
       ? { writeScope: [...record.writeScope], writeScopeVersion: record.writeScopeVersion }
       : {}),

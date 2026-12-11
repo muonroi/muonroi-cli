@@ -740,11 +740,13 @@ async function runHeadless(
   session?: string,
   permissionMode: PermissionMode = "safe",
   councilAutoAnswer?: CouncilAutoAnswerer | null,
+  explicitStepLimit?: number,
 ) {
   const agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
     session,
     batchApi,
     permissionMode,
+    explicitStepLimit,
   });
   const prelude = renderHeadlessPrelude(format, agent.getSessionId() || undefined);
   if (prelude.stdout) process.stdout.write(prelude.stdout);
@@ -1030,7 +1032,9 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
 
     if (!result.success) {
       const failure = result.output || result.error || "Background delegation failed.";
-      await failDelegation(jobPath, failure, output, { failureKind: delegationFailureKind(failure) });
+      await failDelegation(jobPath, failure, output, {
+        failureKind: result.failureKind ?? delegationFailureKind(failure),
+      });
       return;
     }
 
@@ -1153,7 +1157,7 @@ program
   .option("--format <format>", "Headless output format: text or json", parseHeadlessOutputFormat, "text")
   .option("-s, --session <id>", "Continue a saved session by id, or use 'latest'")
   .option("--background-task-file <path>", "Run a persisted background delegation")
-  .option("--max-tool-rounds <n>", "Max tool execution rounds (ultimate runaway safety net)", "120")
+  .option("--max-tool-rounds <n>", "Main-agent step limit in headless streaming mode (interactive soft cap)", "120")
   .option("--batch-api", "Use xAI Batch API for model calls (async, lower cost)")
   .option(
     "--permission <mode>",
@@ -1508,6 +1512,14 @@ program
     const councilAutoAnswer = createHeadlessCouncilAutoAnswerer({
       file: councilAnswersFile,
     });
+    let explicitStepLimit: number | undefined;
+    if ((options.verify || options.prompt) && program.getOptionValueSource("maxToolRounds") === "cli") {
+      const rawLimit = stringOption(options.maxToolRounds) ?? "";
+      const count = Number(rawLimit);
+      if (!/^\d+$/.test(rawLimit) || !Number.isSafeInteger(count) || count < 1)
+        program.error("--max-tool-rounds must be a positive integer.");
+      explicitStepLimit = count;
+    }
 
     if (options.verify) {
       const verifyError = getVerifyCliError({ hasPrompt: Boolean(options.prompt), hasMessageArgs: message.length > 0 });
@@ -1527,6 +1539,7 @@ program
         options.session,
         options.permission as PermissionMode,
         councilAutoAnswer,
+        explicitStepLimit,
       );
       return;
     }
@@ -1543,6 +1556,7 @@ program
         options.session,
         options.permission as PermissionMode,
         councilAutoAnswer,
+        explicitStepLimit,
       );
       return;
     }

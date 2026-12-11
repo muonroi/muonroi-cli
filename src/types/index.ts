@@ -86,7 +86,7 @@ export type DelegationStatus = "running" | "complete" | "error" | "cancelled";
  * budget — the account budget is shared by every agent, so the right response is
  * to wait / launch fewer, not to re-launch at once.
  */
-export type DelegationFailureKind = "rate-limited";
+export type DelegationFailureKind = "rate-limited" | "budget_exhausted";
 
 /** Host observations, never a diagnosis of why a provider/harness failed. */
 export interface DelegationFailureRecovery {
@@ -134,6 +134,9 @@ export interface DelegationRun {
   /** Set on a failed delegation whose cause is known (see {@link DelegationFailureKind}). */
   failureKind?: DelegationFailureKind;
   failureRecovery?: DelegationFailureRecovery;
+  /** Native tool captures; commands include observed invocations, even those returning an error. */
+  effects?: { edits: number; commands: number };
+  writtenPaths?: string[];
 }
 
 export interface SubagentStatus {
@@ -274,6 +277,7 @@ export interface ToolResult {
   /** Host collected; never parsed from model claims. */
   reviewEvidence?: ReviewToolEvidence[];
   success: boolean;
+  failureKind?: DelegationFailureKind;
   /** Validated file diff only; no mutation was applied. */
   preview?: boolean;
   output?: string;

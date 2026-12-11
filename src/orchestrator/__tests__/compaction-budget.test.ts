@@ -51,6 +51,47 @@ const tokens = (ms: ModelMessage[]) => estimateConversationTokens("sys", ms);
 const text = (ms: ModelMessage[]) => JSON.stringify(ms);
 
 describe("enforceCompactionBudget", () => {
+  it("labels a truncated inline delegation result as partial", () => {
+    const messages: ModelMessage[] = [
+      {
+        role: "system",
+        content: `Background agent complete: \`fixture\`\nResult (complete, inline below; no delegation_read needed):\n${big("result", 12_000)}`,
+      },
+    ];
+    const result = enforceCompactionBudget(messages, {
+      systemPrompt: "sys",
+      softBudgetTokens: 500,
+      hardBudgetTokens: 0,
+      headCount: 0,
+      tail: new Set(),
+    });
+    expect(text(result.messages)).toContain("partial inline; use delegation_read for the full result");
+    expect(text(result.messages)).not.toContain("no delegation_read needed");
+  });
+
+  it("keeps encrypted replay reasoning and its tool-call identity under host-budget pressure", () => {
+    const messages = history(3);
+    const message = messages[3]!;
+    if (message.role !== "assistant" || !Array.isArray(message.content)) throw new Error("Missing fixture assistant");
+    const reasoning = {
+      type: "reasoning" as const,
+      text: "",
+      providerOptions: { openai: { itemId: "rs_budget_fixture", reasoningEncryptedContent: "fixture-encrypted" } },
+    };
+    message.content.unshift(reasoning);
+    const result = enforceCompactionBudget(messages, {
+      systemPrompt: "sys",
+      softBudgetTokens: 500,
+      hardBudgetTokens: 0,
+      headCount: 1,
+      tail: new Set(),
+    });
+    expect(result.level).toBe(1);
+    expect(result.messages[3]?.content).toEqual(
+      expect.arrayContaining([reasoning, expect.objectContaining({ type: "tool-call", toolCallId: "call_0" })]),
+    );
+    expect(text(result.messages)).not.toContain("REASONING_0");
+  });
   it("returns the input by identity when it already fits", () => {
     const ms = history(2);
     const r = enforceCompactionBudget(ms, {

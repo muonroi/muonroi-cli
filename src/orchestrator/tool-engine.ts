@@ -50,6 +50,7 @@
 //   - O1 (providerOptions shape forensics)  — extractProviderOptionsShape
 //   - reasoning-strip (provider quirk)       — turnCaps.sanitizeHistory
 
+import { safeParseJSON } from "@ai-sdk/provider-utils";
 import { type ModelMessage, type StopCondition, stepCountIs, streamText, type ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
@@ -168,6 +169,7 @@ import {
   getTopLevelCompactKeepLast,
   getTopLevelCompactTailBudgetChars,
   getTopLevelCompactThresholdChars,
+  getTopLevelCompactWindowFraction,
   getTopLevelToolBudgetChars,
   isAutoCouncilEnabled,
   isProviderDisabled,
@@ -193,7 +195,7 @@ import {
   findCompletionClaim,
   latestOpenTodos,
 } from "./completion-check.js";
-import { completionScopeGuidance, ownedCompletionScope } from "./completion-scope.js";
+import { completionScopeGuidance, ownedCompletionScope, ownedFlowTaskStage } from "./completion-scope.js";
 import { readContextPreservation } from "./context-preservation.js";
 import { buildConvergenceMirror } from "./convergence-mirror.js";
 import type { CouncilManager } from "./council-manager.js";
@@ -263,7 +265,12 @@ import {
   recordCompaction,
   recordElision,
 } from "./session-experience.js";
-import { attemptStallRescue, pushStallToolResult, type StallToolResult } from "./stall-rescue.js";
+import {
+  attemptStallRescue,
+  detectReplyLanguageHint,
+  pushStallToolResult,
+  type StallToolResult,
+} from "./stall-rescue.js";
 import {
   createStallWatchdog,
   STALL_ERROR_MESSAGE,
@@ -555,6 +562,26 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
  * are never cut short.
  */
 const RESPONSE_TOOL_SPAM_CAP = 3;
+
+async function hasPendingPlanReview(message: ModelMessage | undefined): Promise<boolean> {
+  if (message?.role !== "tool") return false;
+  for (const part of message.content) {
+    if (part.type !== "tool-result" || part.toolName !== "flow_plan_review") continue;
+    const output = part.output;
+    const parsed = output.type === "text" ? await safeParseJSON({ text: output.value }) : undefined;
+    const receipt = parsed?.success ? parsed.value : output.type === "json" ? output.value : undefined;
+    if (
+      receipt &&
+      typeof receipt === "object" &&
+      !Array.isArray(receipt) &&
+      receipt.ok === true &&
+      receipt.pending === true &&
+      receipt.nextAction === "await_background_result"
+    )
+      return true;
+  }
+  return false;
+}
 
 /**
  * Rewrites tool-result parts in the AI SDK's final response history if the
@@ -851,7 +878,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
     deps.bash.getCwd(),
     deps.messages,
     isContinuationPhrase(userMessage),
-    "orient",
+    ownedFlowTaskStage(deps.bash.getCwd(), deps.session?.id, deps.executionRole),
     isContinuationPhrase,
   );
   taskContext.contextProtection = deps.getContextProtection;
@@ -868,6 +895,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
   // A new provider attempt rebuilds tools; keep expensive review allowance
   // outside that loop just like the convene-council request counter.
   const planReviewBudget = deps.planReviewBudget ?? createPlanReviewBudget();
+  // Unlike the interactive soft cap, an explicit headless limit survives
+  // new stream attempts and includes tool-free answer synthesis.
+  let remainingMainSteps = deps.explicitStepLimit ?? Infinity;
+  const explicitLimitNotice = `\n\n[Stopped at --max-tool-rounds ${deps.explicitStepLimit}. Completed tool results are retained.]\n`;
   const COUNCIL_MAX_CONVENES_PER_TURN = (() => {
     const raw = Number.parseInt(process.env.MUONROI_MAX_CONVENES_PER_TURN ?? "", 10);
     return Number.isFinite(raw) && raw >= 1 ? raw : 1;
@@ -974,6 +1005,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
   try {
     streamAttempt: while (true) {
+      if (remainingMainSteps === 0) {
+        yield { type: "content", content: explicitLimitNotice };
+        yield { type: "done" };
+        return;
+      }
       // SAMR Phase 2: switch to fast model for tool-execution steps
       if (stepRouterPhase === "phase2" && phase2Runtime) {
         runtime = phase2Runtime;
@@ -2052,6 +2088,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // _ceilingHit and _ceilingHitAtStep are kept for telemetry: a
         // crossing event is logged for forensics, but no action is taken.
         const dynamicStopWhen = (async (state: { steps: ReadonlyArray<unknown> }) => {
+          if (remainingMainSteps === 0) return true;
           // A native plan-review allowance is a host resource limit, not a
           // model-overridable pattern hint. End tool execution and let the
           // existing tool-free finalization report the unresolved review.
@@ -2420,12 +2457,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 };
               })();
 
-              if (baseRes.messages) {
-                baseRes.messages = applyAnthropicPromptCaching(
-                  foldMidConversationSystemMessages(baseRes.messages),
-                  runtime.modelId,
-                ) as typeof stepMessages;
-              }
               // Convergence mirror — a "you are here" note reflecting the
               // turn's own tool-call history so the model can spot when it is
               // circling the same concept without converging (session
@@ -2451,7 +2482,16 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 ? attachReminderToMessages(projected, completionScopeGuidance(completionScope))
                 : projected;
               capturePromptBreakdown(scoped, sn);
-              return { ...baseRes, messages: scoped };
+              // Fold + cache markers run LAST, after every attach*/project* step:
+              // attachReminderToMessages falls back to pushing a fresh system
+              // message when the tail is not a tool result (step 0, user-steer
+              // tails), which re-creates the mid-conversation system message the
+              // provider rejects. Also covers the `r.messages === undefined` path.
+              const prepared = applyAnthropicPromptCaching(
+                foldMidConversationSystemMessages(scoped),
+                runtime.modelId,
+              ) as typeof stepMessages;
+              return { ...baseRes, messages: prepared };
             };
             // Compute the mirror once per prepareStep call. Empty on early steps
             // or when there's no overlap signal — see buildConvergenceMirror.
@@ -2465,6 +2505,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             const { preserveFullContext: hasPreserve, keepToolIds: preservationIds } =
               readContextPreservation(stripped);
             const keepToolIds = [...new Set([...preservationIds, ...taskContext.working.retainedToolIds()])];
+            const currentTurnToolIds: string[] = [];
+            for (let i = stepMessages.length - 1; i >= 0; i--) {
+              const message = stepMessages[i]!;
+              if (message.role === "user") break;
+              if (message.role !== "tool" || !Array.isArray(message.content)) continue;
+              for (const part of message.content) {
+                if (part.type === "tool-result") currentTurnToolIds.push(part.toolCallId);
+              }
+            }
             // A replay may omit entire old tool pairs. Once explicitly pinned,
             // keep the restored prefix for this turn; the compactor's history
             // slice runs before its per-result KEEP filtering and could drop
@@ -2559,8 +2608,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               label: "top-level",
               envelopeChars,
               contextWindowTokens,
-              contextFillRatio: reasoningFillRatio,
-              keepToolIds: keepToolIds.length ? keepToolIds : undefined,
+              contextFillRatio: getTopLevelCompactWindowFraction() ?? reasoningFillRatio,
+              keepToolIds: [...keepToolIds, ...currentTurnToolIds],
               stripOldReasoning: isReasoningModel,
               tailBudgetChars: topLevelCompactTailBudget,
             });
@@ -2876,6 +2925,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           ...turnMaxOutputTokensParam,
           ...(Object.keys(providerOpts).length > 0 ? { providerOptions: providerOpts } : {}),
           experimental_onStepStart: (event: unknown) => {
+            remainingMainSteps--;
             stepNumber = getStepNumber(event, stepNumber + 1);
           },
           onStepFinish: (event) => {
@@ -3271,7 +3321,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 type: "function",
                 function: { name: part.toolName, arguments: JSON.stringify(part.input ?? {}) },
               };
-              let tr = toToolResult(part.output);
+              let tr = toToolResult(part.output, part.toolName);
 
               // Vision Bridge: proxy image-bearing tool results for text-only models (any tool, not just MCP)
               try {
@@ -4091,7 +4141,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // over the gathered tool outputs. forcedFinalize has its own
                 // stall timeout, so a still-dead provider just falls through.
                 let _rescued: string | null = null;
-                if (turnToolResults.length > 0 && !toolActivityExpired) {
+                if (turnToolResults.length > 0 && !toolActivityExpired && remainingMainSteps > 0) {
                   try {
                     const _userText =
                       typeof userModelMessage?.content === "string"
@@ -4102,7 +4152,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       userText: _userText.slice(0, 4000),
                       toolResults: turnToolResults,
                       system: typeof systemForModel === "string" ? systemForModel : undefined,
-                      finalize: (a) => forcedFinalize({ model: runtime.model, messages: a.messages, system: a.system }),
+                      finalize: (a) => {
+                        remainingMainSteps--;
+                        return forcedFinalize({
+                          model: runtime.model,
+                          messages: a.messages,
+                          system: a.system,
+                          providerOptions: providerOpts,
+                        });
+                      },
                     });
                   } catch {
                     _rescued = null;
@@ -4308,7 +4366,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // dangling assistant tool-call WITHOUT its tool-result (only assistant
         // msgs are pushed), corrupting Phase 2's history. Fall through instead
         // so the buffered answer is yielded + persisted on this turn.
-        if (stepRouterPhase === "phase1" && phase1HadToolCalls && !responseToolCalled) {
+        if (stepRouterPhase === "phase1" && phase1HadToolCalls && !responseToolCalled && remainingMainSteps > 0) {
           try {
             const phase1Response = await result.response;
             // Append only new messages (assistant message with tool calls)
@@ -4424,12 +4482,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // Skip when 4B ceiling already triggered its own forcedFinalize
             // below — running both would double-bill and duplicate text.
             let _f6SynthesisText: string | null = null;
-            const _f6LastMsg = scrubbed[scrubbed.length - 1] as { role?: string; content?: unknown } | undefined;
+            const _f6LastMsg = scrubbed.at(-1);
             const _f6LastRole = _f6LastMsg?.role ?? "none";
             let _f6Outcome:
               | "skip_ceiling"
               | "skip_has_text"
               | "skip_response_tool"
+              | "skip_explicit_limit"
+              | "pending_review"
               | "fired_empty"
               | "fired_text"
               | "error" = "skip_ceiling";
@@ -4459,13 +4519,32 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               })();
               if (!_needsSynthesis) {
                 _f6Outcome = "skip_has_text";
+              } else if (await hasPendingPlanReview(_f6LastMsg)) {
+                // FLOW intentionally paused for a background job. The receipt is
+                // enough to close this turn without a provider call or a verdict.
+                const pending =
+                  detectReplyLanguageHint(userMessage) === "Vietnamese"
+                    ? "Đã gửi plan đi review ở nền. FLOW đang chờ kết quả review."
+                    : "Plan review is running in the background. FLOW is waiting for the review result.";
+                _f6SynthesisText = pending;
+                _f6Outcome = "pending_review";
+                const content = assistantText.length ? `\n\n${pending}` : pending;
+                assistantText += content;
+                yield { type: "content", content };
+              } else if (remainingMainSteps === 0) {
+                _f6Outcome = "skip_explicit_limit";
+                _f6SynthesisText = explicitLimitNotice;
+                assistantText += explicitLimitNotice;
+                yield { type: "content", content: explicitLimitNotice };
               } else {
                 const _f6Start = Date.now();
                 try {
+                  remainingMainSteps--;
                   const _ff = await forcedFinalize({
                     model: runtime.model,
                     messages: [..._topMessagesForCall, ...scrubbed] as unknown[],
                     system: typeof systemForModel === "string" ? systemForModel : undefined,
+                    providerOptions: providerOpts,
                   });
                   _f6Elapsed = Date.now() - _f6Start;
                   _f6ChunkChars = (_ff.text ?? "").length;
@@ -4494,6 +4573,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             }
             if ((_f6Outcome === "error" || _f6Outcome === "fired_empty") && !signal.aborted) {
               retryEmptyFinal =
+                remainingMainSteps > 0 &&
                 _f6MarkupFailure &&
                 !_toolsAreEmpty &&
                 emptyFinalRecoveries < 1 &&
@@ -4552,7 +4632,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               finishReason: _lastFinishReason,
               answeredElsewhere: responseToolCalled || _f6SynthesisText !== null,
               continuations: outputLimitContinuations,
-              cap: outputLimitContinuationCap,
+              cap: remainingMainSteps > 0 ? outputLimitContinuationCap : 0,
             });
 
             // Summary-phase grounding check (Agent Operating Contract, runtime
@@ -4958,6 +5038,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // warning. No cap exists inside `/ideal`, so no such warning there.
         if (
           _lastFinishReason === "tool-calls" &&
+          deps.explicitStepLimit === undefined &&
           Number.isFinite(_stepLimits.softCap) &&
           stepNumber >= deps.maxToolRounds - 1
         ) {

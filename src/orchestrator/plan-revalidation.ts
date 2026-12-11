@@ -133,12 +133,14 @@ export function readRevalidationSource(
   if (hash(body) !== expected.resultVersion)
     throw new Error("plan_revalidation_refused: Original council result digest changed.");
   if (source.councilReport) {
-    if (
-      source.planReviewDossierReadVersion !== expected.resultVersion ||
-      !body.includes(`**Council dossier digest:** ${source.councilReport.digest}`)
-    ) {
-      throw new Error("plan_revalidation_refused: Read the original council findings dossier first.");
-    }
+    if (!body.includes(`**Council dossier digest:** ${source.councilReport.digest}`))
+      throw new Error("plan_revalidation_refused: Original council dossier digest changed.");
+    if (source.planReviewDossierReadVersion !== expected.resultVersion)
+      throw new Error(
+        "plan_revalidation_refused: Read the original council findings dossier first with delegation_read(" +
+          JSON.stringify({ id: source.id, toolCallId: "report:findings.json", resultVersion: expected.resultVersion }) +
+          ").",
+      );
     for (const name of source.councilReport.files) readCouncilReport(jobPath, source, name);
   }
   const marker = "\n---\n";

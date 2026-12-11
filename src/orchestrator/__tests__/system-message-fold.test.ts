@@ -54,6 +54,12 @@ describe("foldMidConversationSystemMessages — prompt-cache prefix", () => {
       { role: "assistant", content: "a" },
       { role: "system", content: "no user anywhere" },
     ];
-    expect(foldMidConversationSystemMessages(orphan)).toEqual(orphan);
+    expect(foldMidConversationSystemMessages(orphan)).toEqual([
+      orphan[0],
+      { role: "user", content: [{ type: "text", text: `${FOLDED_SYSTEM_PREFIX}\nno user anywhere` }] },
+    ]);
+    expect(foldMidConversationSystemMessages([...previousTurn, { role: "system", content: " " }])).toEqual(
+      previousTurn,
+    );
   });
 });

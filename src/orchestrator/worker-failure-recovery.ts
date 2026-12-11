@@ -18,6 +18,10 @@ export function isMutationTool(toolName: string): boolean {
   return MUTATIONS.has(toolName);
 }
 
+export function isWorkerCommandTool(toolName: string): boolean {
+  return COMMANDS.has(toolName);
+}
+
 /**
  * File paths named by captured mutation calls, newest last, de-duplicated.
  * Read from the saved tool inputs (`file_path`/`path`), so they say which files

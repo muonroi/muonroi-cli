@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reportCleanupFailure } from "../../__test-stubs__/cleanup";
 import { withFileLock } from "../file-lock.js";
 
@@ -46,6 +46,33 @@ describe("withFileLock", () => {
     });
     await Promise.all([p1, p2]);
     expect(order).toEqual([1, 2, 3, 4]);
+  });
+
+  it.each(["EEXIST", "EPERM"])("runs the locked callback only once when it throws %s", async (code) => {
+    let runs = 0;
+    const failure = Object.assign(new Error("review completion write failed"), { code });
+    await expect(
+      withFileLock(
+        tmpFile,
+        async () => {
+          runs++;
+          throw failure;
+        },
+        { timeoutMs: 35, retryDelays: [1] },
+      ),
+    ).rejects.toBe(failure);
+    expect(runs).toBe(1);
+    await expect(fs.stat(`${tmpFile}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("allows the final exclusive open when a holder releases at the timeout boundary", async () => {
+    const open = vi.spyOn(fs, "open").mockRejectedValueOnce(Object.assign(new Error("held"), { code: "EEXIST" }));
+    try {
+      await expect(withFileLock(tmpFile, async () => "acquired", { timeoutMs: 0 })).resolves.toBe("acquired");
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it("different paths do NOT block each other", async () => {

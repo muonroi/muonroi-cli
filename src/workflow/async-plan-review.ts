@@ -7,6 +7,7 @@ import { planningArtifact, planningRoot } from "./paths.js";
 export interface PlanReviewDispatch {
   depth: string;
   revisionCycle: number;
+  expectedCwd?: string;
   revalidation?: PlanReviewRead & { reason: string; planBody?: string };
 }
 
@@ -21,6 +22,7 @@ export interface PlanReviewBinding extends PlanReviewDispatch {
 export interface PlanReviewRead {
   jobId: string;
   resultVersion: string;
+  expectedCwd?: string;
 }
 
 export interface CompletedPlanReview {

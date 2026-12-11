@@ -123,6 +123,9 @@ function listedCommand(rest: string): string | undefined {
  * never matches. Spans that native grep/read_file already cover are ignored.
  */
 export function detectCommandRequirements(text: string): CommandRequirement[] {
+  // A complete verbatim file body is data. Keep both sides visible to the
+  // detector, and leave unmatched markers alone.
+  text = text.replace(/^---BEGIN FILE---[ \t]*\r?\n[\s\S]*?^---END FILE---[ \t]*\r?$/gm, "");
   const hits: CommandRequirement[] = [];
   for (const match of text.matchAll(RUN_VERB)) {
     const index = match.index ?? 0;

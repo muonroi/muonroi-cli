@@ -924,6 +924,32 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       handle.uninstall();
     }
   });
+
+  it("surfaces a plain provider rejection without copying private request fields", async () => {
+    const rejection = {
+      statusCode: 400,
+      error: { message: "Invalid replay item", code: "invalid_request" },
+      responseHeaders: { "x-trace-id": "plain-rejection-fixture" },
+      finishReason: "error",
+      requestBodyValues: { prompt: "PRIVATE_REQUEST_FIXTURE" },
+    };
+    const handle = installMockModel({ fixture: { stream: [{ type: "error", error: rejection }] } });
+    try {
+      const result = await new StreamRunner(makeDeps()).run({
+        agent: "explore",
+        description: "Inspect",
+        prompt: "Read evidence",
+      });
+      expect(result.success).toBe(false);
+      expect(result.output).toContain("HTTP 400: Invalid replay item");
+      expect(result.output).toContain("invalid_request");
+      expect(result.output).toContain("plain-rejection-fixture");
+      expect(result.output).toContain("finishReason=error");
+      expect(result.output).not.toContain("PRIVATE_REQUEST_FIXTURE");
+    } finally {
+      handle.uninstall();
+    }
+  });
   it("fails final synthesis without replaying tools that already ran", async () => {
     const error = new APICallError({
       message: "Synthesis rate limited",
@@ -1219,6 +1245,70 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       expect(JSON.stringify(log.mock.calls)).not.toContain("PRIVATE_SENTINEL");
     } finally {
       log.mockRestore();
+      handle.uninstall();
+    }
+  });
+
+  it("folds late system guidance at the worker's first request and tool-free follow-up", async () => {
+    const limited = textOnlyStream("Partial result.");
+    const finish = limited.at(-1);
+    if (finish?.type !== "finish") throw new Error("Missing fixture finish");
+    finish.finishReason = { unified: "length", raw: "length" };
+    const handle = installMockModel({ fixture: { stream: [limited, textOnlyStream("Final result.")] } });
+    const runner = new StreamRunner(makeDeps());
+    const request = { agent: "explore", description: "Inspect", prompt: "Keep this task objective." };
+    try {
+      const setup = await runner.setup(request);
+      if (setup.kind !== "prepared") throw new Error("Expected prepared fixture");
+      setup.prepared.childMessages.push(
+        { role: "assistant", content: "Prior worker progress." },
+        { role: "system", content: "WORKER_BACKGROUND_NOTICE_FIXTURE" },
+      );
+      vi.spyOn(runner, "setup").mockResolvedValue(setup);
+      const result = await runner.run(request);
+      expect(result.success).toBe(true);
+      expect(handle.model.doStreamCalls).toHaveLength(2);
+      for (const call of handle.model.doStreamCalls) {
+        const firstConversationMessage = call.prompt.findIndex((message) => message.role !== "system");
+        expect(call.prompt.slice(firstConversationMessage).some((message) => message.role === "system")).toBe(false);
+        expect(
+          call.prompt.some(
+            (message) =>
+              message.role === "user" && JSON.stringify(message.content).includes("WORKER_BACKGROUND_NOTICE_FIXTURE"),
+          ),
+        ).toBe(true);
+      }
+      expect(handle.model.doStreamCalls[1]?.tools ?? []).toHaveLength(0);
+    } finally {
+      handle.uninstall();
+    }
+  });
+
+  it("stops after five budget refusals without running the blocked worker tools", async () => {
+    const handle = installMockModel({
+      fixture: {
+        stream: Array.from({ length: 8 }, (_, i) =>
+          toolCallStream({
+            toolCallId: `over-budget-${i}`,
+            toolName: "todo_write",
+            input: { todos: [{ id: `todo-${i}`, subject: "Budget fixture", status: "pending" }] },
+          }),
+        ),
+      },
+    });
+    const runner = new StreamRunner(makeDeps());
+    const request = { agent: "general", description: "Complete the work", prompt: "Follow the assigned task." };
+    try {
+      const setup = await runner.setup(request);
+      if (setup.kind !== "prepared") throw new Error("Expected prepared fixture");
+      const cap = setup.prepared.subAgentCapState;
+      cap.cumulative = cap.hardMax!;
+      vi.spyOn(runner, "setup").mockResolvedValue(setup);
+      const result = await runner.run(request);
+      expect(result).toMatchObject({ success: false, failureKind: "budget_exhausted" });
+      expect(cap.hardRefusals).toBe(5);
+      expect(handle.model.doStreamCalls).toHaveLength(5);
+    } finally {
       handle.uninstall();
     }
   });

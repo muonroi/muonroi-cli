@@ -148,6 +148,8 @@ export interface ProcessMessageObserver {
 }
 
 export interface AgentOptions {
+  /** Main-agent streaming steps per turn when the headless CLI sets an explicit limit. */
+  explicitStepLimit?: number;
   /** Host-inherited billing source after a subscription fallback, never model-selected. */
   authMode?: import("../providers/subscription-fallback.js").ProviderAuthMode;
   /** User-facing agents coordinate; internal execution must declare a worker/infrastructure role. */

@@ -195,7 +195,7 @@ describe("native task-aware context pruning", () => {
     expect(w.block()).not.toContain("OLD_DECISION");
     expect(w.block()).toContain("CURRENT_DECISION");
     expect(w.project(history)).toEqual(history);
-    expect(w.update({ action: "reset", expected_revision: 0 }).error).toContain("revision");
+    expect(w.update({ action: "reset", expected_revision: 0 }).error).toContain(`current: ${w.snapshot().revision}`);
     expect(select(w, { archive: [{ turn_id: `turn-${"a".repeat(24)}`, reason: "unknown" }] }).error).toBeDefined();
     expect(select(w, { decisions: ["x".repeat(501)] }).error).toBeDefined();
   });
@@ -264,6 +264,9 @@ describe("native task-aware context pruning", () => {
     const inventory = await run({ topic: "working_set", action: "inspect" });
     expect(inventory.error).toBeUndefined();
     expect(inventory.turns).toHaveLength(2);
+    expect(inventory.turns[0]).not.toHaveProperty("tool_ids");
+    const detailed = await run({ topic: "working_set", action: "inspect", include_tool_ids: true });
+    expect(detailed.turns[0]).toHaveProperty("tool_ids");
     const selected = await run({
       topic: "working_set",
       action: "update",
@@ -276,6 +279,19 @@ describe("native task-aware context pruning", () => {
       archive: [{ turn_id: inventory.turns[0].id, reason: "Packaging completed; unrelated to council" }],
     });
     expect(selected.error).toBeUndefined();
+    const rejected = await run({
+      topic: "working_set",
+      action: "update",
+      expected_revision: selected.revision,
+      decisions: ["x".repeat(501)],
+    });
+    expect(rejected).toMatchObject({
+      success: false,
+      revision: selected.revision,
+      computed_total: expect.any(Number),
+      violations: [expect.stringContaining("decisions")],
+    });
+    expect(rejected).not.toHaveProperty("turns");
     const prepared = projectTaskContext(history, context, "orchestrator");
     expect(JSON.stringify(prepared)).not.toContain("STALE_PACKAGING_LOG");
     expect(JSON.stringify(prepared)).toContain("ACTIVE_COUNCIL_EVIDENCE");

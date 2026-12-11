@@ -7,9 +7,10 @@
  * kept-tail reasoning is never stripped. The real job's last request was
  * est 105,939 > 100,000 tokens and the gate failed the job.
  */
-import type { ModelMessage } from "ai";
-import { afterEach, describe, expect, it } from "vitest";
-import { analyzePrompt, type CallComposition, enforceCeiling } from "../../providers/model-gate.js";
+import { generateText, type ModelMessage } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { analyzePrompt, type CallComposition, enforceCeiling, wrapModelWithGate } from "../../providers/model-gate.js";
 import { compactSubAgentMessages, fitSubAgentMessagesToCeiling } from "../subagent-compactor.js";
 
 const SYSTEM = "s".repeat(44_000); // worker system prompt size measured in the job (43,987 chars)
@@ -71,6 +72,7 @@ function workerHistory(steps: number, tailReasoningChars = 60_000): ModelMessage
 const savedThrow = process.env.MUONROI_GATE_THROW_MAX_TOKENS;
 const savedMode = process.env.MUONROI_GATE_CEILING;
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (savedThrow === undefined) delete process.env.MUONROI_GATE_THROW_MAX_TOKENS;
   else process.env.MUONROI_GATE_THROW_MAX_TOKENS = savedThrow;
   if (savedMode === undefined) delete process.env.MUONROI_GATE_CEILING;
@@ -176,5 +178,34 @@ describe("fitSubAgentMessagesToCeiling", () => {
     expect(fit.fitted).toBe(false);
     expect(fit.estAfter).toBeLessThan(fit.estBefore);
     expect(gateWouldThrow(fit.messages)).toBe(true);
+  });
+
+  it("blocks transport when required replay reasoning exceeds the hard ceiling", async () => {
+    vi.stubEnv("MUONROI_GATE", "1");
+    vi.stubEnv("MUONROI_GATE_CEILING", "throw");
+    vi.stubEnv("MUONROI_GATE_THROW_MAX_TOKENS", "25000");
+    const history = workerHistory(4, 80_000);
+    const latest = history.at(-2)!;
+    if (latest.role !== "assistant" || !Array.isArray(latest.content)) throw new Error("Expected a replay turn");
+    const thinking = latest.content[0];
+    if (thinking?.type !== "reasoning") throw new Error("Expected reasoning before the tool call");
+    latest.content[0] = { ...thinking, providerOptions: { openai: { itemId: "rs_required" } } };
+
+    const fit = fitSubAgentMessagesToCeiling(history, { budgetTokens: 22_500, measureTokens: measure });
+    expect(fit.level).toBe(3);
+    expect(fit.fitted).toBe(false);
+    expect(fit.messages.at(-2)).toEqual(latest);
+    expect(fit.messages.at(-1)).toEqual(history.at(-1));
+    const doGenerate = vi.fn(() => {
+      throw new Error("Transport called");
+    });
+    const gated = wrapModelWithGate(new MockLanguageModelV3({ doGenerate }), {
+      stage: "subagent",
+      modelId: "worker-model",
+    });
+    await expect(generateText({ model: gated, system: SYSTEM, messages: fit.messages, maxRetries: 0 })).rejects.toThrow(
+      /^Input ceiling exceeded on 'subagent' call/,
+    );
+    expect(doGenerate).not.toHaveBeenCalled();
   });
 });

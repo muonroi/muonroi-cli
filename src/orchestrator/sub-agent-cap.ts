@@ -45,6 +45,7 @@
 import { createHash } from "node:crypto";
 import type { ToolSet } from "ai";
 import { isGuardRejectableCall } from "../tools/arg-guard.js";
+import { isContextUpdateRefusal } from "../tools/context-load.js";
 import { anchorIsProvablyGone, type DedupCallContext, readCallContext, toIdSet } from "./tool-result-visibility.js";
 
 /**
@@ -110,6 +111,8 @@ export interface SubAgentCapOptions {
   highTierChars?: number;
   /** Identifier surfaced in budget-exhaustion stubs (for debugging). Default "sub-agent". */
   label?: string;
+  /** Worker-only count of refused tool calls allowed before the stream halts. */
+  maxHardRefusals?: number;
 }
 
 // Fallback ONLY — used when wrapToolSetWithCap gets no maxCumulativeChars.
@@ -135,6 +138,8 @@ export interface SubAgentCapState {
    * tier only trims harder, and tools still work.
    */
   exhausted: boolean;
+  hardRefusals?: number;
+  maxHardRefusals?: number;
   /** Number of duplicate-output detections (telemetry / tests). */
   dedupHits: number;
   /**
@@ -320,6 +325,7 @@ function wrapInternal(tools: ToolSet, state: SubAgentCapState): ToolSet {
         // malformed shape instead of repairing it.
         if (isGuardRejectableCall(tool, name, input)) return await innerExecute(input, ctx);
         const result = await innerExecute(input, ctx);
+        if (isContextUpdateRefusal(name, result)) return result;
         return compressResult(state, result, readCallContext(ctx));
       },
     } as ToolSet[string];
@@ -360,12 +366,40 @@ export function wrapToolSetWithCap(
     midTierChars: opts.midTierChars ?? DEFAULT_MID_TIER_CHARS,
     highTierChars: opts.highTierChars ?? DEFAULT_HIGH_TIER_CHARS,
     label: opts.label ?? "sub-agent",
+    maxHardRefusals: opts.maxHardRefusals,
   };
   return {
     tools: wrapInternal(tools, state),
     state,
     rewrap: (next: ToolSet) => wrapInternal(next, state),
   };
+}
+
+export function workerToolBudgetExhausted(state?: SubAgentCapState): boolean {
+  return state?.maxHardRefusals !== undefined && (state.hardRefusals ?? 0) >= state.maxHardRefusals;
+}
+
+/** Refuse before tools or evidence collection run, including uncapped verification output. */
+export function wrapWorkerToolBudget(tools: ToolSet, state: SubAgentCapState): ToolSet {
+  return Object.fromEntries(
+    Object.entries(tools).map(([name, tool]) => {
+      const execute = tool.execute;
+      if (!execute) return [name, tool];
+      return [
+        name,
+        {
+          ...tool,
+          execute: async (...args: Parameters<NonNullable<typeof tool.execute>>) => {
+            if (state.exhausted || state.cumulative >= (state.hardMax ?? state.max)) {
+              state.hardRefusals = (state.hardRefusals ?? 0) + 1;
+              return compressForCap(state, "");
+            }
+            return await execute(...args);
+          },
+        },
+      ];
+    }),
+  ) as ToolSet;
 }
 
 /**
