@@ -9,7 +9,12 @@
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import { displayedRecallEntries } from "../ee/native-context.js";
 import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
-import type { AskUserAskInfo, AskUserOption } from "../orchestrator/ask-user.js";
+import {
+  type AskUserAskInfo,
+  type AskUserOption,
+  askUserVisibleText,
+  resolveAskUserJobReferences,
+} from "../orchestrator/ask-user.js";
 import { requestProactiveCompact } from "../orchestrator/compact-request.js";
 import { requestCouncilConvene } from "../orchestrator/council-request.js";
 import { findInternalId, nonToolCallIdKind, wrongIdKindPointer } from "../orchestrator/internal-ids.js";
@@ -174,6 +179,9 @@ interface ToolRegistryOpts {
    * that can never be answered.
    */
   askUser?: (info: AskUserAskInfo) => Promise<string>;
+  resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
+  /** Retain the original text before trimming a worker's command result. */
+  retainWorkerBashOutput?: (toolCallId: string, output: string) => boolean;
   /**
    * Feature B2 — when provided, the `enter_ideal` tool is registered so the agent
    * can request entry into /ideal product-loop mode after the user agreed to start
@@ -254,11 +262,16 @@ function resolveMaxToolOutputChars(): number {
 }
 
 export const MAX_TOOL_OUTPUT_CHARS = resolveMaxToolOutputChars();
+const WORKER_COMMAND_PREVIEW_CHARS = 8_000;
 
-export function truncateOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
+export function truncateOutput(
+  text: string,
+  maxChars = MAX_TOOL_OUTPUT_CHARS,
+  recovery = "full output in transcript",
+): string {
   if (text.length <= maxChars) return text;
   const half = Math.floor(maxChars / 2);
-  return `${text.slice(0, half)}\n\n... [${text.length - maxChars} chars truncated; full output in transcript] ...\n\n${text.slice(-half)}`;
+  return `${text.slice(0, half)}\n\n... [${text.length - maxChars} chars truncated; ${recovery}] ...\n\n${text.slice(-half)}`;
 }
 
 /**
@@ -307,11 +320,12 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
   }
 }
 
+function toolResultText(result: ToolResult): string {
+  return result.success ? (result.output ?? "OK") : `ERROR: ${result.error ?? result.output ?? "Unknown error"}`;
+}
+
 function formatResult(result: ToolResult): string {
-  if (result.success) {
-    return truncateOutput(result.output ?? "OK");
-  }
-  return truncateOutput(`ERROR: ${result.error ?? result.output ?? "Unknown error"}`);
+  return truncateOutput(toolResultText(result));
 }
 
 /**
@@ -477,6 +491,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     }),
     execute: async (input: any) => {
       const batch = Array.isArray(input.file_paths) && input.file_paths.length > 0 ? input.file_paths : [];
+      const outlineLargeReads = opts?.executionRole === "worker";
       if (batch.length > 20) return "ERROR: At most 20 files per read; split this request into explicit batches.";
       const budget = input.max_chars ?? MAX_TOOL_OUTPUT_CHARS;
       if (!Number.isSafeInteger(budget) || budget < 256 || budget > MAX_TOOL_OUTPUT_CHARS)
@@ -488,7 +503,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
         if (budget < batch.length * 512)
           return "ERROR: max_chars must allow at least 512 characters per batch file; narrow the batch or increase the budget.";
         const perFileCap = Math.max(256, Math.floor(budget / batch.length) - 256);
-        return formatResult(readFiles(batch, bash.getCwd(), fileTracker, perFileCap));
+        return formatResult(readFiles(batch, bash.getCwd(), fileTracker, perFileCap, outlineLargeReads));
       }
       const single = batch.length === 1 ? batch[0] : input.file_path;
       const result = readFiles(
@@ -496,6 +511,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
         bash.getCwd(),
         fileTracker,
         Math.max(1, budget - 256),
+        outlineLargeReads,
       );
       return formatResult(result);
     },
@@ -685,18 +701,17 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
             value: typeof o.value === "string" ? o.value : undefined,
           }))
           .filter((o) => o.label.length > 0);
-        const info: AskUserAskInfo = {
-          question,
-          context: typeof obj.context === "string" ? obj.context : undefined,
-          options: options.length > 0 ? options : undefined,
-          defaultIndex: typeof obj.defaultIndex === "number" ? obj.defaultIndex : undefined,
-        };
-        // Internal coordination IDs mean nothing to the user and asking about
-        // them is a recorded failure (the contract's "never ask the user for
-        // internal IDs"); the host refuses before a card is shown.
-        const internalId = findInternalId(
-          [question, info.context ?? "", ...options.flatMap((o) => [o.label, o.description ?? ""])].join("\n"),
+        const info = await resolveAskUserJobReferences(
+          {
+            question,
+            context: typeof obj.context === "string" ? obj.context : undefined,
+            options: options.length > 0 ? options : undefined,
+            defaultIndex: typeof obj.defaultIndex === "number" ? obj.defaultIndex : undefined,
+          },
+          opts?.resolveAskUserJobTitle,
         );
+        // Unknown IDs, hashes and other internal fields still cannot reach the card.
+        const internalId = findInternalId(askUserVisibleText(info));
         if (internalId)
           return formatResult({
             success: false,
@@ -972,9 +987,24 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       const runCwd = bash.getCwd();
       const runStartSeq = nextGitSafetySeq();
       const result = await runBashWithEffectGuard(bash, input.command, input.timeout ?? 30000, extra?.abortSignal);
-      const formatted = pushGate?.warning
-        ? `${formatResult(result)}\n\n[git-safety warning: ${pushGate.warning}]`
-        : formatResult(result);
+      const commandText = toolResultText(result);
+      const workerRun = opts?.executionRole === "worker" && result.bashRunId;
+      const toolCallId = extra?.toolCallId;
+      const retained =
+        workerRun &&
+        toolCallId &&
+        commandText.length > WORKER_COMMAND_PREVIEW_CHARS &&
+        opts?.retainWorkerBashOutput?.(toolCallId, commandText);
+      const preview = workerRun
+        ? truncateOutput(
+            commandText,
+            WORKER_COMMAND_PREVIEW_CHARS,
+            retained
+              ? `retrieve_tool_result(tool_call_id=${JSON.stringify(toolCallId)})`
+              : "use bash_output_get with the run ID below",
+          )
+        : truncateOutput(commandText);
+      const formatted = pushGate?.warning ? `${preview}\n\n[git-safety warning: ${pushGate.warning}]` : preview;
 
       // Record verification outcome so a later `git push` can be gated on it.
       recordCommandOutcome(gitSafetyKey, canonical, result.success);

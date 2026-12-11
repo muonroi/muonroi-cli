@@ -19,7 +19,12 @@ import { createHash } from "node:crypto";
 import type { EEPoint } from "../ee/bridge.js";
 import { searchByText } from "../ee/bridge.js";
 import { updateLastSurfacedState } from "../ee/intercept.js";
-import { formatPendingReminder, isRecallLedgerEnabled, sessionRecallLedger } from "../ee/recall-ledger.js";
+import {
+  formatPendingReminder,
+  isRecallLedgerEnabled,
+  isRecallNagSuppressed,
+  sessionRecallLedger,
+} from "../ee/recall-ledger.js";
 import { getRenderSink } from "../ee/render.js";
 import { logInteraction } from "../storage/interaction-log.js";
 import { classifyEeError, logEeFailure, readTimeoutEnv } from "../utils/ee-logger.js";
@@ -27,14 +32,6 @@ import { PLANNING_CHECKPOINT_QUERY } from "../workflow/ee-closure.js";
 import { isFlowNativeEnabled } from "../workflow/flags.js";
 import { truncateToBudget } from "./budget.js";
 import type { PipelineContext } from "./types.js";
-
-/**
- * Session-scoped cross-turn dedup: records which pending recall IDs have
- * already been surfaced via the feedback nudge in a previous turn. Prevents
- * the same unrated [id] list from consuming input tokens turn after turn.
- * Cleared on session reset (process exit or ledger.reset()).
- */
-const _surfacedPendingIds = new Map<string, Set<string>>();
 
 // Budget for the HTTP/in-process search round-trip. 60ms (legacy) was tuned for
 // localhost Ollama and routinely tripped the abort on VPS thin-client setups
@@ -88,6 +85,12 @@ const PIL_PASSIVE_LEDGER_CAP = (() => {
  */
 export const RECALL_FEEDBACK_NUDGE =
   "↳ Acted on one of the above [id:..]? Rate it: ee_feedback(id, followed|ignored|noise). Unrated recalls degrade future recall.";
+
+function recallReminder(sessionId: string | null, ledgerEnabled: boolean, deferred: boolean | undefined): string {
+  if (deferred || isRecallNagSuppressed()) return "";
+  if (!ledgerEnabled || sessionRecallLedger.pendingCount() === 0) return RECALL_FEEDBACK_NUDGE;
+  return formatPendingReminder(sessionRecallLedger.takeReminderIds(sessionId, 5));
+}
 
 /**
  * Extract all sha16 values from `<!-- bb-context-injected:<sha16> -->` markers
@@ -248,7 +251,7 @@ function formatTaskCheckpoints(points: EEPoint[]): string {
   return `[task checkpoints — historical evidence. Check the current working set and delegation ledger for live status. Recover exact evidence with retrieve_tool_result({tool_call_id:"<id>"}) or delegation_read({id:"<jobId>",resultVersion:"<version>"}).] \n${lines.join("\n")}`;
 }
 
-export async function layer3EeInjection(ctx: PipelineContext): Promise<PipelineContext> {
+export async function layer3EeInjection(ctx: PipelineContext, deferRecallReminder?: boolean): Promise<PipelineContext> {
   // Formatter mode: when L1 populated ctx._brainData via the unified call,
   // we just render — zero network round-trips.
   if (ctx._brainData) {
@@ -272,7 +275,7 @@ export async function layer3EeInjection(ctx: PipelineContext): Promise<PipelineC
     // Suppress (a) already-fed-back entries AND (b) entries already surfaced
     // earlier this session (still pending) — re-injecting the full body of a
     // hint the agent already saw is pure repetition (the "hint lặp"); the hit
-    // stays in the feedback nudge (shown once via _surfacedPendingIds) so the
+    // stays eligible for the session's first feedback reminder so the
     // rating path is preserved without duplicating content every turn.
     if (isRecallLedgerEnabled()) {
       const alreadyShown = (id: string) => sessionRecallLedger.wasCleared(id) || sessionRecallLedger.isPending(id);
@@ -337,26 +340,8 @@ export async function layer3EeInjection(ctx: PipelineContext): Promise<PipelineC
     }
 
     if (parts.length > 0 && principleItems.length + behavioralItems.length > 0) {
-      const pending = ledgerEnabled ? sessionRecallLedger.pending() : [];
-      if (pending.length > 0) {
-        // Cross-turn dedup: only surface pending IDs NOT already shown in a prior
-        // turn. Once the agent has seen the [id collection] handle, re-listing it
-        // every turn is pure input noise.
-        const sid = ctx.sessionId ?? "_anon";
-        let surfaced = _surfacedPendingIds.get(sid);
-        if (!surfaced) {
-          surfaced = new Set<string>();
-          _surfacedPendingIds.set(sid, surfaced);
-        }
-        const newPending = pending.filter((p) => !surfaced!.has(p.id));
-        if (newPending.length > 0) {
-          for (const p of newPending) surfaced!.add(p.id);
-          parts.push(formatPendingReminder(newPending, { max: 5 }));
-        }
-        // else: all pending IDs were already surfaced — skip the nudge.
-      } else {
-        parts.push(RECALL_FEEDBACK_NUDGE);
-      }
+      const reminder = recallReminder(ctx.sessionId ?? null, ledgerEnabled, deferRecallReminder);
+      if (reminder) parts.push(reminder);
     }
 
     const injected = parts.join("\n");
@@ -574,41 +559,11 @@ export async function layer3EeInjection(ctx: PipelineContext): Promise<PipelineC
     // Idea 5: raised from 0.08 to 0.12 for higher fidelity on critical progress + artifact refs.
     parts.push(truncateToBudget(`${cpText}\n${marker}`, Math.floor(ctx.tokenBudget * 0.12)));
   }
-  // Close the recall feedback loop at the injection site: passively-injected
-  // experience (the agent did not ee_query for it) otherwise carries no feedback
-  // prompt, so it goes unrated and EE cannot learn if the injection was gold or
-  // noise. The front-loaded native-capabilities instruction can be compacted away
-  // on long sessions; this nudge rides next to the [id:..] handles it refers to.
-  // Gated on rateable experience (principles/behavioral) — checkpoints are task
-  // artifacts, not recall verdicts.
-  // Dynamic, token-bounded reminder of accumulated unrated debt (this turn's
-  // fresh injections + any earlier still-unrated ones), naming the actual
-  // [id collection] so ee_feedback is actionable — the static nudge named no ids,
-  // so the model could not complete a rating even when willing. Falls back to the
-  // static nudge when the ledger is disabled. Gated on rateable experience.
-  // Cross-turn dedup: only surface pending IDs NOT already shown in a prior
-  // turn. Once surfaced, the agent has seen the [id collection] handle and can
-  // act on it (ee_feedback) or ignore it — re-listing the same IDs every turn
-  // is pure input noise with no new signal. If nothing is new, skip the nudge.
+  // Checkpoints are task state. Only rateable hints are eligible for a reminder.
+  // The foreground CLI emits its own reminder after background enrichment.
   if (deduplicatedPrinciples.length + deduplicatedBehavioral.length > 0) {
-    const pending = ledgerEnabled ? sessionRecallLedger.pending() : [];
-    if (pending.length > 0) {
-      const sid = ctx.sessionId ?? "_anon";
-      let surfaced = _surfacedPendingIds.get(sid);
-      if (!surfaced) {
-        surfaced = new Set<string>();
-        _surfacedPendingIds.set(sid, surfaced);
-      }
-      const newPending = pending.filter((p) => !surfaced!.has(p.id));
-      if (newPending.length > 0) {
-        for (const p of newPending) surfaced!.add(p.id);
-        parts.push(formatPendingReminder(newPending, { max: 5 }));
-      }
-      // else: all pending IDs were already surfaced — skip the nudge entirely.
-    } else {
-      // No pending debt at all; fall back to the generic static nudge.
-      parts.push(RECALL_FEEDBACK_NUDGE);
-    }
+    const reminder = recallReminder(ctx.sessionId ?? null, ledgerEnabled, deferRecallReminder);
+    if (reminder) parts.push(reminder);
   }
   const injected = parts.join("\n");
 

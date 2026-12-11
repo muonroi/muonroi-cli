@@ -198,6 +198,13 @@ describe("Layer 3 formatter mode (ctx._brainData populated)", () => {
         retrieval_skipped_reason: null,
       },
     };
+    const deferred = await layer3EeInjection(ctx, true);
+    expect(deferred.enriched).toContain("[id:pr1]");
+    expect(deferred.enriched).not.toContain("still unrated");
+    expect(sessionRecallLedger.pendingCount()).toBe(2);
+
+    // Isolated formatter mode can still show the reminder itself.
+    sessionRecallLedger.reset();
     const result = await layer3EeInjection(ctx);
     // Inline [id:..] handle rendered so the reminder refers to something visible.
     expect(result.enriched).toContain("[id:pr1]");

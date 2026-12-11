@@ -6342,6 +6342,7 @@ export class Agent {
           return { action: "block" };
         }
       },
+      resolveAskUserJobTitle: (id) => self.delegations.ownedJobTitle(id),
       askUser: async (info) => {
         const h = self._askUserHandler;
         if (!h) {

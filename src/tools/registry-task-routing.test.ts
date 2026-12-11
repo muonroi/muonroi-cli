@@ -270,6 +270,40 @@ describe("task executor compatibility", () => {
     }
   });
 
+  it("shows owned job titles while preserving the agent's original choice value", async () => {
+    const askUser = vi.fn(async () => "yes");
+    const resolveAskUserJobTitle = vi.fn(async (id: string) => (id === "calm-blue-fox" ? "Parser repair" : undefined));
+    const bash = new BashTool(process.cwd());
+    try {
+      const tools = createBuiltinTools(bash, "agent", { askUser, resolveAskUserJobTitle });
+      const answer = await tools.ask_user.execute!(
+        {
+          question: "Should I re-run jobId calm-blue-fox?",
+          context: 'Latest results are from jobId="CALM-BLUE-FOX".',
+          options: [{ label: "calm-blue-fox", description: "Inspect calm-blue-fox first." }],
+        },
+        {} as never,
+      );
+      expect(String(answer)).toBe("yes");
+      expect(resolveAskUserJobTitle).toHaveBeenCalledExactlyOnceWith("calm-blue-fox");
+      expect(askUser).toHaveBeenCalledWith(
+        expect.objectContaining({
+          question: "Should I re-run Parser repair?",
+          context: "Latest results are from Parser repair.",
+          options: [{ label: "Parser repair", description: "Inspect Parser repair first.", value: "calm-blue-fox" }],
+        }),
+      );
+      const unresolved = await tools.ask_user.execute!(
+        { question: "Compare calm-blue-fox and steady-teal-otter" },
+        {} as never,
+      );
+      expect(String(unresolved)).toContain('internal identifier "steady-teal-otter"');
+      expect(askUser).toHaveBeenCalledTimes(1);
+    } finally {
+      await bash.cleanup();
+    }
+  });
+
   it("refuses ask_user questions that expose internal coordination IDs", async () => {
     const askUser = vi.fn(async () => "yes");
     const bash = new BashTool(process.cwd());

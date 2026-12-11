@@ -131,6 +131,10 @@ describe("durable delegation delivery", () => {
       },
     ]);
     expect(fs.readFileSync(outputPath, "utf8")).toContain('**Host-recorded write paths:** ["src/actual.ts"]');
+    const [notice] = await manager.consumeNotifications();
+    expect(notice?.message).toContain("failureKind=budget_exhausted");
+    expect(notice?.message).toContain('Host-recorded writes before stop: ["src/actual.ts"]');
+    expect(notice?.message).not.toContain("src/denied.ts");
   });
 
   it("refuses to return content for a running job", async () => {

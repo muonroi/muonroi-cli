@@ -20,6 +20,10 @@ const alt = (words: readonly string[]) => words.join("|");
 const JOB_ID_BODY = `(?:${alt(DELEGATION_ID_WORDS.adjectives)})-(?:${alt(DELEGATION_ID_WORDS.colors)})-(?:${alt(DELEGATION_ID_WORDS.animals)})`;
 const JOB_ID_EXACT = new RegExp(`^${JOB_ID_BODY}$`);
 const JOB_ID_ANYWHERE = new RegExp(`(?<![\\w-])${JOB_ID_BODY}(?![\\w-])`, "i");
+const JOB_REFERENCE = new RegExp(
+  `(?:\\bjobId(?:\\s*[:=]\\s*|\\s+)(["'\\x60]?))?(?<![\\w-])(${JOB_ID_BODY})(?![\\w-])\\1`,
+  "gi",
+);
 const SHA256_EXACT = /^[0-9a-f]{64}$/i;
 const SHA256_ANYWHERE = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/i;
 /** Field names that only exist in host coordination records. */
@@ -46,5 +50,16 @@ export function wrongIdKindPointer(id: string, kind: InternalIdKind): string {
 export function findInternalId(text: string): string | undefined {
   return (
     JOB_ID_ANYWHERE.exec(text)?.[0] ?? SHA256_ANYWHERE.exec(text)?.[0] ?? INTERNAL_FIELD.exec(text)?.[0] ?? undefined
+  );
+}
+
+export function referencedJobIds(text: string): Set<string> {
+  return new Set([...text.matchAll(JOB_REFERENCE)].map((match) => match[2]!.toLowerCase()));
+}
+
+export function replaceJobReferences(text: string, titles: ReadonlyMap<string, string>): string {
+  return text.replace(
+    JOB_REFERENCE,
+    (reference, _quote: string, id: string) => titles.get(id.toLowerCase()) ?? reference,
   );
 }

@@ -17,6 +17,8 @@
  */
 
 import type { CouncilQuestionData } from "../types/index.js";
+import { logger } from "../utils/logger.js";
+import { findInternalId, referencedJobIds, replaceJobReferences } from "./internal-ids.js";
 
 /** One agent-supplied choice. `value` defaults to `label` when omitted. */
 export interface AskUserOption {
@@ -46,6 +48,48 @@ export interface AskUserAskInfo {
 
 /** Sentinel returned to the agent when the human dismisses the card (Esc). */
 export const ASK_USER_DISMISSED = "(the user dismissed the question without answering)";
+
+export function askUserVisibleText(info: AskUserAskInfo): string {
+  return [
+    info.question,
+    info.context ?? "",
+    ...(info.options ?? []).flatMap((option) => [option.label, option.description ?? ""]),
+  ].join("\n");
+}
+
+/** Substitute titles only when the host can resolve the visible job to its current owner. */
+export async function resolveAskUserJobReferences(
+  info: AskUserAskInfo,
+  resolveTitle?: (id: string) => Promise<string | undefined>,
+): Promise<AskUserAskInfo> {
+  if (!resolveTitle) return info;
+  const titles = new Map<string, string>();
+  for (const id of referencedJobIds(askUserVisibleText(info))) {
+    try {
+      const title = (await resolveTitle(id))?.trim();
+      if (title && !findInternalId(title)) titles.set(id, title);
+    } catch (err) {
+      logger.warn("orchestrator", "Unable to resolve delegation title for ask_user", { id, error: String(err) });
+    }
+  }
+  if (titles.size === 0) return info;
+  const replace = (text: string) => replaceJobReferences(text, titles);
+  return {
+    ...info,
+    question: replace(info.question),
+    context: info.context === undefined ? undefined : replace(info.context),
+    options: info.options?.map((option) => {
+      const label = replace(option.label);
+      return {
+        ...option,
+        label,
+        // Keep the model's original selection value when only the display label changed.
+        value: option.value ?? (label === option.label ? undefined : option.label),
+        description: option.description === undefined ? undefined : replace(option.description),
+      };
+    }),
+  };
+}
 
 /**
  * Resolve the agent-facing answer string for a chosen option index (or free
