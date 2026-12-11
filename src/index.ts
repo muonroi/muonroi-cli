@@ -1829,6 +1829,25 @@ usage
   .action(async (sessionPrefix: string, opts: { json?: boolean }) => {
     const { runCostForensics } = await import("./cli/cost-forensics.js");
     await runCostForensics({ prefix: sessionPrefix, json: opts.json });
+    const costForensicsCmd = program
+      .command("cost-forensics")
+      .description("Cost forensics over recorded CLI telemetry")
+      .action(() => {
+        costForensicsCmd.outputHelp();
+      });
+
+    costForensicsCmd
+      .command("prompt-breakdown")
+      .description("Per prepared-request row: exposed tools, per-tool schema chars, top-10 tools, system block chars")
+      .option("--session <id>", "Session id or unique prefix")
+      .option("--latest", "Use the most recent session")
+      .option("--json", "Emit as JSON")
+      .action(async (opts: { session?: string; latest?: boolean; json?: boolean }) => {
+        const { runPromptBreakdown } = await import("./cli/cost-forensics.js");
+        // Root `-s, --session` shares the flag name and consumes it before this subcommand sees it.
+        const rootSession = (program.opts() as { session?: string }).session;
+        await runPromptBreakdown({ ...opts, session: opts.session ?? rootSession });
+      });
   });
 
 usage

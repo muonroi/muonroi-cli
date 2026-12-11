@@ -187,3 +187,58 @@ export function collectForensicsDiagnostics(
 }
 
 export type ForensicsDiagnostics = ReturnType<typeof collectForensicsDiagnostics>;
+
+export interface PreparedToolRow {
+  name: string;
+  descriptionChars: number | null;
+  inputSchemaChars: number | null;
+  totalChars: number | null;
+}
+
+export interface PreparedRequestRow {
+  id: number;
+  sessionId: string;
+  stepNumber: number | null;
+  requestPhase: string | null;
+  tools: PreparedToolRow[];
+  /** Every numeric field recorded on the prepared row (system*Chars, taskContextChars, ...). */
+  numbers: Record<string, number>;
+}
+
+/** Full (uncapped) per-tool rows for every prepared-request record of a session, oldest first. */
+export function collectPreparedRequests(sessionId: string): PreparedRequestRow[] {
+  const rows = getDatabase()
+    .prepare(
+      `SELECT id, session_id, event_type, event_subtype, model, metadata_json, created_at
+       FROM interaction_logs
+       WHERE session_id = ? AND event_type = 'prompt_breakdown' AND event_subtype = 'prepared'
+       ORDER BY id ASC`,
+    )
+    .all(sessionId) as DiagnosticRow[];
+  return rows.map((row) => {
+    const m = metadata(row);
+    const numbers: Record<string, number> = {};
+    for (const [k, v] of Object.entries(m)) {
+      const n = number(v);
+      if (n !== null) numbers[k] = n;
+    }
+    const tools = Array.isArray(m.toolSchemas)
+      ? m.toolSchemas
+          .filter((t: any) => t && typeof t.name === "string")
+          .map((t: any) => ({
+            name: redactSecrets(t.name).slice(0, 160),
+            descriptionChars: number(t.descriptionChars),
+            inputSchemaChars: number(t.inputSchemaChars),
+            totalChars: number(t.totalChars),
+          }))
+      : [];
+    return {
+      id: row.id,
+      sessionId: row.session_id,
+      stepNumber: number(m.stepNumber),
+      requestPhase: typeof m.requestPhase === "string" ? m.requestPhase.slice(0, 32) : null,
+      tools,
+      numbers,
+    };
+  });
+}

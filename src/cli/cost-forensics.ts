@@ -18,9 +18,12 @@ import { selectSessionExperience } from "../storage/session-experience-store.js"
 import { redactSecrets } from "../utils/logger.js";
 import {
   collectForensicsDiagnostics,
+  collectPreparedRequests,
   type ForensicsDiagnostics,
   type ForensicsOptions,
   forensicsCutoff,
+  type PreparedRequestRow,
+  type PreparedToolRow,
 } from "./forensics-diagnostics.js";
 
 export interface CostForensicsRow {
@@ -443,4 +446,100 @@ export async function runCostForensics(opts: { prefix: string; json?: boolean })
   }
   const summary = collectCostForensics(sessionId);
   printCostForensics(summary, { json: opts.json });
+}
+
+const SYSTEM_BLOCKS: Array<[string, string]> = [
+  ["systemChars (total system text)", "systemChars"],
+  ["systemContractChars", "systemContractChars"],
+  ["systemNativeChars (native caps)", "systemNativeChars"],
+  ["systemModeChars", "systemModeChars"],
+  ["systemCustomChars (AGENTS.md)", "systemCustomChars"],
+  ["systemSkillsChars", "systemSkillsChars"],
+  ["systemSubagentsChars", "systemSubagentsChars"],
+  ["taskContextChars", "taskContextChars"],
+  ["taskHandoffChars", "taskHandoffChars"],
+  ["workingContextChars", "workingContextChars"],
+];
+
+/** Plain-data view of one prepared row for printing/JSON; unrecorded values are null (printed as n/a). */
+export function summarizePreparedRow(row: PreparedRequestRow) {
+  const sum = (t: PreparedToolRow) => t.totalChars ?? 0;
+  const toolTotal = row.tools.reduce((n, t) => n + sum(t), 0);
+  const n = row.numbers;
+  const parts = [
+    "systemContractChars",
+    "systemNativeChars",
+    "systemModeChars",
+    "systemCustomChars",
+    "systemSkillsChars",
+    "systemSubagentsChars",
+  ];
+  const staticPrefix = parts.every((k) => n[k] !== undefined) ? parts.reduce((s, k) => s + (n[k] ?? 0), 0) : null;
+  return {
+    id: row.id,
+    step: row.stepNumber,
+    requestPhase: row.requestPhase,
+    toolCount: row.tools.length,
+    toolNames: row.tools.map((t) => t.name),
+    toolTotalChars: toolTotal,
+    tools: row.tools,
+    top10: [...row.tools].sort((a, b) => sum(b) - sum(a)).slice(0, 10),
+    system: Object.fromEntries(SYSTEM_BLOCKS.map(([, k]) => [k, n[k] ?? null])),
+    // Derived, not recorded: sum of the prefix parts, and the remainder of systemChars.
+    staticPrefixChars_derived: staticPrefix,
+    dynamicSuffixChars_derived:
+      staticPrefix !== null && n.systemChars !== undefined ? n.systemChars - staticPrefix : null,
+  };
+}
+
+export function formatPromptBreakdown(sessionId: string, rows: PreparedRequestRow[]): string {
+  const out: string[] = [`prompt-breakdown session=${sessionId} prepared-rows=${rows.length}`];
+  const v = (x: number | null | undefined) => (x === null || x === undefined ? "n/a" : String(x));
+  for (const row of rows) {
+    const s = summarizePreparedRow(row);
+    out.push(
+      "",
+      `row id=${s.id} step=${v(s.step)} phase=${s.requestPhase ?? "n/a"} tools=${s.toolCount} toolTotalChars=${s.toolTotalChars}`,
+    );
+    out.push(`  tool names: ${s.toolNames.join(", ")}`);
+    out.push("  per-tool (name desc schema total):");
+    for (const t of s.tools)
+      out.push(`    ${t.name} ${v(t.descriptionChars)} ${v(t.inputSchemaChars)} ${v(t.totalChars)}`);
+    out.push("  top-10 by totalChars:");
+    for (const [i, t] of s.top10.entries()) out.push(`    ${i + 1}. ${t.name} ${v(t.totalChars)}`);
+    out.push("  system blocks (chars):");
+    for (const [label, key] of SYSTEM_BLOCKS) out.push(`    ${label}: ${v(s.system[key])}`);
+    out.push(
+      `    static prefix (derived = sum of system*Chars parts; not recorded directly): ${v(s.staticPrefixChars_derived)}`,
+    );
+    out.push(
+      `    dynamic suffix (derived = systemChars - static prefix; not recorded directly): ${v(s.dynamicSuffixChars_derived)}`,
+    );
+    out.push("    rate-limit block / WORKING_CONTEXT_GUIDANCE: n/a (not recorded as separate fields)");
+  }
+  return out.join("\n");
+}
+
+export async function runPromptBreakdown(opts: { session?: string; latest?: boolean; json?: boolean }): Promise<void> {
+  let sessionId: string | null = null;
+  if (opts.latest) {
+    const r = getDatabase().prepare(`SELECT id FROM sessions ORDER BY created_at DESC LIMIT 1`).get() as
+      | { id: string }
+      | undefined;
+    sessionId = r?.id ?? null;
+  } else if (opts.session) {
+    sessionId = resolveSessionId(opts.session);
+  } else {
+    process.stderr.write("prompt-breakdown requires --session <id> or --latest\n");
+  }
+  if (!sessionId) {
+    process.exitCode = 1;
+    return;
+  }
+  const rows = collectPreparedRequests(sessionId);
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ sessionId, rows: rows.map(summarizePreparedRow) }, null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(`${formatPromptBreakdown(sessionId, rows)}\n`);
 }
