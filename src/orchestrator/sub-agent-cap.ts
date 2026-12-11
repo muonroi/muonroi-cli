@@ -188,8 +188,11 @@ function shortHash(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 12);
 }
 
-export function refreshWorkerToolOutputBudget(state: SubAgentCapState, history: readonly ModelMessage[]): void {
-  if (!Number.isFinite(state.max)) return;
+export function refreshWorkerToolOutputBudget(
+  state: SubAgentCapState | undefined,
+  history: readonly ModelMessage[],
+): void {
+  if (!state || !Number.isFinite(state.max)) return;
   let chars = 0;
   for (const message of history) {
     if (message.role !== "tool") continue;

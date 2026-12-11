@@ -872,7 +872,11 @@ export class StreamRunner {
       // so sub-agents know to use analyze_image / ask_vision_proxy when they
       // receive image context or file paths. Mirrors top-level in message-processor.
       const visionGuidance = needsVisionProxy(childModelId) ? getVisionGuidanceForTextOnly(childModelId) : "";
-      return visionGuidance ? `${childSystem}\n\n${visionGuidance}` : childSystem;
+      const readGuidance =
+        grantedTools.includes("read_file") && grantedTools.includes("grep")
+          ? "For files over 400 lines, find the relevant symbol with grep, then use read_file with start_line/end_line for at most 60 lines at a time."
+          : "";
+      return [childSystem, readGuidance, visionGuidance].filter(Boolean).join("\n\n");
     };
 
     onActivity?.(initialDetail);

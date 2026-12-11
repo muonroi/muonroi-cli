@@ -1423,6 +1423,7 @@ describe("StreamRunner — setup short-circuit paths", () => {
     expect(outcome.prepared.childSystem).toContain(
       `Actual tools granted to this child: ${Object.keys(outcome.prepared.childTools).sort().join(", ")}.`,
     );
+    expect(outcome.prepared.childSystem).toContain("use read_file with start_line/end_line for at most 60 lines");
     expect(outcome.prepared.childTools.retrieve_tool_result).toBeDefined();
     expect(outcome.prepared.childTools.ee_query).toBeDefined();
     expect(outcome.prepared.childTools.write_file).toBeUndefined();
