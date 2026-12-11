@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { editFile } from "../../tools/file.js";
+import { FileTracker } from "../../tools/file-tracker.js";
 import type { ReviewToolEvidence } from "../../types/index.js";
 import {
   completeDelegation,
@@ -68,6 +70,47 @@ describe("completion notice carries the saved result", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it("surfaces a native write conflict to the owner without attributing the outside edit", async () => {
+    const jobPath = writeJob("contended-worker");
+    fs.mkdirSync(cwd);
+    const target = path.join(cwd, "shared.ts");
+    const tracker = new FileTracker();
+    fs.writeFileSync(target, "original");
+    tracker.markRead(target, "original", fs.statSync(target).mtimeMs);
+    fs.writeFileSync(target, "peer edit");
+
+    const refused = await editFile("shared.ts", "original", "worker edit", cwd, tracker);
+    expect(refused).toMatchObject({ success: false, output: expect.stringContaining("changed on disk") });
+    await saveDelegationToolResult(jobPath, "conflict-call", "edit_file", { file_path: "shared.ts" }, refused);
+    expect(await manager.list()).toMatchObject([{ writeConflictPaths: ["shared.ts"] }]);
+    expect(stored(jobPath).writtenPaths).toBeUndefined();
+    expect(fs.readFileSync(target, "utf8")).toBe("peer edit");
+
+    await completeDelegation(jobPath, "Inspected the shared file.");
+    const notices = await manager.consumeNotifications();
+    expect(notices[0]?.message).toContain('Writes refused after the file changed on disk: ["shared.ts"]');
+  });
+
+  it("retains a host tool capture when Windows temporarily refuses the record rename", async () => {
+    const jobPath = writeJob("locked-worker");
+    const refusedRename = Object.assign(new Error("fixture file sharing violation"), { code: "EPERM" });
+    const rename = vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(refusedRename);
+    try {
+      await saveDelegationToolResult(
+        jobPath,
+        "captured-read",
+        "read_file",
+        { file_path: "src/a.ts" },
+        { success: true },
+      );
+      expect(rename.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(stored(jobPath).toolArtifacts).toMatchObject([{ toolCallId: "captured-read", toolName: "read_file" }]);
+      expect(stored(jobPath).artifactError).toBeUndefined();
+    } finally {
+      rename.mockRestore();
+    }
   });
 
   it("inlines a small result whole and marks it delivered, so the ACK works without a read", async () => {

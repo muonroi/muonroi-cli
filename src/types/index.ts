@@ -137,6 +137,8 @@ export interface DelegationRun {
   /** Native tool captures; commands include observed invocations, even those returning an error. */
   effects?: { edits: number; commands: number };
   writtenPaths?: string[];
+  /** Native writes refused after the file changed since the worker read it. */
+  writeConflictPaths?: string[];
 }
 
 export interface SubagentStatus {

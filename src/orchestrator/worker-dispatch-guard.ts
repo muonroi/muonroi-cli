@@ -302,5 +302,8 @@ export function formatWriteOverlapRefusal(next: WriterLike, overlap: WriteOverla
       : !nextScoped && !overlap.runningScoped
         ? "both are unscoped (legacy shared) writers in the same workspace"
         : "an unscoped (legacy shared) writer may write anywhere in the workspace, so it overlaps every other writer there";
-  return `worker_write_overlap_refused: running jobId=${overlap.jobId} (agent=${overlap.agent}) is a write-capable worker and ${reason}. No worker was started. Wait for jobId=${overlap.jobId} to finish, delegation_kill it, instruct it with delegation_send({id:"${overlap.jobId}", ...}) (a scoped job can be narrowed with writeScope), or dispatch with a disjoint writeScope.`;
+  const concurrent = overlap.runningScoped
+    ? `Narrow its scope with delegation_send({id:"${overlap.jobId}", writeScope:[...]}), or dispatch with a disjoint writeScope.`
+    : "Only read-only work can run in this workspace while the unscoped writer is active.";
+  return `worker_write_overlap_refused: running jobId=${overlap.jobId} (agent=${overlap.agent}) is a write-capable worker and ${reason}. No worker was started. Wait for jobId=${overlap.jobId} to finish or stop it with delegation_kill. ${concurrent}`;
 }

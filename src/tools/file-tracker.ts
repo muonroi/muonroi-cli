@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
 
+export const STALE_FILE_WRITE_PREFIX = "File has changed on disk since last read: ";
+
 /**
  * Per-tool-registry guard that enforces "read before edit/overwrite" semantics
  * (mirrors Claude Code's safety rule). Prevents the LLM from blindly
@@ -64,7 +66,7 @@ export class FileTracker {
     }
     if (rec.hash !== hashOf(currentContent)) {
       return (
-        `File has changed on disk since last read: ${absolutePath}. ` +
+        `${STALE_FILE_WRITE_PREFIX}${absolutePath}. ` +
         `Re-read it with read_file to see the current content, then retry.`
       );
     }

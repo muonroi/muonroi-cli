@@ -248,7 +248,10 @@ describe("findWriteOverlap", () => {
     const next = { agent: "general", cwd };
     const overlap = findWriteOverlap(next, running);
     expect(overlap).toMatchObject({ jobId: "steady-ivory-panda", runningScoped: false });
-    expect(formatWriteOverlapRefusal(next, overlap!)).toContain("both are unscoped");
+    const refusal = formatWriteOverlapRefusal(next, overlap!);
+    expect(refusal).toContain("both are unscoped");
+    expect(refusal).toContain("Only read-only work");
+    expect(refusal).not.toContain("dispatch with a disjoint writeScope");
     expect(findWriteOverlap({ agent: "general", cwd, writeScope: ["src/a.ts"] }, running)).toBeDefined();
   });
 
@@ -398,6 +401,7 @@ describe("DelegationManager dispatch guards", () => {
     );
     expect(unscoped.success).toBe(false);
     expect(unscoped.output).toContain("unscoped (legacy shared) writer may write anywhere");
+    expect(unscoped.output).toContain("dispatch with a disjoint writeScope");
 
     const disjoint = await manager.startTask(
       { agent: "general", description: "Tests", prompt: "Write tests.", writeScope: ["tests/"] },

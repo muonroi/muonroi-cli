@@ -2910,6 +2910,9 @@ export class Agent {
           ...(delegation.failureKind ? [`failureKind=${delegation.failureKind}`] : []),
           ...(delegation.effects ? [`effects=${JSON.stringify(delegation.effects)}`] : []),
           ...(delegation.writtenPaths ? [`writtenPaths=${JSON.stringify(delegation.writtenPaths)}`] : []),
+          ...(delegation.writeConflictPaths
+            ? [`writeConflictPaths=${JSON.stringify(delegation.writeConflictPaths)} (file changed since worker read)`]
+            : []),
           ...(delegation.writeScope !== undefined
             ? [`writeScopeVersion=${delegation.writeScopeVersion} writeScope=${JSON.stringify(delegation.writeScope)}`]
             : []),

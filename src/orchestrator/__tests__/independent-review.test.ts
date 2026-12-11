@@ -251,6 +251,11 @@ describe("independent version-bound acceptance", () => {
     expect(raw).toContain("Host review evidence sha256=");
     expect(delegationResultForDisplay(raw)).not.toContain('"toolEvidence"');
     expect(delegationResultForDisplay(raw)).toContain('"verdict":"pass"');
+    expect(read(id).hostReview?.verdict?.verdict).toBe(rejectedRunner ? "fail" : "pass");
+    if (rejectedRunner) {
+      expect(raw.indexOf("Review blocked:")).toBeGreaterThanOrEqual(0);
+      expect(raw.indexOf("Review blocked:")).toBeLessThan(raw.indexOf('"verdict":"pass"'));
+    }
     const accepted = await manager.accept({
       jobId: target.id,
       resultVersion: target.resultVersion!,

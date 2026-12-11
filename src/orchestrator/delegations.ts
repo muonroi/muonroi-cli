@@ -10,6 +10,7 @@ import {
   isRateLimitRetryExhausted,
 } from "../providers/rate-limit-backoff.js";
 import { retryBackoffMs } from "../storage/atomic-io.js";
+import { STALE_FILE_WRITE_PREFIX } from "../tools/file-tracker.js";
 import { resolveGateCatalog } from "../tools/run-gate.js";
 import { WorkerWriteScope, type WorkerWriteScopeBinding } from "../tools/worker-write-scope.js";
 import type { DelegationFailureKind, DelegationRun, DelegationStatus, TaskRequest, ToolResult } from "../types/index";
@@ -111,6 +112,7 @@ export interface StoredDelegation {
   }>;
   toolArtifactsDigest?: string;
   writtenPaths?: string[];
+  writeConflictPaths?: string[];
   artifactError?: string;
   id: string;
   agent: string;
@@ -1468,13 +1470,13 @@ export class DelegationManager {
             );
           if (!proof.contextId || !proof.sourceUnchanged)
             throw new Error("review_snapshot_required: An unchanged host review snapshot is required.");
+          if (hostVerificationFailure(review))
+            throw new Error(
+              "failed_verification_evidence: Review contains an unsuccessful verification_run. A rejected test target is not a test pass. Fix real test failures; for document-only checks dispatch a fresh static read_file/grep review without sending documents to the test runner.",
+            );
           if (proof.verdict?.verdict !== "pass" || !proof.verdict.evidence.length)
             throw new Error(
               'review_verdict_required: Independent review must return only JSON {"verdict":"pass","evidence":["concrete findings"]}. Prose or a heading saying PASS is not a structured verdict.',
-            );
-          if (proof.toolEvidence?.some((e) => e.tool === "verification_run" && !e.success))
-            throw new Error(
-              "failed_verification_evidence: Review contains an unsuccessful verification_run. A rejected test target is not a test pass. Fix real test failures; for document-only checks dispatch a fresh static read_file/grep review without sending documents to the test runner.",
             );
           if (
             !(
@@ -2031,10 +2033,21 @@ export async function saveDelegationToolResult(
     await fs.writeFile(path.join(toolArtifactDir(jobPath), fileName), body, "utf8");
     entries.push({ toolCallId, toolName, fileName, digest, bytes, capturedAt: new Date().toISOString() });
     if (isMutationTool(toolName) && output && typeof output === "object") {
-      const mutation = output as { success?: boolean; preview?: boolean };
-      const paths = mutation.success && !mutation.preview ? attemptedWritePaths([{ toolName, input }]) : undefined;
-      if (paths?.length) {
+      const mutation = output as { success?: boolean; preview?: boolean; output?: unknown };
+      const paths = attemptedWritePaths([{ toolName, input }]);
+      if (paths && mutation.success && !mutation.preview) {
         record.writtenPaths = [...new Set([...(record.writtenPaths ?? []), ...paths])].slice(-WRITTEN_PATHS_PER_JOB);
+      }
+      if (
+        paths &&
+        mutation.success === false &&
+        (toolName === "write_file" || toolName === "edit_file") &&
+        typeof mutation.output === "string" &&
+        mutation.output.startsWith(STALE_FILE_WRITE_PREFIX)
+      ) {
+        record.writeConflictPaths = [...new Set([...(record.writeConflictPaths ?? []), ...paths])].slice(
+          -WRITTEN_PATHS_PER_JOB,
+        );
       }
     }
     await writeRecord(jobPath, record);
@@ -2070,9 +2083,14 @@ export async function completeDelegation(
       const snapshot = await captureSourceSnapshot(record.cwd);
       record.hostReview.sourceUnchanged = snapshot.fingerprint === record.hostReview.sourceFingerprint;
       record.hostReview.toolEvidence = toolEvidence ?? [];
-      record.hostReview.verdict = record.planRevalidation
+      const declaredVerdict = record.planRevalidation
         ? parsePlanRevalidationVerdict(output)
         : parseReviewVerdict(output);
+      const failedVerification = hostVerificationFailure(record);
+      record.hostReview.verdict =
+        !record.planRevalidation && declaredVerdict?.verdict === "pass" && failedVerification
+          ? { verdict: "fail", evidence: [failedVerification] }
+          : declaredVerdict;
       if (!record.hostReview.sourceUnchanged)
         throw new Error(
           "Review modified source or source changed during review; fresh review required." +
@@ -2344,13 +2362,30 @@ function createSummary(text: string): string {
   return candidate.length <= 120 ? candidate : `${candidate.slice(0, 117).trimEnd()}...`;
 }
 
+function hostVerificationFailure(record: StoredDelegation): string | undefined {
+  const refused = record.hostReview?.toolEvidence?.find((item) => {
+    if (item.tool !== "verification_run") return false;
+    return item.exitCode === undefined
+      ? !record.planRevalidation && !item.success
+      : !item.success || item.exitCode !== 0;
+  });
+  if (!refused) return undefined;
+  if (typeof refused.exitCode === "number" && refused.exitCode !== 0)
+    return `Host verification failed with exit code ${refused.exitCode}.`;
+  return refused.exitCode === null
+    ? "Host verification ran without a successful exit."
+    : "Host verification did not complete successfully.";
+}
+
 function renderOutput(record: StoredDelegation, content: string): string {
   const title = record.title || record.id;
   const summary = record.summary || "No summary available.";
   const completed = record.completedAt || "N/A";
   const error = record.error ? `\n**Error:** ${record.error}\n` : "";
 
+  const failedVerification = hostVerificationFailure(record);
   return [
+    ...(failedVerification ? [`**Review blocked:** ${failedVerification}`, ""] : []),
     `# ${title}`,
     "",
     summary,
@@ -2368,6 +2403,9 @@ function renderOutput(record: StoredDelegation, content: string): string {
       : []),
     ...(record.failureRecovery ? [failureRecoveryGuidance(record.failureRecovery)] : []),
     ...(record.writtenPaths?.length ? [`**Host-recorded write paths:** ${JSON.stringify(record.writtenPaths)}`] : []),
+    ...(record.writeConflictPaths?.length
+      ? [`**Writes refused after the file changed on disk:** ${JSON.stringify(record.writeConflictPaths)}`]
+      : []),
     ...(record.councilReport
       ? [
           `**Council dossier digest:** ${record.councilReport.digest}`,
@@ -2567,12 +2605,16 @@ function formatNotification(record: StoredDelegation, output?: string, inlineCha
   const title = record.title || record.description || record.id;
   const summary = record.summary || (record.error ? createSummary(record.error) : "No summary available.");
   const statusText = record.status === "complete" ? "complete" : record.status === "cancelled" ? "cancelled" : "failed";
+  const failedVerification = hostVerificationFailure(record);
   const lines = [
     `Background agent ${statusText}: \`${record.id}\``,
     resultReference(record),
+    ...(failedVerification ? [`Review blocked: ${failedVerification}`] : []),
     `Title: ${title}`,
     `Summary: ${summary}`,
   ];
+  if (record.writeConflictPaths?.length)
+    lines.push(`Writes refused after the file changed on disk: ${JSON.stringify(record.writeConflictPaths)}`);
 
   if (record.error) {
     lines.push(`Error: ${record.error}`);
@@ -2634,6 +2676,7 @@ function toDelegationRun(record: StoredDelegation): DelegationRun {
       commands: record.toolArtifacts?.filter(({ toolName }) => isWorkerCommandTool(toolName)).length ?? 0,
     },
     ...(record.writtenPaths?.length ? { writtenPaths: [...record.writtenPaths] } : {}),
+    ...(record.writeConflictPaths?.length ? { writeConflictPaths: [...record.writeConflictPaths] } : {}),
     ...(record.writeScope !== undefined
       ? { writeScope: [...record.writeScope], writeScopeVersion: record.writeScopeVersion }
       : {}),
