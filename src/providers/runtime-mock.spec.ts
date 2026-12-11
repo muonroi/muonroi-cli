@@ -6,6 +6,7 @@
  * path would surface them.
  */
 
+import { streamText } from "ai";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { installMockModel, textOnlyStream } from "../agent-harness/mock-model.js";
@@ -21,11 +22,8 @@ describe("resolveModelRuntime mock hook", () => {
   beforeAll(async () => {
     // Catalog must be loaded so getModelInfo("gpt-5.4") returns provider=openai.
     await loadCatalog();
-    // These tests assert the mock-hook short-circuit in isolation (model identity,
-    // params flow-through) — orthogonal to the Bước-2 metered gate, which returns a
-    // NEW wrapper object (H6). Disable the gate here so identity assertions target
-    // the mock directly; the gate's own wrap/delegate behavior is covered in
-    // model-gate.test.ts.
+    // Isolate the mock-hook and parameter flow from the metered gate.
+    // Provider middleware still wraps the returned language model.
     process.env.MUONROI_GATE = "0";
   });
   afterAll(() => {
@@ -48,12 +46,13 @@ describe("resolveModelRuntime mock hook", () => {
 
   // No factory is registered for deepseek here: the mock path must short-circuit
   // before any registry lookup, so an unauthenticated provider still resolves.
-  it("returns the installed mock model without touching the factory registry", () => {
+  it("streams through the installed mock without touching the factory registry", async () => {
     const handle = installMockModel({ fixture: { stream: textOnlyStream("hi") } });
     uninstall = handle.uninstall;
 
     const runtime = resolveModelRuntime(MODEL_ID);
-    expect(runtime.model).toBe(handle.model);
+    expect(await streamText({ model: runtime.model, prompt: "Test the mock hook." }).text).toBe("hi");
+    expect(handle.calls).toHaveLength(1);
   });
 
   it("flows unsupportedParams override through to the runtime", () => {
@@ -89,7 +88,6 @@ describe("resolveModelRuntime mock hook", () => {
     // The mock no longer intercepts: the model now comes from the registered
     // deepseek factory, not from the uninstalled mock.
     const runtime = resolveModelRuntime(MODEL_ID);
-    expect(runtime.model).toBeDefined();
-    expect(runtime.model).not.toBe(handle.model);
+    expect(runtime.model.modelId).toBe(MODEL_ID);
   });
 });

@@ -236,7 +236,11 @@ describe("actual SDK worker messaging tools", () => {
     ).toEqual({});
     expect(filterReviewTools(tools, tools).worker_message).toBeDefined();
   });
-  it("delivers owner guidance in actual prepared SDK prompts and survives a question wait beyond both stall timers", async () => {
+  it("delivers owner guidance through the SDK and continues after a correlated reply", async () => {
+    // Keep OS scheduling latency out of the SDK/mailbox integration check.
+    // stall-watchdog-suppress.test.ts drives both watchdogs with a fake clock.
+    vi.mocked(settings.getProviderStallTimeoutMs).mockReturnValue(15_000);
+    vi.mocked(settings.getProviderProgressTimeoutMs).mockReturnValue(15_000);
     const handle = installMockModel({
       fixture: {
         stream: [
@@ -264,35 +268,35 @@ describe("actual SDK worker messaging tools", () => {
       (await manager.sendMessage("owned-worker", "OWNER_GUIDANCE_AT_SAFE_STEP", "", "owner-guidance-sdk")).output,
     ).toContain("kind=instruction");
     const runner = new StreamRunner(deps());
-    let questionId = "",
-      pauseDuringWait = false;
+    let questionId = "";
     const reply = (async () => {
-      const deadline = Date.now() + 5000;
-      while (!questionId && Date.now() < deadline) {
-        const r: StoredDelegation = JSON.parse(fs.readFileSync(jobPath, "utf8"));
-        questionId = r.mailbox?.messages.find((m) => m.kind === "question")?.id ?? "";
-        if (!questionId) await new Promise((r) => setTimeout(r, 5));
-      }
-      if (!questionId) return;
-      await new Promise((r) => setTimeout(r, 2200));
-      pauseDuringWait = isInteractivePaused();
+      await vi.waitFor(
+        () => {
+          const r: StoredDelegation = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+          questionId = r.mailbox?.messages.find((m) => m.kind === "question")?.id ?? "";
+          expect(questionId).not.toBe("");
+          expect(isInteractivePaused()).toBe(true);
+        },
+        { timeout: 10_000 },
+      );
       expect(
         (await manager.sendMessage("owned-worker", "EXACT_OWNER_REPLY", questionId, "owner-reply-sdk")).success,
       ).toBe(true);
     })();
     try {
-      const result = await runner.run({
-        agent: "general",
-        cwd,
-        description: "Scoped messaging",
-        prompt: "Original scope stays immutable",
-        modelId: getTestModels().fast,
-        artifactJobPath: jobPath,
-      });
-      await reply;
+      const [result] = await Promise.all([
+        runner.run({
+          agent: "general",
+          cwd,
+          description: "Scoped messaging",
+          prompt: "Original scope stays immutable",
+          modelId: getTestModels().fast,
+          artifactJobPath: jobPath,
+        }),
+        reply,
+      ]);
       expect(result.success).toBe(true);
       expect(result.output).toContain("WORKER_CONTINUED_AFTER_REPLY");
-      expect(pauseDuringWait).toBe(true);
       expect(isInteractivePaused()).toBe(false);
       expect(prompts.every((p) => p.includes("OWNER_GUIDANCE_AT_SAFE_STEP"))).toBe(true);
       expect(prompts.at(-1)).toContain("EXACT_OWNER_REPLY");

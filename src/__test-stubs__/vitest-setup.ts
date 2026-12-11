@@ -70,6 +70,12 @@ vi.mock("@opentui/react", () => ({
 // or import resolveAfter directly, so they are unaffected by this env var.
 process.env.MUONROI_TEST_PIPELINE_TIMEOUT_MS = "5000";
 
+// Delegated verification runs inherit the CLI's background-child marker.
+// Tests own their role: a worker-specific fixture explicitly opts back in.
+// Inheriting this marker makes main-session dispatch, delivery and ledger
+// reads refuse even when the suite runs against a fresh temporary home.
+delete process.env.MUONROI_BACKGROUND_CHILD;
+
 // The system prompt's git line is probed in the BACKGROUND (git-prompt-status.ts:
 // a synchronous probe blocked the event loop 1.5s per turn in session
 // c2fda568be6b). A background `git status` outlives the prompt build that
