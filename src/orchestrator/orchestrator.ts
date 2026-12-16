@@ -4075,7 +4075,14 @@ export class Agent {
     );
     const { createCouncilLLM } = await import("../council/llm.js");
     const councilStats = { calls: 0, startMs: Date.now(), phases: [] as Array<{ name: string; durationMs: number }> };
-    const llm = createCouncilLLM(this.bash, this.mode, this.session?.id, councilStats, options?.onCouncilToolResult);
+    const llm = createCouncilLLM(
+      this.bash,
+      this.mode,
+      this.session?.id,
+      councilStats,
+      options?.onCouncilToolResult,
+      this.getPromptCacheSessionId(),
+    );
 
     const processMessageFn = (message: string) => this.processMessage(message, options?.observer);
 
@@ -4497,7 +4504,10 @@ export class Agent {
     // exactly this; reuse it rather than threading a signal through ten
     // product-loop modules. `runCouncil` re-wraps with its own (undefined)
     // signal downstream, which is a no-op passthrough that keeps ours.
-    const llm = withCouncilSignal(createCouncilLLM(this.bash, this.mode, this.session?.id, productStats), signal);
+    const llm = withCouncilSignal(
+      createCouncilLLM(this.bash, this.mode, this.session?.id, productStats, undefined, this.getPromptCacheSessionId()),
+      signal,
+    );
     // Autonomous-execution permission for the product loop. Both closures below
     // elevate through the SAME depth-counted pair — rationale, the live evidence
     // for it (impl turn wedging at tool_approval_request; the abandoned child

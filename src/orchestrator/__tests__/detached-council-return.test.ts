@@ -54,6 +54,34 @@ describe("detached council return-only lifecycle", () => {
       rmSync(cwd, { recursive: true, force: true });
     }
   });
+  it("passes the host prompt-cache seed (not a session id) to the council LLM factory", async () => {
+    const module = await import("../../council/llm.js");
+    const factory = vi.spyOn(module, "createCouncilLLM");
+    const cwd = mkdtempSync(join(tmpdir(), "council-cache-seed-"));
+    const agent = new Agent("fixture-key", undefined, getTestModels().fast, 2, {
+      persistSession: false,
+      executionRole: "infrastructure",
+      promptCacheSeed: "host-seed-1",
+    });
+    vi.spyOn((agent as any).bash, "getCwd").mockReturnValue(cwd);
+    try {
+      for await (const _chunk of agent.runCouncilV2("Cache seed", {
+        infrastructure: true,
+        skipClarification: true,
+        skipPil: true,
+        suppressPostDebate: true,
+        returnOnly: true,
+      })) {
+        /* drain */
+      }
+      // sessionId (arg 2) stays undefined for usage attribution; the seed rides in arg 5.
+      expect(factory.mock.calls[0]?.[2]).toBeUndefined();
+      expect(factory.mock.calls[0]?.[5]).toBe("host-seed-1");
+    } finally {
+      await agent.cleanup();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
   it.each([
     "success",
     "empty",

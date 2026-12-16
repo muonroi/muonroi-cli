@@ -536,8 +536,11 @@ export function councilPromptCacheSeed(sessionId: string | undefined, modelId: s
 function resolveCouncilRuntime(
   modelId: string,
   sessionId: string | undefined,
+  cacheSessionId?: string,
 ): { runtime: ResolvedModelRuntime; providerOptions: Record<string, unknown> | undefined } {
-  const seed = councilPromptCacheSeed(sessionId, modelId);
+  // `sessionId` stays the attribution id (usage rows, scope tables); the cache
+  // identity is separate because a detached council has no persisted session.
+  const seed = councilPromptCacheSeed(cacheSessionId ?? sessionId, modelId);
   const runtime = resolveModelRuntime(modelId, {
     stage: "council",
     sessionId,
@@ -852,6 +855,13 @@ export function createCouncilLLM(
   sessionId: string | undefined,
   stats: CouncilStats,
   onToolResult?: import("./types.js").CouncilToolEvidenceSink,
+  /**
+   * Prompt-cache identity, used ONLY for the `council:<id>:<model>` seed. A
+   * detached council runs with `persistSession: false` (no `sessionId`), so the
+   * host passes its `getPromptCacheSessionId()` here; it must never be used for
+   * usage recording, logInteraction, model blocklist scope or breadcrumbs.
+   */
+  cacheSessionId?: string,
 ): CouncilLLM {
   // Stamp every subsequent breadcrumb with this session so a crash trail can be
   // tied back to the run in interaction_logs / usage_events.
@@ -917,7 +927,11 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(
+        modelId,
+        sessionId,
+        cacheSessionId,
+      );
       // Resolve once so the debug record reports the budget actually sent, not
       // the caller's pre-resolution `maxTokens` argument.
       const genMaxOut = maxOutSpread(runtime, maxTokens);
@@ -1111,7 +1125,11 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(
+        modelId,
+        sessionId,
+        cacheSessionId,
+      );
       // Resolve ONCE so the request and the debug record cannot disagree. The
       // record used to log the raw `6144` literal while the wire may now carry
       // the model's declared ceiling — a forensics trap of exactly the kind
@@ -1340,7 +1358,11 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(
+        modelId,
+        sessionId,
+        cacheSessionId,
+      );
       // Resolve once — see the same hoist in debate(): request and debug record
       // must report the identical budget.
       const researchMaxOut = maxOutSpread(runtime, 4096);

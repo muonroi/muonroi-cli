@@ -35,7 +35,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-async function setup() {
+async function setup(ids: { sessionId?: string | undefined; cacheSessionId?: string } = { sessionId: "sess-1" }) {
   const captured: Array<Record<string, unknown>> = [];
   const resolveOpts: Array<{ modelId: string; opts: Record<string, unknown> | undefined }> = [];
   vi.doMock("ai", async (importOriginal) => ({
@@ -65,7 +65,8 @@ async function setup() {
       };
     }),
   }));
-  vi.doMock("../../storage/index.js", () => ({ logInteraction: vi.fn(), recordUsageEvent: vi.fn() }));
+  const recordUsageEvent = vi.fn();
+  vi.doMock("../../storage/index.js", () => ({ logInteraction: vi.fn(), recordUsageEvent }));
   vi.doMock("../../usage/cost-log.js", () => ({ appendCostLog: vi.fn().mockResolvedValue(undefined) }));
   vi.doMock("../../tools/registry.js", () => ({ createBuiltinTools: vi.fn().mockReturnValue({}) }));
   vi.doMock("../../mcp/runtime.js", () => ({
@@ -75,11 +76,18 @@ async function setup() {
   const { computePromptCacheKey } = await import("../../providers/runtime.js");
   const stats = { calls: 0, startMs: Date.now(), phases: [] };
   // biome-ignore lint/suspicious/noExplicitAny: minimal BashTool/mode stubs
-  const llm = createCouncilLLM(FORKABLE_BASH as any, "agent" as any, "sess-1", stats);
+  const llm = createCouncilLLM(
+    FORKABLE_BASH as any,
+    "agent" as any,
+    ids.sessionId,
+    stats,
+    undefined,
+    ids.cacheSessionId,
+  );
   const keyOf = (i: number) =>
     ((captured[i]?.providerOptions as Record<string, Record<string, unknown>> | undefined)?.openai ?? {})
       .promptCacheKey as string | undefined;
-  return { llm, captured, resolveOpts, keyOf, computePromptCacheKey };
+  return { llm, captured, resolveOpts, keyOf, computePromptCacheKey, recordUsageEvent };
 }
 
 describe("council prompt-cache key (F4)", () => {
@@ -105,6 +113,38 @@ describe("council prompt-cache key (F4)", () => {
     ]);
     // Metering attribution unchanged.
     expect(resolveOpts.every((r) => r.opts?.stage === "council" && r.opts?.sessionId === "sess-1")).toBe(true);
+  });
+
+  it("detached council (no session) seeds the key from cacheSessionId; usage keeps the real sessionId", async () => {
+    const { llm, captured, resolveOpts, keyOf, computePromptCacheKey, recordUsageEvent } = await setup({
+      sessionId: undefined,
+      cacheSessionId: "host-seed",
+    });
+    await llm.generate("model-a", "sys", "prompt");
+    await llm.debate("model-a", "sys", "prompt");
+    await llm.research("model-a", "topic", "");
+
+    const expected = computePromptCacheKey("council:host-seed:model-a");
+    expect(expected).toBeDefined();
+    expect(captured).toHaveLength(3);
+    expect([keyOf(0), keyOf(1), keyOf(2)]).toEqual([expected, expected, expected]);
+    expect(resolveOpts.map((r) => r.opts?.cacheSessionId)).toEqual([
+      "council:host-seed:model-a",
+      "council:host-seed:model-a",
+      "council:host-seed:model-a",
+    ]);
+    // The seed must never leak into attribution: sessionId stays undefined.
+    expect(resolveOpts.every((r) => r.opts?.sessionId === undefined)).toBe(true);
+    for (const [event] of recordUsageEvent.mock.calls) {
+      expect(JSON.stringify(event)).not.toContain("host-seed");
+    }
+  });
+
+  it("an explicit cacheSessionId overrides sessionId as the seed but not as the attribution id", async () => {
+    const { llm, resolveOpts } = await setup({ sessionId: "sess-1", cacheSessionId: "other" });
+    await llm.generate("model-a", "sys", "prompt");
+    expect(resolveOpts[0]?.opts?.cacheSessionId).toBe("council:other:model-a");
+    expect(resolveOpts[0]?.opts?.sessionId).toBe("sess-1");
   });
 
   it("different models get different keys", async () => {
