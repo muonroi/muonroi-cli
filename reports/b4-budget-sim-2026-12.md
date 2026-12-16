@@ -16,30 +16,39 @@ orchestrator $ to justify its own implementation plan.
 calibrates to **−42.3 %** on 63b5a05fece7 and **−79.2 %** on 98472786f4b8 against real `usage_events` cost. Both are
 over the 15 % limit. As instructed, the model was not tuned to fit.
 
-**Indicative reading: NO-GO.** It rests on these measured points:
+**The data does not support GO.** This is weaker than a NO-GO: the lever is not closed by this simulation. It falls
+short of GO for these reasons, each with its limits:
 
-1. **63b5 misses the 15 % bar under both cache models.** The no-slice stable-boundary arm changes cost by +3.7 % / +6.1 %
-   under M1 (200K / 320K), so it costs more. Under the replay-anchored M2 it saves 0.2 % at 200K and costs 2.0 % more at 320K.
-2. **98472786f4b8 clears 10 % only under M2 (11.7 % / 10.2 %), and only because its prompt cache was broken.** 66 of 76
-   calls cached exactly 7,093 tokens, the real hit rate was 9.7 %, and 75 of 76 cache values are not multiples of 128.
-   In 63b5 all 91 of 91 are multiples of 128. Almost every prompt token in 98472786f4b8 was billed at the fresh rate, so
-   any shrink saves money there. Under M1, which assumes a working cache, the same arm saves 0.3 % at 200K and costs
-   4.7 % more at 320K.
-3. **Structural limit, independent of the cache model.** Without the slice, B4 can shed only **10.6 %** (63b5) and
-   **11.1 %** (98472786f4b8) of billed input tokens across the session. Most bytes are exempt or out of reach:
-   - Tool results kept verbatim by `isHighValueToolResult`: IMPORTANT_TOOL_NAMES with error/plan/`src/` previews,
-     `delegation_read` ≤ 12K, and the current turn's results.
-   - Content that is not a tool result at all: folded system notices, assistant text, user messages.
-
-   Unique net chars stubbed over the whole session: −16,952 (63b5) and −36,504 (98472786f4b8).
+1. **No model shows 63b5 reaching the 15 % bar.** The no-slice stable-boundary arm changes cost by +3.7 % / +6.1 %
+   under M1 (200K / 320K), so it costs more. Under M2 it saves 0.2 % at 200K and costs 2.0 % more at 320K.
+   - **Limit:** M1 is not calibrated.
+   - **Limit:** M2 was introduced after M1 failed to calibrate. It replays the recorded cache reach, so it is a
+     replay by construction, not independent evidence.
+2. **98472786f4b8 reaches 10 % only under M2 (11.7 % / 10.2 %), in a session whose recorded cache hit was 9.7 %.**
+   - 66 of 76 calls cached exactly 7,093 tokens.
+   - 75 of 76 cache values are not multiples of 128; in 63b5 all 91 of 91 are.
+   - Under M1, which assumes a working cache, the same arm saves 0.3 % at 200K and costs 4.7 % more at 320K.
+3. **Current-rules bound, not a bound on a redesigned B4.** With the current stub rules and the reconstructable keep-set,
+   no-slice B4 sheds only **10.6 %** (63b5) and **11.1 %** (98472786f4b8) of billed input tokens. Unique net chars
+   stubbed: −16,952 and −36,504.
+   - Most bytes are exempt under the current rules: `isHighValueToolResult` (IMPORTANT_TOOL_NAMES with
+     error/plan/`src/` previews, `delegation_read` ≤ 12K) and the current turn's results.
+   - Other bytes are not tool results at all: folded system notices, assistant text, user messages.
+   - **Limit:** this is the limit of the CURRENT rules, measured on two sessions with an incomplete keep-set (A5).
+     A redesign with different stub rules, or one that also compacts non-tool content, is not measured here.
 4. **Production B4 never fires in either session.** The largest request was 409,654 / 645,603 chars. The effective
    threshold on this 1.05M-token reasoning model is 1,260,000 chars (min(1.05M×4×0.35, 1.05M×0.3×4)).
 
-The 98472786f4b8 cache pathology is the bigger lever. M1 prices that session at **$13.16** with a working cache,
-against **$63.29** billed: a $50 gap in one session. The request option shape was identical in both sessions
-(`instructions, store, reasoningEffort, promptCacheKey`). **The cause is not established. Next step: check whether the
-7,093-token cap still occurs on current builds**, for example by measuring the cache values on a fresh gpt-6-astra
-session.
+**The 98472786f4b8 cache gap is a larger open item.** M1 prices that session at **$13.16** against **$63.29** billed.
+
+- Envelope test: system + tools are 32,612 chars ≈ **8,528 tokens** at that session's tokens/char (per-call range
+  7,080–8,751). The dominant cached value, 7,093, is **at or below** the envelope estimate.
+- So the recorded cache reach never went past the system+tools envelope. On those calls, something at or before that
+  point (inside the envelope, or the first message right after it) differed from the cached prefix.
+- The tokens/char estimate cannot say which; `systemChars`/`toolsChars` are constant across calls, but equal length
+  does not mean equal bytes.
+- The request option shape was identical in both sessions (`instructions, store, reasoningEffort, promptCacheKey`).
+- **The cause is unknown. Next step: check whether the 7,093-token cap still occurs on current builds.**
 
 ## Method
 
@@ -51,6 +60,32 @@ session.
    - **Turn key.** A turn is identified by `prompt_breakdown.callId`, which is per `streamText` call.
    - **Residual.** The rebuilt history explains `prompt_breakdown.messagesChars` up to a residual of 2,492–8,086 chars
      (63b5) and 2,492–20,224 chars (98472786f4b8); see assumption A1.
+   - **Check against `messagesCount`** (fix round 1). For every call the script compares the rebuilt non-system row
+     count with `prompt_breakdown.messagesCount`. It also tries the alternative rebuild: the row prefix whose count
+     equals `messagesCount`.
+     - It adopts the alternative only if that keeps the char residual more continuous with the previous call
+       (by > 512 chars). This happened on **0 calls**.
+     - Each mismatch is classified and printed:
+
+     | Category | 63b5 calls | 98472786f4b8 calls |
+     |---|---|---|
+     | match | 47 | 25 |
+     | step-0 +1 | 30 | 1 |
+     | count contradicted by chars | 14 (d ∈ {−2, +2}) | 46 (d ∈ {−6..−1}) |
+     | rows not persisted | 0 | 4 (d ∈ {2..8}) |
+
+     - **Step-0 +1.** The request had one more message than the stored rows. This is consistent with the trailing
+       system reminder that `attachReminderToMessages` pushes when the tail is a user message (scope-reminder.ts:274).
+     - **Count contradicted by chars.** Rebuilding to the count would drop or add rows worth up to 18,166 chars (63b5)
+       or 37,719 chars (98472786f4b8). The recorded `messagesChars` shows that content was sent.
+       - Example: 63b5 call 18. `messagesCount` stayed at 35 between steps 1 and 2, while `messagesChars` grew by
+         +18,221, which is the chars of rows 39–40 (18,166).
+       - The 98472786f4b8 calls with d = −1 or −2 overlap the working-set pruning window
+         (`contextPrunedTurns` = 1, `contextPrunedChars` = 249). There the count is right, but the pruned 249 chars are
+         not the last rows, so the rebuild over-counts by ≤ 249 chars.
+     - **Rows not persisted.** These are the last 4 calls of 98472786f4b8: the session ended mid-turn and those step
+       rows are missing from `messages`. Their content is carried in the per-call tail residual (up to 20,224 chars).
+     - Arm results are byte-identical to the run before this check was added.
 2. **Arms (Step 3).**
    - **A0 no-change.**
    - **B4 + slice at 200K / 320K.** These call the **real** `compactSubAgentMessages` and `applyCompactionHysteresis`
@@ -93,9 +128,21 @@ In-turn requests are pure appends of the previous request in the rebuilt history
 - Call 37 cached 21,376 tokens, although call 36 was a 48,247-token prefix of it.
 - Cached values recur as old checkpoints (21,376, 32,256, …).
 
-The misses are therefore provider-side and are not visible in request content. Closing the gap would take a fitted
-"provider hit-rate" parameter, which the calibration rule rules out. M2 substitutes the measured per-call cache reach
-instead. That makes M2 a replay, not a calibration: its A0 is within 0.4 % / 0.0 % of real by construction.
+The misses are **not explained by the rebuilt request; their cause is unknown.** "Pure append" holds only inside the
+rebuild, and the rebuild has three blind spots:
+
+- it carries an opaque 2.5–20K-char residual;
+- it assumes a byte-stable envelope (A3);
+- it cannot see early-prefix variation in the real wire request.
+
+Content changes and provider-side behaviour cannot be told apart from this data.
+
+- In 98472786f4b8 the envelope test above places the recorded cache reach at or below the system+tools envelope.
+- Separating the two causes would need wire-level request logs.
+
+Without them, closing the gap would take a fitted hit-rate parameter, which the calibration rule rules out. M2 instead
+substitutes the measured per-call cache reach. It was introduced after M1 failed, and it is a replay, not a
+calibration: its A0 is within 0.4 % / 0.0 % of real by construction.
 
 ## Results
 
@@ -193,9 +240,13 @@ In this table a positive number is a saving.
 
 ## Concerns and side findings
 
-- **Calibration failed in both sessions.** The verdict therefore rests on agreement between two cache models plus a
-  structural bound, not on a calibrated model. If the coordinator needs a calibrated GO/NO-GO, the next step is a
-  session recorded with the wire-debug request log, so cache misses can be attributed to content or to the provider.
+- **Calibration failed in both sessions, so there is no calibrated verdict.** "The data does not support GO" rests on:
+  - an uncalibrated M1;
+  - a post-hoc replay (M2);
+  - a bound that holds only for the current stub rules.
+
+  None of these closes the lever. A calibrated GO/NO-GO needs a session recorded with the wire-debug request log, so
+  cache misses can be attributed to content or to the provider.
 - **98472786f4b8 is not representative of a healthy cache.** Its only M2 pass comes from the ~fresh-only billing regime.
 - **Stubs make small results bigger.** `rewriteOlderToolMessage` (subagent-compactor.ts:674-698) has no minimum-size
   gate, so stubbing small results grows them. Examples: todo_write ×8 624→1,704 chars, grep 43→172, read_file 191→321.

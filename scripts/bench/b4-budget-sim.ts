@@ -182,6 +182,22 @@ function loadPricing(modelId: string): Pricing {
   return { ...hits[0]!, source: `${hits.length} catalog file(s), identical; first: ${hits[0]!.source}` };
 }
 
+type CountCheck =
+  | "match"
+  | "step0-trailing-reminder"
+  | "rows-not-persisted"
+  | "fixed-to-count"
+  | "count-contradicted-by-chars";
+const countChecks: {
+  sessionId: string;
+  call: number;
+  step: number;
+  d: number;
+  rule: CountCheck;
+  resStep: number;
+  resCount: number;
+}[] = [];
+
 function loadCalls(sessionId: string): Call[] {
   const rows = db
     .query(`SELECT seq, role, message_json FROM messages WHERE session_id = ? ORDER BY seq`)
@@ -221,12 +237,41 @@ function loadCalls(sessionId: string): Call[] {
     u++;
     const uIdx = msgs.findIndex((m) => m.__seq === ue.message_seq);
     if (uIdx < 0) throw new Error(`${sessionId}: usage message_seq ${ue.message_seq} not in messages`);
-    const set = msgs.slice(0, uIdx + 1);
-    let added = 0;
-    for (let j = uIdx + 1; j < msgs.length && added < 2 * pb.stepNumber; j++) {
-      set.push(msgs[j]!);
-      if (msgs[j]!.role !== "system") added++;
+    // Step rule: rows up to the turn's user seq + 2 x stepNumber non-system rows.
+    let end = uIdx + 1;
+    for (let added = 0; end < msgs.length && added < 2 * pb.stepNumber; end++) {
+      if (msgs[end]!.role !== "system") added++;
     }
+    // Count rule: the shortest/longest row prefix whose non-system count equals
+    // prompt_breakdown.messagesCount (stored system rows are folded, not counted).
+    const nonSys = (n: number) => msgs.slice(0, n).filter((m) => m.role !== "system").length;
+    let countEnd = end;
+    while (countEnd > 0 && nonSys(countEnd) > pb.messagesCount) countEnd--;
+    while (countEnd < msgs.length && nonSys(countEnd) < pb.messagesCount) countEnd++;
+    const resStep = pb.messagesChars - cumulativeMessageChars(msgs.slice(0, end));
+    const resCount = pb.messagesChars - cumulativeMessageChars(msgs.slice(0, countEnd));
+    const d = pb.messagesCount - nonSys(end);
+    // Decide by char continuity with the previous call's residual: the residual
+    // (task block + reminders) moves by ~0-2K between calls, while a wrongly
+    // included/omitted row moves it by that row's chars. Adopt the count rule
+    // only when it is clearly (>512 chars) more continuous.
+    let rule: CountCheck = "match";
+    if (d !== 0) {
+      const prevRes = calls.at(-1)?.residualChars;
+      const fewerRowsThanCount = nonSys(countEnd) < pb.messagesCount;
+      if (pb.stepNumber === 0 && d === 1 && msgs[end - 1]?.role === "user") rule = "step0-trailing-reminder";
+      else if (fewerRowsThanCount && countEnd === msgs.length) rule = "rows-not-persisted";
+      else if (
+        prevRes !== undefined &&
+        Math.abs(resCount - prevRes) + 512 < Math.abs(resStep - prevRes) &&
+        Math.abs(resCount) < Math.abs(resStep) + 512
+      ) {
+        rule = "fixed-to-count";
+        end = countEnd;
+      } else rule = "count-contradicted-by-chars";
+    }
+    countChecks.push({ sessionId, call: calls.length, step: pb.stepNumber, d, rule, resStep, resCount });
+    const set = msgs.slice(0, end);
     const residual = pb.messagesChars - cumulativeMessageChars(set);
     if (!firstTurnBlob.has(pb.callId)) firstTurnBlob.set(pb.callId, Math.max(0, residual));
     const userBlob = Math.max(0, Math.min(residual, firstTurnBlob.get(pb.callId)!));
@@ -829,6 +874,38 @@ for (const prefix of SESSIONS) {
   out(`- Calls with cross-turn replay reuse (requestHistoryReusedChars>0): ${replayReuse}/${calls.length}`);
   out(
     `- Reconstruction residual (prompt_breakdown.messagesChars − rebuilt history chars): min ${Math.min(...resid)}, median ${resid.slice().sort((a, b) => a - b)[Math.floor(resid.length / 2)]}, max ${Math.max(...resid)} chars`,
+  );
+  // I1 — rebuilt history vs prompt_breakdown.messagesCount.
+  const checks = countChecks.filter((c) => c.sessionId === id);
+  const byRule = new Map<string, number>();
+  for (const c of checks) byRule.set(c.rule, (byRule.get(c.rule) ?? 0) + 1);
+  const ds = (rule: CountCheck) =>
+    [...new Set(checks.filter((c) => c.rule === rule).map((c) => c.d))].sort((a, b) => a - b).join(",");
+  out(
+    `- Step rebuild vs prompt_breakdown.messagesCount (non-system rows): ${checks.length} calls — ` +
+      [...byRule.entries()]
+        .map(([k, v]) => `${k} ${v}${k === "match" ? "" : ` (count−rebuilt ∈ {${ds(k as CountCheck)}})`}`)
+        .join("; "),
+  );
+  const contradicted = checks.filter((c) => c.rule === "count-contradicted-by-chars");
+  if (contradicted.length > 0) {
+    const worst = contradicted.reduce((a, c) => Math.max(a, Math.abs(c.resCount - c.resStep)), 0);
+    out(
+      `  - count-contradicted-by-chars: rebuilding to messagesCount would move the residual by up to ${worst.toLocaleString()} chars (the omitted/added rows' content), the step rule keeps it continuous with the previous call → the step rule is kept for these calls`,
+    );
+  }
+  // I2 — is the recorded cache reach just the system+tools envelope?
+  const sumTok = calls.reduce((a, c) => a + c.inputTokens, 0);
+  const sumChars = calls.reduce((a, c) => a + c.envelopeChars + c.pb.messagesChars, 0);
+  const sessTpc = sumTok / sumChars;
+  const env = calls[0]!.envelopeChars;
+  const modeCached = (() => {
+    const m = new Map<number, number>();
+    for (const c of calls) m.set(c.cachedTokens, (m.get(c.cachedTokens) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1])[0]!;
+  })();
+  out(
+    `- Envelope test: system+tools ${env.toLocaleString()} chars × session tokens/char ${sessTpc.toFixed(4)} = ${Math.round(env * sessTpc).toLocaleString()} tok (per-call range ${Math.round(Math.min(...calls.map((c) => c.envelopeChars * c.tokPerChar))).toLocaleString()}–${Math.round(Math.max(...calls.map((c) => c.envelopeChars * c.tokPerChar))).toLocaleString()}); most frequent cached value ${modeCached[0].toLocaleString()} tok on ${modeCached[1]}/${calls.length} calls`,
   );
   out();
   out(
