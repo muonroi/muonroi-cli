@@ -19,9 +19,11 @@ import { getCouncilLanguage } from "../utils/settings.js";
 import {
   formatVerifiedEvidence,
   logDroppedCitations,
+  summarizeGroundingVerify,
   UNCHECKED_WEB_LABEL,
   validateGroundingCitations,
 } from "./citation-validate.js";
+import { buildCouncilSharedBlock } from "./council-brief.js";
 import {
   buildDebateCheckpoint,
   checkpointMatches,
@@ -50,6 +52,7 @@ import type {
   CouncilCallUsage,
   CouncilConfig,
   CouncilDegradedSink,
+  CouncilGroundingVerifyTrace,
   CouncilLLM,
   CouncilParticipant,
   DebateStance,
@@ -953,8 +956,13 @@ export async function* runDebate(
   let groundingVerifyRan = false;
   let groundingVerifyText = "";
   let verifiedEvidence: string | undefined;
+  // T-obs — audit record of the pass, returned on the state for the council trace.
+  let groundingVerifyTrace: CouncilGroundingVerifyTrace | undefined;
   const citationCwd = config.cwd ?? process.cwd();
-  const runGroundingVerifyPass = async function* (): AsyncGenerator<StreamChunk, void, unknown> {
+  /** `ranAtRound`: the round whose evaluation follows, or "post" after the round loop. */
+  const runGroundingVerifyPass = async function* (
+    ranAtRound: number | "post",
+  ): AsyncGenerator<StreamChunk, void, unknown> {
     if (groundingVerifyRan) return;
     const preText = [...exchangeLogs.values()].flat().join("\n\n");
     if (
@@ -989,9 +997,13 @@ export async function* runDebate(
       label: "Grounding verification",
       startedAt: gvStart,
     });
-    if (!gvOut) return;
+    if (!gvOut) {
+      groundingVerifyTrace = summarizeGroundingVerify(undefined, ranAtRound, gvModel);
+      return;
+    }
     // R29 — validate citations before anything counts or is fed.
     const validated = validateGroundingCitations(gvOut, citationCwd);
+    groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel);
     if (validated.dropped.length > 0) {
       logDroppedCitations(validated, gvModel, citationCwd);
       yield {
@@ -2094,7 +2106,7 @@ export async function* runDebate(
     // wired, flag on, in-repo topic), at most once per debate; that evaluation
     // and every later one get the rows. A debate whose density only turns weak
     // after its last evaluation still runs the pass after the loop (synthesis).
-    yield* runGroundingVerifyPass();
+    yield* runGroundingVerifyPass(round);
 
     // ── Leader evaluation (replaces self-evaluated convergence) ──────────────
     const evalPhaseId = `phase:evaluation-${round}`;
@@ -2722,7 +2734,7 @@ export async function* runDebate(
       });
       try {
         const allEx = [...exchangeLogs.values()].flat().slice(-6).join("\n\n");
-        const { system, prompt } = buildRoundSummaryPrompt(allEx, spec.problemStatement, round, debateLanguage);
+        const { system, prompt } = buildRoundSummaryPrompt(allEx, spec.problemStatement, round, debateLanguage, spec);
         // Round summary is mechanical condensation — drop to "fast" tier on the leader's
         // provider when cost-aware. Fall back to the first participant's model otherwise
         // (matches the pre-cost-aware behavior).
@@ -2846,7 +2858,7 @@ export async function* runDebate(
   // round evaluation inside the loop; this call covers a debate that ended
   // BEFORE its planned last round (leader stop, convergence, failed rounds),
   // so its rows still reach synthesis. No-op when the pass already ran.
-  yield* runGroundingVerifyPass();
+  yield* runGroundingVerifyPass("post");
 
   const fullExchangeText =
     [...exchangeLogs.values()].flat().join("\n\n") + (groundingVerifyText ? `\n\n${groundingVerifyText}` : "");
@@ -2881,6 +2893,7 @@ export async function* runDebate(
           spec.problemStatement,
           roundCount,
           debateLanguage,
+          spec,
         );
         const summaryModel = pickCouncilTaskModel("round_summary", leaderModelId, costAware);
         runningSummary = yield* tracedGenerate(llm, {
@@ -2935,6 +2948,7 @@ export async function* runDebate(
     finalEvidenceDensity,
     finalTaggedClaims,
     verifiedEvidence,
+    groundingVerify: groundingVerifyTrace,
     escalation,
     // F1 — expose the last successful round's criteria alignment so the
     // post-debate card can frame an unmet outcome as provisional. Undefined when
@@ -2964,12 +2978,15 @@ export async function* evaluateResearchNeed(
       phase: "evaluate",
       label: "Leader deciding if research is needed",
       modelId,
+      // R1 — shared block first (council-brief.ts): its Problem / Constraints
+      // lines are the topic and constraints that used to open the prompt.
       system:
+        buildCouncilSharedBlock(spec) +
         `You are deciding whether a codebase research phase is needed before a multi-expert discussion.\n` +
         `If the discussion topic requires knowledge of specific files, functions, errors, or configurations in the codebase, answer true.\n` +
         `If the discussion is about general strategy, architecture concepts, or trade-offs that don't need codebase data, answer false.\n` +
         `Output ONLY: {"needsResearch": true/false, "reason": "one sentence"}`,
-      prompt: `Topic: ${spec.problemStatement}\nConstraints: ${spec.constraints.join("; ")}\nContext: ${conversationContext.slice(0, 3000)}`,
+      prompt: `Context: ${conversationContext.slice(0, 3000)}`,
       maxTokens: 256,
     });
     const match = raw.match(/\{[\s\S]*\}/);

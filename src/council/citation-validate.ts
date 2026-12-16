@@ -38,6 +38,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { UnverifiedClaim } from "../orchestrator/grounding-check.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
+import type { CouncilGroundingVerifyTrace } from "./types.js";
 
 /** File citations checked per grounding-verify output; the rest are dropped unchecked. */
 export const MAX_CHECKED_CITATIONS = 20;
@@ -305,4 +306,46 @@ export function logDroppedCitations(v: CitationValidation, model: string, cwd: s
     unchecked_web: v.webRows.length,
     examples: v.dropped.slice(0, 3).map((d) => `${d.citation} — ${d.reason}`),
   });
+}
+
+/** T-obs caps: examples kept on the council trace, and the length of each. */
+const TRACE_MAX_EXAMPLES = 5;
+const TRACE_MAX_EXAMPLE_CHARS = 200;
+
+/**
+ * Bucket a drop reason for counting: numbers become N and an ambiguity's
+ * matched path becomes <path>, so "line 400 is outside the file (40 lines)"
+ * and "line 12 is outside the file (9 lines)" count as one reason.
+ */
+function dropReasonKey(reason: string): string {
+  return reason.replace(/ match .+$/, " match <path>").replace(/\d+/g, "N");
+}
+
+/**
+ * T-obs — the audit record of one grounding-verify pass for the council trace
+ * (`DebateState.groundingVerify` → `CouncilMemoryRecord.groundingVerify`).
+ * `v` undefined = the verifier returned no output: the pass still ran, so it is
+ * recorded with zero counts.
+ */
+export function summarizeGroundingVerify(
+  v: CitationValidation | undefined,
+  ranAtRound: number | "post",
+  modelId: string,
+): CouncilGroundingVerifyTrace {
+  const dropReasons: Record<string, number> = {};
+  for (const d of v?.dropped ?? []) {
+    const key = dropReasonKey(d.reason);
+    dropReasons[key] = (dropReasons[key] ?? 0) + 1;
+  }
+  return {
+    ranAtRound,
+    modelId,
+    verified: v?.verifiedRows.length ?? 0,
+    droppedCount: v?.dropped.length ?? 0,
+    webCount: v?.webRows.length ?? 0,
+    dropReasons,
+    examples: (v?.dropped ?? [])
+      .slice(0, TRACE_MAX_EXAMPLES)
+      .map((d) => `${d.citation} — ${d.reason}`.slice(0, TRACE_MAX_EXAMPLE_CHARS)),
+  };
 }

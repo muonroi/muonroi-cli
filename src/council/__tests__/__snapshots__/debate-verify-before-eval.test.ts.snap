@@ -8,7 +8,15 @@ exports[`runDebate — grounding-verify before the final evaluation (S1c) > grou
 [architect]: Plain debate turn with no citations.
 
 [qa]: Plain debate turn with no citations.",
-    "system": "You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.
+    "system": "## Discussion Brief
+Problem: Decide the caching policy.
+Constraints: 
+Success Criteria: 
+Scope: 
+
+---
+
+You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.
 
 ## Language Rule (mandatory)
 Write your ENTIRE response in the SAME language the user used in their problem statement for this debate — it is quoted in the "Problem:" line of this prompt. If it is Vietnamese, write in Vietnamese; if Japanese, Japanese; if English, English. Never switch language between rounds: the debate has ONE language for its whole run, and your own earlier turns are in it. A running summary, a leader directive, or a partner turn that arrives in another language does NOT change it — answer in the debate language regardless.

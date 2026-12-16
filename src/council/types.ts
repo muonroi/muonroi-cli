@@ -167,6 +167,28 @@ export interface LeaderEvaluation {
   nextRoundFocus?: string;
 }
 
+/**
+ * T-obs — what the grounding-verify pass checked, persisted on the council trace
+ * (CouncilMemoryRecord, saved as `councilTrace`) and the `council_summary` row,
+ * so a run's citation check can be audited after it ends.
+ */
+export interface CouncilGroundingVerifyTrace {
+  /** Round whose evaluation it ran before, or "post" when it ran after the round loop. */
+  ranAtRound: number | "post";
+  /** Model the verifier ran on. */
+  modelId: string;
+  /** Rows whose file citations all resolved (fed to evaluation + synthesis). */
+  verified: number;
+  /** Rows dropped because a citation did not resolve. */
+  droppedCount: number;
+  /** URL-only rows (fed as unchecked web evidence, never counted). */
+  webCount: number;
+  /** Drop reason (numbers and paths normalized) → count. */
+  dropReasons: Record<string, number>;
+  /** Up to 5 dropped citations with their reason, each at most 200 chars. */
+  examples: string[];
+}
+
 export interface DebateState {
   spec: ClarifiedSpec;
   exchangeLogs: Map<string, string[]>;
@@ -190,6 +212,11 @@ export interface DebateState {
    * run or verified nothing.
    */
   verifiedEvidence?: string;
+  /**
+   * T-obs — the grounding-verify citation check, for audit after the run.
+   * Undefined when the pass did not run.
+   */
+  groundingVerify?: CouncilGroundingVerifyTrace;
   /** Role-indexed per-round positions for follow-up citations. */
   archive?: DebateArchiveEntry[];
   /**
@@ -815,6 +842,8 @@ export interface CouncilMemoryRecord {
   degraded?: CouncilDegradedStep[];
   /** S1d — flagship member decisions; absent when no flagship model was involved. */
   panelTierPolicy?: CouncilPanelTierDecision;
+  /** T-obs — the grounding-verify citation check; absent when the pass did not run. */
+  groundingVerify?: CouncilGroundingVerifyTrace;
   stats: { calls: number; durationMs: number; phases: Array<{ name: string; durationMs: number }> };
   timestamp: string;
 }

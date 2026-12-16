@@ -1,3 +1,4 @@
+import { buildCouncilSharedBlock } from "./council-brief.js";
 import { buildStackLockSection } from "./decisions-lock.js";
 import { buildResearchSourcePreference } from "./research-mode.js";
 import type { ClarifiedSpec, DebatePlan, DebateStance, OutputSection, OutputShape } from "./types.js";
@@ -389,30 +390,6 @@ function personaOf(role: string, stance?: DebateStance): { label: string; lens: 
   };
 }
 
-/**
- * Ongoing-task context block, threaded from `spec.parentContext`. Both the
- * explicit `/council` path and auto-council attach the session/task context onto
- * the spec (see council/index.ts), so EVERY debate stage — rebuttal, follow-up,
- * leader evaluation, synthesis — stays anchored to the parent task and the
- * decisions already made, instead of drifting off the isolated sub-task.
- *
- * `buildOpeningPrompt` already injects `conversationContext` directly, so it does
- * NOT call this (avoids double-inclusion in the opening statement). Capped so a
- * long session context cannot blow the per-turn debate prompt budget.
- */
-function ongoingContextBlock(spec: ClarifiedSpec, cap = 4000): string {
-  const ctx = spec.parentContext?.trim();
-  if (!ctx) return "";
-  const body = ctx.length > cap ? `${ctx.slice(0, cap)}\n…(earlier context truncated)` : ctx;
-  return (
-    `\n## Ongoing Task Context\n` +
-    `You are mid-way through a larger task — this debate continues that work; it does not restart it. ` +
-    `Treat every decision recorded below as settled input: build directly on it, and make your arguments advance the parent task from where it stands now. ` +
-    `Do not reopen settled decisions, do not propose starting over, and do not wander onto any problem other than the one this step serves.\n` +
-    `${body}\n\n---\n\n`
-  );
-}
-
 export function buildOpeningPrompt(ctx: {
   speakerRole: string;
   partnerRole: string;
@@ -432,7 +409,11 @@ export function buildOpeningPrompt(ctx: {
   const focusLine = me.focus ? `\nYour specific focus: ${me.focus}\n` : "";
   const stackLock = buildStackLockSection(ctx.spec);
   return {
+    // R1 — shared block first (see council-brief.ts); the brief that used to sit
+    // before "Deliver your opening analysis" is that block. It now also carries
+    // the parent context, which `conversationContext` below repeats in full.
     system:
+      buildCouncilSharedBlock(ctx.spec) +
       `You are the "${me.label}", and you own that chair. Your lens: ${me.lens}. ` +
       `Speak like someone who has watched this exact class of problem fail before — not like a document.\n` +
       `You are entering a discussion with the "${them.label}" (${them.lens}). ` +
@@ -445,11 +426,6 @@ export function buildOpeningPrompt(ctx: {
       (stackLock ? `\n${stackLock}\n` : "") +
       guardrails +
       (ctx.conversationContext ? `\n## Conversation Context\n${ctx.conversationContext}\n\n---\n\n` : "\n") +
-      `## Discussion Brief\n` +
-      `Problem: ${ctx.spec.problemStatement}\n` +
-      `Constraints: ${ctx.spec.constraints.join("; ")}\n` +
-      `Success Criteria: ${ctx.spec.successCriteria.join("; ")}\n` +
-      `Scope: ${ctx.spec.scope}\n\n` +
       `Deliver your opening analysis in your own voice. Take the success criteria one by one: say plainly ` +
       `which are easy, which are hard, and where — from your seat — the bodies are buried. ` +
       `Close by putting one pointed question to the "${them.label}": the question you most need answered before you would sign off.`,
@@ -483,7 +459,10 @@ export function buildResponsePrompt(ctx: {
   const them = personaOf(ctx.partnerRole, ctx.partnerStance);
   const stackLock = buildStackLockSection(ctx.spec);
   return {
+    // R1 — shared block first; the Discussion Brief + ongoing context that sat
+    // after the stack lock are that block.
     system:
+      buildCouncilSharedBlock(ctx.spec) +
       `You are the "${me.label}" (lens: ${me.lens}) responding to the "${them.label}" (lens: ${them.lens}). ` +
       `This is a working session between peers — candid, specific, zero diplomacy theater.\n` +
       buildLanguageRule(ctx.language) +
@@ -491,10 +470,7 @@ export function buildResponsePrompt(ctx: {
       DEBATE_SCOPE_RULE +
       concisenessRule(160) +
       (stackLock ? `\n${stackLock}\n` : "") +
-      `\n## Discussion Brief\n` +
-      `Problem: ${ctx.spec.problemStatement}\n` +
-      `Success Criteria: ${ctx.spec.successCriteria.join("; ")}\n\n` +
-      ongoingContextBlock(ctx.spec) +
+      `\n` +
       `React the way a good colleague does:\n` +
       `- Where they are right, concede fast — one line — then build their point somewhere they did not take it\n` +
       `- Where they are wrong, say so plainly and name the exact assumption that breaks\n` +
@@ -568,22 +544,21 @@ export function buildFollowupPrompt(ctx: {
     // running summary) MUST live in the `prompt` tail below, never here: a
     // provider prompt-cache keys on the exact prefix, and the round number used
     // to sit in the FIRST sentence, busting the cached prefix every round.
+    //
+    // R1 — the shared block comes first. It is the user's OWN words: rounds 0-1
+    // carry the brief too, and round 2+ once did not, which is what let the
+    // "auto" language rule come loose (defect (c)) — it pointed at a brief that
+    // was not in the prompt. Derived only from `spec`, so it is byte-identical
+    // across every call this model makes in the council, not just round 2..N.
     system:
+      buildCouncilSharedBlock(ctx.spec) +
       `You are the "${me.label}" (lens: ${me.lens}) continuing a discussion with the "${them.label}" (lens: ${them.lens}). ` +
       `The easy points are settled; what remains is the hard residue — spend your words only there.\n` +
       buildLanguageRule(ctx.language) +
       EVIDENCE_RULE_FOLLOWUP +
       concisenessRule(140) +
       (stackLock ? `\n${stackLock}\n` : "") +
-      // The user's OWN words. Rounds 0-1 (`buildOpeningPrompt` /
-      // `buildResponsePrompt`) both carry this block; round 2+ did not, which is
-      // what let the "auto" language rule come loose (defect (c)) — it pointed at
-      // a brief that was not in the prompt. Derived only from `spec`, so the
-      // cacheable prefix stays byte-identical from round 2..N.
-      `\n## Discussion Brief\n` +
-      `Problem: ${ctx.spec.problemStatement}\n\n` +
-      ongoingContextBlock(ctx.spec) +
-      `## Success Criteria (what we need to resolve)\n` +
+      `\n## Success Criteria (what we need to resolve)\n` +
       ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
       `\n\n` +
       `Read their latest response like a peer, not a debater scoring points. Then:\n` +
@@ -740,14 +715,16 @@ export function buildLeaderEvaluationPrompt(ctx: {
       `When all positions stay within the locked stack, set "consensusQuality" to "full".\n\n`
     : "";
   return {
+    // R1 — shared block first (the ongoing context that sat after the criteria
+    // is part of it); the moderator instructions follow, unchanged.
     system:
+      buildCouncilSharedBlock(ctx.spec) +
       `You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.\n` +
       buildLanguageRule(ctx.language) +
       (stackLock ? `\n${stackLock}\n` : "") +
       `\n## Success Criteria to Evaluate\n` +
       ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
       `\n\n` +
-      ongoingContextBlock(ctx.spec) +
       `For EACH criterion, determine:\n` +
       `- Is it adequately addressed by the debate? (met/not-met)\n` +
       `- What evidence from the debate supports this?\n\n` +
@@ -813,20 +790,36 @@ export function buildRoundSummaryPrompt(
   round: number,
   /** Feature B — resolved council debate language (undefined → English). */
   language?: string,
+  /**
+   * R1 — the council's spec. When given (every council call site), the system
+   * starts with the shared block (council-brief.ts) and the problem statement —
+   * `topic` at the call sites — is read from that block instead of being
+   * repeated in the prompt: the summary runs on a member's model (or the
+   * leader's cost tier), so it reuses that model's cached brief. Omitted →
+   * the pre-R1 output, byte-identical.
+   */
+  spec?: ClarifiedSpec,
 ): {
   system: string;
   prompt: string;
 } {
+  const instructions =
+    `Summarize this discussion in 3-5 bullet points.` +
+    buildLanguageRule(language) +
+    `\nYou are the debate's working memory — later turns see ONLY your bullets, so anything you drop is lost. Capture:\n` +
+    `1. AGREED — points both sides now share\n` +
+    `2. DISPUTED — live disagreements, with each side's strongest single argument (not their weakest)\n` +
+    `3. NEW — evidence, verified facts, or angles that first surfaced this round\n` +
+    `Be concise — one line per bullet. No preamble, no color commentary. ` +
+    `Do NOT write "Round N" or any round-number counter in your bullets — this summary is fed into later turns, where round labels read as robotic noise. Refer to points by their content.`;
+  if (spec) {
+    return {
+      system: buildCouncilSharedBlock(spec) + instructions,
+      prompt: `Round ${round} discussion on: the problem in the Discussion Brief above\n\n${allExchanges}`,
+    };
+  }
   return {
-    system:
-      `Summarize this discussion in 3-5 bullet points.` +
-      buildLanguageRule(language) +
-      `\nYou are the debate's working memory — later turns see ONLY your bullets, so anything you drop is lost. Capture:\n` +
-      `1. AGREED — points both sides now share\n` +
-      `2. DISPUTED — live disagreements, with each side's strongest single argument (not their weakest)\n` +
-      `3. NEW — evidence, verified facts, or angles that first surfaced this round\n` +
-      `Be concise — one line per bullet. No preamble, no color commentary. ` +
-      `Do NOT write "Round N" or any round-number counter in your bullets — this summary is fed into later turns, where round labels read as robotic noise. Refer to points by their content.`,
+    system: instructions,
     prompt: `Round ${round} discussion on: ${topic}\n\n${allExchanges}`,
   };
 }
@@ -836,7 +829,14 @@ export function buildRoundSummaryPrompt(
 /** Build the leader-LLM prompt that proposes stances + output shape for a topic. */
 export function buildDebatePlanPrompt(spec: ClarifiedSpec): { system: string; prompt: string } {
   return {
+    // R1 — the topic / constraints / criteria / scope / ongoing context that
+    // were the user prompt are now the shared block at the head of `system`.
+    // That left the prompt with no data, so the output contract (the last
+    // paragraph of the old `system`) moved there, unchanged. debate-planner.ts
+    // appends its per-council sections (PIL, intent lock, EE, ecosystem) to
+    // `system`, after these instructions.
     system:
+      buildCouncilSharedBlock(spec) +
       `You are the lead facilitator for a multi-expert discussion. Before the debate starts, ` +
       `you decide what KIND of conversation this is and what specialists should participate.\n\n` +
       `## Language Rule\n` +
@@ -914,7 +914,8 @@ export function buildDebatePlanPrompt(spec: ClarifiedSpec): { system: string; pr
       `4. \`plannedRounds\`: 1-5. How many discussion rounds you expect this topic to need. ` +
       `Simple yes/no decisions: 1-2. Multi-faceted design or trade-off analysis: 3. ` +
       `Deep architecture / multi-system debate: 4-5. The leader can extend this ` +
-      `mid-debate if needed — DO NOT pad. Cheaper is faster and uses less context.\n\n` +
+      `mid-debate if needed — DO NOT pad. Cheaper is faster and uses less context.`,
+    prompt:
       `Output ONLY a JSON object (no markdown, no preamble):\n` +
       `{\n` +
       `  "intentSummary": "one sentence in the user's language naming what they want",\n` +
@@ -929,12 +930,6 @@ export function buildDebatePlanPrompt(spec: ClarifiedSpec): { system: string; pr
       `  },\n` +
       `  "plannedRounds": 3\n` +
       `}`,
-    prompt:
-      `## Topic\n${spec.problemStatement}\n\n` +
-      `## Constraints\n${spec.constraints.map((c) => `- ${c}`).join("\n") || "- (none)"}\n\n` +
-      `## Success Criteria\n${spec.successCriteria.map((c) => `- ${c}`).join("\n")}\n\n` +
-      `## Scope\n${spec.scope || "(unspecified)"}` +
-      ongoingContextBlock(spec),
   };
 }
 
@@ -1039,12 +1034,7 @@ export function buildSynthesisPrompt(ctx: {
   let system =
     `You are the team lead synthesizing a multi-specialist discussion. The panel has argued; now you rule. ` +
     `Work like an editor-in-chief: keep what survived scrutiny, cut what got refuted, credit the dissent worth keeping, ` +
-    `and hand the user something they can act on without re-reading the debate.\n\n` +
-    `## Original Brief\n` +
-    `Problem: ${ctx.spec.problemStatement}\n` +
-    `Constraints: ${ctx.spec.constraints.join("; ")}\n` +
-    `Success Criteria: ${ctx.spec.successCriteria.join("; ")}\n` +
-    ongoingContextBlock(ctx.spec) +
+    `and hand the user something they can act on without re-reading the debate.\n` +
     intent +
     (stackLockForSynth ? `\n${stackLockForSynth}\n` : "") +
     guardrailBlock +
@@ -1098,9 +1088,10 @@ export function buildSynthesisPrompt(ctx: {
         headingLines +
         `\n\nBe decisive but evidence-grounded — a verdict without evidence is noise; evidence without a verdict is homework handed back to the user.`);
 
-  if (styleDirective) {
-    system = `${styleDirective}\n\n${system}`;
-  }
+  // R1 — the shared block (problem, constraints, criteria, scope, ongoing
+  // context: the old "## Original Brief" section) leads; the style directive,
+  // which used to lead, follows it.
+  system = buildCouncilSharedBlock(ctx.spec) + (styleDirective ? `${styleDirective}\n\n` : "") + system;
 
   let extraContext = "";
   const verifiedBlock = renderVerifiedEvidenceBlock(ctx.verifiedEvidence);

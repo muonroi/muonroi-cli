@@ -3088,6 +3088,8 @@ export async function* runCouncil(
     },
     degraded: [...degraded],
     ...(panelTierDecision ? { panelTierPolicy: panelTierDecision } : {}),
+    // T-obs — the grounding-verify citation check, auditable after the run.
+    ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
     stats: { calls: stats.calls, durationMs: Date.now() - stats.startMs, phases: stats.phases },
     timestamp: new Date().toISOString(),
   };
@@ -3143,6 +3145,7 @@ export async function* runCouncil(
             confidenceLevel: confidenceLevelPersist,
             degradedPhases: degradedPhases(degraded),
             recoveredPhases: recoveredPhases(degraded),
+            ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
             recommendation: outcome?.recommendation?.slice(0, 400) ?? null,
             agreedCount: outcome?.agreed?.length ?? 0,
           },

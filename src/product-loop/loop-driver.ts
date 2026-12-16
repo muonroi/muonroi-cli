@@ -950,6 +950,8 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             participantCount: participants.length,
             stances: stancesForLog,
             ...(panelTierPolicy ? { panelTierPolicy } : {}),
+            // T-obs — the grounding-verify citation check, auditable after the run.
+            ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
             summaryExcerpt: (debateState.runningSummary ?? "").slice(0, 4000),
             researchFindingsExcerpt: (debateState.researchFindings ?? "").slice(0, 4000),
             durationMs: Date.now() - researchPhaseStartMs,

@@ -543,6 +543,8 @@ This is the `runAssessor` callback passed into `assessComplexity({...})` at `mes
 
 `appendCostLog` (`llm.ts:213-242`, `logCouncilCost`) is a SEPARATE best-effort JSONL cost-log append (`phase: "council"`) — swallow-on-failure, purely for `usage forensics`/cost-log tooling, not the billing source of truth.
 
+**Prompt layout for cache reuse (R1, 2026-12-17)**: `src/council/council-brief.ts` `buildCouncilSharedBlock(spec)` (problem, constraints, criteria, scope, ongoing context) is the FIRST bytes of `system` for every council call — opening/response/follow-up/round summary (`prompts.ts`), research-need (`debate.ts evaluateResearchNeed`), debate plan, round evaluation, synthesis. Phase instructions follow it; per-call material (transcript, directive, verified evidence) stays in the prompt tail. `panel-select.ts` runs before the spec exists and starts with `renderCouncilBriefHead(topic)` only. Measure with `bun scripts/bench/council-prefix-measure.ts`. Tests: `r1-shared-prefix.test.ts`, `r1-instruction-preservation.test.ts` (pre-R1 golden `__tests__/fixtures/r1-prompts-before.json`).
+
 ---
 
 ### Crash diagnostics (added 2026-09-09 after an untraced `/ideal` death)

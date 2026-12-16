@@ -18,8 +18,13 @@ const OPENING = "Opening position: prefer the library-first path with explicit e
 const DEBATE_TURN = "Round turn: agreed, but pin the parser version and add golden tests.";
 const SUMMARY_TEXT = "Summary: consensus on library-first with version pinning and golden tests.";
 
-/** The opening sentence of `buildRoundSummaryPrompt`'s system string. */
-const IS_SUMMARY_PROMPT = /^Summarize this discussion/;
+/**
+ * The opening sentence of `buildRoundSummaryPrompt`'s instructions. R1: the
+ * council's shared brief block now precedes it in `system`, so the match is no
+ * longer anchored at the start; the full sentence still appears in no other
+ * council prompt.
+ */
+const IS_SUMMARY_PROMPT = /Summarize this discussion in 3-5 bullet points\./;
 
 function makeSpec(): ClarifiedSpec {
   return {
