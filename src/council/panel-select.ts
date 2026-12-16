@@ -11,6 +11,7 @@
  */
 
 import type { StreamChunk } from "../types/index.js";
+import { describeError } from "../utils/describe-error.js";
 import type { ModelRole } from "../utils/settings.js";
 import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
@@ -60,13 +61,15 @@ export async function* selectTaskAwarePanel(opts: {
       maxTokens: 512,
     });
   } catch (err) {
+    const { message, ...fields } = describeError(err);
     // Fail-open: caller keeps its default roster. Log so a provider outage on
     // the leader model is diagnosable instead of silently degrading panel
     // selection to the prompt-blind roster. (No-Silent-Catch.)
-    console.error(
-      `[council/panel-select] leader panel selection call failed, keeping default roster: ${err instanceof Error ? err.message : String(err)}`,
-      { leaderModelId, poolSize: pool.length },
-    );
+    console.error(`[council/panel-select] leader panel selection call failed, keeping default roster: ${message}`, {
+      leaderModelId,
+      poolSize: pool.length,
+      ...fields,
+    });
     return null;
   }
 

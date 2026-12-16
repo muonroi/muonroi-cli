@@ -33,6 +33,7 @@ import { createBuiltinTools as createTools } from "../tools/registry.js";
 import type { AgentMode, CouncilStatusPhase, StreamChunk } from "../types/index.js";
 import { appendCostLog } from "../usage/cost-log.js";
 import { projectCostUSD } from "../usage/estimator.js";
+import { describeError } from "../utils/describe-error.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { appendDiagnostic, logger } from "../utils/logger.js";
@@ -659,7 +660,7 @@ async function collectStreamText(args: {
           const p = part as { toolCallId: string; error: unknown };
           const tc = byId.get(p.toolCallId);
           if (tc) {
-            tc.result = { error: p.error instanceof Error ? p.error.message : String(p.error) };
+            tc.result = { error: describeError(p.error).message };
             await args.onToolResult?.({
               toolCallId: p.toolCallId,
               toolName: tc.toolName,
@@ -675,7 +676,8 @@ async function collectStreamText(args: {
           break;
         case "error": {
           const raw = (part as { error?: unknown }).error;
-          throw raw instanceof Error ? raw : new Error(String(raw));
+          // A plain `{ type: "error", error: {…} }` object: keep its provider message.
+          throw raw instanceof Error ? raw : new Error(describeError(raw).message, { cause: raw });
         }
         default:
           break;
@@ -741,7 +743,8 @@ function recordCouncilProviderFailure(args: {
 }): void {
   const { sessionId, kind, modelId, resolvedModelId, providerId, durationMs, aborted, err } = args;
   const forensics = summarizeApiErrorForLog(err);
-  const message = err instanceof Error ? err.message : String(err);
+  const described = describeError(err);
+  const message = described.message;
   try {
     const authError = isAuthenticationError(err) || forensics?.statusCode === 401 || forensics?.statusCode === 403;
     logInteraction(sessionId ?? "unknown", "error", {
@@ -750,6 +753,9 @@ function recordCouncilProviderFailure(args: {
       durationMs,
       data: {
         message: message.slice(0, 200),
+        code: described.code,
+        errorType: described.type,
+        status: described.status,
         resolvedModelId,
         provider: providerId,
         aborted,
@@ -1012,13 +1018,17 @@ export function createCouncilLLM(
         // must name its model + provider + elapsed in debug.log. The bare
         // "The operation timed out." in crash.log for session 811336618ee0 could
         // not be tied to a model, a phase, or even to the council at all.
+        const described = describeError(err);
         logger.error("orchestrator", "[council.generate] call failed", {
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
           provider: providerId,
           durationMs: Date.now() - t0,
           aborted: signal?.aborted === true,
-          error: err instanceof Error ? err.message : String(err),
+          error: described.message,
+          errorCode: described.code,
+          errorType: described.type,
+          status: described.status,
         });
         // Fix 1 (DB-blind council failures) + Fix 2 (non-retryable entitlement
         // blocklist) — see recordCouncilProviderFailure doc comment.
@@ -1219,7 +1229,8 @@ export function createCouncilLLM(
         };
       } catch (err: unknown) {
         cleanupTimeout();
-        const errMsg = err instanceof Error ? err.message : String(err);
+        const described = describeError(err);
+        const errMsg = described.message;
         writeDebugRecord({
           kind: "debate",
           modelId,
@@ -1240,6 +1251,9 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           aborted: signal?.aborted === true,
           error: errMsg,
+          errorCode: described.code,
+          errorType: described.type,
+          status: described.status,
         });
         recordCouncilProviderFailure({
           sessionId,
@@ -1459,7 +1473,8 @@ export function createCouncilLLM(
         return stripThinkBlocks(result.text) + internetGapWarning;
       } catch (err: unknown) {
         cleanupTimeout();
-        const errMsg = err instanceof Error ? err.message : String(err);
+        const described = describeError(err);
+        const errMsg = described.message;
         writeDebugRecord({
           kind: "research",
           modelId,
@@ -1484,6 +1499,9 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           aborted: signal?.aborted === true,
           error: errMsg,
+          errorCode: described.code,
+          errorType: described.type,
+          status: described.status,
         });
         recordCouncilProviderFailure({
           sessionId,
@@ -1646,7 +1664,7 @@ export async function* tracedGenerate(
     endHeartbeat();
 
     if (resultErr) {
-      const errMsg = resultErr instanceof Error ? resultErr.message : String(resultErr);
+      const errMsg = describeError(resultErr).message;
       breadcrumb("council.phase.exit", {
         phase: args.phase,
         label: args.label,

@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { logInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index.js";
+import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
 import { getPlanReviewDebateRetries } from "../workflow/flags.js";
 import { planningArtifact } from "../workflow/paths.js";
@@ -613,7 +614,7 @@ export async function* runPlanReview(args: ReviewArgs): AsyncGenerator<StreamChu
           results.push({ role: p.role, stanceName, verdict: parsed.verdict, concerns: parsed.concerns.map(String) });
         }
       } catch (err) {
-        const msg = (err as Error).message;
+        const msg = describeError(err).message;
         // Per-reviewer degradation — see the "did not emit a structured
         // verdict" branch above for why this does not get its own DB row.
         logger.error("orchestrator", "[council/plan-phase] reviewer generate failed", { stanceName, message: msg });

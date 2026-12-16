@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CouncilWarning } from "../ee/council-bridge.js";
 import { detectProviderForModel, resolveModelRuntime } from "../providers/runtime.js";
 import type { StreamChunk } from "../types/index.js";
+import { describeError } from "../utils/describe-error.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { type CouncilExperienceMode, getProviderStallTimeoutMs } from "../utils/settings.js";
@@ -289,7 +290,12 @@ export async function* planDebate(
   } catch (structuredErr) {
     // generateObject failed (or sanitize check failed) — retry once with schema error feedback
     // T-15-07: Slice error to 200 chars to prevent prompt blowout from verbose Zod errors
-    const schemaFeedback = structuredErr instanceof Error ? structuredErr.message : String(structuredErr);
+    const structured = describeError(structuredErr);
+    const schemaFeedback = structured.message;
+    logger.warn("orchestrator", "[council/plan_debate] structured attempt failed, retrying with schema feedback", {
+      leaderModelId,
+      ...structured,
+    });
     const retryPrompt =
       prompt +
       `\n\nSchema validation failed: ${schemaFeedback.slice(0, 200)}. Output valid JSON matching the required schema.`;
@@ -306,9 +312,14 @@ export async function* planDebate(
       const retryParsed = parsePlan(retryRaw);
       if (retryParsed) return finalizePlan(retryParsed);
     } catch (retryErr) {
+      const described = describeError(retryErr);
+      logger.error("orchestrator", "[council/plan_debate] retry failed, using the fallback plan", {
+        leaderModelId,
+        ...described,
+      });
       yield {
         type: "content",
-        content: `[Debate planning retry failed: ${retryErr instanceof Error ? retryErr.message : retryErr}]\n`,
+        content: `[Debate planning retry failed: ${described.message}]\n`,
       };
     }
   }

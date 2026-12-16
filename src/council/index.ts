@@ -13,6 +13,7 @@ import { detectProviderForModel } from "../providers/runtime.js";
 import { appendSystemMessage, logInteraction } from "../storage/index.js";
 import { SessionStore } from "../storage/sessions.js";
 import type { CouncilQuestionOption, StreamChunk } from "../types/index.js";
+import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
 import {
   getCouncilExperienceMode,
@@ -1185,7 +1186,8 @@ export async function* runCouncil(
             "[council] inferSpecFromTopicOnly call failed (fail-open, keeping topic-only spec)",
             {
               topic: topic.slice(0, 80),
-              error: (err as Error)?.message,
+              error: describeError(err).message,
+              errorCode: describeError(err).code,
               stack: (err as Error)?.stack?.split("\n").slice(0, 3),
             },
           );

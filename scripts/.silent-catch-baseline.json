@@ -9,7 +9,6 @@
   "src/council/clarifier.ts": 2,
   "src/council/context.ts": 4,
   "src/council/debate-checkpoint.ts": 2,
-  "src/council/debate.ts": 1,
   "src/council/index.ts": 4,
   "src/council/leader.ts": 1,
   "src/council/planner.ts": 1,

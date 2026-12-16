@@ -11,6 +11,7 @@ import {
 } from "../state/council-steer.js";
 import { logInteraction } from "../storage/index.js";
 import type { CouncilPanelLedgerEntry, CouncilQuestionOption, CouncilStanceRow, StreamChunk } from "../types/index.js";
+import { describeError } from "../utils/describe-error.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { getIsolatedTaskDeadlineMs, withDeadlineRace } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
@@ -438,7 +439,7 @@ async function openingWithRetry(
       }
       lastError = "empty completion";
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      lastError = describeError(err).message;
     }
     if (attempt < MAX_OPENING_ATTEMPTS) {
       await new Promise((r) => setTimeout(r, openingBackoffMs(attempt)));
@@ -610,7 +611,7 @@ async function runResearchIsolated(
     traceCb(`[research] isolated sub-agent produced nothing: ${result.error ?? "no output"}`);
     return `[Research failed: ${result.error ?? "isolated sub-agent produced no output"}]`;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeError(err).message;
     traceCb(`[research] isolated sub-agent threw: ${msg}`);
     return `[Research failed: ${msg}]`;
   }
@@ -652,7 +653,7 @@ export async function researchWithFallback(
     // "research produced nothing" rendering still fires.
     return primary;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeError(err).message;
     traceCb(`[research] fallback ${fallbackModel} also failed: ${msg}`);
     return primary;
   }
@@ -749,7 +750,7 @@ async function debateWithRetryInner(
       }
     }
   } catch (err) {
-    firstError = err instanceof Error ? err.message : String(err);
+    firstError = describeError(err).message;
   }
 
   // Retry once — if first attempt was tool-enabled and came back empty, the
@@ -774,7 +775,7 @@ async function debateWithRetryInner(
     retryToolCalls = retry.toolCalls ?? [];
     retryError = "provider returned empty completion";
   } catch (err) {
-    retryError = err instanceof Error ? err.message : String(err);
+    retryError = describeError(err).message;
   }
 
   // Both same-model attempts failed. Before dropping this speaker from the
@@ -801,7 +802,7 @@ async function debateWithRetryInner(
           return { text: fb.text, toolCalls: fb.toolCalls ?? [], attempts: 3 };
         }
       } catch (err) {
-        const fbMsg = err instanceof Error ? err.message : String(err);
+        const fbMsg = describeError(err).message;
         traceCb(`[debate] fallback ${fallbackModel} for ${model} also failed: ${fbMsg}`);
       }
     }
@@ -2815,8 +2816,17 @@ export async function* evaluateResearchNeed(
       const parsed = JSON.parse(match[0]) as { needsResearch?: boolean };
       return parsed.needsResearch === true;
     }
-  } catch {
-    // Default to research for safety
+  } catch (err) {
+    // Default to research for safety — but name the failure (council probe:
+    // this leader call failed silently on the wrong credential).
+    const described = describeError(err);
+    logger.error("orchestrator", "[council] research-need evaluation failed, defaulting to research", {
+      leaderModelId,
+      error: described.message,
+      errorCode: described.code,
+      errorType: described.type,
+      status: described.status,
+    });
   }
   return true;
 }
@@ -2941,10 +2951,12 @@ async function* evaluateDebate(
     // F3a — parse or generate failure. Log with context instead of swallowing:
     // which model, which round, the message. The debate still continues (returns
     // null → eval-unavailable), but the failure is now diagnosable remotely.
-    console.error(
-      `[council] round-${round} eval failed on ${modelOverride ?? leaderModelId}: ${(err as Error)?.message}`,
-      { round, stack: (err as Error)?.stack?.split("\n").slice(0, 3) },
-    );
+    const { message, ...fields } = describeError(err);
+    console.error(`[council] round-${round} eval failed on ${modelOverride ?? leaderModelId}: ${message}`, {
+      round,
+      ...fields,
+      stack: (err as Error)?.stack?.split("\n").slice(0, 3),
+    });
   }
   return null;
 }
