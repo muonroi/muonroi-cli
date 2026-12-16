@@ -110,7 +110,6 @@
   "src/product-loop/stakeholder-acl.ts": 1,
   "src/product-loop/typed-artifacts.ts": 2,
   "src/product-loop/verify-failure-tracking.ts": 1,
-  "src/providers/keychain.ts": 1,
   "src/reporter/auto-fire.ts": 2,
   "src/reporter/handlers.ts": 1,
   "src/router/step-router.ts": 1,

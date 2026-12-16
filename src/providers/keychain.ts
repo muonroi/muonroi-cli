@@ -128,8 +128,13 @@ export async function getConfiguredProviders(): Promise<ProviderId[]> {
       });
       if (t?.accessToken) oauthAuthenticated.add(p);
     }
-  } catch {
-    /* registry/token-store unreadable — fall through */
+  } catch (err) {
+    // Registry/token-store unreadable — fall through with API-key providers only,
+    // but say so: otherwise OAuth-only providers vanish from the list silently.
+    logger.warn("cli", "provider listing: OAuth registry/token-store unreadable — OAuth providers omitted", {
+      oauthFoundBeforeFailure: [...oauthAuthenticated],
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   const configured: ProviderId[] = [];
