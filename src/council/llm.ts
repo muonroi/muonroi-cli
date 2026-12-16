@@ -14,9 +14,10 @@ import { applyAnthropicPromptCaching } from "../orchestrator/subagent-compactor.
 import { noteToolActivityProgress } from "../orchestrator/tool-activity.js";
 import { combineAbortSignals } from "../orchestrator/tool-utils.js";
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "../orchestrator/turn-progress.js";
-import { getProviderCapabilities, resolveTemperature } from "../providers/capabilities.js";
+import { cacheAffinityHeadersEnabled, getProviderCapabilities, resolveTemperature } from "../providers/capabilities.js";
 import { loadKeyForProvider, ProviderKeyMissingError } from "../providers/keychain.js";
 import {
+  buildTurnProviderOptions,
   createProviderFactoryAsync,
   detectProviderForModel,
   hasProviderFactory,
@@ -503,6 +504,53 @@ function maxOutSpread(runtime: ResolvedModelRuntime, n: number): { maxOutputToke
 }
 
 /**
+ * F4 — prompt-cache seed for every council call of one model in one session:
+ * `council:<sessionId>:<modelId>`. The session id IS the council's run id
+ * (index.ts passes `runId: sessionId` to runDebate); a detached council runs in
+ * its own session. One seed per model because a provider cache is per model.
+ *
+ * Measured (task-F4F5-report.md, real prompt builders + gpt-tokenizer): a
+ * leader's evaluate r1→r2 share 2,494 prefix tokens and a member's follow-up
+ * r2→r3 share 5,637 — but with resolve-time options no key reached the wire, so
+ * councilprobe-3 read 0 cached tokens on every generate/debate call.
+ *
+ * Kill switch: `MUONROI_CACHE_AFFINITY=0` drops the council key entirely (no
+ * body promptCacheKey, no affinity headers) — the same switch that turns off
+ * header affinity for xai / opencode-go. No session → no seed (matches
+ * `computePromptCacheKey(undefined)`).
+ */
+export function councilPromptCacheSeed(sessionId: string | undefined, modelId: string): string | undefined {
+  if (!sessionId || !cacheAffinityHeadersEnabled()) return undefined;
+  return `council:${sessionId}:${modelId}`;
+}
+
+/**
+ * Resolve a council model and its per-call providerOptions through the same
+ * per-turn path the main loop and workers use: `cacheSessionId` feeds the
+ * provider-agnostic cacheAffinity headers, `buildTurnProviderOptions` the body
+ * key (openai.promptCacheKey → OAuth `session-id`/`thread-id`). Resolve-time
+ * factory defaults (e.g. OAuth `store:false`) stay underneath. A model with no
+ * catalog provider keeps the resolve-time options (buildTurnProviderOptions
+ * requires one; the council has always served such models).
+ */
+function resolveCouncilRuntime(
+  modelId: string,
+  sessionId: string | undefined,
+): { runtime: ResolvedModelRuntime; providerOptions: Record<string, unknown> | undefined } {
+  const seed = councilPromptCacheSeed(sessionId, modelId);
+  const runtime = resolveModelRuntime(modelId, {
+    stage: "council",
+    sessionId,
+    ...(seed ? { cacheSessionId: seed } : {}),
+  });
+  const providerOptions =
+    seed && runtime.modelInfo?.provider
+      ? buildTurnProviderOptions(runtime, { sessionId: seed })
+      : (runtime.providerOptions as Record<string, unknown> | undefined);
+  return { runtime, providerOptions };
+}
+
+/**
  * Push-based stream liveness — module-level because the only readers
  * (`tracedAsync` wrappers in debate.ts) sit OUTSIDE the `CouncilLLM` interface
  * and cannot reach the in-flight `collectStreamText` any other way.
@@ -869,7 +917,7 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const runtime = resolveModelRuntime(modelId, { stage: "council", sessionId });
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
       // Resolve once so the debug record reports the budget actually sent, not
       // the caller's pre-resolution `maxTokens` argument.
       const genMaxOut = maxOutSpread(runtime, maxTokens);
@@ -935,7 +983,7 @@ export function createCouncilLLM(
                   // failed every clarify/spec call on a Kimi session. resolveTemperature
                   // omits the field or clamps to the model's fixed value.
                   temperature: resolveTemperature(providerId, runtime.modelInfo, 0.7),
-                  providerOptions: runtime.providerOptions as Record<string, unknown> | undefined,
+                  providerOptions: councilProviderOptions,
                   abortSignal: timedSignal,
                   onDelta: (chars: number) => {
                     if (chars > 0) diag.streamedChars += chars;
@@ -1063,7 +1111,7 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const runtime = resolveModelRuntime(modelId, { stage: "council", sessionId });
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
       // Resolve ONCE so the request and the debug record cannot disagree. The
       // record used to log the raw `6144` literal while the wire may now carry
       // the model's declared ceiling — a forensics trap of exactly the kind
@@ -1151,7 +1199,7 @@ export function createCouncilLLM(
                   ...debateMaxOut,
                   // See generate(): capability-aware temperature (omit / clamp).
                   temperature: resolveTemperature(providerId, runtime.modelInfo, 0.7),
-                  providerOptions: runtime.providerOptions as Record<string, unknown> | undefined,
+                  providerOptions: councilProviderOptions,
                   abortSignal: timedSignal,
                   // Push liveness for the round wrapper: a debate turn on a
                   // reasoning model runs near the 5-min ceiling, and the tick
@@ -1292,7 +1340,7 @@ export function createCouncilLLM(
       }
       const providerId = detectProviderForModel(modelId);
       await ensureCouncilFactory(providerId);
-      const runtime = resolveModelRuntime(modelId, { stage: "council", sessionId });
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(modelId, sessionId);
       // Resolve once — see the same hoist in debate(): request and debug record
       // must report the identical budget.
       const researchMaxOut = maxOutSpread(runtime, 4096);
@@ -1400,7 +1448,7 @@ export function createCouncilLLM(
                   // exponential backoff (2,4,8,16,32s) so a SiliconFlow 429 reads
                   // as "[retry] rate-limited (429) — waiting Xs before attempt
                   // N/6" instead of a 62s blank window that looks hung.
-                  providerOptions: runtime.providerOptions as Record<string, unknown> | undefined,
+                  providerOptions: councilProviderOptions,
                   abortSignal: timedSignal,
                 }),
               { label: "council.research" },
