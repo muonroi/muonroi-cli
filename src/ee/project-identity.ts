@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { findGitRoot } from "../utils/git-root.js";
 import { logger } from "../utils/logger.js";
@@ -20,6 +21,14 @@ const markers = [
   "Gemfile",
   "CMakeLists.txt",
 ];
+
+const normalizePath = (p: string) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+
+/** True when `dir` is the home directory or one of its ancestors: never a project root. */
+function isHomeOrAncestor(dir: string, home: string): boolean {
+  const rel = path.relative(normalizePath(dir), normalizePath(home));
+  return rel === "" || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
+}
 
 /** Local filesystem evidence only. Does not bind task scope or change cwd. */
 export function resolveEERepository(cwd: string): EERepositoryIdentity | undefined {
@@ -62,7 +71,9 @@ export function resolveEERepository(cwd: string): EERepositoryIdentity | undefin
       return;
     }
     let current = path.resolve(cwd);
+    const home = os.homedir();
     while (path.dirname(current) !== current) {
+      if (isHomeOrAncestor(current, home)) return;
       if (
         markers.some((marker) => fs.existsSync(path.join(current, marker))) ||
         fs.readdirSync(current).some((name) => /\.(?:csproj|fsproj|sln|slnx)$/i.test(name))

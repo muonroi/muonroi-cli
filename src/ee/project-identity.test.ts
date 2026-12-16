@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveEERepository } from "./project-identity.js";
 
 let home: string;
@@ -54,6 +54,27 @@ describe("local repository identity", () => {
     expect(resolveEERepository(directory("ordinary/subdir"))).toBeUndefined();
     expect(resolveEERepository(path.join(home, "absent"))).toBeUndefined();
     expect(resolveEERepository("relative/path")).toBeUndefined();
+  });
+  it("does not treat the home directory as a project root", () => {
+    fs.writeFileSync(path.join(home, "package.json"), "{}");
+    const homedir = vi.spyOn(os, "homedir").mockReturnValue(home);
+    try {
+      expect(resolveEERepository(directory("ordinary/subdir"))).toBeUndefined();
+    } finally {
+      homedir.mockRestore();
+    }
+  });
+  it("still resolves a marker directory below home", () => {
+    fs.writeFileSync(path.join(home, "package.json"), "{}");
+    const root = directory("proj"),
+      nested = directory("proj/src");
+    fs.writeFileSync(path.join(root, "package.json"), "{}");
+    const homedir = vi.spyOn(os, "homedir").mockReturnValue(home);
+    try {
+      expect(resolveEERepository(nested)).toEqual({ root, project: "proj" });
+    } finally {
+      homedir.mockRestore();
+    }
   });
   it("prefers a nested separate git repository over its registered parent", () => {
     directory("parent/.git");
