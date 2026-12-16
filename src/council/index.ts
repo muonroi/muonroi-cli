@@ -1636,6 +1636,8 @@ export async function* runCouncil(
       onDegraded,
       repoIsEmpty,
       externalTopic,
+      // S1c — grounding-verify citations resolve against the project dir.
+      cwd: projectCwd,
       // S1 — a "cheap run" pick at the launch card flips this on for the debate.
       costAware: launchCostAware,
       runId: sessionId,

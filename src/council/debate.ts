@@ -16,6 +16,7 @@ import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { getIsolatedTaskDeadlineMs, withDeadlineRace } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { getCouncilLanguage } from "../utils/settings.js";
+import { logDroppedCitations, validateGroundingCitations } from "./citation-validate.js";
 import {
   buildDebateCheckpoint,
   checkpointMatches,
@@ -931,6 +932,88 @@ export async function* runDebate(
   let runningSummary = "";
   let researchFindings: string | undefined;
   let lastEvidenceDensity: number | undefined;
+  // #3 + S1c — grounding-verify. When the debate produced weak evidence density
+  // (debaters barely tagged claims, since each is capped at stepCountIs(2)), an
+  // isolated explore sub-agent fact-checks the load-bearing claims and emits
+  // [CONFIRMED]/[REFUTED] tags. S1c: the pass runs BEFORE the final round
+  // evaluation (see the round loop) so the leader judges verified claims, and
+  // its rows are fed to that evaluation and to synthesis as a separate
+  // "Verified evidence" section. R29: every citation is first validated against
+  // the repo (citation-validate.ts) — an unresolvable one is dropped and logged,
+  // never counted toward density/tagged claims nor fed. The validated text is
+  // folded into the density INPUT only (NOT into exchangeLogs, keeping the
+  // persisted transcript clean). Runs at most once per debate; fires only when a
+  // bridge is wired, the flag is on, the topic is in-repo, we're not aborting,
+  // and grounding is genuinely weak.
+  let groundingVerifyRan = false;
+  let groundingVerifyText = "";
+  let verifiedEvidence: string | undefined;
+  const citationCwd = config.cwd ?? process.cwd();
+  const runGroundingVerifyPass = async function* (): AsyncGenerator<StreamChunk, void, unknown> {
+    if (groundingVerifyRan) return;
+    const preText = [...exchangeLogs.values()].flat().join("\n\n");
+    if (
+      !config.runIsolatedTask ||
+      externalTopic ||
+      !groundingVerifyEnabled() ||
+      signal?.aborted ||
+      computeEvidenceDensity(preText) >= GROUNDING_VERIFY_THRESHOLD
+    ) {
+      return;
+    }
+    groundingVerifyRan = true;
+    const runIsolatedTask = config.runIsolatedTask;
+    const gvStart = Date.now();
+    // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
+    const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
+    yield phaseStart({
+      phaseId: "phase:grounding-verify",
+      kind: "grounding_verify",
+      label: "Grounding verification",
+      detail: "verifying claims against evidence",
+    });
+    const gvTraces: string[] = [];
+    const gvOut = yield* tracedAsync(
+      () => runGroundingVerify(runIsolatedTask, gvModel, spec.problemStatement, preText, (t) => gvTraces.push(t)),
+      { phase: "research", label: "Verifying claims against evidence", role: "verify" },
+    );
+    for (const t of gvTraces) yield { type: "council_status" as const, content: t };
+    yield phaseDone({
+      phaseId: "phase:grounding-verify",
+      kind: "grounding_verify",
+      label: "Grounding verification",
+      startedAt: gvStart,
+    });
+    if (!gvOut) return;
+    // R29 — validate citations before anything counts or is fed.
+    const validated = validateGroundingCitations(gvOut, citationCwd);
+    if (validated.dropped.length > 0) {
+      logDroppedCitations(validated, gvModel, citationCwd);
+      yield {
+        type: "council_status" as const,
+        content:
+          `[grounding-verify] dropped ${validated.dropped.length} unresolvable citation(s): ` +
+          validated.dropped
+            .slice(0, 3)
+            .map((d) => `${d.citation} (${d.reason})`)
+            .join("; "),
+      };
+    }
+    // Only fold in when it actually produced verified citations — appending
+    // pure [UNVERIFIED] output would LOWER density, defeating the purpose.
+    if (countCitations(validated.text) > 0) {
+      groundingVerifyText = validated.text;
+      verifiedEvidence = validated.verifiedRows.join("\n");
+      yield {
+        type: "council_message" as const,
+        councilMessage: {
+          kind: "research" as const,
+          speaker: { role: "verify", model: gvModel },
+          text: validated.text,
+        },
+      };
+    }
+  };
   // Per-session circuit breaker for verification tools. Models that return
   // empty completions twice in a row while tools were enabled get bumped to
   // tool-free for the remainder of this council run.
@@ -1990,6 +2073,15 @@ export async function* runDebate(
       consecutiveRoundFailures = 0;
     }
 
+    // S1c — this is the planned last round: verify the debate's load-bearing
+    // claims BEFORE the leader grades it, so the final evaluation (and every
+    // later one, if the budget is extended) judges CONFIRMED/REFUTED rows, not
+    // transcript wording. Same trigger conditions and at-most-once rule as
+    // before; a debate that stops earlier runs the pass after the loop.
+    if (round >= maxRounds) {
+      yield* runGroundingVerifyPass();
+    }
+
     // ── Leader evaluation (replaces self-evaluated convergence) ──────────────
     const evalPhaseId = `phase:evaluation-${round}`;
     const evalStart = Date.now();
@@ -2054,6 +2146,7 @@ export async function* runDebate(
         leaderEvalFailed = true;
         leaderEvalFailure = err;
       },
+      verifiedEvidence,
     );
     panelLedger.recordTurn(LEADER_LEDGER_ROLE, leaderModelId);
     // Eval robustness: the leader's cost-tier eval model can be on a flaky proxy
@@ -2097,6 +2190,8 @@ export async function* runDebate(
             (usage, modelUsed) => panelLedger.recordUsage(LEADER_LEDGER_ROLE, modelUsed, usage, `evaluate r${round}`),
             priorVerdicts,
             roundItemFocus?.text,
+            undefined,
+            verifiedEvidence,
           );
           if (evaluation) break;
         }
@@ -2731,60 +2826,11 @@ export async function* runDebate(
   // slice (as lastEvidenceDensity does) reports 0.00 even when the debate
   // actually produced [CONFIRMED via …] tags earlier — that's the bug
   // session ea13da132dec hit despite 2 real web_fetch citations.
-  // #3 — grounding-verify. When the debate produced weak evidence density
-  // (debaters barely tagged claims, since each is capped at stepCountIs(2)), run
-  // an isolated explore sub-agent to fact-check the load-bearing claims and emit
-  // authoritative [CONFIRMED]/[REFUTED] tags. Its output is folded into the
-  // density INPUT below (NOT into exchangeLogs, keeping the persisted transcript
-  // clean) and surfaced as a council_message. Fires only when a bridge is wired,
-  // the flag is on, we're not aborting, and grounding is genuinely weak.
-  let groundingVerifyText = "";
-  {
-    const preText = [...exchangeLogs.values()].flat().join("\n\n");
-    if (
-      config.runIsolatedTask &&
-      !externalTopic &&
-      groundingVerifyEnabled() &&
-      !signal?.aborted &&
-      computeEvidenceDensity(preText) < GROUNDING_VERIFY_THRESHOLD
-    ) {
-      const gvStart = Date.now();
-      // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
-      const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
-      yield phaseStart({
-        phaseId: "phase:grounding-verify",
-        kind: "grounding_verify",
-        label: "Grounding verification",
-        detail: "verifying claims against evidence",
-      });
-      const gvTraces: string[] = [];
-      const gvOut = yield* tracedAsync(
-        () =>
-          runGroundingVerify(config.runIsolatedTask!, gvModel, spec.problemStatement, preText, (t) => gvTraces.push(t)),
-        { phase: "research", label: "Verifying claims against evidence", role: "verify" },
-      );
-      for (const t of gvTraces) yield { type: "council_status" as const, content: t };
-      yield phaseDone({
-        phaseId: "phase:grounding-verify",
-        kind: "grounding_verify",
-        label: "Grounding verification",
-        startedAt: gvStart,
-      });
-      // Only fold in when it actually produced verified citations — appending
-      // pure [UNVERIFIED] output would LOWER density, defeating the purpose.
-      if (gvOut && countCitations(gvOut) > 0) {
-        groundingVerifyText = gvOut;
-        yield {
-          type: "council_message" as const,
-          councilMessage: {
-            kind: "research" as const,
-            speaker: { role: "verify", model: gvModel },
-            text: gvOut,
-          },
-        };
-      }
-    }
-  }
+  // #3 — grounding-verify. S1c: normally already run (once) before the final
+  // round evaluation inside the loop; this call covers a debate that ended
+  // BEFORE its planned last round (leader stop, convergence, failed rounds),
+  // so its rows still reach synthesis. No-op when the pass already ran.
+  yield* runGroundingVerifyPass();
 
   const fullExchangeText =
     [...exchangeLogs.values()].flat().join("\n\n") + (groundingVerifyText ? `\n\n${groundingVerifyText}` : "");
@@ -2872,6 +2918,7 @@ export async function* runDebate(
     archive,
     finalEvidenceDensity,
     finalTaggedClaims,
+    verifiedEvidence,
     escalation,
     // F1 — expose the last successful round's criteria alignment so the
     // post-debate card can frame an unmet outcome as provisional. Undefined when
@@ -2979,6 +3026,8 @@ async function* evaluateDebate(
   itemFocusText?: string,
   /** F3 — told WHY this attempt produced no evaluation (call failure, no JSON, parse failure). */
   onFailure?: (err: unknown) => void,
+  /** S1c — validated grounding-verify rows, rendered as the "Verified evidence" section. */
+  verifiedEvidence?: string,
 ): AsyncGenerator<StreamChunk, LeaderEvaluation | null, unknown> {
   try {
     const { system, prompt } = buildLeaderEvaluationPrompt({
@@ -2989,6 +3038,7 @@ async function* evaluateDebate(
       participants: participantRoles,
       priorVerdicts,
       focus: itemFocusText,
+      verifiedEvidence,
     });
     const modelId = modelOverride ?? pickCouncilTaskModel("evaluate_round", leaderModelId, costAware);
     const raw = yield* tracedGenerate(llm, {

@@ -182,6 +182,14 @@ export interface DebateState {
    * is unmeasurable rather than genuinely 0% — the badge distinguishes them.
    */
   finalTaggedClaims?: number;
+  /**
+   * S1c — the grounding-verify pass's CONFIRMED/REFUTED rows whose citations
+   * resolved against the repo (citation-validate.ts), one per line. Fed to the
+   * final round evaluation and to synthesis as a separate "Verified evidence"
+   * section; never merged into `exchangeLogs`. Undefined when the pass did not
+   * run or verified nothing.
+   */
+  verifiedEvidence?: string;
   /** Role-indexed per-round positions for follow-up citations. */
   archive?: DebateArchiveEntry[];
   /**
@@ -626,6 +634,11 @@ export interface CouncilConfig {
    * Council still convenes + debates + synthesizes on model knowledge.
    */
   externalTopic?: boolean;
+  /**
+   * S1c — the project directory grounding-verify citations are resolved
+   * against (file exists, line in range). Undefined → process.cwd().
+   */
+  cwd?: string;
   /** When true, leader sub-tasks downshift to cheaper tier models on the same provider. */
   costAware?: boolean;
   /**

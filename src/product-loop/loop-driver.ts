@@ -782,6 +782,8 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
               // package that 404s) in a plan. /council already passes this
               // (src/council/index.ts:1499); this makes /ideal match.
               runIsolatedTask: ctx.runIsolatedTask,
+              // S1c — grounding-verify citations resolve against the target repo.
+              cwd: ctx.cwd,
               // R3 — feeds research-mode.ts's decideInternetFirst (debate.ts:855
               // defaults this to false when unset). Without it /ideal always ran
               // research codebase-first, even against a truly empty repo, where

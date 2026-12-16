@@ -143,6 +143,9 @@ export async function* runPlanning(
       // Feature B — synthesis output language follows the resolved council
       // debate language (auto → detect from the brief; pinned → that locale).
       language: getCouncilLanguage(),
+      // S1c — validated grounding-verify rows as a separate section (absent →
+      // prompt byte-identical to before).
+      verifiedEvidence: debateState.verifiedEvidence,
     };
     const first = buildSynthesisPrompt(baseArgs);
     synthesisText = yield* tracedGenerate(llm, {

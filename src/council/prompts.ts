@@ -652,6 +652,26 @@ export function renderPriorVerdictBlock(round: number, verdicts: readonly Leader
   return `## Your verdict last round (Round ${round - 1})\n${lines.join("\n")}\n\n`;
 }
 
+/**
+ * S1c — the grounding-verify pass's CONFIRMED/REFUTED rows, already validated
+ * against the repo (citation-validate.ts), rendered as a separate section for
+ * the leader evaluation and the synthesis. Kept OUT of the debate transcript
+ * (exchangeLogs) and out of `system` so the cacheable prefix is unchanged.
+ * Returns "" when there are no rows, so callers stay byte-identical to the
+ * pre-S1c prompts whenever grounding-verify did not run or verified nothing.
+ */
+export function renderVerifiedEvidenceBlock(rows: string | undefined): string {
+  const body = rows?.trim();
+  if (!body) return "";
+  return (
+    `## Verified evidence\n` +
+    `An independent check of the debate's load-bearing claims against this repository. Every citation below ` +
+    `was resolved (the file exists and the line is within it). CONFIRMED: the cited code supports the claim. ` +
+    `REFUTED: the cited code contradicts it — weigh these over the debaters' wording.\n` +
+    `${body}\n\n`
+  );
+}
+
 export function buildLeaderEvaluationPrompt(ctx: {
   spec: ClarifiedSpec;
   exchangeLogs: string;
@@ -680,6 +700,12 @@ export function buildLeaderEvaluationPrompt(ctx: {
    * to today.
    */
   focus?: string;
+  /**
+   * S1c — validated grounding-verify rows (see renderVerifiedEvidenceBlock).
+   * Tail-only, like `focus`/`priorVerdicts`. Omitted/empty → `prompt` is
+   * byte-identical to the pre-S1c prompt.
+   */
+  verifiedEvidence?: string;
 }): {
   system: string;
   prompt: string;
@@ -773,6 +799,7 @@ export function buildLeaderEvaluationPrompt(ctx: {
     prompt:
       (ctx.focus ? `## This round's item focus\n${ctx.focus}\n\n` : "") +
       renderPriorVerdictBlock(ctx.round, ctx.priorVerdicts ?? []) +
+      renderVerifiedEvidenceBlock(ctx.verifiedEvidence) +
       `## Debate (Round ${ctx.round})\n${ctx.exchangeLogs}`,
   };
 }
@@ -957,6 +984,12 @@ export function buildSynthesisPrompt(ctx: {
   synthesisOutputContract?: string;
   /** Feature B — resolved council debate language (undefined → English). */
   language?: string;
+  /**
+   * S1c — validated grounding-verify rows (`DebateState.verifiedEvidence`).
+   * Appended to the prompt after the discussion; omitted/empty → byte-identical
+   * to the pre-S1c prompt.
+   */
+  verifiedEvidence?: string;
 }): { system: string; prompt: string } {
   const shape = ctx.debatePlan?.outputShape;
 
@@ -1069,6 +1102,10 @@ export function buildSynthesisPrompt(ctx: {
   }
 
   let extraContext = "";
+  const verifiedBlock = renderVerifiedEvidenceBlock(ctx.verifiedEvidence);
+  if (verifiedBlock) {
+    extraContext += `\n\n${verifiedBlock.trimEnd()}\n`;
+  }
   if (ctx.refineContext) {
     extraContext += `
 ## User Refinements

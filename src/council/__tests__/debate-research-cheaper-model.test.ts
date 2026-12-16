@@ -116,7 +116,8 @@ describe("runDebate — first research and grounding-verify both leave the flags
     const isolatedModels: string[] = [];
     const runIsolatedTask = vi.fn(async (req: { description: string; modelId?: string }) => {
       isolatedModels.push(`${req.description.split(":")[0]}@${req.modelId}`);
-      return { success: true, output: "## Grounding Check\n- claim holds [CONFIRMED via a.ts:1]" };
+      // S1c/R29 — citations must resolve under the council cwd (process.cwd() here).
+      return { success: true, output: "## Grounding Check\n- claim holds [CONFIRMED via package.json:1]" };
     });
     const council = {
       generate: async () => "Healthy turn.",
