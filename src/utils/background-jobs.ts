@@ -163,8 +163,10 @@ export function parseWakeNotices(notices: readonly string[]): ParsedWakeNotices 
       continue;
     }
     const kinds = lines.map((line) => WORKER_MESSAGE_HEADER_RE.exec(line)?.[1]).filter((k): k is string => !!k);
-    // Only an explicit progress kind is deferrable; any other kind wakes immediately.
-    if (kinds.some((kind) => kind !== "progress")) out.questionJobIds.push(block[1]);
+    // Fail closed: a running block with no recognisable message header cannot be proven
+    // progress-only. Only an explicit progress kind is deferrable; any other kind wakes.
+    if (kinds.length === 0) out.terminalOrOther = true;
+    else if (kinds.some((kind) => kind !== "progress")) out.questionJobIds.push(block[1]);
     else out.progressJobIds.push(block[1]);
   }
   return out;

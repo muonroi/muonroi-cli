@@ -132,6 +132,7 @@ rows from a prior process linger and a naive query mixes runs/modes.
 | `MUONROI_GATE_CEILING_RATIO` | `1.0` | soft warn ceiling = `contextWindow × ratio` (0<r≤1) |
 | `MUONROI_GATE_THROW_MAX_TOKENS` | `100000` est (~200k real) | absolute hard throw cap for eligible stages |
 | `MUONROI_INTERACTION_LOG_RETENTION_DAYS` | `14` | raise it before a long calibration window |
+| `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS` | `60000` | min gap between progress-only worker wakes per job; `0` = legacy wake on every progress; valid 0..600000 (questions and terminal notices always wake) |
 
 ### Ready-to-use agent prompt (measure the meter)
 

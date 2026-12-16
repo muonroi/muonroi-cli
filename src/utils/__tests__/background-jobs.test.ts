@@ -151,6 +151,42 @@ describe("progress wake debounce", () => {
     expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(false);
   });
 
+  it("running block without headers wakes", () => {
+    const notice = "[Worker messages jobId=a status=running]\n\nsomething unparseable";
+    expect(parseWakeNotices([notice]).terminalOrOther).toBe(true);
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(true);
+  });
+
+  it("non-running worker block wakes", () => {
+    const notice = progressNotice("a").replace("status=running", "status=complete");
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(true);
+  });
+
+  it("CRLF progress-only notice still defers", () => {
+    const notice = progressNotice("a").replace(/\n/g, "\r\n");
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(parseWakeNotices([notice]).progressJobIds).toEqual(["a"]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(false);
+  });
+
+  it("one block with a progress and a question message wakes", () => {
+    const notice =
+      "[Worker messages jobId=a status=running]\n\n" +
+      "[worker-message:m1] messageId=m1 sequence=1 sender=worker kind=progress\nworking\n\n" +
+      "[worker-message:m2] messageId=m2 sequence=2 sender=worker kind=question\nmay I?";
+    expect(parseWakeNotices([notice]).questionJobIds).toEqual(["a"]);
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(true);
+  });
+
+  it("unknown kind wakes", () => {
+    const notice = progressNotice("a").replace("kind=progress", "kind=result");
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(true);
+  });
+
   it("debounce 0 is legacy", () => {
     const last = new Map<string, number>([["a", 1_000_000]]);
     expect(shouldWakeForNotices([progressNotice("a")], last, 1_000_001, 0)).toBe(true);
