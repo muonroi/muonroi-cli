@@ -6,6 +6,7 @@
  * every push already passes through.
  */
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,24 @@ const MODEL = catalog.models[0]!.id;
 const PROVIDER = catalog.models[0]!.provider;
 
 describe("check-hardcoded-ids", () => {
+  it("runs CI children with the live loopback catalog instead of the caller's endpoint and key", () => {
+    const probe = `
+      const url = new URL(process.env.MUONROI_CATALOG_URL);
+      if (url.hostname !== "127.0.0.1" || url.pathname !== "/api/v1/models") throw Error("wrong endpoint");
+      if (process.env.MUONROI_CATALOG_API_KEY !== "fixture") throw Error("wrong key");
+      const response = await fetch(url);
+      if (!response.ok || !(await response.json()).models.length) throw Error("missing fixture models");
+    `;
+    const child = spawnSync("bun", ["tests/fixtures/with-catalog.ts", "-e", probe], {
+      cwd: REPO,
+      env: { ...process.env, MUONROI_CATALOG_URL: "http://127.0.0.1:1/sentinel", MUONROI_CATALOG_API_KEY: "sentinel" },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+  });
+
   it("derives the forbidden set from the catalog service and the ProviderId union", () => {
     const ids = loadForbiddenIds(REPO, catalog);
     for (const row of catalog.models) {
