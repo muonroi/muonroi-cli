@@ -200,6 +200,15 @@ export interface RunCouncilOptions {
    * See contract-language.ts.
    */
   outputLanguage?: string;
+  /**
+   * R35 / fix round 2 (N1) — "fixed" marks a WORKFLOW / machine-built contract
+   * council (plan review, verify council): its output language is fixed (see
+   * contract-language.ts). Absent → the councilLanguage setting as before R35,
+   * even with a contract: user /council and convene_council go through
+   * startCouncil, which always sets a default contract, and must stay "auto".
+   * Passing `outputLanguage` also fixes it.
+   */
+  languagePolicy?: "fixed";
   skipClarification?: boolean;
   userModelMessage?: ModelMessage;
   signal?: AbortSignal;
@@ -1027,12 +1036,16 @@ export async function* runCouncil(
   };
 
   // ── Resolve models ──────────────────────────────────────────────────────────
-  // R35 — a contract council (caller-owned output format) gets a FIXED output
-  // language: the councilLanguage setting if set, else the caller's explicit
-  // language, else English — never inferred from its machine-built topic.
-  const contractLanguage = options?.synthesisOutputContract?.trim()
-    ? resolveContractCouncilLanguage(getCouncilLanguage(), options.outputLanguage)
-    : undefined;
+  // R35 — a WORKFLOW contract council (caller-owned output format AND a fixed
+  // language policy or an explicit caller language) gets a FIXED output
+  // language: the councilLanguage setting if set, else the caller's language,
+  // else English — never inferred from its machine-built topic. User-requested
+  // contract councils (/council, convene_council via startCouncil) keep the
+  // setting ("auto") exactly as before (fix round 2, N1).
+  const contractLanguage =
+    options?.synthesisOutputContract?.trim() && (options.languagePolicy === "fixed" || options.outputLanguage?.trim())
+      ? resolveContractCouncilLanguage(getCouncilLanguage(), options.outputLanguage)
+      : undefined;
   const leaderResolution = await resolveLeaderModelDetailed(sessionModelId);
   const leaderModelId = leaderResolution.modelId;
   let participants = await resolveParticipants(sessionModelId, isCouncilMultiProviderPreferred());

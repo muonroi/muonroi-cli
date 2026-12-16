@@ -14,6 +14,8 @@ exports[`S1c golden — no verified evidence → no Verified evidence section (R
 **qa**: agreed, but cost matters.",
   "system": "## Discussion Brief
 Problem: Decide whether the council should verify claims before judging.
+
+<!-- council:system-boundary -->
 Constraints: No new provider calls.
 Success Criteria: Verified rows reach the evaluation.; Prompts stay cache-stable.
 Scope: backend
@@ -89,6 +91,8 @@ verify first
 agreed",
   "system": "## Discussion Brief
 Problem: Decide whether the council should verify claims before judging.
+
+<!-- council:system-boundary -->
 Constraints: No new provider calls.
 Success Criteria: Verified rows reach the evaluation.; Prompts stay cache-stable.
 Scope: backend

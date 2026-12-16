@@ -187,6 +187,19 @@ export interface ProviderCapabilities {
    * provider documents.
    */
   cacheAffinity(ctx: CacheAffinityCtx): CacheAffinity | undefined;
+  /**
+   * True when the provider takes several LEADING system messages as separate
+   * units, so the council can send its shared brief as its own message (R1):
+   *   - OpenAI (Responses / Codex): each becomes its own `developer` input item;
+   *     the ChatGPT backend reuses cache at item boundaries — live-verified
+   *     (cache-exp Experiment 4; probe 9 on b93e73a1, 0 HTTP 400).
+   *   - Anthropic: the SDK groups consecutive system messages into system blocks.
+   * Default false: the createOpenAICompatible chat gateways have never been
+   * sent two leading system messages (the main loop sends ONE string to
+   * non-Claude models), so they get the parts joined into one string until a
+   * provider is verified.
+   */
+  separateSystemMessages(): boolean;
 }
 
 /**
@@ -236,6 +249,9 @@ class ReliableProviderCapabilities implements ProviderCapabilities {
   cacheAffinity(_ctx: CacheAffinityCtx): CacheAffinity | undefined {
     return undefined;
   }
+  separateSystemMessages(): boolean {
+    return false;
+  }
 }
 
 /** OpenAI-compatible transports serialize this catalog-gated option to reasoning_effort. */
@@ -272,6 +288,9 @@ function computePromptCacheKey(sessionId: string | undefined): string | undefine
  * the orchestrator because it depends on PIL task-type context.
  */
 class AnthropicProviderCapabilities extends ReliableProviderCapabilities {
+  override separateSystemMessages(): boolean {
+    return true;
+  }
   override sanitizeHistory<T>(messages: readonly T[]): readonly T[] {
     return sanitizeCorruptedThinkingBlocks(messages as readonly ModelMessage[]) as readonly T[];
   }
@@ -314,6 +333,9 @@ class AnthropicProviderCapabilities extends ReliableProviderCapabilities {
  * from sessionId — see F1 in src/providers/runtime.ts).
  */
 class OpenAIProviderCapabilities extends ReliableProviderCapabilities {
+  override separateSystemMessages(): boolean {
+    return true;
+  }
   override usesResponsesAPI(model: ModelInfo | undefined): boolean {
     return model?.responsesOnly === true || model?.reasoning === true;
   }

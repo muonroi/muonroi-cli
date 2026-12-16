@@ -960,6 +960,7 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
     if (delegation.kind === "council") {
       if (!delegation.council) throw new Error("Background council is missing its explicit brief.");
       const brief = delegation.council;
+      const { councilBriefRunOptions } = await import("./orchestrator/delegations.js");
       let councilError = "";
       let evidenceError: unknown;
       for await (const chunk of childAgent.runCouncilV2(
@@ -971,8 +972,7 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
           suppressPreDebateCards: true,
           suppressPostDebate: true,
           returnOnly: true,
-          synthesisOutputContract: brief.outputContract,
-          outputLanguage: brief.outputLanguage,
+          ...councilBriefRunOptions(brief),
           onCouncilRecord: async (record) => {
             try {
               const { saveDelegationCouncilTrace } = await import("./orchestrator/delegations.js");

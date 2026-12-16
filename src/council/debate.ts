@@ -23,7 +23,7 @@ import {
   UNCHECKED_WEB_LABEL,
   validateGroundingCitations,
 } from "./citation-validate.js";
-import { buildCouncilSharedBlock, contextBeyondBrief, joinCouncilSystem } from "./council-brief.js";
+import { buildCouncilSharedParts, contextBeyondBrief, joinCouncilSystem } from "./council-brief.js";
 import {
   buildDebateCheckpoint,
   checkpointMatches,
@@ -3011,7 +3011,7 @@ export async function* evaluateResearchNeed(
       // Problem / Constraints lines are the topic and constraints that used to
       // open the prompt), then the instructions.
       system: joinCouncilSystem(
-        buildCouncilSharedBlock(spec),
+        ...buildCouncilSharedParts(spec),
         `You are deciding whether a codebase research phase is needed before a multi-expert discussion.\n` +
           `If the discussion topic requires knowledge of specific files, functions, errors, or configurations in the codebase, answer true.\n` +
           `If the discussion is about general strategy, architecture concepts, or trade-offs that don't need codebase data, answer false.\n` +

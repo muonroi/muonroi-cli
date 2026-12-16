@@ -25,6 +25,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+import { splitCouncilSystem } from "../council/council-brief.js";
 import { prependDecisionsLock, readDecisionsLock } from "../council/decisions-lock.js";
 import { runCouncil } from "../council/index.js";
 import { resolveLeaderModel } from "../council/leader.js";
@@ -4475,7 +4476,11 @@ export function buildVerifyAgent(ctx: DriverContext, cwd: string): VerifyAgentLi
  * check).
  */
 export function detectRoleFromSystem(system: string): string | undefined {
-  const s = system.toLowerCase();
+  // R1 fix round 2 (H): a council system string leads with the shared DATA
+  // block (problem statement, parent context); a problem mentioning "leader"
+  // and "council" tagged every member/eval call as "leader". Only the last
+  // system message — the call's own instructions — names its role.
+  const s = (splitCouncilSystem(system).at(-1) ?? system).toLowerCase();
   if (s.startsWith("you are the product owner")) return "po";
   if (s.startsWith("you are the customer")) return "customer";
   if (s.startsWith("you are the debate moderator")) return "moderator";

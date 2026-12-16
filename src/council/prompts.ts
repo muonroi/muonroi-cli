@@ -1,5 +1,5 @@
 import {
-  buildCouncilSharedBlock,
+  buildCouncilSharedParts,
   contextBeyondBrief,
   joinCouncilSystem,
   ongoingContextInstruction,
@@ -427,7 +427,7 @@ export function buildOpeningPrompt(ctx: {
     // that used to sit before "Deliver your opening analysis"), then this
     // opening's instructions.
     system: joinCouncilSystem(
-      buildCouncilSharedBlock(ctx.spec),
+      ...buildCouncilSharedParts(ctx.spec),
       `You are the "${me.label}", and you own that chair. Your lens: ${me.lens}. ` +
         `Speak like someone who has watched this exact class of problem fail before — not like a document.\n` +
         `You are entering a discussion with the "${them.label}" (${them.lens}). ` +
@@ -478,7 +478,7 @@ export function buildResponsePrompt(ctx: {
     // context data that sat after the stack lock), then this turn's
     // instructions, which keep the ongoing-context instruction where it was.
     system: joinCouncilSystem(
-      buildCouncilSharedBlock(ctx.spec),
+      ...buildCouncilSharedParts(ctx.spec),
       `You are the "${me.label}" (lens: ${me.lens}) responding to the "${them.label}" (lens: ${them.lens}). ` +
         `This is a working session between peers — candid, specific, zero diplomacy theater.\n` +
         buildLanguageRule(ctx.language) +
@@ -570,7 +570,7 @@ export function buildFollowupPrompt(ctx: {
     // across every call this model makes in the council, not just round 2..N.
     // Fix round 1: the block is its own (first) system message.
     system: joinCouncilSystem(
-      buildCouncilSharedBlock(ctx.spec),
+      ...buildCouncilSharedParts(ctx.spec),
       `You are the "${me.label}" (lens: ${me.lens}) continuing a discussion with the "${them.label}" (lens: ${them.lens}). ` +
         `The easy points are settled; what remains is the hard residue — spend your words only there.\n` +
         buildLanguageRule(ctx.language) +
@@ -741,7 +741,7 @@ export function buildLeaderEvaluationPrompt(ctx: {
     // data that sat after the criteria), then the moderator instructions, which
     // keep the ongoing-context instruction where it was.
     system: joinCouncilSystem(
-      buildCouncilSharedBlock(ctx.spec),
+      ...buildCouncilSharedParts(ctx.spec),
       `You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.\n` +
         buildLanguageRule(ctx.language) +
         (stackLock ? `\n${stackLock}\n` : "") +
@@ -839,7 +839,7 @@ export function buildRoundSummaryPrompt(
     `Do NOT write "Round N" or any round-number counter in your bullets — this summary is fed into later turns, where round labels read as robotic noise. Refer to points by their content.`;
   if (spec) {
     return {
-      system: joinCouncilSystem(buildCouncilSharedBlock(spec), instructions),
+      system: joinCouncilSystem(...buildCouncilSharedParts(spec), instructions),
       prompt: `Round ${round} discussion on: the problem in the Discussion Brief above\n\n${allExchanges}`,
     };
   }
@@ -861,7 +861,7 @@ export function buildDebatePlanPrompt(spec: ClarifiedSpec): { system: string; pr
     // appends its per-council sections (PIL, intent lock, EE, ecosystem) to
     // `system`, after these instructions.
     system: joinCouncilSystem(
-      buildCouncilSharedBlock(spec),
+      ...buildCouncilSharedParts(spec),
       `You are the lead facilitator for a multi-expert discussion. Before the debate starts, ` +
         `you decide what KIND of conversation this is and what specialists should participate.\n\n` +
         `## Language Rule\n` +
@@ -1124,7 +1124,7 @@ export function buildSynthesisPrompt(ctx: {
   // context: the old "## Original Brief" section) leads; the style directive,
   // which used to lead, follows it.
   system = joinCouncilSystem(
-    buildCouncilSharedBlock(ctx.spec),
+    ...buildCouncilSharedParts(ctx.spec),
     (styleDirective ? `${styleDirective}\n\n` : "") + system,
   );
 

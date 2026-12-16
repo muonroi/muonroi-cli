@@ -95,7 +95,7 @@ vi.mock("../../utils/settings.js", async (importOriginal) => {
 const { resolveContractCouncilLanguage } = await import("../contract-language.js");
 const { buildSynthesisLanguageRule } = await import("../prompts.js");
 
-async function runContract(opts: { contract?: string; outputLanguage?: string }) {
+async function runContract(opts: { contract?: string; outputLanguage?: string; languagePolicy?: "fixed" }) {
   const systems: string[] = [];
   const llm = {
     generate: vi.fn(async (_model: string, system: string) => {
@@ -126,6 +126,7 @@ async function runContract(opts: { contract?: string; outputLanguage?: string })
       suppressPostDebate: true,
       ...(opts.contract ? { synthesisOutputContract: opts.contract } : {}),
       ...(opts.outputLanguage ? { outputLanguage: opts.outputLanguage } : {}),
+      ...(opts.languagePolicy ? { languagePolicy: opts.languagePolicy } : {}),
     },
   );
   for (let step = await gen.next(); !step.done; step = await gen.next()) {
@@ -168,7 +169,7 @@ describe("runCouncil — contract councils get a fixed output language", () => {
   });
 
   it("auto setting, no caller language → English everywhere, no inference", async () => {
-    const { synthesis, opening } = await runContract({ contract: CONTRACT });
+    const { synthesis, opening } = await runContract({ contract: CONTRACT, languagePolicy: "fixed" });
     expect(synthesis).toContain("Use English for free-text prose.");
     expect(synthesis).not.toContain("the user's language from the Problem Statement");
     expect(opening).toContain("Write your ENTIRE response in English.");
@@ -184,6 +185,17 @@ describe("runCouncil — contract councils get a fixed output language", () => {
     councilLanguage = "vietnamese";
     const { synthesis } = await runContract({ contract: CONTRACT, outputLanguage: "japanese" });
     expect(synthesis).toContain("Use vietnamese for free-text prose.");
+  });
+
+  // Fix round 2 (N1): a TUI Agent is an orchestrator, so /council and
+  // convene_council go through startCouncil, which always sets a default
+  // outputContract. Those are user-requested councils: no language policy, so
+  // they keep "auto" exactly as before R35.
+  it("a contract council WITHOUT a language policy (user /council, convene_council) stays auto", async () => {
+    const { synthesis, opening } = await runContract({ contract: CONTRACT });
+    expect(opening).toContain("SAME language the user used");
+    expect(synthesis).toContain("the user's language from the Problem Statement");
+    expect(synthesis).not.toContain("Use English for free-text prose.");
   });
 
   it("a non-contract council keeps the setting (auto) unchanged", async () => {

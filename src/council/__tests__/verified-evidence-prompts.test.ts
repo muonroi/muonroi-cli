@@ -12,6 +12,7 @@
  * the S1c property itself is asserted by the non-snapshot tests.
  */
 import { describe, expect, it } from "vitest";
+import { COUNCIL_SYSTEM_BOUNDARY } from "../council-brief.js";
 import { runPlanning } from "../planner.js";
 import { buildLeaderEvaluationPrompt, buildSynthesisPrompt, renderVerifiedEvidenceBlock } from "../prompts.js";
 import type { ClarifiedSpec, CouncilLLM, DebateState } from "../types.js";
@@ -23,6 +24,19 @@ const spec: ClarifiedSpec = {
   scope: "backend",
   rawQA: [],
 } as unknown as ClarifiedSpec;
+
+/**
+ * R1 fix round 2 (M): the system-message boundary carries a per-process nonce;
+ * snapshots compare it as a fixed placeholder.
+ */
+function stableBoundary<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value).replaceAll(
+      JSON.stringify(COUNCIL_SYSTEM_BOUNDARY).slice(1, -1),
+      JSON.stringify("\n<!-- council:system-boundary -->\n").slice(1, -1),
+    ),
+  ) as T;
+}
 
 const ROWS =
   "- grounding-verify runs after the rounds [CONFIRMED via src/council/debate.ts:2734]\n" +
@@ -47,11 +61,11 @@ const synthBase = {
 
 describe("S1c golden — no verified evidence → no Verified evidence section (R1 layout)", () => {
   it("leader evaluation prompt (golden)", () => {
-    expect(buildLeaderEvaluationPrompt({ ...evalBase })).toMatchSnapshot();
+    expect(stableBoundary(buildLeaderEvaluationPrompt({ ...evalBase }))).toMatchSnapshot();
   });
 
   it("synthesis prompt (golden)", () => {
-    expect(buildSynthesisPrompt({ ...synthBase })).toMatchSnapshot();
+    expect(stableBoundary(buildSynthesisPrompt({ ...synthBase }))).toMatchSnapshot();
   });
 
   it("explicit undefined / empty verified evidence equals the omitted field", () => {

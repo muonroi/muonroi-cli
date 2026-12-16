@@ -134,6 +134,12 @@ export interface StoredDelegation {
      * language is not recorded on the delegation.
      */
     outputLanguage?: string;
+    /**
+     * Fix round 2 (N1): "fixed" marks a workflow contract council (plan
+     * review). Absent on user /council and convene_council briefs, which keep
+     * the "auto" language.
+     */
+    languagePolicy?: "fixed";
   };
   planReview?: PlanReviewBinding;
   /** Host-only independent revalidation, never accepted by task/delegate schemas. */
@@ -258,6 +264,23 @@ interface FullDelivery {
  * (their wake turns errored), so 3 leaves margin over every observed ACK.
  */
 export const STALE_DELIVERY_TURNS = 3;
+
+/**
+ * The runCouncil options a detached council takes from its stored brief
+ * (src/index.ts). Only a brief that carries a language policy or an explicit
+ * language gets a fixed output language (R35, fix round 2 N1).
+ */
+export function councilBriefRunOptions(brief: NonNullable<StoredDelegation["council"]>): {
+  synthesisOutputContract: string;
+  outputLanguage?: string;
+  languagePolicy?: "fixed";
+} {
+  return {
+    synthesisOutputContract: brief.outputContract,
+    ...(brief.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
+    ...(brief.languagePolicy ? { languagePolicy: brief.languagePolicy } : {}),
+  };
+}
 
 export class DelegationManager {
   /**
@@ -562,6 +585,8 @@ export class DelegationManager {
           context:
             "Advice only. Completion, delivery and ACK do not admit execution. Support each concern with concrete evidence; main verifies claims before ordering fixes.",
           outputContract: VERDICT_OUTPUT_CONTRACT,
+          // R35 — machine-built plan-review council: fixed output language.
+          languagePolicy: "fixed",
         },
         binding,
       );

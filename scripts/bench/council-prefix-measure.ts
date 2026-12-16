@@ -262,6 +262,11 @@ async function main(): Promise<void> {
   console.log(
     `Shared block: ${shared ? `${tok(shared).toLocaleString("en-US")} tok (${shared.length.toLocaleString("en-US")} chars)` : "n/a (pre-R1 layout)"}`,
   );
+  // Items = the system messages then the prompt, as sent to a provider whose
+  // capability separateSystemMessages() is true (OpenAI Responses, Anthropic);
+  // every other provider gets the system parts joined into one string.
+  const head = m.opening!.items.length > 3 ? m.opening!.items[0]! : undefined;
+  if (head) console.log(`Shared head (message[0]): ${tok(head).toLocaleString("en-US")} tok`);
   console.log("");
   console.log("| Pair | Shared prefix | Call sizes | message[0] identical | Leading identical items | Diverges at |");
   console.log("|---|---|---|---|---|---|");

@@ -20,6 +20,7 @@
  * tests that mock prompts.js do not have to mock it.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ClarifiedSpec } from "./types.js";
 
 /** Parent context is capped at this many chars inside the block. */
@@ -80,20 +81,31 @@ export function renderCouncilBriefHead(problemStatement: string): string {
 }
 
 /**
- * The shared block itself: DATA ONLY, a function of the spec alone. Always ends
- * with a `---` separator line.
+ * R1 fix round 2 (G) — the shared block as TWO system messages: [head: the
+ * brief heading + Problem line] and [rest: constraints, criteria, scope and the
+ * ongoing context]. Panel selection runs before the spec exists and can only
+ * send the head; as its own message it is identical to every later leader
+ * call's first message (when the problem statement is the topic), so the
+ * ~5.3K-token problem statement is reusable from the leader's second call on.
+ * DATA ONLY, a function of the spec alone; the rest always ends with a `---`
+ * separator line.
  */
-export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
+export function buildCouncilSharedParts(spec: ClarifiedSpec): [head: string, rest: string] {
   const ongoing = ongoingContextData(spec);
-  return (
-    renderCouncilBriefHead(spec.problemStatement) +
+  return [
+    renderCouncilBriefHead(spec.problemStatement),
     // `?? []` / `?? ""`: before R1 only the opening rendered constraints and
     // scope, and partial specs (tests, older checkpoints) reach the other builders.
     `Constraints: ${(spec.constraints ?? []).join("; ")}\n` +
-    `Success Criteria: ${(spec.successCriteria ?? []).join("; ")}\n` +
-    `Scope: ${spec.scope ?? ""}\n` +
-    (ongoing || "\n---\n\n")
-  );
+      `Success Criteria: ${(spec.successCriteria ?? []).join("; ")}\n` +
+      `Scope: ${spec.scope ?? ""}\n` +
+      (ongoing || "\n---\n\n"),
+  ];
+}
+
+/** The shared block as one text (head + rest), e.g. for measuring. */
+export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
+  return buildCouncilSharedParts(spec).join("");
 }
 
 /**
@@ -106,14 +118,21 @@ export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
  * `system` as one string with this marker between the shared block and the
  * per-call instructions, so every existing consumer (mocks, tests, retries,
  * ledgers) keeps a plain string; `collectStreamText` (llm.ts) splits it into
- * separate system messages right before the wire. An HTML comment, so a
- * transport that did not split would leak only an inert comment.
+ * separate system messages right before the wire (or joins them back into one
+ * string on a provider without the `separateSystemMessages` capability). An
+ * HTML comment, so a transport that did not split would leak only an inert
+ * comment.
+ *
+ * Fix round 2 (M): the marker carries a per-process random nonce. Data — a
+ * problem statement, parent context or snapshot text that quotes a marker —
+ * cannot contain this process's nonce, so it can never create a split. (The
+ * committed snapshots normalize the nonce away before comparing.)
  */
-export const COUNCIL_SYSTEM_BOUNDARY = "\n<!-- council:system-boundary -->\n";
+export const COUNCIL_SYSTEM_BOUNDARY = `\n<!-- council:system-boundary:${randomUUID()} -->\n`;
 
-/** One system string carrying two system messages: the shared block, then the instructions. */
-export function joinCouncilSystem(shared: string, instructions: string): string {
-  return `${shared}${COUNCIL_SYSTEM_BOUNDARY}${instructions}`;
+/** One system string carrying one system message per part (shared parts first, instructions last). */
+export function joinCouncilSystem(...parts: string[]): string {
+  return parts.join(COUNCIL_SYSTEM_BOUNDARY);
 }
 
 /** The system messages a council system string carries (one part when unmarked). */

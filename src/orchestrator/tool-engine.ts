@@ -556,6 +556,8 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
       externalTopic?: boolean;
       skipPil?: boolean;
       synthesisOutputContract?: string;
+      /** R35 — "fixed" marks a workflow contract council (RunCouncilOptions.languagePolicy). */
+      languagePolicy?: "fixed";
       /** F3 — the run's council record (carries `degraded`), handed over before persistence. */
       onCouncilRecord?: import("../council/index.js").RunCouncilOptions["onCouncilRecord"];
       abortSignal?: AbortSignal;
@@ -1260,6 +1262,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               skipClarification: true,
               skipPil: true,
               synthesisOutputContract,
+              // R35 — workflow council (plan / verify review): fixed output language.
+              languagePolicy: "fixed",
               userModelMessage: { role: "user", content: `/council ${topic}` },
               // Model-callable debate: no human is at the composer mid-tool-call
               // (suppressPreDebateCards) and the synthesis is returned to the

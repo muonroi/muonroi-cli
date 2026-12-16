@@ -19,9 +19,11 @@ import { describe, expect, it } from "vitest";
 import type { StreamChunk } from "../../types/index.js";
 import {
   buildCouncilSharedBlock,
+  buildCouncilSharedParts,
   COUNCIL_SYSTEM_BOUNDARY,
   contextBeyondBrief,
   joinCouncilSystem,
+  renderCouncilBriefHead,
   splitCouncilSystem,
 } from "../council-brief.js";
 import { evaluateResearchNeed } from "../debate.js";
@@ -73,26 +75,72 @@ function calls(spec: ClarifiedSpec) {
 describe("council-brief — system message boundary", () => {
   it("join/split round-trips and split of an unmarked string is one part", () => {
     expect(splitCouncilSystem(joinCouncilSystem("A", "B"))).toEqual(["A", "B"]);
+    expect(splitCouncilSystem(joinCouncilSystem("A", "B", "C"))).toEqual(["A", "B", "C"]);
     expect(splitCouncilSystem("plain system")).toEqual(["plain system"]);
     expect(joinCouncilSystem("A", "B")).toContain(COUNCIL_SYSTEM_BOUNDARY);
   });
 
-  it("every restructured builder: message[0] is exactly the shared block, message[1] the instructions", () => {
+  // Fix round 2 (G): the block is two messages — [head: brief heading +
+  // Problem] and [rest: constraints, criteria, scope, ongoing context] — so
+  // panel_select's only shared message (the head) is identical to every later
+  // leader call's first message.
+  it("every restructured builder: messages are [head] [rest of the block] [instructions]", () => {
     const spec = fullSpec();
-    const block = buildCouncilSharedBlock(spec);
+    const [head, rest] = buildCouncilSharedParts(spec);
+    expect(head).toBe(renderCouncilBriefHead(spec.problemStatement));
+    expect(head + rest).toBe(buildCouncilSharedBlock(spec));
     for (const [name, c] of Object.entries(calls(spec))) {
       const parts = splitCouncilSystem(c.system);
-      expect(parts, name).toHaveLength(2);
-      expect(parts[0], name).toBe(block);
-      expect(parts[1]!.length, name).toBeGreaterThan(0);
+      expect(parts, name).toHaveLength(3);
+      expect(parts[0], name).toBe(head);
+      expect(parts[1], name).toBe(rest);
+      expect(parts[2]!.length, name).toBeGreaterThan(0);
     }
   });
 
-  it("research_need sends the block as its own first message", async () => {
+  it("research_need sends the head and the rest as its own first two messages", async () => {
     const spec = fullSpec();
     const parts = splitCouncilSystem((await researchNeed(spec, "CTX")).system);
-    expect(parts).toHaveLength(2);
-    expect(parts[0]).toBe(buildCouncilSharedBlock(spec));
+    expect(parts).toHaveLength(3);
+    expect(parts.slice(0, 2)).toEqual(buildCouncilSharedParts(spec));
+  });
+
+  it("panel_select's first message equals research_need's first message when the topic is the problem", async () => {
+    const spec = fullSpec();
+    let system = "";
+    const llm = {
+      generate: async (_m: string, s: string) => {
+        system = s;
+        return '{"members":[{"model":"a"},{"model":"b"}]}';
+      },
+    } as unknown as CouncilLLM;
+    await drain(
+      selectTaskAwarePanel({
+        topic: spec.problemStatement,
+        pool: [
+          { model: "a", tier: "balanced", provider: "p1", description: "a" },
+          { model: "b", tier: "fast", provider: "p2", description: "b" },
+        ],
+        leaderModelId: "leader-model",
+        llm,
+      }),
+    );
+    const need = splitCouncilSystem((await researchNeed(spec, "CTX")).system);
+    expect(splitCouncilSystem(system)[0]).toBe(need[0]);
+  });
+
+  // Fix round 2 (M): the boundary is structural. Data that quotes a boundary
+  // (the committed snapshots contain the pre-nonce literal) never splits.
+  it("data quoting a boundary marker never splits the system string", () => {
+    const quoted = "see <!-- council:system-boundary --> in the snapshot\n<!-- council:system-boundary -->\n";
+    const spec = { ...fullSpec(), problemStatement: `PROBLEM ${quoted}`, parentContext: `PARENT ${quoted}` };
+    const c = calls(spec);
+    for (const [name, call] of Object.entries(c)) {
+      const parts = splitCouncilSystem(call.system);
+      expect(parts, name).toHaveLength(3);
+      expect(parts[0], name).toBe(renderCouncilBriefHead(spec.problemStatement));
+    }
+    expect(COUNCIL_SYSTEM_BOUNDARY).not.toBe("\n<!-- council:system-boundary -->\n");
   });
 
   it("panel_select sends the brief head as its own first message", async () => {
@@ -132,7 +180,7 @@ describe("D — the shared block is data-only", () => {
   it("the instruction returns to exactly the calls that had it before R1", () => {
     const c = calls(fullSpec());
     for (const name of ["response", "followup", "evaluation", "synthesis", "plan"] as const) {
-      expect(splitCouncilSystem(c[name].system)[1], name).toContain(INSTRUCTION_HEAD);
+      expect(splitCouncilSystem(c[name].system).at(-1), name).toContain(INSTRUCTION_HEAD);
     }
     for (const name of ["opening", "summary"] as const) {
       expect(`${c[name].system}\n${c[name].prompt}`, name).not.toContain(INSTRUCTION_HEAD);

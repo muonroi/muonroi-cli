@@ -14,7 +14,7 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { describe, expect, it } from "vitest";
 import type { StreamChunk } from "../../types/index.js";
-import { buildCouncilSharedBlock, renderCouncilBriefHead } from "../council-brief.js";
+import { buildCouncilSharedBlock, renderCouncilBriefHead, splitCouncilSystem } from "../council-brief.js";
 import { evaluateResearchNeed } from "../debate.js";
 import { selectTaskAwarePanel } from "../panel-select.js";
 import {
@@ -30,7 +30,10 @@ import type { ClarifiedSpec, CouncilLLM } from "../types.js";
 import { bareSpec, fullSpec, GUARDED_SHAPE, PLAN, STANCE_A, STANCE_B, STANCE_C } from "./fixtures/r1-prompt-cases.js";
 
 type Rendered = { system: string; prompt: string };
-const wire = (r: Rendered) => `${r.system}\n${r.prompt}`;
+// Char view of the text a provider sees: the system messages' text in order
+// (fix round 2 splits the block itself into two messages), then the prompt.
+// Per-message identity is asserted in r1-system-split.test.ts.
+const wire = (r: Rendered) => `${splitCouncilSystem(r.system).join("")}\n${r.prompt}`;
 
 function commonPrefix(a: string, b: string): string {
   const n = Math.min(a.length, b.length);

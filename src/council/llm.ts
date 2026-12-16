@@ -598,25 +598,34 @@ export function councilStreamLivenessReader(): () => { streamedChars: number; la
 }
 
 /**
- * R1 fix round 1 — a council system string → what `streamText` gets as
+ * R1 fix rounds 1-2 — a council system string → what `streamText` gets as
  * `system`. A builder-marked string (council-brief.ts COUNCIL_SYSTEM_BOUNDARY)
- * becomes one SystemModelMessage per part: the AI SDK sends each as its own
- * `developer` item on the OpenAI Responses wire, and the ChatGPT backend reuses
- * cache at item boundaries (cache-exp Experiment 4, arm I: 4,864 cached vs 0
- * for the same tokens inside one item). On an Anthropic model the FIRST part
- * (the shared block) carries a cache breakpoint at its end. An unmarked string
- * is returned unchanged.
+ * becomes one SystemModelMessage per part, but ONLY on a provider whose
+ * capability `separateSystemMessages()` is true: the AI SDK sends each part as
+ * its own `developer` item on the OpenAI Responses wire, and the ChatGPT
+ * backend reuses cache at item boundaries (cache-exp Experiment 4, arm I: 4,864
+ * cached vs 0 for the same tokens inside one item; probe 9 on b93e73a1). Every
+ * other provider gets the parts joined back into ONE string with no marker —
+ * the same text — as the main loop sends them.
+ *
+ * On an Anthropic model the LAST SHARED part (the one before the per-call
+ * instructions: the rest of the brief, or panel_select's head) carries a cache
+ * breakpoint at its end; Anthropic's lookback also finds an earlier, shorter
+ * shared prefix (the head alone). An unmarked string is returned unchanged.
  */
-function toCouncilSystemMessages(system: string, modelId?: string): string | SystemModelMessage[] {
+function toCouncilSystemMessages(
+  system: string,
+  modelId: string | undefined,
+  providerId: string | undefined,
+): string | SystemModelMessage[] {
   const parts = splitCouncilSystem(system);
   if (parts.length < 2) return system;
-  const breakpoint = !!modelId && isAnthropicPromptCachingModel(modelId);
+  if (!providerId || !getProviderCapabilities(providerId).separateSystemMessages()) return parts.join("");
+  const breakpointAt = modelId && isAnthropicPromptCachingModel(modelId) ? parts.length - 2 : -1;
   return parts.map((content, i) => ({
     role: "system" as const,
     content,
-    ...(i === 0 && breakpoint
-      ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" as const } } } }
-      : {}),
+    ...(i === breakpointAt ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" as const } } } } : {}),
   }));
 }
 
@@ -624,6 +633,12 @@ async function collectStreamText(args: {
   model: LanguageModel;
   /** Catalog id of `model`; gates the Anthropic cache breakpoints (applyAnthropicPromptCaching). */
   modelId?: string;
+  /**
+   * Provider of `model`; its `separateSystemMessages` capability decides whether
+   * a marked council system string is sent as several system messages or as
+   * one joined string. Absent → one joined string.
+   */
+  providerId?: string;
   system: string;
   prompt: string;
   maxOutputTokens?: number;
@@ -672,7 +687,7 @@ async function collectStreamText(args: {
   //     every call this model makes in the council, so the next call reads it.
   // Same model-id gate as applyAnthropicPromptCaching; calls with an unmarked
   // system string (research, legacy) keep their exact request.
-  const system = toCouncilSystemMessages(args.system, args.modelId);
+  const system = toCouncilSystemMessages(args.system, args.modelId, args.providerId);
   const promptMessages: ModelMessage[] = [{ role: "user", content: args.prompt }];
   const cachedMessages =
     hasTools && args.modelId ? applyAnthropicPromptCaching(promptMessages, args.modelId) : promptMessages;
@@ -1028,6 +1043,7 @@ export function createCouncilLLM(
                 return collectStreamText({
                   model: runtime.model,
                   modelId: runtime.modelId,
+                  providerId,
                   system,
                   prompt,
                   ...genMaxOut,
@@ -1183,6 +1199,7 @@ export function createCouncilLLM(
         const result = await collectStreamText({
           model: runtime.model,
           modelId: runtime.modelId,
+          providerId,
           system,
           prompt,
           providerOptions: councilProviderOptions,
@@ -1333,6 +1350,7 @@ export function createCouncilLLM(
                 collectStreamText({
                   model: runtime.model,
                   modelId: runtime.modelId,
+                  providerId,
                   system,
                   prompt,
                   // Reasoning models (deepseek-v4-*, anthropic thinking) consume part
@@ -1572,6 +1590,7 @@ export function createCouncilLLM(
                 collectStreamText({
                   model: runtime.model,
                   modelId: runtime.modelId,
+                  providerId,
                   system: systemPrompt,
                   prompt: userPrompt,
                   tools: allTools,

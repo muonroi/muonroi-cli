@@ -225,6 +225,14 @@ describe("durable nonblocking root Flow plan review", () => {
     );
   }
 
+  // R1 fix round 2 (N1): plan review is a machine-built contract council, so
+  // its brief carries the fixed language policy (R35); user /council does not.
+  it("plan review stores its council brief with the fixed output-language policy", async () => {
+    await tools("heavy").root.flow_plan_review!.execute!({}, context);
+    const job = await loadDelegation(jobPath());
+    expect(job.council?.languagePolicy).toBe("fixed");
+  });
+
   it("a verification_run the tool rejected before running (no exit code) does not refuse an executed pass", async () => {
     const done = await completeWith([
       runEntry({ success: false, scope: "unknown", outputPreview: "workspace_scope_refused: ENOENT: no such file" }),

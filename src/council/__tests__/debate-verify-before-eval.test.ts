@@ -31,6 +31,7 @@ vi.mock("../../models/registry.js", () => ({
 vi.mock("../../mcp/mcp-keychain.js", () => ({ hasTavilyKey: async () => false }));
 
 const { runDebate } = await import("../debate.js");
+const { COUNCIL_SYSTEM_BOUNDARY } = await import("../council-brief.js");
 
 import type { ClarifiedSpec, CouncilConfig, CouncilLLM, CouncilParticipant, DebateState } from "../types.js";
 
@@ -44,6 +45,19 @@ afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 beforeEach(() => {
   delete process.env.MUONROI_COUNCIL_GROUNDING_VERIFY;
 });
+
+/**
+ * R1 fix round 2 (M): the system-message boundary carries a per-process nonce;
+ * snapshots compare it as a fixed placeholder.
+ */
+function stableBoundary<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value).replaceAll(
+      JSON.stringify(COUNCIL_SYSTEM_BOUNDARY).slice(1, -1),
+      JSON.stringify("\n<!-- council:system-boundary -->\n").slice(1, -1),
+    ),
+  ) as T;
+}
 
 const REAL_ROW = "- cache invalidation is write-through [CONFIRMED via src/cache.ts:12]";
 const FAKE_ROW = "- a retry queue exists [CONFIRMED via src/retry-queue.ts:88]";
@@ -169,7 +183,7 @@ describe("runDebate — grounding-verify before the final evaluation (S1c)", () 
     expect(runIsolatedTask).not.toHaveBeenCalled();
     expect(state.verifiedEvidence).toBeUndefined();
     expect(a.evalPrompts[0]!.prompt).not.toContain("Verified evidence");
-    expect(a.evalPrompts).toMatchSnapshot();
+    expect(stableBoundary(a.evalPrompts)).toMatchSnapshot();
   });
 });
 
