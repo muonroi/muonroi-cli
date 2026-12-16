@@ -156,3 +156,19 @@ describe("scanSilentCatches — whole-file scan used by the repo ratchet", () =>
     expect(scanSilentCatches("a.ts", `${code}\n`, { includeReturnOnly: true })).toEqual([]);
   });
 });
+
+describe("line comments inside a handler body", () => {
+  // orchestrator.ts _estimateProjectSize: the comment QUOTES the old silent
+  // handler; `//[^\n]*` used to backtrack to the `}` inside the comment.
+  const quoted =
+    "try { f(); } catch (err) {\n  // this used to be a bare `catch { return null; }`, so nothing said why\n  logger.warn('orchestrator', 'f failed', { error: String(err) });\n  return null;\n}\n";
+
+  it("a `}` inside a line comment does not close the body", () => {
+    expect(scanNew("a.ts", quoted)).toEqual([]);
+    expect(scanSilentCatches("a.ts", quoted, { includeReturnOnly: true })).toEqual([]);
+  });
+
+  it("a real empty body ending in a line comment is still flagged", () => {
+    expect(scanSilentCatches("a.ts", "try { f(); } catch {\n  // ignore }\n}\n")).toHaveLength(1);
+  });
+});

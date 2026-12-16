@@ -49,8 +49,12 @@ const BRACE_LANG_EXT = new Set([
 ]);
 const PYTHON_EXT = new Set([".py", ".pyi"]);
 
-/** Whitespace, line comments and block comments only — no statement. */
-const EMPTY_BODY = String.raw`(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*`;
+/**
+ * Whitespace, line comments and block comments only — no statement. A line
+ * comment must run to end of line: otherwise `[^\n]*` backtracks to a `}` (or a
+ * `return`) quoted INSIDE the comment and a logging handler reads as empty.
+ */
+const EMPTY_BODY = String.raw`(?:\s|\/\/[^\n]*(?![^\n])|\/\*[\s\S]*?\*\/)*`;
 // `catch {}` / `catch (e) {}` / `catch (Exception ex) when (x) {}` with an empty body.
 const EMPTY_CATCH_RE = new RegExp(
   String.raw`\bcatch\b\s*(?:\([^()]*\)\s*)?(?:when\s*\([^()]*\)\s*)?\{${EMPTY_BODY}\}`,
