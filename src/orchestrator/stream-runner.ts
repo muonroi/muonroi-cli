@@ -124,10 +124,10 @@ import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { classifyStreamError } from "./retry-classifier.js";
 import { incSessionStep, resolveCeiling } from "./scope-ceiling.js";
 import {
-  attachReminderToMessages,
   buildScopeReminder,
   type ComplexitySize,
   cadenceForSize,
+  StickyAnnotations,
   shouldInjectReminder,
   shouldInjectSoftWarn,
 } from "./scope-reminder.js";
@@ -1435,6 +1435,10 @@ export class StreamRunner {
     let subStepIndex = 0;
     const stepMeterEnabled = isSubAgentStepMeterEnabled();
     const selfVerifyNotices: string[] = [];
+    // Task 4b — per-step annotations (scope reminder, convergence mirror) are
+    // re-applied on every later step so each request is the previous one plus
+    // a new tail (prompt-cache stability). One instance per worker run.
+    const stickyAnnotations = new StickyAnnotations();
 
     const result = streamText({
       model: childModel,
@@ -1538,6 +1542,10 @@ export class StreamRunner {
           },
         });
         if (compacted !== stripped) recordCompaction(stepNumber);
+        // Re-append earlier steps' annotations AFTER compaction (a stubbed
+        // result loses its note — a deliberate one-time rewrite) and BEFORE
+        // this step's attaches, so the bytes match what was sent before.
+        const annotated = stickyAnnotations.reapply(compacted);
         // Phase 4A — scope reminder injection for the sub-agent loop.
         // Mirror of the top-level wiring in message-processor.ts:
         // K = cadenceForSize(size) where size defaults to "medium" because
@@ -1564,9 +1572,9 @@ export class StreamRunner {
             // "hết budget" — out of budget — with no budget configured and
             // nothing having cut the run.
             const _reminder = _subShouldWarn ? `[scope check — not a limit] ${_baseReminder}` : _baseReminder;
-            return attachReminderToMessages(compacted, _reminder);
+            return stickyAnnotations.attach(annotated, _reminder);
           }
-          return compacted;
+          return annotated;
         })();
         // Convergence mirror — sub-agent path. Same primitive as the top-level
         // tool loop (tool-engine.ts prepareStep): reflect this delegation's own
@@ -1574,7 +1582,7 @@ export class StreamRunner {
         // converging. Agent-first — observes + suggests, never blocks.
         const _subMirrorNote = buildConvergenceMirror(messages, { stepNumber });
         const finalMessagesWithMirror = _subMirrorNote
-          ? attachReminderToMessages(finalMessages, _subMirrorNote)
+          ? stickyAnnotations.attach(finalMessages, _subMirrorNote)
           : finalMessages;
 
         // Round 2 fix (G1-adjacent MEDIUM): see `prepareSubAgentPromptMessages`'s

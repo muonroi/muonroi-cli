@@ -26,6 +26,7 @@
  * the cross-cutting state pattern used by cross-turn-dedup (G3).
  */
 
+import { createHash } from "node:crypto";
 import { logger } from "../utils/logger.js";
 
 export type ComplexitySize = "small" | "medium" | "large";
@@ -238,9 +239,21 @@ export function appendReminderToToolOutput(output: unknown, reminder: string): u
  * input is returned by identity (no allocations).
  */
 export function attachReminderToMessages<T>(messages: ReadonlyArray<T>, reminder: string): T[] {
-  if (!reminder) return messages as T[];
+  return attachReminderWithTarget(messages, reminder).messages;
+}
+
+/**
+ * attachReminderToMessages plus the toolCallId of the tool-result part the
+ * reminder was appended to (undefined when nothing was attached or the
+ * fallback system-message path was taken).
+ */
+function attachReminderWithTarget<T>(
+  messages: ReadonlyArray<T>,
+  reminder: string,
+): { messages: T[]; toolCallId?: string } {
+  if (!reminder) return { messages: messages as T[] };
   if (!Array.isArray(messages) || messages.length === 0) {
-    return [{ role: "system", content: reminder } as unknown as T];
+    return { messages: [{ role: "system", content: reminder } as unknown as T] };
   }
   const last = messages[messages.length - 1] as unknown as
     | {
@@ -268,11 +281,142 @@ export function attachReminderToMessages<T>(messages: ReadonlyArray<T>, reminder
       const rewritten = { ...last, content: out_parts } as unknown as T;
       const out = messages.slice() as T[];
       out[out.length - 1] = rewritten;
-      return out;
+      return { messages: out, toolCallId: typeof p.toolCallId === "string" ? p.toolCallId : undefined };
     }
   }
   // Fallback path — push a fresh system-role message.
-  return [...(messages as ReadonlyArray<T>), { role: "system", content: reminder } as unknown as T];
+  return { messages: [...(messages as ReadonlyArray<T>), { role: "system", content: reminder } as unknown as T] };
+}
+
+/** `MUONROI_STICKY_ANNOTATIONS=0` restores the legacy transient annotations. */
+export function isStickyAnnotationsEnabled(): boolean {
+  return process.env.MUONROI_STICKY_ANNOTATIONS !== "0";
+}
+
+/** Output of the tool-result part with `toolCallId` (last match), if any. */
+function findToolOutput(messages: ReadonlyArray<unknown>, toolCallId: string): unknown {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown } | undefined;
+    if (!m || m.role !== "tool" || !Array.isArray(m.content)) continue;
+    for (const p of m.content as ReadonlyArray<Record<string, unknown>>) {
+      if (p?.type === "tool-result" && p.toolCallId === toolCallId) return p.output;
+    }
+  }
+  return undefined;
+}
+
+/** sha1 of the serialized output; null when it cannot be serialized. */
+function fingerprintOutput(output: unknown): string | null {
+  try {
+    return createHash("sha1")
+      .update(JSON.stringify(output) ?? "undefined")
+      .digest("hex");
+  } catch (err) {
+    logger.warn("orchestrator", "[scope-reminder] tool-result output not fingerprintable; annotation stays transient", {
+      error: (err as Error)?.message,
+    });
+    return null;
+  }
+}
+
+/** True iff `output` already ends with `reminders`, appended in order. */
+function outputEndsWithReminders(output: unknown, reminders: ReadonlyArray<string>): boolean {
+  if (reminders.length === 0) return true;
+  const out = output as { type?: string; value?: unknown } | undefined;
+  if (!out || typeof out !== "object") return false;
+  if (typeof out.value === "string") {
+    return out.value.endsWith(reminders.map((r) => `\n\n${r}`).join(""));
+  }
+  if (out.type === "content" && Array.isArray(out.value)) {
+    const parts = out.value as ReadonlyArray<{ type?: unknown; text?: unknown }>;
+    if (parts.length < reminders.length) return false;
+    const tail = parts.slice(parts.length - reminders.length);
+    return tail.every((p, i) => p?.type === "text" && p.text === `\n\n${reminders[i]}`);
+  }
+  return false;
+}
+
+/**
+ * Append-only per-step annotations, so they stop breaking the prompt cache.
+ *
+ * `attachReminderToMessages` appends a note INTO the last tool result for the
+ * current request only. The SDK's own history never carries it, so the next
+ * step re-sends that tool result WITHOUT the note and the request diverges
+ * from the previous one at that message — the provider's cache boundary never
+ * matches again. Measured on a worker (8 steps, session-id header on): 67%
+ * cache-read with the transient notes, 85.1% / 86.5% with them disabled.
+ *
+ * This records every note by the toolCallId it was appended to and re-appends
+ * the same bytes on every later step, so each request is the previous one
+ * plus a new tail. One instance per streamText loop; in prepareStep call
+ * `reapply` (after compaction) BEFORE any new `attach`.
+ *
+ * Kill switch (read at construction): MUONROI_STICKY_ANNOTATIONS=0 → `attach`
+ * is plain attachReminderToMessages and `reapply` is identity.
+ */
+export class StickyAnnotations {
+  private readonly enabled = isStickyAnnotationsEnabled();
+  /**
+   * toolCallId → reminders in the order they were appended, plus a
+   * fingerprint of the bare output they were first appended to (so a result
+   * the compactor later rewrote to a stub — same id — is skipped).
+   */
+  private readonly byToolCallId = new Map<string, { base: string | null; reminders: string[] }>();
+
+  /** Same output as attachReminderToMessages; records where the note landed. */
+  attach<T>(messages: ReadonlyArray<T>, reminder: string): T[] {
+    const { messages: out, toolCallId } = attachReminderWithTarget(messages, reminder);
+    if (this.enabled && toolCallId !== undefined) {
+      const entry = this.byToolCallId.get(toolCallId);
+      if (entry) entry.reminders.push(reminder);
+      else
+        this.byToolCallId.set(toolCallId, {
+          base: fingerprintOutput(findToolOutput(messages, toolCallId)),
+          reminders: [reminder],
+        });
+    }
+    return out;
+  }
+
+  /**
+   * Re-append every recorded note to its tool result, in the original order
+   * and byte format. Idempotent; ids no longer present are skipped; returns
+   * the input by identity when nothing changes. Input is not mutated.
+   */
+  reapply<T>(messages: ReadonlyArray<T>): T[] {
+    if (!this.enabled || this.byToolCallId.size === 0 || !Array.isArray(messages)) return messages as T[];
+    let out: T[] | null = null;
+    for (let mi = 0; mi < messages.length; mi++) {
+      const msg = messages[mi] as unknown as { role?: string; content?: unknown };
+      if (!msg || msg.role !== "tool" || !Array.isArray(msg.content)) continue;
+      const parts = msg.content as ReadonlyArray<Record<string, unknown>>;
+      let newParts: Record<string, unknown>[] | null = null;
+      for (let pi = 0; pi < parts.length; pi++) {
+        const p = parts[pi]!;
+        if (p.type !== "tool-result" || typeof p.toolCallId !== "string") continue;
+        const entry = this.byToolCallId.get(p.toolCallId);
+        if (!entry) continue;
+        const reminders = entry.reminders;
+        // Longest already-applied prefix of the recorded chain; append the rest.
+        let applied = reminders.length;
+        while (applied > 0 && !outputEndsWithReminders(p.output, reminders.slice(0, applied))) applied--;
+        if (applied === reminders.length) continue;
+        // Bare output: only re-annotate the exact output first annotated. A
+        // stubbed / rewritten result keeps its id but loses its notes — the
+        // deliberate one-time rewrite the compactor already made.
+        if (applied === 0 && (entry.base === null || fingerprintOutput(p.output) !== entry.base)) continue;
+        let output = p.output;
+        for (const r of reminders.slice(applied)) output = appendReminderToToolOutput(output, r);
+        newParts ??= parts.slice();
+        newParts[pi] = { ...p, output };
+      }
+      if (newParts) {
+        out ??= messages.slice() as T[];
+        out[mi] = { ...msg, content: newParts } as unknown as T;
+      }
+    }
+    return out ?? (messages as T[]);
+  }
 }
 
 /**

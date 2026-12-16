@@ -249,11 +249,11 @@ import {
   resolveCeiling,
 } from "./scope-ceiling.js";
 import {
-  attachReminderToMessages,
   buildCheckpointReminder,
   buildScopeReminder,
   type ComplexitySize,
   cadenceForSize,
+  StickyAnnotations,
   shouldInjectCeilingCrossing,
   shouldInjectReminder,
   shouldInjectSoftWarn,
@@ -1852,6 +1852,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // fired per step: the identity contract in subagent-compactor.ts, where
         // a no-op returning a fresh array made a note fire on every step.
         let compactConsultAskedThisTurn = false;
+        // Task 4b — per-step annotations appended into the last tool result
+        // (mirror, completion scope, consult/pre-warning/compaction notes,
+        // tool batching, scope reminder) are re-applied on every later step
+        // of this streamText loop, so each request is the previous one plus a
+        // new tail and the provider prompt-cache prefix keeps matching. The SDK
+        // history (stepMessages) never carries them, and request-history
+        // remembers the compacted history before any annotation.
+        const stickyAnnotations = new StickyAnnotations();
         // Phase O1 — capture providerOptions SHAPE (types only) for forensics.
         deps.setLastProviderOptionsShape(
           Object.keys(providerOpts).length > 0 ? extractProviderOptionsShape(providerOpts) : null,
@@ -2465,15 +2473,20 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // d0fbdd730b08 burned 2M tokens on 5 angles of one bug). Agent-
               // first: this only OBSERVES + suggests ask_user/ee_query; it
               // never blocks. Computed once per step from the raw stepMessages.
+              // Task 4b — re-append earlier steps' annotations before this
+              // step's mirror/completion-scope attaches (idempotent: a site
+              // that already reapplied + attached is left unchanged).
+              if (baseRes.messages) baseRes.messages = stickyAnnotations.reapply(baseRes.messages);
               if (_mirrorNote && baseRes.messages) {
-                baseRes.messages = attachReminderToMessages(baseRes.messages, _mirrorNote) as typeof stepMessages;
+                baseRes.messages = stickyAnnotations.attach(baseRes.messages, _mirrorNote) as typeof stepMessages;
               }
               taskContext.alignCwd(deps.bash.getCwd());
               if (sn > 0) taskContext.observe(baseRes.messages ?? stepMessages);
+              const _view = baseRes.messages ?? stickyAnnotations.reapply(stepMessages);
               const projected =
                 isChitchat && !taskContext.working.active()
-                  ? (baseRes.messages ?? stepMessages)
-                  : projectTaskContext(baseRes.messages ?? stepMessages, taskContext, deps.executionRole);
+                  ? _view
+                  : projectTaskContext(_view, taskContext, deps.executionRole);
               const completionScope = ownedCompletionScope(
                 deps.bash.getCwd(),
                 deps.session?.id,
@@ -2481,7 +2494,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 currentTurnFlowUsed,
               );
               const scoped = completionScope
-                ? attachReminderToMessages(projected, completionScopeGuidance(completionScope))
+                ? stickyAnnotations.attach(projected, completionScopeGuidance(completionScope))
                 : projected;
               capturePromptBreakdown(scoped, sn);
               // Fold + cache markers run LAST, after every attach*/project* step:
@@ -2499,6 +2512,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // or when there's no overlap signal — see buildConvergenceMirror.
             const _mirrorNote = buildConvergenceMirror(stepMessages, { stepNumber: sn });
             const stripped = turnCaps.sanitizeHistory(stepMessages) as typeof stepMessages;
+            // Task 4b — every attach site below runs on the post-compaction
+            // view: re-append earlier steps' annotations FIRST, then attach.
+            const stickyAttach = (msgs: ModelMessage[], note: string): ModelMessage[] =>
+              stickyAnnotations.attach(stickyAnnotations.reapply(msgs), note);
 
             // Agent-controlled veto (PRESERVE) or lighter selective keep (KEEP_TOOL_IDS) for this turn's B4 compaction.
             // PRESERVE_FULL_CONTEXT skips the compactor entirely (full history).
@@ -2723,7 +2740,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // The compaction happens on the next step, honouring whatever
                 // focus the agent states (see resolveFocusNote above).
                 compactConsultAskedThisTurn = true;
-                return withSteers({ messages: attachReminderToMessages(stripped, _consult.note) });
+                return withSteers({ messages: stickyAttach(stripped, _consult.note) });
               }
 
               const _hyst = applyCompactionHysteresis({
@@ -2750,7 +2767,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // and handing the full history back mid-turn.
                 compactConsultAskedThisTurn = true;
                 return withSteers({
-                  messages: attachReminderToMessages(coalesceReadOnlyMessages(compacted), _consult.note),
+                  messages: stickyAttach(coalesceReadOnlyMessages(compacted), _consult.note),
                 });
               }
             }
@@ -2766,7 +2783,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             if (coalesced === stripped && shouldPreWarnCompaction(_preWarnChars, topLevelCompactThreshold)) {
               const _cp = buildCheckpointReminder(sn);
               const _pre = `[pre-compaction warning at step ${sn} — next step(s) will likely rewrite older tool results to stubs (threshold ${topLevelCompactThreshold}, keepLast=${topLevelCompactKeepLast}). ${_cp} Keep working toward the goal: the host compacts and continues by itself, and the compact tool sheds old history now if useful.]`;
-              return withSteers({ messages: attachReminderToMessages(stripped, _pre) });
+              return withSteers({ messages: stickyAttach(stripped, _pre) });
             }
             // ---- Read-only tool batching interceptor ----
             // The system prompt already instructs batching (BATCH ALL TOOL
@@ -2810,7 +2827,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   // compaction computed above — so on any loop where the model emits
                   // ≤2 read-only calls per step (DeepSeek does this constantly) older
                   // tool results were never elided and cumulative input grew unbounded.
-                  return withSteers({ messages: attachReminderToMessages(coalesced, _b) });
+                  return withSteers({ messages: stickyAttach(coalesced, _b) });
                 }
               }
             }
@@ -2897,7 +2914,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   ? `${buildRepetitionReminder(_ceilingSessionId)}\n${_scopePart}`
                   : buildRepetitionReminder(_ceilingSessionId)
                 : _scopePart!;
-              const withReminder = attachReminderToMessages(coalesced, _reminder);
+              const withReminder = stickyAttach(coalesced, _reminder);
               return withSteers({ messages: withReminder });
             }
             if (coalesced === stripped && stripped === stepMessages) return withSteers({});
@@ -2919,7 +2936,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   })()
                 : null;
             if (_compactNote) {
-              return withSteers({ messages: attachReminderToMessages(coalesced, _compactNote) });
+              return withSteers({ messages: stickyAttach(coalesced, _compactNote) });
             }
             return withSteers({ messages: coalesced });
           },

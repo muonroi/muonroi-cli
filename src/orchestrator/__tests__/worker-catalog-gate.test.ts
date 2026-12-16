@@ -87,7 +87,11 @@ describe("actual root SDK catalog admission under heavy/revise", () => {
       for await (const chunk of root.processMessage("Run one bounded runtime probe without modifying workflow state"))
         chunks.push(chunk);
       expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
-      const outbound = JSON.stringify(handle.model.doStreamCalls);
+      // A tool result that carried a per-step annotation stays in its
+      // serialized text form on later steps (sticky annotations, Task 4b), so
+      // its JSON keys appear escaped in the SDK prompt; the wire bytes are the
+      // same. Compare with the escaping removed.
+      const outbound = JSON.stringify(handle.model.doStreamCalls).replaceAll('\\"', '"');
       expect(outbound).toContain('"models"');
       expect(outbound).toContain(model.id);
       expect(outbound).toContain('"capabilities"');
