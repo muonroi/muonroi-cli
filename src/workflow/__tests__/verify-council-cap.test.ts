@@ -5,8 +5,9 @@
  * capped only DEGRADED ones. Now the total number of verify-council attempts per
  * RUN is capped (default 3, env MUONROI_FLOW_VERIFY_COUNCIL_CAP, planning config
  * `workflow.verify_council_cap`). The counter lives in the run's own on-disk state
- * (next to VERIFY.md), so it survives new messages and resumes; a new PLAN.md
- * starts a new run. At the cap no further council is bought, and the newest
+ * (next to VERIFY.md), so it survives new messages and resumes; a new plan
+ * ADMISSION (a plan-review pass or host settlement) starts a new run (R39).
+ * Without any admission on record the counter is bucketed by the PLAN.md digest. At the cap no further council is bought, and the newest
  * council's verdict is carried: a `revise` is never turned into a recorded pass.
  */
 import { createHash } from "node:crypto";
@@ -216,7 +217,7 @@ describe("flow_verify verify-council cap", () => {
     expect(runDebate).toHaveBeenCalledTimes(4);
   });
 
-  it("a host-SETTLED round admits only the digest it reviewed", async () => {
+  it("no admission on record: a host-SETTLED round starts a new run; later edits carry its counter", async () => {
     const { verify, runDebate } = verifier();
     for (let i = 0; i < 3; i++) await verify();
     // The plan changes and the host settles that plan: a new run.
@@ -225,13 +226,13 @@ describe("flow_verify verify-council cap", () => {
     expect(readVerifyCouncilState(cwd).runs).toBe(0);
     for (let i = 0; i < 3; i++) await verify();
     expect(readVerifyCouncilState(cwd).runs).toBe(3);
-    // The plan changes again: that settlement does not vouch for the new bytes.
+    // The plan changes again without a new admission: the counter carries (R39).
     writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Yet another\n1. Different again\n");
     expect(readVerifyCouncilState(cwd).runs).toBe(3);
     expect(runDebate).toHaveBeenCalledTimes(6);
   });
 
-  it("a RAW PLAN.md edit after 3 councils buys NO 4th council: the verdict is dropped, the verify fails and says to re-run plan review", async () => {
+  it("no admission on record: a RAW PLAN.md edit after 3 councils buys NO 4th council: the verdict is dropped, the verify fails and says to re-run plan review", async () => {
     const { verify, runDebate } = verifier();
     for (let i = 0; i < 3; i++) await verify();
     // phase ticks (plan-execution), the amend path and write_file/edit_file all write PLAN.md directly.
@@ -251,7 +252,7 @@ describe("flow_verify verify-council cap", () => {
     expect(verifyMd()).not.toContain("verdict: pass");
   });
 
-  it("a phase-tick rewrite BELOW the cap keeps the counter and still buys councils normally", async () => {
+  it("no admission on record: a phase-tick rewrite BELOW the cap keeps the counter and still buys councils normally", async () => {
     const { verify, runDebate } = verifier();
     await verify();
     writeFileSync(
@@ -311,6 +312,148 @@ describe("flow_verify verify-council cap", () => {
     // The changed plan is unadmitted: attempts carry, the old plan's verdict does not.
     expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1 });
     expect(readVerifyCouncilState(cwd).last).toBeUndefined();
+  });
+
+  // ── Fix round 4 (R39): the counter is keyed on the plan ADMISSION EVENT, not on PLAN.md bytes.
+  /** Record a plan-review round for the PLAN.md on disk now, with a known identity. */
+  const reviewRound = (
+    reviewId: string,
+    verdict: "pass" | "revise",
+    extra: { settled?: boolean; degraded?: boolean } = {},
+  ) =>
+    recordReviewRound(cwd, {
+      reviewId,
+      planDigest: currentPlanDigest(cwd),
+      verdict,
+      openBlocking: [],
+      ...(extra.settled ? { settled: { reason: "budget_exhausted" as const, at: new Date().toISOString() } } : {}),
+      ...(extra.degraded ? { degraded: { phases: ["panel_select"] } } : {}),
+    });
+  const tick = () =>
+    writeFileSync(
+      planningArtifact(cwd, "PLAN.md"),
+      `${readFileSync(planningArtifact(cwd, "PLAN.md"), "utf8")}- [x] ${Math.random().toString(36).slice(2)}\n`,
+    );
+
+  it("R39 — reverting PLAN.md to a PREVIOUSLY admitted digest after 3 councils does not reset the counter", async () => {
+    const { verify, runDebate } = verifier();
+    const planA = readFileSync(planningArtifact(cwd, "PLAN.md"), "utf8");
+    reviewRound("review-a", "pass");
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Plan B\n1. Edit src/b.ts\n");
+    reviewRound("review-b", "pass");
+    for (let i = 0; i < 3; i++) await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    // Flip-flop back to plan A, whose digest the ledger once admitted.
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), planA);
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(out).toMatchObject({ passed: false, verifyCouncilCap: { count: 3, cap: 3 } });
+  });
+
+  it("R39 — run B's admission gives a fresh counter even though phase ticks changed PLAN.md before its first flow_verify; later ticks do not reset it", async () => {
+    const { verify, runDebate } = verifier();
+    reviewRound("review-run-a", "pass");
+    for (let i = 0; i < 3; i++) await verify();
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+
+    // Run B: a new plan, reviewed and passed (a new admission event) ...
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Run B\n1. Edit src/b.ts\n");
+    reviewRound("review-run-b", "pass");
+    // ... and plan-execution ticks a phase before the first flow_verify.
+    tick();
+    const first = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(4);
+    expect(first.verifyCouncilCap).toBeUndefined();
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "revise" } });
+
+    // Later ticks neither reset the counter nor drop the verdict.
+    tick();
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "revise" } });
+    await verify();
+    tick();
+    await verify();
+    tick();
+    const capped = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(6);
+    expect(capped).toMatchObject({ passed: false, verifyCouncilCap: { count: 3, cap: 3 } });
+  });
+
+  it("R39 — a raw PLAN.md edit WITHOUT review at the cap buys no 4th council: the admission's verdict and concerns stand, the verify fails", async () => {
+    const { verify, runDebate } = verifier();
+    reviewRound("review-admit", "pass");
+    for (let i = 0; i < 3; i++) await verify();
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Rewritten by hand\n1. Anything\n");
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 3, last: { verdict: "revise" } });
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(out).toMatchObject({
+      passed: false,
+      councilConcerns: ["Add a regression test"],
+      verifyCouncilCap: { count: 3, cap: 3 },
+    });
+    expect(verifyMd()).toContain("verdict: fail");
+    // A later REVISE review is not an admission either.
+    reviewRound("review-not-admitted", "revise");
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+    // A degraded council's round never admits, even one carrying "pass".
+    reviewRound("review-degraded", "pass", { degraded: true });
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+    await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+  });
+
+  it("R39 — a host SETTLEMENT is an admission event: fresh counter once, then edits carry it", async () => {
+    const { verify, runDebate } = verifier();
+    reviewRound("review-1", "pass");
+    for (let i = 0; i < 3; i++) await verify();
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Settled plan\n1. Do it\n");
+    reviewRound("review-2", "revise", { settled: true });
+    expect(readVerifyCouncilState(cwd).runs).toBe(0);
+    await verify();
+    tick();
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "revise" } });
+    expect(runDebate).toHaveBeenCalledTimes(4);
+  });
+
+  it("R39 — with NO admitted round in the ledger the counter falls back to the digest bucket (a verdict never crosses digests)", async () => {
+    vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
+    const { verify, runDebate } = verifier(verdictDebate("approve", []));
+    reviewRound("review-revise-only", "revise");
+    expect((await verify()).passed).toBe(true);
+    // Same digest: the pass is carried at the cap (policy proceed).
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "pass" } });
+    expect(await verify()).toMatchObject({ passed: true, verifyCouncilCap: { count: 1, cap: 1 } });
+    // Changed digest without admission: attempts carry, the pass does not.
+    tick();
+    const state = readVerifyCouncilState(cwd);
+    expect(state.runs).toBe(1);
+    expect(state.last).toBeUndefined();
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(1);
+    expect(out.passed).toBe(false);
+  });
+
+  it("N3 — at the cap with no verdict on record the message and nextAction both say re-run plan review (not 'proceed with the open concerns')", async () => {
+    const { verify } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    tick();
+    const out = await verify();
+    expect(out).toMatchObject({
+      passed: false,
+      nextAction: "rerun_plan_review",
+      verifyCouncilCap: { count: 3, cap: 3 },
+    });
+    expect(out.councilConcerns[0]).toContain("Re-run plan review");
+    expect(out.message).toContain("Re-run plan review");
+    expect(out.message).not.toContain("Proceed with the open concerns");
+    expect(verifyMd()).not.toContain("Proceed with the open concerns");
+
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "stop");
+    const stopped = await verify();
+    expect(stopped).toMatchObject({ passed: false, nextAction: "stop_and_report" });
+    expect(stopped.message).toContain("Stop and report");
+    expect(stopped.message).not.toContain("Proceed with the open concerns");
   });
 
   it("with NO plan on record, a council pass is never carried by the cap", async () => {

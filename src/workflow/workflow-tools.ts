@@ -824,6 +824,8 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
       let verifyCapReached = false;
       let verifyCapCount = 0;
       let verifyCapLastVerdict: string | undefined;
+      // The cap fired with no verdict on record for this run (nothing to carry): re-review, not proceed.
+      let verifyCapNoVerdict = false;
       // What the cap message leads with (set where the cap fires; see verifyCapMessage).
       let verifyCapLead = "";
       // The attempt counter could not be persisted: nothing is bought, but this is NOT the cap.
@@ -848,6 +850,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           capped ||
           writeVerifyCouncilState(cwd, {
             planDigest: state.planDigest,
+            admission: state.admission ?? null,
             runs: state.runs + 1,
             ...(state.last ? { last: state.last } : {}),
           });
@@ -877,14 +880,19 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
               : "No PLAN.md is on record, so a verify-council pass cannot be carried: it judged a plan that is not there.",
           ];
         } else {
-          verifyCapLead = `The newest council's verdict (${state.last?.verdict ?? "none on record"}) is NOT converted into a pass: its concerns stay OPEN and are listed below. `;
+          verifyCapLead = state.last
+            ? `The newest council's verdict (${state.last.verdict}) is NOT converted into a pass: its concerns stay OPEN and are listed below. `
+            : "No verify council verdict is on record for this plan, so nothing is carried and no pass is recorded. ";
           councilConcerns = state.last
             ? state.last.concerns.length
               ? state.last.concerns
               : [`The last verify council returned ${state.last.verdict} without itemised concerns.`]
             : [
-                "No verify council verdict is on record for this plan (it changed since the councils ran, and the changed plan has not been re-admitted by plan review): the attempts are spent and none of them judged this plan. Re-run plan review; an admitted plan starts a fresh verify-council counter.",
+                "No verify council verdict is on record for this plan (it changed since the councils ran, and no plan review has admitted it since): the attempts are spent and none of them judged this plan. Re-run plan review; a newly admitted plan starts a fresh verify-council counter.",
               ];
+          // N3 — with no verdict to carry there are no concerns to "proceed with": the only way
+          // forward is a new admission (plan review), so message and nextAction both say that.
+          if (!state.last) verifyCapNoVerdict = true;
         }
         return true;
       };
@@ -926,13 +934,15 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           });
           // A council that was skipped bought nothing: it is not an attempt against the cap.
           // Otherwise remember its verdict: at the cap its open concerns are carried, not replaced.
-          // Filed under the digest the council was bought for (`before`), not whatever PLAN.md is now.
+          // Filed under the admission/digest the council was bought for (`before`), not whatever
+          // the ledger or PLAN.md says now.
           writeVerifyCouncilState(
             cwd,
             council.skipped
               ? before
               : {
                   planDigest: before.planDigest,
+                  admission: before.admission ?? null,
                   runs: before.runs + 1,
                   last: { verdict: council.verdict, concerns: council.concerns },
                 },
@@ -966,14 +976,18 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             ? "Stop and report this to the user, naming the open concerns."
             : effectivePassed
               ? "Proceed."
-              : "Proceed with the open concerns stated as open in the report; do not claim the goal verified.")
+              : verifyCapNoVerdict
+                ? "Re-run plan review (flow_plan_review): a newly admitted plan starts a fresh verify-council counter. Do not claim the goal verified."
+                : "Proceed with the open concerns stated as open in the report; do not claim the goal verified.")
         : "";
       const verifyCapNextAction = verifyCapReached
         ? verifyCapPolicy === "stop"
           ? "stop_and_report"
           : effectivePassed
             ? "proceed"
-            : "proceed_with_open_items"
+            : verifyCapNoVerdict
+              ? "rerun_plan_review"
+              : "proceed_with_open_items"
         : undefined;
       const verifyStateMessage = verifyStateUnpersisted
         ? "The verify-council attempt counter could not be persisted, so no council was bought (fail closed) and no pass is recorded. " +

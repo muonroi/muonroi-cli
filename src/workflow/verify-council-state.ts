@@ -8,18 +8,22 @@
  * there is a per-request counter. The run's planning directory is the only store
  * that outlives those rebuilds, a process restart and a session resume.
  *
- * What a "run" is: the PLAN it verifies. The state records the digest of the PLAN.md
- * it was counted against. When the plan's bytes change:
- *  - the new digest is ADMITTED (the review-round ledger holds a `pass` round — or a host
- *    settlement — for exactly that digest): a new run, fresh counter, no verdict carried;
- *  - otherwise (a phase tick, an amend, a raw edit): the attempts carry forward — an edit
- *    must never buy more councils — but the `last` verdict is DROPPED, because a verdict is
- *    only valid for the digest it judged.
- * The same plan keeps its counter however it was rewritten, and whichever path wrote PLAN.md.
- *
- * Host settlement (`settlePlanReview`) does not record the digest it admits; it marks the
- * newest round `settled`. That round's own digest is what the ledger can vouch for, so a
- * settled round counts as admission only for the digest it reviewed.
+ * What a "run" is: the plan ADMISSION EVENT (R39). PLAN.md mutates during execution
+ * (plan-execution ticks phases, amend and write_file/edit_file rewrite it), so its
+ * bytes are the wrong key: keyed on the file digest, a phase tick before the first
+ * flow_verify of a freshly admitted run inherited the previous run's spent counter,
+ * and reverting PLAN.md to any digest the ledger had once admitted zeroed it.
+ * The state stores the identity of the newest admitting review round — a council
+ * `pass`, or a host settlement — as `{reviewId, at}` (both written by the ledger;
+ * `reviewId` is unique per recorded round, `at` is when it admitted). On read:
+ *  - the newest admitting round differs from the stored one: a new run, fresh counter;
+ *  - it is the same: runs AND the newest verdict carry, whatever happened to PLAN.md
+ *    since (ticks, reverts, raw edits do not change admission);
+ *  - the ledger holds no admitting round at all (no plan review at this depth): the
+ *    counter is bucketed by the current PLAN.md digest — attempts always carry, and
+ *    a verdict is dropped when the digest changes (it is never carried across digests).
+ * A degraded council's round never admits (it is recorded as non-admission, and it is
+ * skipped here even if it carries `pass`).
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,49 +34,74 @@ import type { VerifyVerdict } from "./verify-council.js";
 
 const FILE = "VERIFY-COUNCIL-STATE.json";
 
+/** Identity of one admission event in the review-round ledger. */
+export interface PlanAdmission {
+  /** The admitting round's reviewId (unique per recorded round). */
+  reviewId: string;
+  /** When it admitted: the round's recordedAt for a council pass, its settled.at for a host settlement. */
+  at: string;
+}
+
 export interface VerifyCouncilState {
   /**
-   * Digest of the PLAN.md this counter belongs to. `null` is the explicit "no plan" bucket:
-   * it counts attempts, but a verdict recorded under it is never carried as a pass.
+   * Digest of the PLAN.md this counter was read against. `null` = no PLAN.md: attempts are
+   * counted, but a verdict recorded there is never carried as a pass. The bucket key only
+   * when the ledger holds no admission.
    */
   planDigest: string | null;
-  /** Verify councils started for this plan (an attempt counts when it is bought). */
+  /** The admission event this counter belongs to; null/absent = no admission (digest bucket). */
+  admission?: PlanAdmission | null;
+  /** Verify councils started for this run (an attempt counts when it is bought). */
   runs: number;
   /** The newest bought council's verdict and open concerns (carried as open items at the cap). */
   last?: { verdict: VerifyVerdict; concerns: string[] };
 }
 
-const fresh = (planDigest: string | null): VerifyCouncilState => ({ planDigest, runs: 0 });
-
-/** The review-round ledger admitted exactly this plan content (council pass, or host settlement of it). */
-function planDigestAdmitted(cwd: string, digest: string | null): boolean {
-  if (digest === null) return false;
-  return readReviewRounds(cwd).rounds.some((r) => r.planDigest === digest && (r.verdict === "pass" || !!r.settled));
+/** The newest review round that admitted a plan (council pass or host settlement); null when none. */
+export function newestPlanAdmission(cwd: string): PlanAdmission | null {
+  const rounds = readReviewRounds(cwd).rounds;
+  for (let i = rounds.length - 1; i >= 0; i -= 1) {
+    const r = rounds[i]!;
+    if (r.degraded) continue;
+    if (r.verdict === "pass") return { reviewId: String(r.reviewId), at: String(r.recordedAt) };
+    if (r.settled) return { reviewId: String(r.reviewId), at: String(r.settled.at ?? r.recordedAt) };
+  }
+  return null;
 }
+
+const sameAdmission = (a: unknown, b: PlanAdmission): boolean =>
+  !!a && typeof a === "object" && (a as PlanAdmission).reviewId === b.reviewId && (a as PlanAdmission).at === b.at;
 
 export function readVerifyCouncilState(cwd: string): VerifyCouncilState {
   const planDigest = currentPlanDigest(cwd);
+  const admission = newestPlanAdmission(cwd);
+  const fresh: VerifyCouncilState = { planDigest, admission, runs: 0 };
   const path = planningArtifact(cwd, FILE);
-  if (!existsSync(path)) return fresh(planDigest);
+  if (!existsSync(path)) return fresh;
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<VerifyCouncilState>;
     const runs = Number.isSafeInteger(parsed.runs) && (parsed.runs as number) >= 0 ? (parsed.runs as number) : 0;
-    // The plan's bytes changed (or this is an older, digest-less state).
-    if (!("planDigest" in parsed) || (parsed.planDigest ?? null) !== planDigest) {
-      if (planDigestAdmitted(cwd, planDigest)) return fresh(planDigest);
-      return { planDigest, runs };
-    }
     const last =
       parsed.last && typeof parsed.last.verdict === "string" && Array.isArray(parsed.last.concerns)
         ? { verdict: parsed.last.verdict, concerns: parsed.last.concerns.map(String) }
         : undefined;
-    return { planDigest, runs, ...(last ? { last } : {}) };
+    if (admission) {
+      // A different (or first) admission event is a new run; the same one carries everything.
+      if (!sameAdmission(parsed.admission, admission)) return fresh;
+      return { planDigest, admission, runs, ...(last ? { last } : {}) };
+    }
+    // No admission on record: bucket by the plan's bytes. A changed (or digest-less legacy)
+    // plan keeps its attempts but not the verdict, which judged other bytes.
+    if (!("planDigest" in parsed) || (parsed.planDigest ?? null) !== planDigest) {
+      return { planDigest, admission: null, runs };
+    }
+    return { planDigest, admission: null, runs, ...(last ? { last } : {}) };
   } catch (err) {
     // An unreadable counter must not buy unbounded councils: say so and count one attempt.
     console.error(
       `[flow] verify-council state unreadable (${path}), treating it as 1 attempt: ${(err as Error).message}`,
     );
-    return { planDigest, runs: 1 };
+    return { planDigest, admission, runs: 1 };
   }
 }
 
