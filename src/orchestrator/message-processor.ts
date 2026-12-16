@@ -750,6 +750,12 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
     eeMatches: import("../hooks/types.js").EEMatchEntry[];
   }>;
   consumeBackgroundNotifications(): Promise<string[]>;
+  /**
+   * Whether an owned running worker has an unanswered question. A dispatch-only
+   * step ends the turn without a closing model call (dispatch-only-turn.ts) only
+   * when this resolves false; absent = never end the turn that way.
+   */
+  hasPendingWorkerQuestion?: () => Promise<boolean>;
   initOAuthProvider(): Promise<void>;
   buildRecentTurnsSummary(): string | null;
   estimateProjectSize(): "small" | "medium" | "large" | null;
