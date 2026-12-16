@@ -151,6 +151,19 @@ describe("footer priorities", () => {
   });
 });
 
+describe("run vs session spend", () => {
+  it("passes the session total to the spend meter and budgets its width", () => {
+    const el = renderStatusBar(makeState({ session_usd: 0.4, session_total_usd: 22.92 }), { width: 120 }) as any;
+    const json = JSON.stringify(el);
+    expect(json).toContain('"session_total_usd":22.92');
+    const identity = el.props.children[0].props.children[0];
+    // identity width = available - primary - "Run $0.40 · Session $22.92".length - 2
+    const withSession = renderStatusBar(makeState({ session_usd: 0.4 }), { width: 120 }) as any;
+    const identityRunOnly = withSession.props.children[0].props.children[0];
+    expect(identityRunOnly.props.width - identity.props.width).toBe(" · Session $22.92".length);
+  });
+});
+
 describe("renderSprintSegment", () => {
   it("formats the segment correctly", () => {
     const seg: SprintProgressSegment = {

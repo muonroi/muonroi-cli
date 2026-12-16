@@ -50,8 +50,24 @@ describe("handleCostSlash", () => {
     expect(result).toContain("Model:    claude-sonnet-4-20250514");
     expect(result).toContain("Tier:     hot");
     expect(result).toContain("5000 in / 1200 out");
-    expect(result).toContain("Session:  $0.0340");
+    expect(result).toContain("Run:      $0.0340");
     expect(result).toContain("Month:    $2.5000 / $15.00 (16.7%)");
+  });
+
+  it("shows run, session (incl. detached jobs) and detached-job lines", async () => {
+    statusBarStore.setState({ session_usd: 0.4, session_total_usd: 22.92, detached_usd: 7.5 });
+    const result = (await dispatchSlash("cost", [], makeCtx())) as string;
+    expect(result).toContain("Run:      $0.4000 (this process)");
+    expect(result).toContain("Session:  $22.9200 (incl. detached jobs)");
+    expect(result).toContain("Detached: $7.5000 (background jobs of this session)");
+  });
+
+  it("says when the session total is not known yet", async () => {
+    statusBarStore.setState({ session_usd: 0.4, session_total_usd: undefined, detached_usd: undefined });
+    const result = (await dispatchSlash("cost", [], makeCtx())) as string;
+    expect(result).toContain("Run:      $0.4000 (this process)");
+    expect(result).toContain("Session:  (not loaded)");
+    expect(result).toContain("Detached: (not loaded)");
   });
 
   it("handleCostSlash returns a string (may be async for EE stats)", async () => {

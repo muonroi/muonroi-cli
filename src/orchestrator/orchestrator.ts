@@ -47,7 +47,7 @@ import {
   shouldDropParam,
 } from "../providers/runtime.js";
 import { ALL_PROVIDER_IDS, type ProviderId } from "../providers/types.js";
-import { statusBarStore } from "../state/status-bar-store.js";
+import { addRunSpend, statusBarStore } from "../state/status-bar-store.js";
 import {
   appendCompaction,
   appendMessages,
@@ -264,6 +264,7 @@ import { RequestHistory } from "./request-history.js";
 import { withStreamRetry } from "./retry-stream.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
 import { salvageSubSessionOutput } from "./salvage-sub-session-output.js";
+import { deferSessionCost, refreshDetachedSpend, resetSessionCost, seedSessionCost } from "./session-cost.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { noteElidedForCap, type SubAgentCapState } from "./sub-agent-cap.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
@@ -898,6 +899,16 @@ export class Agent {
       this.workspace = this.sessionStore.getWorkspace();
       this.session = this.sessionStore.openSession(options.session, this.modelId, this.mode, this.bash.getCwd());
       this.mode = this.session.mode;
+      // Session total in the status bar: a resumed session carries its prior
+      // spend (seeded off the startup path); a new one starts at the run.
+      if (this.executionRole === "orchestrator") {
+        if (options.session === undefined) resetSessionCost();
+        else {
+          const sessionId = this.session.id;
+          const openedAt = new Date().toISOString();
+          deferSessionCost(() => seedSessionCost(sessionId, openedAt));
+        }
+      }
       const transcript = loadSessionChainTranscriptState(this.session.id);
       this.messages = transcript.messages;
       this.messageSeqs = transcript.seqs;
@@ -1415,6 +1426,8 @@ export class Agent {
       ctx_tokens: 0,
       compaction_summary: undefined,
     });
+    // The new session has no prior or detached spend: its total is the run.
+    resetSessionCost();
 
     this._compactionStats = { count: 0, totalSaved: 0 };
     this._lastCompactionTokensAfter = null;
@@ -1725,7 +1738,7 @@ export class Agent {
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       cache_creation_tokens: (prev.cache_creation_tokens ?? 0) + cacheCreate,
-      session_usd: prev.session_usd + turnCostMicros / 1_000_000,
+      ...addRunSpend(prev, turnCostMicros / 1_000_000),
       provider: this.providerId,
       // Auxiliary usage is billed to its actual model, but does not replace
       // the owning orchestrator shown in the TUI.
@@ -1878,6 +1891,12 @@ export class Agent {
         }
       };
       const delegationNotices = await this.delegations.consumeNotifications(persistNotification);
+      // A finished detached job's spend is in the cost log once its notice is
+      // here: re-read the session's detached total (off this turn's path).
+      if (delegationNotices.length > 0 && this.session) {
+        const sessionId = this.session.id;
+        deferSessionCost(() => refreshDetachedSpend(sessionId));
+      }
       const { getSelfVerifyJobManager } = await import("../mcp/self-verify-runner.js");
       const processNotices = [
         ...(await this.bash.consumeExitNotifications()),

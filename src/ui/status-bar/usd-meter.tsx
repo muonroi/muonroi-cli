@@ -1,7 +1,8 @@
 /**
  * src/ui/status-bar/usd-meter.tsx
  *
- * USD meter sub-component: session spend with threshold color escalation.
+ * USD meter sub-component: run spend (and, once known, the session total incl.
+ * prior runs and detached jobs) with threshold color escalation.
  * white < 50%, cyan >= 50%, yellow >= 80%, red >= 100%. The month total is
  * intentionally NOT shown here (redundant on the status bar); it remains in the
  * store and is surfaced on demand via `/cost`.
@@ -11,14 +12,29 @@ import * as React from "react";
 
 export interface UsdMeterProps {
   session_usd: number;
+  /** Session-chain total; omitted from the text when unknown or equal to the run (new session). */
+  session_total_usd?: number;
   current_pct: number;
   label?: string;
 }
 
-export function UsdMeter({ session_usd, current_pct, label = "session:" }: UsdMeterProps): React.ReactElement {
+/** Meter text; the status bar budgets its width from this exact string. */
+export function formatSpend(label: string, runUsd: number, sessionTotalUsd: number | undefined): string {
+  const run = `${label} $${runUsd.toFixed(2)}`;
+  if (sessionTotalUsd === undefined) return run;
+  const session = sessionTotalUsd.toFixed(2);
+  return session === runUsd.toFixed(2) ? run : `${run} · Session $${session}`;
+}
+
+export function UsdMeter({
+  session_usd,
+  session_total_usd,
+  current_pct,
+  label = "session:",
+}: UsdMeterProps): React.ReactElement {
   const color = current_pct >= 100 ? "red" : current_pct >= 80 ? "yellow" : current_pct >= 50 ? "cyan" : "white";
 
-  const text = `${label} $${session_usd.toFixed(2)}`;
+  const text = formatSpend(label, session_usd, session_total_usd);
 
   return React.createElement(
     "text",

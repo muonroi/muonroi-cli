@@ -2,7 +2,7 @@
  * src/ui/slash/cost.ts
  *
  * /cost slash command handler (USAGE-08).
- * Prints current status-bar contents: model, tier, tokens, USD/session, USD/month.
+ * Prints current status-bar contents: model, tier, tokens, USD run / session / detached jobs, USD/month.
  * Reads directly from statusBarStore.getState() — works even without an active run.
  *
  * Self-registers on module import.
@@ -11,6 +11,7 @@
 import { healthDetailed } from "../../ee/health.js";
 import { getDefaultEEClient } from "../../ee/intercept.js";
 import { statusBarStore } from "../../state/status-bar-store.js";
+import { logger } from "../../utils/logger.js";
 import { handleCouncilCost } from "./council-cost.js";
 import type { SlashHandler } from "./registry.js";
 import { registerSlash } from "./registry.js";
@@ -29,7 +30,11 @@ export const handleCostSlash: SlashHandler = async (args, ctx) => {
     `Model:    ${s.model || "(none)"}`,
     `Tier:     ${s.tier}`,
     `Tokens:   ${s.in_tokens} in / ${s.out_tokens} out`,
-    `Session:  $${s.session_usd.toFixed(4)}`,
+    // Run = this process (restarts on resume); Session = the whole session chain
+    // incl. prior runs and detached jobs; Detached = background worker/council jobs.
+    `Run:      $${s.session_usd.toFixed(4)} (this process)`,
+    `Session:  ${s.session_total_usd === undefined ? "(not loaded)" : `$${s.session_total_usd.toFixed(4)} (incl. detached jobs)`}`,
+    `Detached: ${s.detached_usd === undefined ? "(not loaded)" : `$${s.detached_usd.toFixed(4)} (background jobs of this session)`}`,
     `Month:    $${s.month_usd.toFixed(4)} / $${s.cap_usd.toFixed(2)} (${s.current_pct.toFixed(1)}%)`,
   ];
 
@@ -46,7 +51,10 @@ export const handleCostSlash: SlashHandler = async (args, ctx) => {
     if (h.components.gates) {
       lines.push(`  Gates: ${h.components.gates.ok ? "UP" : `DOWN (${h.components.gates.status})`}`);
     }
-  } catch {
+  } catch (err) {
+    logger.debug("ui", "/cost: EE health check failed; shown as unreachable", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     lines.push("");
     lines.push("**EE Health**");
     lines.push("  ✗ Unreachable");
@@ -60,8 +68,11 @@ export const handleCostSlash: SlashHandler = async (args, ctx) => {
         `  Intercepts: ${ee.totalIntercepts}  |  Suggestions: ${ee.suggestions}  |  Lessons: ${ee.lessonsStored ?? 0}`,
       );
     }
-  } catch {
-    // EE unreachable — silently skip
+  } catch (err) {
+    // EE unreachable: the activity block is optional, so it is left out.
+    logger.debug("ui", "/cost: EE stats unavailable; activity block omitted", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   return lines.join("\n");

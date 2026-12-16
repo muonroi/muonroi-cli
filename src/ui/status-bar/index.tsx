@@ -3,7 +3,7 @@ import { Semantic } from "@muonroi/agent-harness-opentui";
 import * as React from "react";
 import { type SprintProgressSegment, type StatusBarState, statusBarStore } from "../../state/status-bar-store.js";
 import { computeCacheHitPct } from "./cache-hit.js";
-import { UsdMeter } from "./usd-meter.js";
+import { formatSpend, UsdMeter } from "./usd-meter.js";
 
 function useStatusBarState(): StatusBarState {
   const [s, set] = React.useState(statusBarStore.getState());
@@ -94,7 +94,7 @@ export function renderStatusBar(
   const available = Math.max(1, width);
   const { primary, secondary } = footerSegments(s, available);
   const primaryBudget = primary.reduce((n, part) => n + part.text.length + 3, 0);
-  const costWidth = `Run $${s.session_usd.toFixed(2)}`.length;
+  const costWidth = formatSpend("Run", s.session_usd, s.session_total_usd).length;
   const identityWidth = Math.max(1, available - primaryBudget - costWidth - 2);
   const metricsWidth = secondary.reduce((n, part) => n + part.text.length + 3, 0);
   const model = available < 100 ? s.model || "-" : `${s.provider || "-"}/${s.model || "-"}`;
@@ -115,6 +115,7 @@ export function renderStatusBar(
       React.createElement(UsdMeter, {
         key: "usd",
         session_usd: s.session_usd,
+        session_total_usd: s.session_total_usd,
         current_pct: s.current_pct,
         label: "Run",
       }),

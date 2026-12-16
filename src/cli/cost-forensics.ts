@@ -157,31 +157,48 @@ export function collectCostForensics(sessionId: string, options: ForensicsOption
 
 const WORKER_RANGE_PAD_MS = 15 * 60 * 1000;
 
-/** Cost-log rows tagged to this chain, up to the snapshot cutoff, minus calls usage_events already billed. */
-function collectWorkerCost(
+interface WorkerRange {
+  fromMs: number;
+  toMs: number;
+}
+
+/** Time span that can hold this chain's detached-job cost rows: chain start (padded) to the cutoff. */
+function workerRange(
   chain: string[],
   placeholders: string,
   sessionCreatedAt: string,
   usageFrom: string | null,
   until: string,
-): WorkerCostSummary & { cacheBreaks: FmCacheBreak[] } {
-  const db = getDatabase();
-  const chainStart = db
+): WorkerRange {
+  const chainStart = getDatabase()
     .prepare(`SELECT MIN(created_at) AS m FROM sessions WHERE id IN (${placeholders})`)
     .get(...chain) as { m: string | null } | undefined;
   const starts = [chainStart?.m, sessionCreatedAt, usageFrom]
     .map((v) => (v ? Date.parse(v) : Number.NaN))
     .filter(Number.isFinite);
   const toMs = Date.parse(until);
-  const fromMs = (starts.length > 0 ? Math.min(...starts) : toMs) - WORKER_RANGE_PAD_MS;
+  return { fromMs: (starts.length > 0 ? Math.min(...starts) : toMs) - WORKER_RANGE_PAD_MS, toMs };
+}
 
-  const usageEventsInRange = db
+/** Cost-log rows tagged to this chain, up to the snapshot cutoff, minus calls usage_events already billed. */
+function collectWorkerCost(chain: string[], range: WorkerRange, until: string): WorkerCostSummary {
+  const usageEventsInRange = getDatabase()
     .prepare(
       `SELECT model, input_tokens AS inputTokens, created_at AS createdAt FROM usage_events WHERE created_at >= ? AND created_at <= ?`,
     )
-    .all(new Date(fromMs).toISOString(), until) as Array<{ model: string; inputTokens: number; createdAt: string }>;
+    .all(new Date(range.fromMs).toISOString(), until) as Array<{
+    model: string;
+    inputTokens: number;
+    createdAt: string;
+  }>;
   // Tagged rows only: untagged rows need delegation windows (see `usage flow-metrics`).
-  const attributed = attributeWorkerCost(loadCostRows(fromMs, toMs), usageEventsInRange, new Set(chain), [], []);
+  const attributed = attributeWorkerCost(
+    loadCostRows(range.fromMs, range.toMs),
+    usageEventsInRange,
+    new Set(chain),
+    [],
+    [],
+  );
 
   const runIds = new Set<string>();
   let usd = 0;
@@ -200,8 +217,53 @@ function collectWorkerCost(
     cacheReadTokens,
     exactRows: attributed.exactRows,
     ambiguousUsd: attributed.ambiguousUsd,
-    cacheBreaks: loadWorkerCacheBreaks(fromMs, toMs, new Set(chain)),
   };
+}
+
+/** Spend of one session chain, without the forensics diagnostics. */
+export interface SessionSpend {
+  sessionId: string;
+  /** usage_events of the chain created before `usageBefore`. */
+  usageUsd: number;
+  /** Detached-job spend attributed to the chain (cost log), up to `until`. */
+  worker: WorkerCostSummary;
+}
+
+/**
+ * The two numbers the live session total needs — the chain's `usage_events`
+ * spend and its detached-job spend — from the same collectors `usage forensics`
+ * uses. `usageBefore` excludes rows the caller already counts (this process's
+ * run); it defaults to `until`.
+ */
+export function collectSessionSpend(
+  sessionId: string,
+  options: { usageBefore?: string; until?: string } = {},
+): SessionSpend {
+  const until = options.until ?? new Date().toISOString();
+  const usageBefore = options.usageBefore ?? until;
+  return getDatabase().transaction(() => {
+    const db = getDatabase();
+    const session = db.prepare(`SELECT created_at FROM sessions WHERE id = ?`).get(sessionId) as
+      | { created_at: string }
+      | undefined;
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const chain = getSessionChain(sessionId);
+    const placeholders = chain.map(() => "?").join(",");
+    const usage = db
+      .prepare(`
+      SELECT COALESCE(SUM(CASE WHEN created_at < ? THEN cost_micros ELSE 0 END), 0) AS micros,
+             MIN(created_at) AS first
+      FROM usage_events
+      WHERE session_id IN (${placeholders}) AND created_at <= ?
+    `)
+      .get(usageBefore, ...chain, until) as { micros: number; first: string | null } | undefined;
+    const range = workerRange(chain, placeholders, session.created_at, usage?.first ?? null, until);
+    return {
+      sessionId,
+      usageUsd: (usage?.micros ?? 0) / 1_000_000,
+      worker: collectWorkerCost(chain, range, until),
+    };
+  })();
 }
 
 function collectSnapshot(sessionId: string, options: ForensicsOptions, until: string): CostForensicsSummary {
@@ -308,13 +370,9 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
   const cacheable = totalInput;
   const cacheHitRatio = cacheable > 0 ? totalCacheRead / cacheable : 0;
   const totalCostUsd = totalCostMicros / 1_000_000;
-  const { cacheBreaks: workerBreaks, ...workerCost } = collectWorkerCost(
-    chain,
-    placeholders,
-    session.created_at,
-    usageFrom,
-    until,
-  );
+  const range = workerRange(chain, placeholders, session.created_at, usageFrom, until);
+  const workerCost = collectWorkerCost(chain, range, until);
+  const workerBreaks = loadWorkerCacheBreaks(range.fromMs, range.toMs, new Set(chain));
   const usageOffset = options.usageOffset ?? 0;
   const page = options.usageOffset === undefined ? events : events.slice(usageOffset, usageOffset + 20);
 

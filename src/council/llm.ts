@@ -25,7 +25,7 @@ import {
 } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import { wireDebug } from "../providers/wire-debug.js";
-import { statusBarStore } from "../state/status-bar-store.js";
+import { addRunSpend, statusBarStore } from "../state/status-bar-store.js";
 import { logInteraction, recordUsageEvent } from "../storage/index.js";
 import type { BashTool } from "../tools/bash.js";
 import { createBuiltinTools as createTools } from "../tools/registry.js";
@@ -358,7 +358,7 @@ export function recordCouncilUsage(
       in_tokens: prev.in_tokens + totalInput,
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
-      session_usd: prev.session_usd + turnCostMicros / 1_000_000,
+      ...addRunSpend(prev, turnCostMicros / 1_000_000),
     });
   } catch (err) {
     logger.error("storage", "recordUsageEvent(council) failed — token cost not accounted", {

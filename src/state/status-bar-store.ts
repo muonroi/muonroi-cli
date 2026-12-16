@@ -36,7 +36,16 @@ export interface StatusBarState {
   out_tokens: number;
   cache_read_tokens: number;
   cache_creation_tokens: number;
+  /** Spend of THIS process run (resets on session open/switch). */
   session_usd: number;
+  /**
+   * Spend of the whole session chain: prior usage_events + detached-job spend
+   * + this run. Undefined until seeded (src/orchestrator/session-cost.ts) or
+   * when seeding failed — the UI then shows the run only.
+   */
+  session_total_usd?: number;
+  /** Detached-job (worker/council) spend attributed to this session chain. */
+  detached_usd?: number;
   month_usd: number;
   cap_usd: number;
   current_pct: number;
@@ -96,6 +105,20 @@ function makeStore() {
 }
 
 export const statusBarStore = makeStore();
+
+/**
+ * State patch for spend billed in this run: the run counter and — once seeded —
+ * the session total grow by the same amount.
+ */
+export function addRunSpend(
+  prev: Pick<StatusBarState, "session_usd" | "session_total_usd">,
+  usd: number,
+): Pick<StatusBarState, "session_usd" | "session_total_usd"> {
+  return {
+    session_usd: prev.session_usd + usd,
+    session_total_usd: prev.session_total_usd === undefined ? undefined : prev.session_total_usd + usd,
+  };
+}
 
 let wired = false;
 
@@ -352,6 +375,8 @@ export function __resetStatusBarStoreForTests(): void {
     cache_read_tokens: 0,
     cache_creation_tokens: 0,
     session_usd: 0,
+    session_total_usd: undefined,
+    detached_usd: undefined,
     month_usd: 0,
     cap_usd: 0,
     current_pct: 0,
