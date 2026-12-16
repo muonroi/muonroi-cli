@@ -1061,6 +1061,39 @@ describe("durable nonblocking root Flow plan review", () => {
     const read = await manager.readPlanReview({ jobId: record.id, resultVersion: record.resultVersion! });
     expect(read.degraded).toEqual(degraded);
   });
+  it("FC3: the council trace's cost and budget stop travel to readPlanReview (admission and ledger see a bounded review)", async () => {
+    const started = await manager.startPlanReview({ depth: "heavy", revisionCycle: 0 }, options);
+    const { saveDelegationCouncilTrace } = await import("../delegations.js");
+    const cost = { usd: 0.97, inputTokens: 1000, cachedInputTokens: 410, outputTokens: 50, byPhase: {} };
+    const budgetStop = { atUsd: 2.61, budgetUsd: 2.5, skipped: ["mid_research"] };
+    await saveDelegationCouncilTrace(jobPath(), {
+      topic: "plan review",
+      spec: { problemStatement: "p", constraints: [], successCriteria: [], scope: "", rawQA: [] },
+      debatePlan: {
+        intentSummary: "x",
+        stances: [],
+        outputShape: { kind: "decision", sections: [], guardrails: [] },
+      },
+      leaderModel: "fixture-model",
+      participants: [],
+      finalPositions: [],
+      archive: [],
+      synthesis: verdict("approve"),
+      confidence: { level: "high", evidenceDensity: 0.9, rounds: 1 },
+      degraded: [],
+      cost,
+      budgetStop,
+      stats: { calls: 1, durationMs: 1, phases: [] },
+      timestamp: new Date(0).toISOString(),
+    });
+    await completeDelegation(jobPath(), verdict("approve"));
+    const record = await loadDelegation(jobPath());
+    await readForMain(started.delegation!.id);
+    const read = await manager.readPlanReview({ jobId: record.id, resultVersion: record.resultVersion! });
+    expect(read.cost).toEqual(cost);
+    expect(read.budgetStop).toEqual(budgetStop);
+    expect(read.degraded).toBeUndefined();
+  });
   it("host-ACKs a plan review once main has read its findings dossier, without paging the prose result to its end", async () => {
     const started = await manager.startPlanReview({ depth: "heavy", revisionCycle: 0 }, options);
     await completeDelegation(jobPath(), verdict("approve"));

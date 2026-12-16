@@ -4,9 +4,13 @@
  * One council's cost is the sum of every call made through its `CouncilLLM`
  * (generate / structured / debate / research), priced from the model catalog by
  * the same formula `recordCouncilUsage` feeds the StatusBar with — never a second
- * price table. Work run in an isolated sub-agent (`runIsolatedTask`: isolated
- * research and the grounding-verify pass) is billed to the session by the
- * sub-agent runner and is not attributable to the council, so it is not included.
+ * price table. Work the council delegates to an isolated sub-agent (`runIsolatedTask`:
+ * isolated research and the grounding-verify pass) IS included: the sub-agent runner
+ * records that usage to the session and hands the same figures back on
+ * `ToolResult.usage`, which runDebate adds here (phases `research_isolated` /
+ * `grounding_verify`) without recording it a second time. Not attributable: a
+ * sub-agent run that returns no usage (batch-API path, background delegations) or
+ * that finishes after its deadline was raced.
  *
  * The budget guard never aborts a call: it only lets the debate loop decline to
  * START optional work once spend passes the budget. Synthesis always runs, and a

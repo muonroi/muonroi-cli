@@ -842,13 +842,17 @@ export class DelegationManager {
     await assertCurrent();
     // F3 — the council that produced the judged synthesis: the source council
     // for a revalidation, this job otherwise.
-    const degraded = (original?.source ?? record).councilTrace?.degraded;
+    const sourceTrace = (original?.source ?? record).councilTrace;
+    const degraded = sourceTrace?.degraded;
     return {
       synthesis,
       binding: record.planReview,
       assertCurrent,
       requiresAdjudication: true,
       ...(degraded?.length ? { degraded } : {}),
+      // FC3 — the same council's spend and budget stop, so admission and the ledger record them.
+      ...(sourceTrace?.cost ? { cost: sourceTrace.cost } : {}),
+      ...(sourceTrace?.budgetStop ? { budgetStop: sourceTrace.budgetStop } : {}),
       ...(record.planRevalidation
         ? {
             revalidation: {

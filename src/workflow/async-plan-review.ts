@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CouncilDegradedStep } from "../council/types.js";
+import type { CouncilBudgetStop, CouncilCost, CouncilDegradedStep } from "../council/types.js";
 import type { ToolResult } from "../types/index.js";
 import { planningArtifact, planningRoot } from "./paths.js";
 
@@ -38,6 +38,10 @@ export interface CompletedPlanReview {
    * Non-empty → the verdict is never admission. Absent on legacy jobs = healthy.
    */
   degraded?: CouncilDegradedStep[];
+  /** FC3 — what the council that produced the synthesis spent (`CouncilMemoryRecord.cost`). */
+  cost?: CouncilCost;
+  /** FC3 — optional steps that council's budget skipped (NOT degraded). */
+  budgetStop?: CouncilBudgetStop;
 }
 
 export interface AsyncPlanReviewHost {
