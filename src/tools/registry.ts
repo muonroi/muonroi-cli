@@ -406,7 +406,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   if (opts?.workerMessage) {
     tools.worker_message = dynamicTool({
       description:
-        "Send progress or a question to your owning main. A question waits for an exact correlated reply by default; progress returns immediately. No recipient or permission changes. This does not accept or verify work.",
+        "Send progress or a question to your owning main. A question waits for an exact correlated reply by default; progress returns immediately. If you are blocked, need a decision, input or permission, use kind=question — progress is informational and may not be read immediately. No recipient or permission changes. This does not accept or verify work.",
       inputSchema: jsonSchema({
         type: "object",
         properties: {

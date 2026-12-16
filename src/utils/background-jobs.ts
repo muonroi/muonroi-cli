@@ -138,6 +138,72 @@ export function delegationNoticeIdentity(notice: string): string | undefined {
   return match ? `${match[1]}:${match[2]}` : undefined;
 }
 
+const WORKER_BLOCK_HEADER_RE = /^\[Worker messages jobId=([\w-]+) status=(\w+)\]/;
+const WORKER_MESSAGE_HEADER_RE = /^\[worker-message:[^\]]+\] .*\bkind=(\w+)/;
+
+export interface ParsedWakeNotices {
+  /** A completion/failure notice, a non-running worker block, or anything unrecognised. */
+  terminalOrOther: boolean;
+  questionJobIds: string[];
+  progressJobIds: string[];
+}
+
+/**
+ * Classify a wake batch by header lines only (a message body may itself contain
+ * `kind=question`). A running worker-message block is progress unless one of its
+ * message headers carries a non-progress kind; everything else is "other".
+ */
+export function parseWakeNotices(notices: readonly string[]): ParsedWakeNotices {
+  const out: ParsedWakeNotices = { terminalOrOther: false, questionJobIds: [], progressJobIds: [] };
+  for (const notice of notices) {
+    const lines = notice.split(/\r?\n/);
+    const block = WORKER_BLOCK_HEADER_RE.exec(lines[0] ?? "");
+    if (!block || block[2] !== "running") {
+      out.terminalOrOther = true;
+      continue;
+    }
+    const kinds = lines.map((line) => WORKER_MESSAGE_HEADER_RE.exec(line)?.[1]).filter((k): k is string => !!k);
+    // Only an explicit progress kind is deferrable; any other kind wakes immediately.
+    if (kinds.some((kind) => kind !== "progress")) out.questionJobIds.push(block[1]);
+    else out.progressJobIds.push(block[1]);
+  }
+  return out;
+}
+
+/** Progress-only wakes closer than this to the job's previous progress wake are deferred (0 = every progress wakes). */
+export function getProgressWakeDebounceMs(env: NodeJS.ProcessEnv = process.env): number {
+  const DEFAULT_MS = 60_000;
+  const raw = env.MUONROI_PROGRESS_WAKE_DEBOUNCE_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_MS;
+  const n = Number(raw);
+  return n >= 0 && n <= 600_000 ? n : DEFAULT_MS;
+}
+
+/**
+ * Whether a batch of consumed notices should start a model turn. Questions and
+ * terminal/other notices always wake; progress wakes once per job per window.
+ * The notices are already persisted, so a deferred progress notice is simply
+ * seen on the next wake or user turn. Records `nowMs` per progress job on wake.
+ */
+export function shouldWakeForNotices(
+  notices: readonly string[],
+  lastProgressWakeMs: Map<string, number>,
+  nowMs: number,
+  debounceMs: number,
+): boolean {
+  const parsed = parseWakeNotices(notices);
+  const wake =
+    parsed.terminalOrOther ||
+    parsed.questionJobIds.length > 0 ||
+    debounceMs === 0 ||
+    parsed.progressJobIds.some((id) => {
+      const last = lastProgressWakeMs.get(id);
+      return last === undefined || nowMs - last >= debounceMs;
+    });
+  if (wake) for (const id of parsed.progressJobIds) lastProgressWakeMs.set(id, nowMs);
+  return wake;
+}
+
 /** The user turn that wakes the agent once background work has reported progress. */
 export function buildBackgroundWakePrompt(notices: string[]): string {
   // The host has already persisted versioned completion notices as system

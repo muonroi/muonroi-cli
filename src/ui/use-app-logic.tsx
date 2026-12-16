@@ -106,7 +106,10 @@ import {
   backgroundWakeLabel,
   buildBackgroundWakePrompt,
   EMPTY_BACKGROUND_SNAPSHOT,
+  getProgressWakeDebounceMs,
   isBackgroundAutoWakeEnabled,
+  parseWakeNotices,
+  shouldWakeForNotices,
 } from "../utils/background-jobs.js";
 import { logger } from "../utils/logger.js";
 import { signInMcpOAuth } from "../mcp/oauth-signin.js";
@@ -5100,6 +5103,7 @@ export function useAppLogic(props: AppLogicProps) {
     },
     [],
   );
+  const lastProgressWakeRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     let active = true;
     // A consume can outlast the 2s tick (every job lock that never frees costs a
@@ -5132,11 +5136,22 @@ export function useAppLogic(props: AppLogicProps) {
           // The callback half of "run it in the background": the agent ended
           // its turn instead of waiting, so the finished job starts the next one.
           if (isBackgroundAutoWakeEnabled() && !isProcessingRef.current) {
-            void processMessageRef.current(
-              buildBackgroundWakePrompt(notifications),
-              backgroundWakeLabel(notifications),
-              true,
-            );
+            // Progress-only batches wake at most once per job per debounce window;
+            // questions and terminal notices always wake. A deferred notice is
+            // already persisted, so the next wake or user turn sees it.
+            if (
+              shouldWakeForNotices(notifications, lastProgressWakeRef.current, Date.now(), getProgressWakeDebounceMs())
+            ) {
+              void processMessageRef.current(
+                buildBackgroundWakePrompt(notifications),
+                backgroundWakeLabel(notifications),
+                true,
+              );
+            } else {
+              logger.info("ui", "background wake deferred: progress debounce", {
+                jobIds: parseWakeNotices(notifications).progressJobIds,
+              });
+            }
           }
         })
         .catch((err: unknown) => {

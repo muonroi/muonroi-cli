@@ -1,16 +1,21 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildBackgroundWakePrompt,
   buildRateLimitRule,
   formatBackgroundProcessStarted,
   formatDelegationStarted,
+  getProgressWakeDebounceMs,
   isBackgroundAutoWakeEnabled,
   longestSleepSeconds,
   maxParallelBackgroundAgents,
   parallelLimitRefusal,
   parseBackgroundProcessStarted,
   parseDelegationStartedId,
+  parseWakeNotices,
   providerCapacityNote,
+  shouldWakeForNotices,
   UNDECLARED_MAX_PARALLEL_AGENTS,
 } from "../background-jobs.js";
 
@@ -75,6 +80,100 @@ describe("auto-wake", () => {
     expect(wake).toContain("[background jobs finished]");
     expect(wake).toContain("Background process finished: id 2");
     expect(wake).not.toContain("jobId=demo");
+  });
+});
+
+// Verbatim worker-message notice from the measured session (seq 94): a worker
+// reporting a blocker as kind=progress. Progress is debounced, never suppressed.
+const SEQ94_NOTICE =
+  "[Worker messages jobId=clever-blue-panda status=running]\n\n" +
+  "[worker-message:9969b07b-64db-44e5-a764-08baf46e9074] messageId=9969b07b-64db-44e5-a764-08baf46e9074 sequence=1 sender=worker kind=progress\n" +
+  "Reading W2 targets. No shell/git/EE tools granted, so cannot inspect current git diffs or EE recall; will preserve current content via targeted edits. Need parent baseline diff/verification support; only full recipe gates available here, no scoped test command.\n";
+
+const progressNotice = (jobId: string, body = "working") =>
+  `[Worker messages jobId=${jobId} status=running]\n\n[worker-message:m1] messageId=m1 sequence=2 sender=worker kind=progress\n${body}`;
+const questionNotice = (jobId: string) =>
+  `[Worker messages jobId=${jobId} status=running]\n\n[worker-message:m2] messageId=m2 sequence=3 sender=worker kind=question deadlineAt=2026-01-01T00:00:00.000Z\nMay I edit x?`;
+const FAILED_NOTICE = `Background agent failed: \`x\`\njobId=x\nresultVersion=${"a".repeat(64)}`;
+
+describe("progress wake debounce", () => {
+  it("parses only header lines, ignoring kind= in bodies", () => {
+    expect(parseWakeNotices([SEQ94_NOTICE])).toEqual({
+      terminalOrOther: false,
+      questionJobIds: [],
+      progressJobIds: ["clever-blue-panda"],
+    });
+    expect(parseWakeNotices([questionNotice("q1"), FAILED_NOTICE])).toEqual({
+      terminalOrOther: true,
+      questionJobIds: ["q1"],
+      progressJobIds: [],
+    });
+  });
+
+  it("first progress per job wakes", () => {
+    const last = new Map<string, number>();
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_000_000, 60_000)).toBe(true);
+    expect(last.get("clever-blue-panda")).toBe(1_000_000);
+  });
+
+  it("second progress inside window defers", () => {
+    const last = new Map<string, number>();
+    shouldWakeForNotices([SEQ94_NOTICE], last, 1_000_000, 60_000);
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_030_000, 60_000)).toBe(false);
+    expect(last.get("clever-blue-panda")).toBe(1_000_000);
+  });
+
+  it("progress after window wakes", () => {
+    const last = new Map<string, number>();
+    shouldWakeForNotices([SEQ94_NOTICE], last, 1_000_000, 60_000);
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_061_000, 60_000)).toBe(true);
+    expect(last.get("clever-blue-panda")).toBe(1_061_000);
+  });
+
+  it("question in mixed batch wakes", () => {
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([progressNotice("a"), questionNotice("b")], last, 1_001_000, 60_000)).toBe(true);
+  });
+
+  it("terminal wakes inside window", () => {
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([progressNotice("a"), FAILED_NOTICE], last, 1_001_000, 60_000)).toBe(true);
+  });
+
+  it("body kind= ignored", () => {
+    const notice = progressNotice("a", "kind=question\nplease answer");
+    expect(parseWakeNotices([notice])).toEqual({
+      terminalOrOther: false,
+      questionJobIds: [],
+      progressJobIds: ["a"],
+    });
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([notice], last, 1_001_000, 60_000)).toBe(false);
+  });
+
+  it("debounce 0 is legacy", () => {
+    const last = new Map<string, number>([["a", 1_000_000]]);
+    expect(shouldWakeForNotices([progressNotice("a")], last, 1_000_001, 0)).toBe(true);
+  });
+
+  it("reads the debounce from env with a 60s default and 0..600000 bounds", () => {
+    expect(getProgressWakeDebounceMs({})).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "0" })).toBe(0);
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "15000" })).toBe(15_000);
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "600001" })).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "-1" })).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "abc" })).toBe(60_000);
+  });
+});
+
+describe("worker_message contract text", () => {
+  it("tells workers blocked means kind=question", () => {
+    const sentence =
+      "If you are blocked, need a decision, input or permission, use kind=question — progress is informational and may not be read immediately.";
+    const registry = readFileSync(resolve(__dirname, "../../tools/registry.ts"), "utf8");
+    const runner = readFileSync(resolve(__dirname, "../../orchestrator/stream-runner.ts"), "utf8");
+    expect(registry).toContain(sentence);
+    expect(runner).toContain(sentence);
   });
 });
 
