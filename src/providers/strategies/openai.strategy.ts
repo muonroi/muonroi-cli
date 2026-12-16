@@ -15,6 +15,7 @@
 
 import { createOpenAI } from "@ai-sdk/openai";
 import { getProviderCapabilities, type ProviderCapabilities } from "../capabilities.js";
+import { oauthSessionHeaderEnabled, withOAuthSessionHeaders } from "../oauth-session-headers.js";
 import type { ProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
 import { BaseProviderStrategy, type CreateFactoryOpts } from "./base.strategy.js";
@@ -33,6 +34,13 @@ export class OpenAIStrategy extends BaseProviderStrategy {
           apiKey: opts.apiKey ?? "oauth",
           baseURL: opts.baseURL ?? "https://chatgpt.com/backend-api/codex",
           headers: opts.headers,
+          // The Codex backend keys its prompt cache on the `session-id` header
+          // (not body prompt_cache_key); derive it per request. Kill switch:
+          // MUONROI_OAUTH_SESSION_HEADER=0. Resolve globalThis.fetch per call so
+          // later fetch stubs/instrumentation still apply.
+          ...(oauthSessionHeaderEnabled()
+            ? { fetch: withOAuthSessionHeaders((input, init) => globalThis.fetch(input, init)) }
+            : {}),
         })
       : createOpenAI({ apiKey: opts.apiKey, baseURL: opts.baseURL });
 
