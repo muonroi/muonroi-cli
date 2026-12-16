@@ -89,7 +89,8 @@ import type {
   VerifyRecipe,
   WorkspaceInfo,
 } from "../types/index";
-import { appendCostLog } from "../usage/cost-log.js";
+import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-break.js";
+import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
 import { projectCostUSD, sanitizeInputTokens } from "../usage/estimator.js";
 import {
@@ -754,6 +755,8 @@ export class Agent {
   private _turnUserGoalExcerpt = "";
   /** Compaction statistics tracking count and total tokens saved. */
   private _compactionStats: { count: number; totalSaved: number } = { count: 0, totalSaved: 0 };
+  /** Prompt-cache regression detector over top-level `message` calls (main + detached worker loops). */
+  private readonly _cacheBreaks = new CacheBreakTracker();
   /** Token count immediately after the last successful compaction (or null if none yet this
    *  session). Used by the cross-turn anti-thrash guard in postTurnCompact. */
   private _lastCompactionTokensAfter: number | null = null;
@@ -1696,6 +1699,7 @@ export class Agent {
         error: (err as Error)?.message,
       });
     }
+    if (source === "message") this.observeCacheBreak(usage, model);
     // Update status bar token counters + provider/model + cache metrics + cost
     const prev = statusBarStore.getState();
     const info = getModelInfo(model);
@@ -1772,6 +1776,61 @@ export class Agent {
     // Don't clear breakdown — onStepFinish fires recordUsage per step within
     // the same streamText call, and they all share the same prompt structure.
     // It is overwritten on the next streamText setup, which is the right scope.
+  }
+
+  /** Scope of the cache-break tracker: the active session, or the session-less worker loop. */
+  private cacheBreakScope(): string {
+    return this.session?.id ?? "detached";
+  }
+
+  /**
+   * The next top-level call follows a deliberate history rewrite (post-turn
+   * compaction or an in-stream compaction step): its cache miss is expected.
+   */
+  noteCacheCompaction(): void {
+    this._cacheBreaks.noteCompaction(this.cacheBreakScope());
+  }
+
+  /**
+   * Judge this top-level call against the previous one in the same loop. A
+   * main session logs `cache_break` to interaction_logs; a detached worker
+   * (no session) appends a zero-spend cost-log row, which carries the
+   * parentSessionId/delegationId attribution tags of its process.
+   */
+  private observeCacheBreak(usage: { inputTokens?: number; cacheReadTokens?: number }, model: string): void {
+    if (!isCacheBreakDetectorEnabled()) return;
+    const inputTokens = usage.inputTokens ?? 0;
+    if (inputTokens <= 0) return;
+    const result = this._cacheBreaks.observe(this.cacheBreakScope(), {
+      inputTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      model,
+    });
+    if (!result?.broken) return;
+    const data = {
+      missedTokens: result.missedTokens,
+      prevInputTokens: result.prevInputTokens,
+      cacheReadTokens: usage.cacheReadTokens ?? 0,
+    };
+    if (this.session) {
+      logInteraction(this.session.id, "cache_break", { model, inputTokens, data });
+      return;
+    }
+    appendCostLog({
+      ts: Date.now(),
+      provider: this.providerId,
+      model,
+      estimatedUsd: 0,
+      callsite: CACHE_BREAK_CALLSITE,
+      phase: "cache_break",
+      cacheBreakMissedTokens: result.missedTokens,
+    }).catch((err: unknown) => {
+      logger.warn("orchestrator", "cache-break: cost-log append failed", {
+        model,
+        missedTokens: result.missedTokens,
+        error: (err as Error)?.message,
+      });
+    });
   }
 
   async consumeBackgroundNotifications(): Promise<string[]> {
@@ -3751,6 +3810,7 @@ export class Agent {
     const pct = preparation.tokensBefore > 0 ? ((saved / preparation.tokensBefore) * 100).toFixed(1) : "0.0";
     this._compactionStats.count++;
     this._compactionStats.totalSaved += saved;
+    this.noteCacheCompaction();
 
     // Update status bar with current context size and compaction summary
     const fmtCompact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
@@ -5214,6 +5274,7 @@ export class Agent {
       },
       discardAbortedTurn: (user) => self.discardAbortedTurn(user),
       recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
+      noteDeliberateCompaction: () => self.noteCacheCompaction(),
     };
   }
 
@@ -6412,6 +6473,7 @@ export class Agent {
       },
       discardAbortedTurn: (user) => self.discardAbortedTurn(user),
       recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
+      noteDeliberateCompaction: () => self.noteCacheCompaction(),
       askToolApproval: async (info, signal) => {
         const h = self._toolApprovalHandler;
         if (!h || signal?.aborted) {

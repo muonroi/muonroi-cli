@@ -407,3 +407,30 @@ describe("compareFlowMetrics", () => {
     expect(text).toContain("-9");
   });
 });
+
+describe("cache breaks (main + workers)", () => {
+  it("aggregates main and worker cache breaks and prints the count line", async () => {
+    const { formatFlowMetrics } = await import("./flow-metrics.js");
+    const r = aggregateFlowMetrics(
+      fixture({
+        cacheBreaks: [
+          { origin: "main", sessionId: "root", missedTokens: 40_000 },
+          { origin: "main", sessionId: "child", missedTokens: 5_000 },
+          { origin: "worker", sessionId: "root", delegationId: "impl", missedTokens: 12_000 },
+        ],
+      }),
+    );
+    expect(r.cacheBreaks).toEqual({
+      main: { count: 2, missedTokens: 45_000 },
+      workers: { count: 1, missedTokens: 12_000 },
+    });
+    expect(formatFlowMetrics(r)).toContain("cache breaks: 3 (missed ≈ 57,000 tokens) · main 2 · workers 1");
+  });
+
+  it("reports zero when no break rows exist", () => {
+    expect(aggregateFlowMetrics(fixture()).cacheBreaks).toEqual({
+      main: { count: 0, missedTokens: 0 },
+      workers: { count: 0, missedTokens: 0 },
+    });
+  });
+});

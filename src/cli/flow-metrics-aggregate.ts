@@ -115,6 +115,22 @@ export interface FmCostRow {
   delegationId?: string;
 }
 
+/**
+ * One prompt-cache break (src/usage/cache-break.ts). `main` rows come from the
+ * chain's interaction_logs; `worker` rows from tagged cost-log diagnostics.
+ */
+export interface FmCacheBreak {
+  origin: "main" | "worker";
+  sessionId?: string;
+  delegationId?: string;
+  missedTokens: number;
+}
+
+export interface CacheBreakTotals {
+  count: number;
+  missedTokens: number;
+}
+
 /** A delegation job's lifetime, used to attribute untagged worker cost rows. */
 export interface FmWindow {
   parentSessionId: string;
@@ -145,6 +161,8 @@ export interface FlowMetricsInput {
   foreignWindows: FmWindow[];
   /** Narrow the implementation extensions (e.g. [".cs"]). */
   implExtensions?: string[];
+  /** Prompt-cache breaks of the chain's main loop and its tagged workers. */
+  cacheBreaks?: FmCacheBreak[];
 }
 
 // ---------------------------------------------------------------------------
@@ -210,6 +228,7 @@ export interface FlowMetricsReport {
     byFailureCategory: Record<string, number>;
   };
   compactions: { count: number; tokensBeforeTotal: number; tokensBeforeMax: number };
+  cacheBreaks: { main: CacheBreakTotals; workers: CacheBreakTotals };
   cost: {
     orchestrator: TokenTotals & { bySource: Record<string, TokenTotals> };
     workers: TokenTotals & {
@@ -687,7 +706,28 @@ export function aggregateFlowMetrics(input: FlowMetricsInput): FlowMetricsReport
     },
     workers,
     compactions,
+    cacheBreaks: sumCacheBreaks(input.cacheBreaks ?? []),
     cost: { orchestrator, workers: workerCost, callAccounting },
     completion,
   };
+}
+
+export function sumCacheBreaks(rows: readonly FmCacheBreak[]): { main: CacheBreakTotals; workers: CacheBreakTotals } {
+  const out = { main: { count: 0, missedTokens: 0 }, workers: { count: 0, missedTokens: 0 } };
+  for (const r of rows) {
+    const t = r.origin === "main" ? out.main : out.workers;
+    t.count += 1;
+    t.missedTokens += r.missedTokens;
+  }
+  return out;
+}
+
+/** `cache breaks: N (missed ≈ X tokens) · main A · workers B` — shared by forensics and flow-metrics. */
+export function formatCacheBreaks(t: { main: CacheBreakTotals; workers: CacheBreakTotals }): string {
+  const count = t.main.count + t.workers.count;
+  const missed = t.main.missedTokens + t.workers.missedTokens;
+  return (
+    `cache breaks: ${count} (missed ≈ ${Math.round(missed).toLocaleString("en-US")} tokens)` +
+    ` · main ${t.main.count} · workers ${t.workers.count}`
+  );
 }

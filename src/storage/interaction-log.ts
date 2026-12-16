@@ -24,6 +24,8 @@ export type InteractionEventType =
   | "ee_injection"
   | "ui_interaction"
   | "stream_retry"
+  // Prompt-cache regression on the top-level loop (src/usage/cache-break.ts).
+  | "cache_break"
   | "f6_synthesis"
   | "final_answer_recovery"
   | "final_answer_failure"

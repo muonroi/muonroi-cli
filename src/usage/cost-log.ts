@@ -38,6 +38,22 @@ export interface CostLogEntry extends CostMeta {
    */
   parentSessionId?: string;
   delegationId?: string;
+  /**
+   * Set only on {@link CACHE_BREAK_CALLSITE} rows: tokens the broken call
+   * re-billed uncached (previous input − this call's cache read).
+   */
+  cacheBreakMissedTokens?: number;
+}
+
+/**
+ * Callsite of a prompt-cache-break diagnostic row written by a session-less
+ * (detached worker) loop. Zero spend, not a model call: cost readers drop it
+ * ({@link isCacheBreakRow}) and the break reports read it.
+ */
+export const CACHE_BREAK_CALLSITE = "orchestrator.cache_break";
+
+export function isCacheBreakRow(e: { callsite?: string }): boolean {
+  return e.callsite === CACHE_BREAK_CALLSITE;
 }
 
 let attribution: { parentSessionId?: string; delegationId?: string } | null = null;
@@ -215,11 +231,12 @@ export function costLogTwinView(e: CostLogEntry): CompactionTwinRow {
 
 /**
  * Read all cost-log entries for the given UTC date (default = today).
- * Returns empty array if the file does not exist. Legacy double-logged
+ * Returns empty array if the file does not exist. Cache-break diagnostic rows
+ * (not model calls) are excluded. Legacy double-logged
  * compactions are collapsed to one row (see collapseDoubleLoggedCompactions),
  * so `usage report --by callsite` counts each compaction once.
  */
 export async function readCostLog(date?: string, homeOverride?: string): Promise<CostLogEntry[]> {
-  const entries = reportRows<CostLogEntry>("cost", date, homeOverride);
+  const entries = reportRows<CostLogEntry>("cost", date, homeOverride).filter((e) => !isCacheBreakRow(e));
   return collapseDoubleLoggedCompactions(entries, costLogTwinView);
 }

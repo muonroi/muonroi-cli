@@ -78,9 +78,17 @@ describe("orchestrator status identity and usage attribution", () => {
   });
 
   it("reflects an explicitly changed leader on the next usage update", () => {
-    const owner = { executionRole: "orchestrator", modelId: helper.id, providerId: helper.provider, session: null };
+    const owner = {
+      executionRole: "orchestrator",
+      modelId: helper.id,
+      providerId: helper.provider,
+      session: null,
+      // `message` usage feeds the cache-break detector (covered in cache-break-wiring.test.ts).
+      observeCacheBreak: vi.fn(),
+    };
     statusBarStore.setState({ provider: leader.provider, model: leader.id });
     record.recordUsage.call(owner, { inputTokens: 100, outputTokens: 10 }, "message", helper.id);
+    expect(owner.observeCacheBreak).toHaveBeenCalledWith({ inputTokens: 100, outputTokens: 10 }, helper.id);
     expect(statusBarStore.getState().model).toBe(helper.id);
   });
 

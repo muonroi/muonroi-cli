@@ -15,9 +15,15 @@ import { detectProviderForModel } from "../providers/runtime.js";
 import { getDatabase } from "../storage/db.js";
 import { getSessionChain } from "../storage/index.js";
 import { selectSessionExperience } from "../storage/session-experience-store.js";
-import { redactSecrets } from "../utils/logger.js";
-import { loadCostRows } from "./flow-metrics.js";
-import { attributeWorkerCost } from "./flow-metrics-aggregate.js";
+import { logger, redactSecrets } from "../utils/logger.js";
+import { cacheBreakMissedTokens, loadCostRows, loadWorkerCacheBreaks } from "./flow-metrics.js";
+import {
+  attributeWorkerCost,
+  type CacheBreakTotals,
+  type FmCacheBreak,
+  formatCacheBreaks,
+  sumCacheBreaks,
+} from "./flow-metrics-aggregate.js";
 import {
   collectForensicsDiagnostics,
   collectPreparedRequests,
@@ -78,6 +84,8 @@ export interface CostForensicsSummary extends Partial<ForensicsDiagnostics> {
   workerCost?: WorkerCostSummary;
   /** totalCostUsd + workerCost.usd. */
   totalCostUsdInclWorkers: number;
+  /** Prompt-cache breaks: main loop (interaction_logs) + tagged detached workers (cost log). */
+  cacheBreaks?: { main: CacheBreakTotals; workers: CacheBreakTotals };
   cacheHitRatio: number;
   peakSingleCallInput: number;
   /** Largest recorded uncached usage event. Aggregated events do not prove a per-request context size. */
@@ -156,7 +164,7 @@ function collectWorkerCost(
   sessionCreatedAt: string,
   usageFrom: string | null,
   until: string,
-): WorkerCostSummary {
+): WorkerCostSummary & { cacheBreaks: FmCacheBreak[] } {
   const db = getDatabase();
   const chainStart = db
     .prepare(`SELECT MIN(created_at) AS m FROM sessions WHERE id IN (${placeholders})`)
@@ -192,6 +200,7 @@ function collectWorkerCost(
     cacheReadTokens,
     exactRows: attributed.exactRows,
     ambiguousUsd: attributed.ambiguousUsd,
+    cacheBreaks: loadWorkerCacheBreaks(fromMs, toMs, new Set(chain)),
   };
 }
 
@@ -241,10 +250,23 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
   if (dedupRow) {
     try {
       redundantReservedChars = Number(JSON.parse(dedupRow.metadata_json)?.sameTurnReservedChars) || 0;
-    } catch {
-      /* malformed row — ignore */
+    } catch (err) {
+      // Malformed row: the re-serve metric reads as 0 rather than failing the report.
+      logger.warn("cli", "forensics: malformed dedup metadata; re-serve chars counted as 0", {
+        sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
+
+  const mainBreaks = (
+    db
+      .prepare(`
+    SELECT metadata_json FROM interaction_logs
+    WHERE session_id IN (${placeholders}) AND event_type = 'cache_break' AND created_at <= ?
+  `)
+      .all(...chain, until) as Array<{ metadata_json: string | null }>
+  ).map((r): FmCacheBreak => ({ origin: "main", missedTokens: cacheBreakMissedTokens(r.metadata_json) }));
 
   const events: CostForensicsRow[] = rows.map((r) => ({
     sessionId: r.session_id,
@@ -286,7 +308,13 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
   const cacheable = totalInput;
   const cacheHitRatio = cacheable > 0 ? totalCacheRead / cacheable : 0;
   const totalCostUsd = totalCostMicros / 1_000_000;
-  const workerCost = collectWorkerCost(chain, placeholders, session.created_at, usageFrom, until);
+  const { cacheBreaks: workerBreaks, ...workerCost } = collectWorkerCost(
+    chain,
+    placeholders,
+    session.created_at,
+    usageFrom,
+    until,
+  );
   const usageOffset = options.usageOffset ?? 0;
   const page = options.usageOffset === undefined ? events : events.slice(usageOffset, usageOffset + 20);
 
@@ -311,6 +339,7 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
     totalCostUsd,
     workerCost,
     totalCostUsdInclWorkers: totalCostUsd + workerCost.usd,
+    cacheBreaks: sumCacheBreaks([...mainBreaks, ...workerBreaks]),
     cacheHitRatio,
     peakSingleCallInput,
     peakSingleCallFresh,
@@ -402,6 +431,7 @@ export function printCostForensics(summary: CostForensicsSummary, opts: { json?:
     w(`detached jobs: $${wc.usd.toFixed(2)} · ${wc.runs} runs · cache-read ${readPct} (cost log, not in usage events)`);
     w(`total incl. detached jobs: $${summary.totalCostUsdInclWorkers.toFixed(2)}`);
   }
+  if (summary.cacheBreaks) w(formatCacheBreaks(summary.cacheBreaks));
   w(
     `Context interpretation: Cache-read tokens still occupy request context. Aggregated usage and failed requests require separate request/error evidence.`,
   );

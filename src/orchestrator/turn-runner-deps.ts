@@ -108,6 +108,8 @@ export interface TurnRunnerDepsBase {
   // ---- Turn bookkeeping --------------------------------------------------
   appendCompletedTurn(userMessage: ModelMessage, assistantMessages: ModelMessage[]): void;
   discardAbortedTurn(userMessage: ModelMessage): void;
+  /** An in-stream compaction rewrote history: the next call's cache miss is expected (cache-break detector). */
+  noteDeliberateCompaction?(): void;
   recordUsage(
     usage:
       | {

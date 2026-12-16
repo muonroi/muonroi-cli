@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
-import type { CostLogEntry } from "../usage/cost-log.js";
+import { type CostLogEntry, isCacheBreakRow } from "../usage/cost-log.js";
 import { reportRows } from "../usage/report-history.js";
 import { logger } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
@@ -28,6 +28,7 @@ import {
   aggregateFlowMetrics,
   type FlowMetricsInput,
   type FlowMetricsReport,
+  type FmCacheBreak,
   type FmCallAccounting,
   type FmCompaction,
   type FmCostRow,
@@ -37,6 +38,7 @@ import {
   type FmUsageEvent,
   type FmWindow,
   type FmWrite,
+  formatCacheBreaks,
   type TokenTotals,
 } from "./flow-metrics-aggregate.js";
 import { DELEGATION_PURPOSES, FILE_WRITE_TOOLS, writeTargetOf } from "./flow-metrics-classify.js";
@@ -275,6 +277,8 @@ export function loadCostRows(fromMs: number, toMs: number, home?: string): FmCos
   for (const day of utcDays(fromMs, toMs)) {
     for (const e of reportRows<CostLogEntry>("cost", day, home)) {
       if (e.ts < fromMs || e.ts > toMs) continue;
+      // A cache-break diagnostic is not a model call (see loadWorkerCacheBreaks).
+      if (isCacheBreakRow(e)) continue;
       costRows.push({
         ts: e.ts,
         model: e.model,
@@ -290,6 +294,46 @@ export function loadCostRows(fromMs: number, toMs: number, home?: string): FmCos
     }
   }
   return costRows;
+}
+
+/**
+ * Cache breaks of detached workers whose rows are tagged with a parent session
+ * in `sessionIds`, stamped within [fromMs, toMs]. Untagged rows are not
+ * attributable and are skipped.
+ */
+export function loadWorkerCacheBreaks(
+  fromMs: number,
+  toMs: number,
+  sessionIds: ReadonlySet<string>,
+  home?: string,
+): FmCacheBreak[] {
+  const out: FmCacheBreak[] = [];
+  for (const day of utcDays(fromMs, toMs)) {
+    for (const e of reportRows<CostLogEntry>("cost", day, home)) {
+      if (!isCacheBreakRow(e) || e.ts < fromMs || e.ts > toMs) continue;
+      if (!e.parentSessionId || !sessionIds.has(e.parentSessionId)) continue;
+      out.push({
+        origin: "worker",
+        sessionId: e.parentSessionId,
+        delegationId: e.delegationId,
+        missedTokens: e.cacheBreakMissedTokens ?? 0,
+      });
+    }
+  }
+  return out;
+}
+
+/** `missedTokens` of an interaction_logs cache_break row; 0 (logged) when unreadable. */
+export function cacheBreakMissedTokens(metadataJson: string | null): number {
+  if (!metadataJson) return 0;
+  try {
+    return Number((JSON.parse(metadataJson) as { missedTokens?: unknown })?.missedTokens) || 0;
+  } catch (err) {
+    logger.warn("cli", "cache-break: malformed cache_break metadata; missed tokens counted as 0", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  }
 }
 
 export async function collectFlowMetricsInput(
@@ -416,6 +460,17 @@ export async function collectFlowMetricsInput(
 
   const costRows = loadCostRows(fromMs, toMs, home);
 
+  const mainBreaks = (
+    db
+      .prepare(
+        `SELECT session_id AS sessionId, metadata_json AS meta FROM interaction_logs WHERE session_id IN (${ph}) AND event_type = 'cache_break'`,
+      )
+      .all(...ids) as Array<{ sessionId: string; meta: string | null }>
+  ).map(
+    (r): FmCacheBreak => ({ origin: "main", sessionId: r.sessionId, missedTokens: cacheBreakMissedTokens(r.meta) }),
+  );
+  const cacheBreaks = [...mainBreaks, ...loadWorkerCacheBreaks(fromMs, toMs, idSet, home)];
+
   return {
     sessionId,
     cwd,
@@ -434,6 +489,7 @@ export async function collectFlowMetricsInput(
     usageEventsInRange,
     foreignWindows,
     implExtensions: opts.implExtensions,
+    cacheBreaks,
   };
 }
 
@@ -510,6 +566,7 @@ export function formatFlowMetrics(r: FlowMetricsReport): string {
   w(
     `Compactions: ${r.compactions.count} (tokens before: total ${n(r.compactions.tokensBeforeTotal)}, max ${n(r.compactions.tokensBeforeMax)})`,
   );
+  w(formatCacheBreaks(r.cacheBreaks));
   w();
   w("Cost");
   w(`  orchestrator: ${totalsLine(r.cost.orchestrator)}`);

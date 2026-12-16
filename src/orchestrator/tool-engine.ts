@@ -2590,9 +2590,21 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     },
                     AbortSignal.timeout(700),
                   )
-                  .catch(() => {});
-              } catch {
-                /* fail-open, no silent swallow of the decision */
+                  .catch((err: unknown) => {
+                    // Fail-open: the elision already happened; EE ingest is a bonus.
+                    logger.debug("orchestrator", "[tool-engine] EE extract of elided tool artifact failed", {
+                      toolCallId,
+                      toolName,
+                      error: (err as Error)?.message,
+                    });
+                  });
+              } catch (err) {
+                // Fail-open: a synchronous EE client fault must not block the elision.
+                logger.debug("orchestrator", "[tool-engine] EE extract of elided tool artifact threw", {
+                  toolCallId,
+                  toolName,
+                  error: (err as Error)?.message,
+                });
               }
             };
             // T1.1 + T1.2 — reasoning models (DeepSeek V4 Flash, R1) emit 2K-5K
@@ -2695,7 +2707,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               hysteresisState = _didForce
                 ? { frozenCompacted: _forced, frozenStrippedLen: stripped.length, lastCompactTriggerChars: currChars }
                 : hysteresisState;
-              if (_didForce) recordCompaction(sn);
+              if (_didForce) {
+                recordCompaction(sn);
+                deps.noteDeliberateCompaction?.();
+              }
               try {
                 const _arPc = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
                   | { emitEvent: (e: unknown) => void }
@@ -2708,8 +2723,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     ? "đã nén ngữ cảnh theo yêu cầu của agent — tiếp tục tác vụ"
                     : "agent yêu cầu nén nhưng chưa có gì để nén — tiếp tục",
                 });
-              } catch {
-                /* toast best-effort */
+              } catch (err) {
+                // Toast is best-effort; the compaction itself already happened.
+                logger.debug("orchestrator", "[tool-engine] proactive-compaction toast emit failed", {
+                  error: (err as Error)?.message,
+                  step: sn,
+                });
               }
             } else {
               // C3 — an AUTOMATIC compaction must ask the main-context agent
@@ -2760,7 +2779,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               hysteresisState = _hyst.state;
               // Count only ACTUAL (re)compactions, not held-boundary steps — the
               // compaction counter drives the cache-churn telemetry this fixes.
-              if (_hyst.didRecompact) recordCompaction(sn);
+              if (_hyst.didRecompact) {
+                recordCompaction(sn);
+                deps.noteDeliberateCompaction?.();
+              }
 
               if (_consult?.action === "ask-and-compact" || _consult?.action === "compact-at-turn-start") {
                 // The compaction already ran above, and the note says so rather
