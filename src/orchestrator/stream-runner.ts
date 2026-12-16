@@ -219,6 +219,12 @@ export interface StreamRunnerDeps {
    */
   getSessionId(): string | undefined;
   /**
+   * Session id used ONLY to derive the sub-agent promptCacheKey. Detached
+   * workers have no session, so the host supplies a seed here. Falls back to
+   * getSessionId() when absent.
+   */
+  getPromptCacheSessionId?: () => string | undefined;
+  /**
    * Delegate to Agent.runTaskRequestBatch when batchApi is enabled. Returning
    * the call signature inline keeps StreamRunner from importing the orchestrator.
    */
@@ -1067,8 +1073,9 @@ export class StreamRunner {
     // resolvable provider so a runtime without catalog modelInfo (vision/computer
     // constants) falls back to the resolve-time options instead of throwing.
     const childProviderOptions = childRuntime.modelInfo?.provider
-      ? (buildTurnProviderOptions(childRuntime, { sessionId: this.deps.getSessionId() }) ??
-        (childRuntime.providerOptions as Record<string, unknown> | undefined))
+      ? (buildTurnProviderOptions(childRuntime, {
+          sessionId: this.deps.getPromptCacheSessionId?.() ?? this.deps.getSessionId(),
+        }) ?? (childRuntime.providerOptions as Record<string, unknown> | undefined))
       : (childRuntime.providerOptions as Record<string, unknown> | undefined);
 
     return {

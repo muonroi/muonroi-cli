@@ -156,6 +156,8 @@ export interface AgentOptions {
   executionRole?: import("./orchestration-policy.js").ExecutionRole;
   reasoningEffort?: import("../types/index.js").ReasoningEffort;
   persistSession?: boolean;
+  /** Stands in for the session id when deriving the OpenAI promptCacheKey (detached workers have no session). */
+  promptCacheSeed?: string;
   session?: string;
   sandboxMode?: SandboxMode;
   sandboxSettings?: SandboxSettings;

@@ -49,6 +49,7 @@ import {
 import { Agent } from "./orchestrator/orchestrator";
 import { createPendingCallsLog } from "./orchestrator/pending-calls.js";
 import { withStreamRetry } from "./orchestrator/retry-stream.js";
+import { resolveWorkerCacheSeedMode, workerPromptCacheSeed } from "./orchestrator/worker-cache-seed.js";
 import { loadKeyForProvider, setKeyForProvider } from "./providers/keychain.js";
 import { detectProviderForModel } from "./providers/runtime.js";
 import type { ProviderId } from "./providers/types.js";
@@ -933,6 +934,13 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
       parseInt(stringOption(options.maxToolRounds) || String(delegation.maxToolRounds), 10) || delegation.maxToolRounds;
     agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
       persistSession: false,
+      // No session to hash for the OpenAI promptCacheKey: stand in a host seed (kill switch: =off).
+      promptCacheSeed: workerPromptCacheSeed({
+        mode: resolveWorkerCacheSeedMode(process.env.MUONROI_WORKER_CACHE_SEED),
+        parentSessionId: delegation.parentSessionId,
+        model,
+        delegationId: delegation.id,
+      }),
       batchApi: Boolean(delegation.batchApi ?? options.batchApi === true),
       sandboxMode: delegation.sandboxMode,
       sandboxSettings: delegation.sandboxSettings,

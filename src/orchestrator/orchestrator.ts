@@ -731,6 +731,7 @@ export class Agent {
   private _compactedThisTurn = false;
   /** Guard: OAuth provider init runs at most once per Agent instance. */
   private _oauthInitDone = false;
+  private promptCacheSeed?: string;
   private authMode?: import("../providers/subscription-fallback.js").ProviderAuthMode;
   /** P0 native observation: warning IDs surfaced earlier in this session — sent as intent_context.priorWarningIdsInSession. */
   private _priorWarningIdsInSession = new Set<string>();
@@ -789,6 +790,7 @@ export class Agent {
   ) {
     this.authMode = options.authMode;
     this.explicitStepLimit = options.explicitStepLimit;
+    this.promptCacheSeed = options.promptCacheSeed;
     this.baseURL = baseURL || null;
     this.bash = new BashTool(process.cwd(), {
       workerScope: options.executionRole === "worker",
@@ -1481,6 +1483,11 @@ export class Agent {
 
   getSessionId(): string | null {
     return this.session?.id || null;
+  }
+
+  /** Session id, else the host-supplied seed (detached workers), for the OpenAI promptCacheKey. */
+  getPromptCacheSessionId(): string | undefined {
+    return this.session?.id ?? this.promptCacheSeed;
   }
 
   getSessionTitle(): string | null {
@@ -2475,6 +2482,7 @@ export class Agent {
         this._lastProviderOptionsShape = shape;
       },
       getSessionId: () => this.session?.id,
+      getPromptCacheSessionId: () => this.getPromptCacheSessionId(),
       runTaskRequestBatch: (args) => this.runTaskRequestBatch(args),
     };
     const runner = new StreamRunner(deps);
