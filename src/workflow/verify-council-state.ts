@@ -24,6 +24,12 @@
  *    a verdict is dropped when the digest changes (it is never carried across digests).
  * A degraded council's round never admits (it is recorded as non-admission, and it is
  * skipped here even if it carries `pass`).
+ * Round 5: a new admitting round that reviewed exactly the plan bytes the stored admission
+ * reviewed is the same run (re-reviewing an unchanged plan buys no new councils); and when
+ * the ledger reads empty (none recorded, or a torn read) the stored admission is kept, so a
+ * torn read cannot reset the counter on the next healthy read. Carrying `last` here does NOT
+ * mean a pass is re-recorded: flow_verify carries a pass at the cap only while STATE says
+ * `Plan Verified: yes` (a new unreviewed PLAN.md sets it to no without changing admission).
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,6 +46,8 @@ export interface PlanAdmission {
   reviewId: string;
   /** When it admitted: the round's recordedAt for a council pass, its settled.at for a host settlement. */
   at: string;
+  /** Digest of the PLAN.md the admitting round reviewed (null when it recorded none). */
+  planDigest?: string | null;
 }
 
 export interface VerifyCouncilState {
@@ -63,14 +71,34 @@ export function newestPlanAdmission(cwd: string): PlanAdmission | null {
   for (let i = rounds.length - 1; i >= 0; i -= 1) {
     const r = rounds[i]!;
     if (r.degraded) continue;
-    if (r.verdict === "pass") return { reviewId: String(r.reviewId), at: String(r.recordedAt) };
-    if (r.settled) return { reviewId: String(r.reviewId), at: String(r.settled.at ?? r.recordedAt) };
+    const planDigest = r.planDigest ?? null;
+    if (r.verdict === "pass") return { reviewId: String(r.reviewId), at: String(r.recordedAt), planDigest };
+    if (r.settled) return { reviewId: String(r.reviewId), at: String(r.settled.at ?? r.recordedAt), planDigest };
   }
   return null;
 }
 
-const sameAdmission = (a: unknown, b: PlanAdmission): boolean =>
-  !!a && typeof a === "object" && (a as PlanAdmission).reviewId === b.reviewId && (a as PlanAdmission).at === b.at;
+const asAdmission = (a: unknown): PlanAdmission | null =>
+  a &&
+  typeof a === "object" &&
+  typeof (a as PlanAdmission).reviewId === "string" &&
+  typeof (a as PlanAdmission).at === "string"
+    ? {
+        reviewId: (a as PlanAdmission).reviewId,
+        at: (a as PlanAdmission).at,
+        planDigest: typeof (a as PlanAdmission).planDigest === "string" ? (a as PlanAdmission).planDigest : null,
+      }
+    : null;
+
+/**
+ * The counter belongs to `current`: the same admission event, or a re-review that admitted
+ * exactly the plan bytes the stored admission admitted (re-reviewing an unchanged plan must
+ * not buy another set of verify councils).
+ */
+const sameRun = (stored: PlanAdmission | null, current: PlanAdmission): boolean =>
+  !!stored &&
+  ((stored.reviewId === current.reviewId && stored.at === current.at) ||
+    (!!stored.planDigest && stored.planDigest === current.planDigest));
 
 export function readVerifyCouncilState(cwd: string): VerifyCouncilState {
   const planDigest = currentPlanDigest(cwd);
@@ -85,17 +113,20 @@ export function readVerifyCouncilState(cwd: string): VerifyCouncilState {
       parsed.last && typeof parsed.last.verdict === "string" && Array.isArray(parsed.last.concerns)
         ? { verdict: parsed.last.verdict, concerns: parsed.last.concerns.map(String) }
         : undefined;
+    const stored = asAdmission(parsed.admission);
     if (admission) {
       // A different (or first) admission event is a new run; the same one carries everything.
-      if (!sameAdmission(parsed.admission, admission)) return fresh;
+      if (!sameRun(stored, admission)) return fresh;
       return { planDigest, admission, runs, ...(last ? { last } : {}) };
     }
-    // No admission on record: bucket by the plan's bytes. A changed (or digest-less legacy)
-    // plan keeps its attempts but not the verdict, which judged other bytes.
+    // No admission readable in the ledger (none recorded, or a torn PLAN-REVIEW-ROUNDS.json read):
+    // bucket by the plan's bytes, and KEEP the stored admission so a torn read cannot erase it
+    // (the next healthy read would otherwise see a "new" admission and reset the counter).
+    // A changed (or digest-less legacy) plan keeps its attempts but not the verdict.
     if (!("planDigest" in parsed) || (parsed.planDigest ?? null) !== planDigest) {
-      return { planDigest, admission: null, runs };
+      return { planDigest, admission: stored, runs };
     }
-    return { planDigest, admission: null, runs, ...(last ? { last } : {}) };
+    return { planDigest, admission: stored, runs, ...(last ? { last } : {}) };
   } catch (err) {
     // An unreadable counter must not buy unbounded councils: say so and count one attempt.
     console.error(

@@ -21,13 +21,14 @@ import { BashTool } from "../../tools/bash.js";
 import { createBuiltinTools } from "../../tools/registry.js";
 import { ensurePlanningWorkspace } from "../config-bridge.js";
 import { planningArtifact } from "../paths.js";
-import { currentPlanDigest, recordReviewRound } from "../plan-review-convergence.js";
+import { currentPlanDigest, PLAN_REVIEW_ROUNDS, recordReviewRound } from "../plan-review-convergence.js";
 import {
   DEFAULT_FLOW_VERIFY_COUNCIL_CAP,
   type PlanReviewBudget,
   resolveFlowVerifyCouncilCap,
 } from "../review-budget.js";
-import { readVerifyCouncilState, writeVerifyCouncilState } from "../verify-council-state.js";
+import { newestPlanAdmission, readVerifyCouncilState, writeVerifyCouncilState } from "../verify-council-state.js";
+import { setStateField } from "../workflow-engine.js";
 
 describe("resolveFlowVerifyCouncilCap", () => {
   let cwd: string;
@@ -158,6 +159,7 @@ describe("flow_verify verify-council cap", () => {
 
   it("a council that PASSED is carried at the cap under `proceed`, but never under `stop`", async () => {
     vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
+    setStateField(cwd, "Plan Verified", "yes");
     const proceed = verifier(verdictDebate("approve", []));
     expect((await proceed.verify()).passed).toBe(true);
     const carried = await proceed.verify();
@@ -420,6 +422,7 @@ describe("flow_verify verify-council cap", () => {
     vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
     const { verify, runDebate } = verifier(verdictDebate("approve", []));
     reviewRound("review-revise-only", "revise");
+    setStateField(cwd, "Plan Verified", "yes");
     expect((await verify()).passed).toBe(true);
     // Same digest: the pass is carried at the cap (policy proceed).
     expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "pass" } });
@@ -454,6 +457,75 @@ describe("flow_verify verify-council cap", () => {
     expect(stopped).toMatchObject({ passed: false, nextAction: "stop_and_report" });
     expect(stopped.message).toContain("Stop and report");
     expect(stopped.message).not.toContain("Proceed with the open concerns");
+  });
+
+  // ── Fix round 5
+  it("R5 — a previous run's PASS is NOT carried onto a new plan nobody reviewed (flow_plan sets Plan Verified: no)", async () => {
+    vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
+    const { verify, runDebate } = verifier(verdictDebate("approve", []));
+    reviewRound("review-run-a", "pass");
+    setStateField(cwd, "Plan Verified", "yes");
+    expect((await verify()).passed).toBe(true);
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1, last: { verdict: "pass" } });
+
+    // A new plan is written; no plan review admits it.
+    await writePlan(planTools(runDebate), "# Run B\n1. Something nobody reviewed\n");
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ passed: false, verifyCouncilCap: { count: 1, cap: 1 } });
+    expect(out.nextAction).not.toBe("proceed");
+    expect(out.councilConcerns[0]).toContain("Plan Verified");
+    expect(verifyMd()).toContain("verdict: fail");
+    expect(verifyMd()).not.toContain("verdict: pass");
+  });
+
+  it("R5 Minor A — admission mode, no verdict at the cap (councils threw / crash): admission wording and stop_and_report", async () => {
+    reviewRound("review-admit", "pass");
+    // Three attempts were counted for this admission, none recorded a verdict.
+    writeVerifyCouncilState(cwd, {
+      planDigest: currentPlanDigest(cwd),
+      admission: newestPlanAdmission(cwd),
+      runs: 3,
+    });
+    const { verify, runDebate } = verifier();
+    const out = await verify();
+    expect(runDebate).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ passed: false, nextAction: "stop_and_report", verifyCouncilCap: { count: 3, cap: 3 } });
+    expect(out.councilConcerns[0]).toContain("no verify council completed a verdict for this admission");
+    expect(out.councilConcerns[0]).not.toContain("it changed since");
+    expect(out.message).toContain("Stop and report");
+    expect(out.message).not.toContain("Re-run plan review");
+  });
+
+  it("R5 Minor B — a torn PLAN-REVIEW-ROUNDS.json read does not erase the stored admission (no reset once it reads again)", async () => {
+    const { verify, runDebate } = verifier();
+    reviewRound("review-admit", "pass");
+    await verify();
+    await verify();
+    const ledgerPath = planningArtifact(cwd, PLAN_REVIEW_ROUNDS);
+    const ledger = readFileSync(ledgerPath, "utf8");
+    writeFileSync(ledgerPath, "{ torn", "utf8");
+    await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    writeFileSync(ledgerPath, ledger, "utf8");
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 3, last: { verdict: "revise" } });
+    await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+  });
+
+  it("R5 hardening — re-reviewing an UNCHANGED plan is not a new run: no +3 verify councils", async () => {
+    const { verify, runDebate } = verifier();
+    reviewRound("review-1", "pass");
+    for (let i = 0; i < 3; i++) await verify();
+    reviewRound("review-again-same-plan", "pass");
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 3, last: { verdict: "revise" } });
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(out.verifyCouncilCap).toEqual({ count: 3, cap: 3 });
+    // A re-review of a CHANGED plan is still a new run.
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Changed\n1. New work\n");
+    reviewRound("review-changed", "pass");
+    expect(readVerifyCouncilState(cwd).runs).toBe(0);
   });
 
   it("with NO plan on record, a council pass is never carried by the cap", async () => {
