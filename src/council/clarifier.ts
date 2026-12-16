@@ -207,7 +207,7 @@ export async function judgeReadiness(
     // loop continues rather than breaking on transient errors. Worst case it
     // runs up to MAX_CLARIFY_ROUNDS and exits with ready=false.
     console.error(`[council/clarifier] readiness judge LLM call failed: ${(err as Error)?.message}`);
-    reportDegraded(onDegraded, "readiness_judge", err);
+    reportDegraded(onDegraded, "readiness_judge", err, "recovered");
     return { ready: false, confidence: 0, gaps: [] };
   }
 
@@ -234,14 +234,14 @@ export async function judgeReadiness(
         rawHead: raw.slice(0, 160),
       },
     );
-    reportDegraded(onDegraded, "readiness_judge", new Error("readiness judge returned no JSON object"));
+    reportDegraded(onDegraded, "readiness_judge", new Error("readiness judge returned no JSON object"), "recovered");
   } catch (err) {
     // JSON parse failed — fall through to "not ready" (conservative: keep interviewing).
     logger.warn("orchestrator", "[council/clarifier] readiness judge JSON parse failed, defaulting to not ready", {
       judgeModel,
       error: (err as Error)?.message,
     });
-    reportDegraded(onDegraded, "readiness_judge", err);
+    reportDegraded(onDegraded, "readiness_judge", err, "recovered");
   }
 
   return { ready: false, confidence: 0, gaps: [] };

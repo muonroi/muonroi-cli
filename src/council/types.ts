@@ -747,6 +747,14 @@ export interface CouncilConfig {
 export interface CouncilDegradedStep {
   phase: string;
   reason: string;
+  /**
+   * "degraded" (default when absent — every pre-severity record): the run used
+   * a host default in place of a leader decision; caps confidence, shows
+   * DEGRADED and is never plan admission. "recovered": the fallback is
+   * conservative or another model stood in; recorded and shown as RECOVERED,
+   * nothing more.
+   */
+  severity?: "degraded" | "recovered";
 }
 export type CouncilDegradedSink = (step: CouncilDegradedStep) => void;
 

@@ -79,7 +79,11 @@ export interface StructuredVerdictHostContext {
 }
 
 function stampHost(verdict: PlanCouncilVerdict, host?: StructuredVerdictHostContext): PlanCouncilVerdict {
-  const phases = [...new Set((host?.degraded ?? []).map((step) => step.phase))];
+  // Only degrading steps (severity absent or "degraded") mark the verdict; a
+  // "recovered" step was covered and does not affect admission.
+  const phases = [
+    ...new Set((host?.degraded ?? []).filter((step) => step.severity !== "recovered").map((step) => step.phase)),
+  ];
   return phases.length > 0 ? { ...verdict, degraded: true, degradedPhases: phases } : verdict;
 }
 

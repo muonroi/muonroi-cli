@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { degradedPhases } from "../council/degraded.js";
+import { degradedPhases, degradingSteps, hasDegradingStep } from "../council/degraded.js";
 import { resolvePlanCouncilLeader } from "../council/leader.js";
 import type { CouncilDegradedStep } from "../council/types.js";
 import type { ToolResult } from "../types/index.js";
@@ -256,9 +256,11 @@ function recordConvergenceRound(
  * Its verdict (even "approve") is never admission: PLAN-VERIFY records
  * `verdict: degraded` (the execute gate reads no pass), STATE stays unverified
  * and the phase is left where it is. Its concerns are still surfaced — they are
- * information — but the finding ledger and convergence history are untouched,
- * so a degraded run can neither close nor re-raise findings, nor count as a
- * non-converging round. Council probes 1/2 (2026-12-16).
+ * information — but the finding ledger is untouched, so a degraded run can
+ * neither close nor re-raise findings. It is appended to the round history
+ * marked `degraded`: convergence ignores it (not a non-converging round), and
+ * settlement refuses while it is the newest review (F3 I2). Council probes 1/2
+ * (2026-12-16).
  */
 async function recordDegradedReview(input: {
   opts: PlanCouncilOpts;
@@ -283,7 +285,9 @@ async function recordDegradedReview(input: {
       ]
     : ["Council leader did not emit a structured verdict block."];
   const degradedLine = `DEGRADED: ${phases.join(", ")}`;
-  const stepLines = steps.map((s) => `- ${s.phase}: ${s.reason}`).join("\n");
+  const stepLines = degradingSteps(steps)
+    .map((s) => `- ${s.phase}: ${s.reason}`)
+    .join("\n");
   console.error(
     `[flow] plan-review council ${reviewId} degraded (${phases.join(", ")}) — not admitted; rerun required`,
   );
@@ -338,6 +342,18 @@ async function recordDegradedReview(input: {
   writeFileSync(planReviewPath, reviewContent, "utf8");
   writeFileSync(planVerifyPath, verifyContent, "utf8");
   setStateField(cwd, "Plan Verified", "no");
+  try {
+    recordReviewRound(cwd, {
+      reviewId,
+      planDigest: currentPlanDigest(cwd),
+      verdict: "revise",
+      openBlocking: [],
+      degraded: { phases },
+    });
+  } catch (err) {
+    // Bookkeeping: the PLAN-VERIFY written above already keeps the gate closed.
+    console.error(`[flow] degraded plan-review ${reviewId} not recorded in round history: ${(err as Error).message}`);
+  }
 
   return {
     skipped: false,
@@ -428,7 +444,7 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
           `${lastDebateError ? ` (last error: ${lastDebateError})` : ""} — ` +
           `falling back to perspective review`,
       );
-    } else if (degradedSteps.length > 0) {
+    } else if (hasDegradingStep(degradedSteps)) {
       return await recordDegradedReview({
         opts,
         cwd,

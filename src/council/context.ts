@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { logger } from "../utils/logger.js";
-import { formatDegradedLine } from "./degraded.js";
+import { formatDegradedLine, formatRecoveredLine } from "./degraded.js";
 import type { CouncilMemoryRecord } from "./types.js";
 
 interface MessageLike {
@@ -249,6 +249,10 @@ function formatCouncilMemoryDigest(raw: string): string {
     lines.push(
       `- **${degradedLine}** — leader control steps fell back to defaults; not admissible as a plan review verdict`,
     );
+  }
+  const recoveredLine = Array.isArray(parsed.degraded) ? formatRecoveredLine(parsed.degraded) : "";
+  if (recoveredLine) {
+    lines.push(`- ${recoveredLine} — failed leader steps covered by a conservative default or another model`);
   }
   if (Array.isArray(parsed.participants) && parsed.participants.length > 0) {
     lines.push(`- participants:`);

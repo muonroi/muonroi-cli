@@ -3,7 +3,7 @@ import { execFile, spawn } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
-import { formatDegradedLine } from "../council/degraded.js";
+import { degradingSteps, formatDegradedLine } from "../council/degraded.js";
 import { getModelInfo } from "../models/registry.js";
 import {
   isRateLimitError,
@@ -2686,7 +2686,9 @@ function councilDegradedNotice(record: StoredDelegation): string[] {
   const line = formatDegradedLine(record.councilTrace?.degraded);
   if (!line) return [];
   return [
-    `Council ${line} — leader control steps fell back to defaults (${record.councilTrace!.degraded!.map((d) => `${d.phase}: ${d.reason}`).join("; ")}). ` +
+    `Council ${line} — leader control steps fell back to defaults (${degradingSteps(record.councilTrace?.degraded)
+      .map((d) => `${d.phase}: ${d.reason}`)
+      .join("; ")}). ` +
       "Its verdict is not plan admission; completing it records a degraded review and a rerun is required.",
   ];
 }

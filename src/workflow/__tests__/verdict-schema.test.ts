@@ -202,3 +202,21 @@ describe("F3 — host-stamped degraded marker", () => {
     expect(extractStructuredVerdict(claimed)?.degraded).toBeUndefined();
   });
 });
+
+describe("F3 I1 — recovered steps do not mark the verdict", () => {
+  it("only degrading steps (severity absent or degraded) stamp degraded", () => {
+    const raw = '```council-verdict\n{"verdict":"approve","concerns":[]}\n```';
+    expect(
+      extractStructuredVerdict(raw, { degraded: [{ phase: "evaluate", reason: "x", severity: "recovered" }] })
+        ?.degraded,
+    ).toBeUndefined();
+    expect(
+      extractStructuredVerdict(raw, {
+        degraded: [
+          { phase: "evaluate", reason: "x", severity: "recovered" },
+          { phase: "plan_debate", reason: "y" },
+        ],
+      }),
+    ).toMatchObject({ degraded: true, degradedPhases: ["plan_debate"] });
+  });
+});

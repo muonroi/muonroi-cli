@@ -5,6 +5,15 @@ export interface PlanReviewBudget {
   used: number;
   max: number;
   stopRequested?: boolean;
+  /**
+   * F3 I2 — degraded councils (leader control steps fell back) are refunded
+   * from `used` (they reviewed nothing) and counted here instead; reaching the
+   * degraded-rerun cap ends in stop_and_report, never settlement.
+   */
+  degradedReruns?: number;
+  degradedRerunCap?: number;
+  /** Job ids whose degraded completion was already refunded/counted (idempotent). */
+  degradedJobs?: string[];
 }
 
 /**
@@ -15,6 +24,9 @@ export interface PlanReviewBudget {
  *  - `stop`: end the tool loop and report (the pre-2026-11 behaviour).
  */
 export type PlanReviewExhaustionPolicy = "proceed" | "stop";
+
+/** Default number of degraded councils tolerated per request before stop_and_report (F3 I2). */
+export const DEFAULT_PLAN_REVIEW_DEGRADED_RERUNS = 2;
 
 /** Documented default round allowance when neither env nor planning config sets one. */
 export const DEFAULT_PLAN_REVIEW_ROUNDS = 3;
@@ -62,6 +74,21 @@ export function resolvePlanReviewExhaustionPolicy(cwd?: string): PlanReviewExhau
   return DEFAULT_PLAN_REVIEW_EXHAUSTION_POLICY;
 }
 
+/**
+ * Degraded-council cap. Precedence: env `MUONROI_FLOW_PLAN_REVIEW_DEGRADED_RERUNS`
+ * → planning config `workflow.plan_review_degraded_reruns` → 2.
+ */
+export function resolvePlanReviewDegradedRerunCap(cwd?: string): number {
+  const fromEnv = parseRounds(process.env.MUONROI_FLOW_PLAN_REVIEW_DEGRADED_RERUNS);
+  if (fromEnv !== undefined) return fromEnv;
+  if (cwd) {
+    const { found, value } = resolveConfigKey("workflow.plan_review_degraded_reruns", loadConfig(cwd));
+    const fromConfig = found ? parseRounds(value) : undefined;
+    if (fromConfig !== undefined) return fromConfig;
+  }
+  return DEFAULT_PLAN_REVIEW_DEGRADED_RERUNS;
+}
+
 export function createPlanReviewBudget(cwd?: string): PlanReviewBudget {
   return { used: 0, max: resolvePlanReviewRounds(cwd) };
 }
@@ -72,6 +99,7 @@ export function planReviewBudgetStatus(budget: PlanReviewBudget) {
     max: budget.max,
     remaining: Math.max(0, budget.max - budget.used),
     exhausted: budget.used >= budget.max,
+    degradedReruns: budget.degradedReruns ?? 0,
     exhaustionBlocks: ["new_council", "plan_rewrite"],
     exhaustionDoesNotBlock: [
       "read_only_verification",

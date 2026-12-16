@@ -72,7 +72,9 @@ describe("F3 — planDebate degraded reporting", () => {
     );
     const { stances, degraded } = await plan();
     expect(stances).toEqual(["Primary Analyst", "Critical Reviewer"]);
-    expect(degraded).toEqual([{ phase: "plan_debate", reason: expect.stringContaining("Incorrect API key") }]);
+    expect(degraded).toEqual([
+      { phase: "plan_debate", reason: expect.stringContaining("Incorrect API key"), severity: "degraded" },
+    ]);
   });
 
   it("reports plan_debate when the retry answers with no usable plan", async () => {

@@ -50,6 +50,12 @@ export interface ReviewRound {
   openBlocking: ReviewRoundFinding[];
   /** Set when the host settled the loop after this round; starts a fresh window. */
   settled?: { reason: SettlementReason; at: string };
+  /**
+   * F3 — the review came from a degraded council (leader control steps fell
+   * back). Not a review of the plan: ignored by convergence, and settlement is
+   * refused while it is the newest round.
+   */
+  degraded?: { phases: string[] };
 }
 
 export interface ReviewRoundLog {
@@ -126,13 +132,19 @@ function sameObjection(a: ReviewRoundFinding, b: ReviewRoundFinding): boolean {
   return a.id === b.id || claimSimilarity(a.claim, b.claim) >= SAME_OBJECTION_SIMILARITY;
 }
 
-/** Non-pass rounds after the last pass or settlement — the current loop. */
+/** Non-pass rounds after the last pass or settlement — the current loop. Degraded rounds are not reviews and are skipped. */
 export function currentWindow(rounds: ReviewRound[]): ReviewRound[] {
+  const reviews = rounds.filter((r) => !r.degraded);
   let start = 0;
-  rounds.forEach((r, i) => {
+  reviews.forEach((r, i) => {
     if (r.verdict === "pass" || r.settled) start = i + 1;
   });
-  return rounds.slice(start);
+  return reviews.slice(start);
+}
+
+/** F3 — the newest recorded round is a degraded council's (no healthy review since). */
+export function newestReviewDegraded(cwd: string): { phases: string[] } | null {
+  return readReviewRounds(cwd).rounds.at(-1)?.degraded ?? null;
 }
 
 export function assessConvergence(rounds: ReviewRound[], opts: { stallRounds: number }): ConvergenceAssessment {
@@ -211,6 +223,14 @@ export function settlePlanReview(input: SettlementInput): SettlementRecord {
   const { cwd, reason, detail, openItems, budget } = input;
   const at = new Date().toISOString();
   const log = readReviewRounds(cwd);
+  // F3 I2 — settlement admits on the strength of healthy reviews. When the
+  // newest review is a degraded council's, the current plan has no healthy
+  // review to settle on: refuse (callers check `newestReviewDegraded` first).
+  if (log.rounds.at(-1)?.degraded) {
+    throw new Error(
+      `settlement refused: the newest plan review is a degraded council (${log.rounds.at(-1)!.degraded!.phases.join(", ")}); rerun the review`,
+    );
+  }
   const latest = log.rounds.at(-1);
   const reviewId = latest?.reviewId ?? `settlement-${Date.now()}`;
   const items = openItems.length ? openItems : (latest?.openBlocking ?? []);

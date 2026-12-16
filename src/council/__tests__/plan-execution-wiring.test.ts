@@ -188,11 +188,17 @@ describe("implement -> plan draft -> review -> post-plan card -> execute_plan", 
     // legitimately reroute "implement" into a follow-up (resolvePhaseOutcomeTransition).
     prevEscalate = process.env.MUONROI_COUNCIL_ESCALATE;
     process.env.MUONROI_COUNCIL_ESCALATE = "0";
+    // Task-aware panel selection is orthogonal too, and its leader call is not
+    // mocked here (no buildCouncilCandidatePool): it would fall back to the
+    // default roster and, since F3, mark the run DEGRADED — which correctly
+    // refuses plan admission. Keep the default roster without a leader call.
+    vi.stubEnv("MUONROI_TASK_AWARE_PANEL", "0");
   });
 
   afterEach(() => {
     if (prevEscalate === undefined) delete process.env.MUONROI_COUNCIL_ESCALATE;
     else process.env.MUONROI_COUNCIL_ESCALATE = prevEscalate;
+    vi.unstubAllEnvs();
     if (cwd) rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     vi.restoreAllMocks();
   });

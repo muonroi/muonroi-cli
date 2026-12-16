@@ -36,7 +36,9 @@ describe("F3 — selectTaskAwarePanel degraded reporting", () => {
       throw new Error("insufficient_quota");
     });
     expect(roster).toBeNull();
-    expect(degraded).toEqual([{ phase: "panel_select", reason: expect.stringContaining("insufficient_quota") }]);
+    expect(degraded).toEqual([
+      { phase: "panel_select", reason: expect.stringContaining("insufficient_quota"), severity: "degraded" },
+    ]);
   });
 
   it("no JSON object → panel_select", async () => {
@@ -54,7 +56,9 @@ describe("F3 — selectTaskAwarePanel degraded reporting", () => {
   it("fewer than two valid ids → panel_select", async () => {
     const { roster, degraded } = await select(async () => '{"members":[{"model":"m-a"},{"model":"invented"}]}');
     expect(roster).toBeNull();
-    expect(degraded).toEqual([{ phase: "panel_select", reason: expect.stringContaining("1 valid") }]);
+    expect(degraded).toEqual([
+      { phase: "panel_select", reason: expect.stringContaining("1 valid"), severity: "degraded" },
+    ]);
   });
 
   it("usable selection → no entry", async () => {

@@ -338,3 +338,118 @@ describe("plan-review settlement through the real flow tools", () => {
     expect(readFileSync(planningArtifact(cwd, "PLAN-REVIEW.md"), "utf8")).toContain("[OPEN ITEM F9] left open");
   });
 });
+
+describe("F3 I2 — degraded councils never spend the allowance or settle the plan", () => {
+  let cwd: string;
+  let bash: BashTool;
+  beforeAll(async () => {
+    await loadCatalog();
+  });
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), "plan-review-degraded-"));
+    mkdirSync(join(cwd, ".planning"), { recursive: true });
+    bash = new BashTool(cwd);
+    vi.stubEnv("MUONROI_FLOW_NATIVE", "1");
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_MAX_ATTEMPTS", "");
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "");
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_DEGRADED_RERUNS", "");
+    vi.spyOn(leader, "resolvePlanCouncilLeader").mockResolvedValue({ modelId: "test-leader" });
+  });
+  afterEach(async () => {
+    await bash.cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  const healthyRevise =
+    "```council-verdict\n" +
+    JSON.stringify({
+      verdict: "revise",
+      concerns: ["Secret gate cannot go red on the real corpus"],
+      findings: [
+        {
+          id: "F1",
+          severity: "blocking",
+          status: "open",
+          claim: "Secret gate cannot go red on the real corpus",
+          planReference: "PLAN.md §7.5b",
+          evidenceKind: "plan-risk",
+          evidence: ["PLAN.md §7.5b asserts zero Tier-2 hits"],
+          reproduction: ["Run the gate on the corpus"],
+          closure: "Add a seeded positive that must turn the gate red",
+        },
+      ],
+    }) +
+    "\n```";
+  const degradedApprove = {
+    synthesis: '```council-verdict\n{"verdict":"approve","concerns":[]}\n```',
+    degraded: [{ phase: "panel_select", reason: "insufficient_quota", severity: "degraded" as const }],
+  };
+
+  it("healthy revise → degraded → degraded: allowance refunded, cap ends in stop_and_report, never settlement", async () => {
+    const outputs = [healthyRevise, degradedApprove, degradedApprove];
+    const runDebate = vi.fn(async () => outputs.shift() ?? "");
+    const budget = { used: 0, max: 3, stopRequested: false };
+    const tools = createBuiltinTools(bash, "agent", {
+      modelId: "test-model",
+      depthTier: "heavy",
+      runDebate,
+      planReviewBudget: budget,
+    });
+    const results: Array<Record<string, any>> = [];
+    for (let i = 0; i < 3; i++) {
+      await tools.flow_plan!.execute!({ body: `# Plan revision ${i}\n1. Index docs\n2. Verify` }, {} as never);
+      results.push(JSON.parse((await tools.flow_plan_review!.execute!({}, {} as never)) as string));
+    }
+    expect(results[0]!.planVerified).toBe(false);
+    expect(results[1]).toMatchObject({
+      planVerified: false,
+      degraded: { phases: ["panel_select"] },
+      degradedReruns: { count: 1, cap: 2 },
+    });
+    expect(results[1]!.nextAction).toBeUndefined();
+    expect(results[2]).toMatchObject({
+      planVerified: false,
+      degradedReruns: { count: 2, cap: 2 },
+      nextAction: "stop_and_report",
+    });
+    expect(results.every((r) => r.settlement === undefined)).toBe(true);
+    // Only the healthy review spent the allowance.
+    expect(budget.used).toBe(1);
+
+    const fourth = JSON.parse((await tools.flow_plan_review!.execute!({}, {} as never)) as string);
+    expect(fourth).toMatchObject({ ok: false, code: "plan_review_degraded_cap", nextAction: "stop_and_report" });
+    expect(fourth.settlement).toBeUndefined();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(canExecute(cwd, "heavy").allowed).toBe(false);
+    expect(readState(cwd).planVerified).toBe(false);
+    // Degraded rounds are recorded but are not reviews for convergence.
+    const rounds = readReviewRounds(cwd).rounds;
+    expect(rounds.map((r) => !!r.degraded)).toEqual([false, true, true]);
+    expect(currentWindow(rounds).map((r) => r.reviewId)).toEqual([rounds[0]!.reviewId]);
+  });
+
+  it("an exhausted allowance does not settle while the newest review is degraded", async () => {
+    const budget = { used: 0, max: 2, stopRequested: false };
+    const tools = createBuiltinTools(bash, "agent", {
+      modelId: "test-model",
+      depthTier: "heavy",
+      runDebate: vi.fn(async () => healthyRevise),
+      planReviewBudget: budget,
+    });
+    await tools.flow_plan!.execute!({ body: "# Plan\n1. Index docs\n2. Verify" }, {} as never);
+    recordReviewRound(cwd, round("healthy-1", "digest-a", [["F1", "Secret gate cannot go red"]]));
+    recordReviewRound(cwd, { ...round("degraded-2", "digest-a", []), degraded: { phases: ["plan_debate"] } });
+    budget.used = 2;
+
+    const out = JSON.parse((await tools.flow_plan_review!.execute!({}, {} as never)) as string);
+    expect(out).toMatchObject({ ok: false, code: "plan_review_budget_exhausted", nextAction: "stop_and_report" });
+    expect(out.nonConvergence.detail).toContain("degraded");
+    expect(out.settlement).toBeUndefined();
+    expect(canExecute(cwd, "heavy").allowed).toBe(false);
+    expect(() => settlePlanReview({ cwd, reason: "budget_exhausted", detail: "x", openItems: [], budget })).toThrow(
+      /degraded/,
+    );
+  });
+});

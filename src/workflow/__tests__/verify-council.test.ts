@@ -105,4 +105,45 @@ describe("runVerifyCouncil", () => {
     expect(bad.verdict).toBe("revise");
     expect(bad.concerns.join(" ")).toContain("72 code fences");
   });
+
+  it("F3 I3: a DEGRADED verify council approve is never a pass — rerun required, concerns kept", async () => {
+    const approve =
+      '```council-verdict\n{"verdict":"approve","concerns":["Check the token TTL"],"evidence":["L3"]}\n```';
+    const res = await runVerifyCouncil({
+      cwd,
+      sessionModelId: "sess-model",
+      depth: "heavy",
+      evidence: "42 passed",
+      runDebate: async () => ({ synthesis: approve, degraded: [{ phase: "plan_debate", reason: "quota" }] }),
+    });
+    expect(res.verdict).toBe("revise");
+    expect(res.verdictSource).toBe("degraded");
+    expect(res.concerns[0]).toContain("DEGRADED: plan_debate");
+    expect(res.concerns).toContain("Check the token TTL");
+  });
+
+  it("F3 I3: a recovered-only or healthy verify council approve still passes", async () => {
+    const approve = '```council-verdict\n{"verdict":"approve","concerns":[],"evidence":["L3"]}\n```';
+    const recovered = await runVerifyCouncil({
+      cwd,
+      sessionModelId: "sess-model",
+      depth: "heavy",
+      evidence: "42 passed",
+      runDebate: async () => ({
+        synthesis: approve,
+        degraded: [
+          { phase: "evaluate", reason: "round 1: 502 (recovered on a fallback model)", severity: "recovered" },
+        ],
+      }),
+    });
+    expect(recovered.verdict).toBe("pass");
+    const healthy = await runVerifyCouncil({
+      cwd,
+      sessionModelId: "sess-model",
+      depth: "heavy",
+      evidence: "42 passed",
+      runDebate: async () => approve,
+    });
+    expect(healthy.verdict).toBe("pass");
+  });
 });

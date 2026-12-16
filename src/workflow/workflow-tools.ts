@@ -18,6 +18,7 @@ import type { PlanPerspective } from "./plan-council-prompts.js";
 import {
   assessConvergence,
   currentWindow,
+  newestReviewDegraded,
   readReviewRounds,
   type SettlementReason,
   type SettlementRecord,
@@ -27,6 +28,7 @@ import {
   createPlanReviewBudget,
   type PlanReviewBudget,
   planReviewBudgetStatus,
+  resolvePlanReviewDegradedRerunCap,
   resolvePlanReviewExhaustionPolicy,
 } from "./review-budget.js";
 import { MainReviewAssessmentSchema } from "./review-findings.js";
@@ -203,6 +205,18 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
     | { kind: "stop"; reason: SettlementReason; detail: string }
     | null => {
     if (readState(cwd).planVerified) return null;
+    // F3 I2 — no settlement while the newest review is a degraded council's:
+    // the current plan has no healthy review to settle on. With the allowance
+    // spent that is a stop, never an admission.
+    const newestDegraded = newestReviewDegraded(cwd);
+    if (newestDegraded)
+      return budgetSpent
+        ? {
+            kind: "stop",
+            reason: "budget_exhausted",
+            detail: `the newest review is a degraded council (${newestDegraded.phases.join(", ")}); settlement refused`,
+          }
+        : null;
     const rounds = readReviewRounds(cwd).rounds;
     const last = currentWindow(rounds).at(-1);
     if (!last) return null;
@@ -261,6 +275,23 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
       reviewBudget: planReviewBudgetStatus(reviewBudget),
       nextAction: "execute_with_open_items",
       message: record.message,
+    });
+  };
+  const degradedRerunCap = () => reviewBudget.degradedRerunCap ?? resolvePlanReviewDegradedRerunCap(cwd);
+  const degradedCapReached = () => (reviewBudget.degradedReruns ?? 0) >= degradedRerunCap();
+  /** F3 I2 — repeated degraded councils end in stop_and_report, never settlement. */
+  const degradedCapResponse = () => {
+    reviewBudget.stopRequested = true;
+    return json({
+      ok: false,
+      blocked: true,
+      code: "plan_review_degraded_cap",
+      reviewBudget: planReviewBudgetStatus(reviewBudget),
+      degradedReruns: { count: reviewBudget.degradedReruns ?? 0, cap: degradedRerunCap() },
+      review: buildFlowStatusPayload(cwd, depth).review,
+      nextAction: "stop_and_report",
+      message:
+        "The plan council came back DEGRADED (leader control steps fell back to defaults) too many times in this request. No further council is bought and the plan is not settled. Report the failing leader steps to the user.",
     });
   };
   const exhaustedReview = () => {
@@ -561,6 +592,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             message:
               "No plan council is required for this quick request. Existing bound reviews may still be completed with their exact result version.",
           });
+        if (!completed && degradedCapReached()) return degradedCapResponse();
         if (!completed && reviewBudget.used >= reviewBudget.max) return exhaustedReview();
         // A loop already shown to be non-converging (e.g. carried over from an
         // earlier request whose allowance was reset) must not buy another council.
@@ -630,6 +662,22 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         // F3 — a degraded council is never admission: not even by settlement on
         // this call. The rerun decides; settlement stays with healthy rounds.
         const degradedReview = buildFlowStatusPayload(cwd, reviewDepth).review.degraded;
+        // F3 I2 — it reviewed nothing, so it does not spend the review allowance:
+        // refund the reservation and count it against the degraded-rerun cap
+        // instead. Once per council job (a revalidation of a degraded council is
+        // the same council); inline debates reserve per call.
+        let degradedCapHit = false;
+        if (degradedReview) {
+          const jobKey = completed ? (completed.revalidation?.sourceJobId ?? input.jobId) : undefined;
+          const seen = jobKey !== undefined && (reviewBudget.degradedJobs ?? []).includes(jobKey);
+          if (!seen) {
+            if (jobKey !== undefined) reviewBudget.degradedJobs = [...(reviewBudget.degradedJobs ?? []), jobKey];
+            if (!completed?.revalidation) reviewBudget.used = Math.max(0, reviewBudget.used - 1);
+            reviewBudget.degradedReruns = (reviewBudget.degradedReruns ?? 0) + 1;
+          }
+          degradedCapHit = degradedCapReached();
+          reviewBudget.stopRequested = degradedCapHit || reviewBudget.used >= reviewBudget.max;
+        }
         const settled =
           readState(cwd).planVerified || degradedReview
             ? null
@@ -660,11 +708,15 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           ...(degradedReview
             ? {
                 degraded: degradedReview,
+                degradedReruns: { count: reviewBudget.degradedReruns ?? 0, cap: degradedRerunCap() },
+                ...(degradedCapHit ? { nextAction: "stop_and_report" } : {}),
                 message:
                   `DEGRADED: ${degradedReview.phases.join(", ")} — the council's leader control steps fell back to defaults, ` +
-                  "so its verdict is not plan admission (planVerified stays false). Its concerns are information only. " +
-                  "Rerun required: start a fresh flow_plan_review once the leader provider is healthy" +
-                  (reviewBudget.used >= reviewBudget.max ? ", or report that the review allowance is spent." : "."),
+                  "so its verdict is not plan admission (planVerified stays false). Its concerns are information only; " +
+                  "the review allowance was not spent. " +
+                  (degradedCapHit
+                    ? `Degraded-council cap reached (${reviewBudget.degradedReruns}/${degradedRerunCap()}): stop and report that the council leader is failing; do not settle or execute.`
+                    : "Rerun required: start a fresh flow_plan_review once the leader provider is healthy."),
               }
             : {}),
         });
@@ -765,13 +817,8 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             runPerspectiveFn: runTask
               ? verifyRunPerspectiveFn((request) => runTask(request, abortSignal), sessionModelId)
               : undefined,
-            // Verify council reads text only; degraded-verify handling is not part of F3.
-            runDebate: opts.runDebate
-              ? async (topic, contract) => {
-                  const out = await opts.runDebate!(topic, abortSignal, contract);
-                  return typeof out === "string" ? out : out.synthesis;
-                }
-              : undefined,
+            // Carries the council record's `degraded` (F3 I3): a degraded verify council never passes.
+            runDebate: opts.runDebate ? (topic, contract) => opts.runDebate!(topic, abortSignal, contract) : undefined,
           });
           if (!council.skipped && council.verdict !== "pass") {
             effectivePassed = false;

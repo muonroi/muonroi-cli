@@ -1,5 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { degradedPhases, hasDegradingStep } from "../council/degraded.js";
 import { resolvePlanCouncilLeader } from "../council/leader.js";
+import type { CouncilDegradedStep } from "../council/types.js";
 import { planningArtifact } from "./paths.js";
 import { extractStructuredVerdict, VERDICT_OUTPUT_CONTRACT } from "./verdict-schema.js";
 import { buildVerifyContextBundle } from "./verify-context.js";
@@ -18,7 +20,7 @@ export interface VerifyCouncilResult {
   concerns: string[];
   verifyCouncilPath?: string;
   leaderModelId?: string;
-  verdictSource: "structured" | "heuristic-fallback" | "parse-failed";
+  verdictSource: "structured" | "heuristic-fallback" | "parse-failed" | "degraded";
 }
 
 export interface VerifyCouncilOpts {
@@ -30,7 +32,11 @@ export interface VerifyCouncilOpts {
   /** Host-recorded evidence of the run's finished workers (rendered separately from `evidence`). */
   hostEvidence?: string;
   runPerspectiveFn?: (prompt: string, p: VerifyPerspective) => Promise<string>;
-  runDebate?: (topic: string, synthesisOutputContract?: string) => Promise<string>;
+  /** A `{synthesis, degraded}` result carries the council record's fallbacks (F3); a string = not degraded. */
+  runDebate?: (
+    topic: string,
+    synthesisOutputContract?: string,
+  ) => Promise<string | { synthesis: string; degraded?: CouncilDegradedStep[] }>;
   abortSignal?: AbortSignal;
 }
 
@@ -86,13 +92,35 @@ export async function runVerifyCouncil(opts: VerifyCouncilOpts): Promise<VerifyC
   // ---- Debate path (production: runCouncilV2 synthesis) ----
   if (opts.runDebate) {
     let synthesis = "";
+    let degradedSteps: CouncilDegradedStep[] = [];
     try {
-      synthesis = await opts.runDebate(buildVerifyDebateTopic(bundle), VERDICT_OUTPUT_CONTRACT);
+      const out = await opts.runDebate(buildVerifyDebateTopic(bundle), VERDICT_OUTPUT_CONTRACT);
+      synthesis = (typeof out === "string" ? out : out?.synthesis) ?? "";
+      degradedSteps = typeof out === "string" ? [] : (out?.degraded ?? []);
     } catch (err) {
       console.error(`[flow] verify-council debate failed: ${(err as Error).message}`);
     }
     opts.abortSignal?.throwIfAborted();
-    const parsed = extractStructuredVerdict(synthesis);
+    const parsed = extractStructuredVerdict(synthesis, { degraded: degradedSteps });
+    // F3 I3 — a degraded council (leader control steps fell back to defaults)
+    // is never a verify pass: rerun required. Its own concerns stay visible.
+    if (hasDegradingStep(degradedSteps)) {
+      const phases = degradedPhases(degradedSteps);
+      console.error(`[flow] verify council degraded (${phases.join(", ")}) — not a pass; rerun required`);
+      const concerns = [
+        `Verify council DEGRADED: ${phases.join(", ")} — leader control steps fell back to defaults; its ${parsed?.verdict ?? "missing"} verdict is not a pass. Rerun required.`,
+        ...(parsed?.concerns.map(String) ?? []),
+      ];
+      const path = writeArtifact(opts.cwd, "revise", concerns, leader.modelId, "degraded");
+      return {
+        skipped: false,
+        verdict: "revise",
+        concerns,
+        verifyCouncilPath: path,
+        leaderModelId: leader.modelId,
+        verdictSource: "degraded",
+      };
+    }
     if (!parsed) {
       const concerns = ["Verify council leader emitted no structured verdict — forcing revision."];
       const path = writeArtifact(opts.cwd, "revise", concerns, leader.modelId, "parse-failed");

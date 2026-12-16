@@ -2050,6 +2050,8 @@ export async function* runDebate(
         new Error(
           `round ${round}: ${message}${evaluation ? " (recovered on a fallback model)" : " (evaluation unavailable)"}`,
         ),
+        // Another panel model graded the round → recovered; nobody did → degraded.
+        evaluation ? "recovered" : "degraded",
       );
     }
 
@@ -2858,7 +2860,7 @@ export async function* evaluateResearchNeed(
       leaderModelId,
       rawHead: raw.slice(0, 160),
     });
-    reportDegraded(onDegraded, "research_need", new Error(reason));
+    reportDegraded(onDegraded, "research_need", new Error(reason), "recovered");
   } catch (err) {
     // Default to research for safety — but name the failure (council probe:
     // this leader call failed silently on the wrong credential).
@@ -2870,7 +2872,7 @@ export async function* evaluateResearchNeed(
       errorType: described.type,
       status: described.status,
     });
-    reportDegraded(onDegraded, "research_need", err);
+    reportDegraded(onDegraded, "research_need", err, "recovered");
   }
   return true;
 }

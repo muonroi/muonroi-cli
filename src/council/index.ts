@@ -31,7 +31,16 @@ import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import { detectOutOfStackProposals, writeDecisionsLock } from "./decisions-lock.js";
-import { capConfidenceForDegraded, degradedPhases, formatDegradedLine, reportDegraded } from "./degraded.js";
+import {
+  capConfidenceForDegraded,
+  degradedPhases,
+  degradingSteps,
+  formatDegradedLine,
+  formatRecoveredLine,
+  hasDegradingStep,
+  recoveredPhases,
+  reportDegraded,
+} from "./degraded.js";
 import { INTENT_COPY, parseIntentAnswer } from "./intent-card.js";
 import { buildLaunchCard, cheapRunShape, EDIT_SPEC_OPTION_VALUE } from "./launch-card.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "./leader.js";
@@ -1120,7 +1129,13 @@ export async function* runCouncil(
   const experienceMode = getCouncilExperienceMode();
   const eePromise: Promise<CouncilExperienceResult> =
     experienceMode !== "off"
-      ? queryExperience(topic, pilCtx?.domain ?? undefined, options?.signal).catch(() => ({ warnings: [] }))
+      ? queryExperience(topic, pilCtx?.domain ?? undefined, options?.signal).catch((err) => {
+          // Experience warnings are optional seasoning for the planner: run without them, but say why.
+          logger.debug("orchestrator", "[council] experience pre-fetch failed, continuing without warnings", {
+            error: describeError(err).message,
+          });
+          return { warnings: [] };
+        })
       : Promise.resolve({ warnings: [] });
 
   while (!approved) {
@@ -1325,8 +1340,9 @@ export async function* runCouncil(
       }
     } catch (err) {
       // fail-open — leaderNeedsResearch stays undefined so runDebate re-evaluates.
+      // Not recorded as a degraded step: runDebate re-asks the leader, and that
+      // evaluation records its own research_need fallback if it fails too.
       console.error(`[council] research-need pre-check failed (fail-open): ${(err as Error)?.message}`);
-      reportDegraded(onDegraded, "research_need", err);
     }
   }
 
@@ -1776,16 +1792,35 @@ export async function* runCouncil(
   // F3 — say it where the verdict is read. Every leader control step has run by
   // now (panel, research need, plan, round evals), so the list is complete.
   if (degraded.length > 0) {
-    logger.warn("orchestrator", "[council] degraded run: leader control steps fell back", {
+    logger.warn("orchestrator", "[council] leader control steps fell back", {
       leaderModelId,
       degraded,
     });
+  }
+  if (hasDegradingStep(degraded)) {
     yield {
       type: "content",
       content:
         `\n> **${formatDegradedLine(degraded)}** — leader control step(s) fell back to defaults; confidence is capped at low ` +
         `and this verdict does not count as plan admission. Re-run when the leader is healthy.\n` +
-        degraded.map((d) => `>   - ${d.phase}: ${d.reason}`).join("\n") +
+        degradingSteps(degraded)
+          .map((d) => `>   - ${d.phase}: ${d.reason}`)
+          .join("\n") +
+        "\n",
+    };
+  }
+  const recoveredLine = formatRecoveredLine(degraded);
+  if (recoveredLine) {
+    // Informational: a conservative default or a stand-in model covered the step.
+    yield {
+      type: "content",
+      content:
+        `\n> ${recoveredLine} — a leader step failed and was covered (conservative default or another model); ` +
+        `confidence and admission are unaffected.\n` +
+        degraded
+          .filter((d) => d.severity === "recovered")
+          .map((d) => `>   - ${d.phase}: ${d.reason}`)
+          .join("\n") +
         "\n",
     };
   }
@@ -1959,10 +1994,11 @@ export async function* runCouncil(
             : densityLevel === "medium"
               ? `${(evidenceDensity * 100).toFixed(0)}% of claims carried citations or were resolved — some open points remain.`
               : `${(evidenceDensity * 100).toFixed(0)}% of claims were cited or resolved.`;
-      const confidenceReason: string =
-        degraded.length > 0
-          ? `Leader control steps fell back to defaults (${degraded.map((d) => `${d.phase}: ${d.reason}`).join("; ")}), so confidence is capped at low. ${confidenceReasonBase}`
-          : confidenceReasonBase;
+      const confidenceReason: string = hasDegradingStep(degraded)
+        ? `Leader control steps fell back to defaults (${degradingSteps(degraded)
+            .map((d) => `${d.phase}: ${d.reason}`)
+            .join("; ")}), so confidence is capped at low. ${confidenceReasonBase}`
+        : confidenceReasonBase;
 
       const degradedBadge = formatDegradedLine(degraded);
       const confidenceBadgeBase = synthesisFailed
@@ -2188,7 +2224,10 @@ export async function* runCouncil(
       // context) — no new downstream action. Skipped when `inconclusive`
       // already pinned a criteria-aware follow-up, or when synthesis failed
       // (the retry_synthesis path owns that recovery).
-      const lowGrounding = !synthesisFailed && !inconclusive && (confidenceNotMeasured || confidenceLevel === "low");
+      // Density-only (`densityLevel`), like the badge: a degraded run is capped at
+      // "low" for decisions, but its grounding is what the density says — the
+      // degraded case gets its own re-run option below (F3 I5).
+      const lowGrounding = !synthesisFailed && !inconclusive && (confidenceNotMeasured || densityLevel === "low");
       if (lowGrounding) {
         for (let i = baseOptions.length - 1; i >= 0; i--) {
           if (baseOptions[i].value === "ask_followup") baseOptions.splice(i, 1);
@@ -2197,6 +2236,23 @@ export async function* runCouncil(
           label: "Raise confidence — have the council cite & verify",
           description:
             "Grounding is weak: no claims were cited or resolved, so evidence density stayed at 0. Pose a follow-up that forces the council to back its weakest claims against the codebase or sources — that lifts confidence instead of committing on thin evidence.",
+          value: "ask_followup",
+          kind: "freetext",
+        });
+      }
+
+      // F3 I5 — a DEGRADED run (leader control steps fell back to defaults)
+      // is not fixed by more grounding: the debate itself ran on defaults. Pin
+      // a re-run as the default (same ask_followup routing: a fresh leader pass
+      // on this debate's context), replacing the generic follow-up rows.
+      const degradedRerunPinned = hasDegradingStep(degraded) && !synthesisFailed;
+      if (degradedRerunPinned) {
+        for (let i = baseOptions.length - 1; i >= 0; i--) {
+          if (baseOptions[i].value === "ask_followup") baseOptions.splice(i, 1);
+        }
+        baseOptions.unshift({
+          label: "Re-run — this council was DEGRADED",
+          description: `${formatDegradedLine(degraded)}: leader control step(s) fell back to defaults, so this outcome is not a full council decision. Re-run once the leader provider is healthy before committing to it.`,
           value: "ask_followup",
           kind: "freetext",
         });
@@ -2244,7 +2300,9 @@ export async function* runCouncil(
       // construction (unshift), so there is nothing for
       // resolvePostDebateDefaultIndex to resolve.
       const defaultIndex =
-        inconclusive || lowGrounding ? 0 : resolvePostDebateDefaultIndex(baseOptions, runKind, recommendation.value);
+        inconclusive || lowGrounding || degradedRerunPinned
+          ? 0
+          : resolvePostDebateDefaultIndex(baseOptions, runKind, recommendation.value);
       // Single source for BOTH the label (`recommendLine` below) and the
       // reason: whatever option ended up at `defaultIndex` — never
       // `recommendation.reason` read independently of it — so the two can
@@ -2749,6 +2807,7 @@ export async function* runCouncil(
             participants: debateState.active,
             llm,
             sessionId,
+            degraded,
           });
           // biome-ignore lint/suspicious/noImplicitAnyLet: shape inferred from runPlanReview generator
           let reviewStep;
@@ -2985,6 +3044,7 @@ export async function* runCouncil(
             evidenceDensity: evidenceDensityPersist,
             confidenceLevel: confidenceLevelPersist,
             degradedPhases: degradedPhases(degraded),
+            recoveredPhases: recoveredPhases(degraded),
             recommendation: outcome?.recommendation?.slice(0, 400) ?? null,
             agreedCount: outcome?.agreed?.length ?? 0,
           },

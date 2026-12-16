@@ -333,6 +333,27 @@ describe("plan-council", () => {
     expect(canExecute(tmp, "standard").allowed).toBe(true);
   });
 
+  it("debate path: a RECOVERED-only council (I1) is a normal review and its approve admits", async () => {
+    tmp = mkdtempSync(join(tmpdir(), "pc-debate-recovered-"));
+    ensurePlanningWorkspace(tmp, SESSION_MODEL);
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), GOOD_PLAN, "utf8");
+
+    const result = await runPlanCouncil({
+      cwd: tmp,
+      sessionModelId: SESSION_MODEL,
+      depth: "standard",
+      runDebate: async () => ({
+        synthesis: '```council-verdict\n{"verdict":"approve","concerns":[]}\n```',
+        degraded: [
+          { phase: "evaluate", reason: "round 1: 502 (recovered on a fallback model)", severity: "recovered" },
+        ],
+      }),
+    });
+
+    expect(result.verdict).toBe("pass");
+    expect(canExecute(tmp, "standard").allowed).toBe(true);
+  });
+
   it("debate path: parse-fail forces conservative revise (never silent approve)", async () => {
     tmp = mkdtempSync(join(tmpdir(), "pc-debate-fail-"));
     ensurePlanningWorkspace(tmp, SESSION_MODEL);

@@ -23,11 +23,12 @@ import { planningArtifact } from "../workflow/paths.js";
 import type { PerspectiveVerdict } from "../workflow/plan-council.js";
 import { extractStructuredVerdict, VERDICT_OUTPUT_CONTRACT } from "../workflow/verdict-schema.js";
 import { advancePhase, setStateField } from "../workflow/workflow-engine.js";
+import { degradedPhases, degradingSteps, hasDegradingStep } from "./degraded.js";
 import { tracedGenerate } from "./llm.js";
 import { phaseDone, phaseError, phaseStart } from "./phase-events.js";
 import { type PlanPhase, renderPlanMarkdown } from "./plan-artifact.js";
 import { extractJsonObject } from "./planner.js";
-import type { CouncilLLM, CouncilParticipant } from "./types.js";
+import type { CouncilDegradedStep, CouncilLLM, CouncilParticipant } from "./types.js";
 
 /**
  * Persist a plan-phase/plan-review failure into `interaction_logs`, mirroring
@@ -356,6 +357,8 @@ export interface PlanReviewOutcome {
    * `planVerifyPath` convention rather than inventing a new one.
    */
   planVerifyPath?: string;
+  /** F3 I4 — set when admission was refused because the debate council was degraded. */
+  degraded?: { phases: string[] };
 }
 
 /**
@@ -501,6 +504,12 @@ export interface ReviewArgs {
   llm: CouncilLLM;
   /** Threaded through to `interaction_logs` on failure — see recordPlanPhaseFailure. */
   sessionId?: string;
+  /**
+   * F3 I4 — the debate council's leader fallbacks. Any degrading step means the
+   * plan came from a degraded council: admission is refused (PLAN-VERIFY
+   * `verdict: degraded`, rerun required) and the panel review is not run.
+   */
+  degraded?: CouncilDegradedStep[];
 }
 
 /**
@@ -527,6 +536,61 @@ export async function* runPlanReview(args: ReviewArgs): AsyncGenerator<StreamChu
   let planPath = planningArtifact(args.cwd, "PLAN.md");
   let synthesis = args.synthesis;
   const planVerifyPath = planningArtifact(args.cwd, "PLAN-VERIFY.md");
+
+  // F3 I4 — a plan drafted from a DEGRADED council is never admitted here. The
+  // panel review is skipped (its approve could not count anyway) and the gate
+  // artifact says why, so canExecute stays closed until a healthy re-run.
+  if (hasDegradingStep(args.degraded)) {
+    const phases = degradedPhases(args.degraded);
+    const concerns = [
+      `Council DEGRADED: ${phases.join(", ")} — leader control steps fell back to defaults, so this plan is not admitted. Rerun the council once the leader is healthy.`,
+      ...degradingSteps(args.degraded).map((d) => `${d.phase}: ${d.reason}`),
+    ];
+    logger.error("orchestrator", "[council/plan-phase] plan admission refused: degraded council", { phases });
+    setStateField(args.cwd, "Plan Verified", "no");
+    try {
+      mkdirSync(dirname(planVerifyPath), { recursive: true });
+      writeFileSync(
+        planVerifyPath,
+        [
+          "# PLAN-VERIFY",
+          "",
+          "verdict: degraded",
+          "revisionRequired: no",
+          "rerunRequired: yes",
+          `degradedPhases: ${phases.join(", ")}`,
+          "verdictSource: council-plan-review",
+          `leader: ${args.leaderModelId}`,
+          "",
+          "## Summary",
+          `Council degraded — rerun required (${phases.join(", ")}). The panel review was not run; this plan is not admitted.`,
+          "",
+          "## Concerns",
+          ...concerns.map((c) => `- ${c}`),
+        ].join("\n"),
+        "utf8",
+      );
+    } catch (err) {
+      logger.error("orchestrator", "[council/plan-phase] writing degraded PLAN-VERIFY.md failed", {
+        planVerifyPath,
+        message: (err as Error).message,
+      });
+    }
+    recordPlanPhaseFailure({
+      sessionId: args.sessionId,
+      eventSubtype: "council_plan_review_degraded",
+      message: concerns[0]!,
+      data: { phases },
+    });
+    yield phaseError({
+      phaseId: "phase:plan-review",
+      kind: "evaluation",
+      label: "Plan review — council degraded, rerun required",
+      startedAt,
+      errorMessage: concerns[0]!,
+    });
+    return { verdict: "block", concerns, reviewPath, planVerified: false, planVerifyPath, degraded: { phases } };
+  }
 
   for (let attempt = 0; ; attempt += 1) {
     let planBody: string;
