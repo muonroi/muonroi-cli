@@ -51,6 +51,15 @@ export function getTestModelForProvider(provider: string, tier: "fast" | "balanc
   return requireModel(tier, provider);
 }
 
+/** First catalog model of `provider` at any tier (fast, then balanced, then premium). */
+export function getAnyTestModelForProvider(provider: string): string {
+  for (const tier of ["fast", "balanced", "premium"] as const) {
+    const m = getModelByTier(tier, provider);
+    if (m) return m.id;
+  }
+  throw new Error(`No model in catalog for provider ${provider}. Load catalog first.`);
+}
+
 export function getAnyTestModel(): string {
   if (MODELS.length === 0) throw new Error("No models in catalog. Load catalog first.");
   return MODELS[0 /* first available */].id;

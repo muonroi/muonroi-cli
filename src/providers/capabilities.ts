@@ -60,6 +60,31 @@ export interface BuildProviderOptionsCtx {
   minimizeReasoning?: boolean;
 }
 
+/** Input to `cacheAffinity`: the stable per-session key (see computePromptCacheKey). */
+export interface CacheAffinityCtx {
+  /** `computePromptCacheKey(sessionId)` — one stable value per session / worker seed. */
+  sessionKey: string | undefined;
+  model?: ModelInfo;
+}
+
+/** What a provider must send so every call of one session hits the same prompt cache. */
+export interface CacheAffinity {
+  /** HTTP request headers; attached to every call of a resolved model by `resolveModelRuntime`. */
+  headers?: Record<string, string>;
+  /** AI SDK providerOptions; folded in by the provider's own `buildProviderOptions(sessionId)`. */
+  providerOptions?: Record<string, unknown>;
+}
+
+/** Kill switch for the header-based affinity (xai, opencode-go): `MUONROI_CACHE_AFFINITY=0`. */
+export function cacheAffinityHeadersEnabled(): boolean {
+  return process.env.MUONROI_CACHE_AFFINITY !== "0";
+}
+
+function headerAffinity(header: string, sessionKey: string | undefined): CacheAffinity | undefined {
+  if (!sessionKey || !cacheAffinityHeadersEnabled()) return undefined;
+  return { headers: { [header]: sessionKey } };
+}
+
 /**
  * The contract every provider exposes for capability queries.
  * Add methods here as new quirks are discovered — keep the base class
@@ -154,6 +179,14 @@ export interface ProviderCapabilities {
    * newly-observed model on any provider opts in from `the model catalog API` alone.
    */
   emitsNativeToolCallMarkup(model: ModelInfo | undefined): boolean;
+  /**
+   * Prompt-cache affinity: what the client must send so every call of one
+   * session is routed to the same cache. Default: nothing (providers with
+   * automatic caching, or Anthropic, whose `cache_control` breakpoints are
+   * placed on messages by the orchestrator). Override only for a mechanism the
+   * provider documents.
+   */
+  cacheAffinity(ctx: CacheAffinityCtx): CacheAffinity | undefined;
 }
 
 /**
@@ -199,6 +232,9 @@ class ReliableProviderCapabilities implements ProviderCapabilities {
   }
   emitsNativeToolCallMarkup(model: ModelInfo | undefined): boolean {
     return model?.emitsNativeToolCallMarkup === true;
+  }
+  cacheAffinity(_ctx: CacheAffinityCtx): CacheAffinity | undefined {
+    return undefined;
   }
 }
 
@@ -290,11 +326,19 @@ class OpenAIProviderCapabilities extends ReliableProviderCapabilities {
     if (m?.supportsReasoningEffort) {
       openai.reasoningEffort = ctx.reasoningEffort ?? m.defaultReasoningEffort ?? "medium";
     }
-    if (ctx.sessionId) {
-      const key = computePromptCacheKey(ctx.sessionId);
-      if (key) openai.promptCacheKey = key;
-    }
+    const affinity = this.cacheAffinity({ sessionKey: computePromptCacheKey(ctx.sessionId), model: m });
+    Object.assign(openai, affinity?.providerOptions?.openai);
     return Object.keys(openai).length > 0 ? { openai } : undefined;
+  }
+  /**
+   * Body `prompt_cache_key` (https://developers.openai.com/api/docs/guides/prompt-caching).
+   * The ChatGPT/Codex OAuth backend ignores it and keys on `session-id` /
+   * `thread-id` headers instead — derived from this body key by the OAuth
+   * transport wrapper (oauth-session-headers.ts), not here.
+   */
+  override cacheAffinity(ctx: CacheAffinityCtx): CacheAffinity | undefined {
+    if (!ctx.sessionKey) return undefined;
+    return { providerOptions: { openai: { promptCacheKey: ctx.sessionKey } } };
   }
   override consoleSignupURL(): string {
     return consoleUrlFor("openai");
@@ -317,6 +361,10 @@ class XAIProviderCapabilities extends ReliableProviderCapabilities {
   }
   override consoleSignupURL(): string {
     return consoleUrlFor("xai");
+  }
+  /** https://docs.grok.com/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits */
+  override cacheAffinity(ctx: CacheAffinityCtx): CacheAffinity | undefined {
+    return headerAffinity("x-grok-conv-id", ctx.sessionKey);
   }
 }
 
@@ -414,11 +462,18 @@ class ZaiProviderCapabilities extends CompatibleEffortProviderCapabilities {
 }
 
 /**
- * OpenCode Go — defaults are reliable; only the console URL differs.
+ * OpenCode Go — reliable defaults plus its documented session header.
  */
 class OpenCodeGoProviderCapabilities extends CompatibleEffortProviderCapabilities {
   override consoleSignupURL(): string {
     return consoleUrlFor("opencode-go");
+  }
+  /**
+   * "Send a stable session ID in `x-opencode-session` for each conversation so
+   * we can optimize routing and prompt caching." — https://opencode.ai/docs/go.md
+   */
+  override cacheAffinity(ctx: CacheAffinityCtx): CacheAffinity | undefined {
+    return headerAffinity("x-opencode-session", ctx.sessionKey);
   }
 }
 

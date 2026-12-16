@@ -805,6 +805,8 @@ export class StreamRunner {
     const childRuntime = resolveModelRuntime(childModelId, {
       stage: isVision ? "vision" : "subagent",
       sessionId: this.deps.getSessionId(),
+      // Affinity headers hash the same id as childProviderOptions' promptCacheKey below.
+      cacheSessionId: this.deps.getPromptCacheSessionId?.() ?? this.deps.getSessionId(),
       reasoningEffort: request.reasoningEffort,
     });
     const taskCaps = getProviderCapabilities(requireRuntimeProvider(childRuntime));
@@ -1484,7 +1486,13 @@ export class StreamRunner {
         if (taskContext.enabled) messages = taskContext.working.project(messages);
         if (stepNumber > 0) taskContext.observe(messages);
         if (stepNumber < 1) {
-          const projected = fitToGateCeiling(projectTaskContext(messages, taskContext), stepNumber);
+          // Breakpoint on step 0 too (the main loop marks every step): without
+          // it the first request writes no Anthropic cache entry, so step 1
+          // re-pays system + tools + brief at full price.
+          const projected = applyAnthropicPromptCaching(
+            fitToGateCeiling(projectTaskContext(messages, taskContext), stepNumber),
+            childRuntime.modelId,
+          );
           checkChildContext(projected, stepNumber);
           refreshWorkerToolOutputBudget(prepared.subAgentCapState, projected);
           lastStepView = { messages: projected, responseCount: responseCountAtStep };

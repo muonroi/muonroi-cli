@@ -1,4 +1,4 @@
-import type { LanguageModel, ToolSet } from "ai";
+import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import { stepCountIs, streamText } from "ai";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { emitMatches } from "../ee/render.js";
@@ -9,6 +9,7 @@ import { getModelInfo } from "../models/registry.js";
 import { isAuthenticationError, summarizeApiErrorForLog } from "../orchestrator/error-utils.js";
 import { createNoProgressStopWhen } from "../orchestrator/no-progress-guard.js";
 import { createStallWatchdog, STALL_ERROR_MESSAGE } from "../orchestrator/stall-watchdog.js";
+import { applyAnthropicPromptCaching } from "../orchestrator/subagent-compactor.js";
 import { noteToolActivityProgress } from "../orchestrator/tool-activity.js";
 import { combineAbortSignals } from "../orchestrator/tool-utils.js";
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "../orchestrator/turn-progress.js";
@@ -527,6 +528,8 @@ export function councilStreamLivenessReader(): () => { streamedChars: number; la
 
 async function collectStreamText(args: {
   model: LanguageModel;
+  /** Catalog id of `model`; gates the Anthropic cache breakpoints (applyAnthropicPromptCaching). */
+  modelId?: string;
   system: string;
   prompt: string;
   maxOutputTokens?: number;
@@ -559,15 +562,30 @@ async function collectStreamText(args: {
   // that never got it. Re-armed on ANY chunk, so a slow-but-alive reasoning
   // model is never cut short; disabled with MUONROI_PROVIDER_STALL_TIMEOUT_MS=0.
   const stall = createStallWatchdog(getProviderStallTimeoutMs());
+  // Anthropic caches nothing without a cache_control breakpoint. The main loop
+  // and workers mark the last message of every step; the council sent none
+  // (system + prompt string), so retries and research/debate tool steps re-paid
+  // the whole prefix. Same helper, same model-id gate; other models keep the
+  // exact `prompt` request.
+  const promptMessages: ModelMessage[] = [{ role: "user", content: args.prompt }];
+  const cachedMessages = args.modelId ? applyAnthropicPromptCaching(promptMessages, args.modelId) : promptMessages;
+  const cacheModelId = cachedMessages !== promptMessages ? args.modelId : undefined;
+  const prepareStep =
+    cacheModelId && args.prepareStep
+      ? async (opts: { stepNumber: number; messages: ModelMessage[] }) => {
+          const res = ((await args.prepareStep?.(opts)) ?? {}) as { messages?: ModelMessage[] };
+          return { ...res, messages: applyAnthropicPromptCaching(res.messages ?? opts.messages, cacheModelId) };
+        }
+      : args.prepareStep;
   const result = streamText({
     model: args.model,
     system: args.system,
-    prompt: args.prompt,
+    ...(cacheModelId ? { messages: cachedMessages } : { prompt: args.prompt }),
     ...(args.maxOutputTokens === undefined ? {} : { maxOutputTokens: args.maxOutputTokens }),
     maxRetries: 0,
     ...(args.temperature === undefined ? {} : { temperature: args.temperature }),
     ...(args.providerOptions ? { providerOptions: args.providerOptions as never } : {}),
-    ...(hasTools ? { tools: args.tools, stopWhen: args.stopWhen, prepareStep: args.prepareStep as never } : {}),
+    ...(hasTools ? { tools: args.tools, stopWhen: args.stopWhen, prepareStep: prepareStep as never } : {}),
     abortSignal: combineAbortSignals(args.abortSignal, stall.signal),
   });
   let text = "";
@@ -883,6 +901,7 @@ export function createCouncilLLM(
                 // collectStreamText's doc for the full diagnosis.
                 return collectStreamText({
                   model: runtime.model,
+                  modelId: runtime.modelId,
                   system,
                   prompt,
                   ...genMaxOut,
@@ -1092,6 +1111,7 @@ export function createCouncilLLM(
                 // through with stepCountIs(2) + the same sanitizeHistory prepareStep.
                 collectStreamText({
                   model: runtime.model,
+                  modelId: runtime.modelId,
                   system,
                   prompt,
                   // Reasoning models (deepseek-v4-*, anthropic thinking) consume part
@@ -1318,6 +1338,7 @@ export function createCouncilLLM(
                 // socket (measured: 600.005s burned on one call).
                 collectStreamText({
                   model: runtime.model,
+                  modelId: runtime.modelId,
                   system: systemPrompt,
                   prompt: userPrompt,
                   tools: allTools,

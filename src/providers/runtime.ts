@@ -24,6 +24,13 @@ export interface ResolveRuntimeOpts {
   stage?: GateStage;
   sessionId?: string;
   reasoningEffort?: ReasoningEffort;
+  /**
+   * Prompt-cache affinity only (never metering): the id hashed into the
+   * provider's affinity headers. Defaults to `sessionId`. Detached workers pass
+   * their host seed here (Agent.getPromptCacheSessionId), so their headers use
+   * the same key as their openai.promptCacheKey.
+   */
+  cacheSessionId?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -399,12 +406,29 @@ export function resolveModelRuntime(modelId: string, opts?: ResolveRuntimeOpts):
   // Provider-boundary fold: EVERY provider rejects or degrades on a system message
   // that follows user/assistant turns. Applied outermost so no call path (sub-agent
   // step 0, follow-ups, reminders pushed after prepareStep) can bypass it. Idempotent.
+  //
+  // Same outermost point carries the provider's prompt-cache affinity headers
+  // (capability seam `cacheAffinity`, e.g. xai `x-grok-conv-id`), so every call
+  // this model makes — main turn, worker steps, follow-ups, forced finalize,
+  // council, compaction, title — is routed to one cache without a per-call-site
+  // edit. A header the caller sets explicitly wins.
+  const affinityProvider = resolved.modelInfo?.provider ?? providerId;
+  const affinityHeaders = affinityProvider
+    ? getProviderCapabilities(affinityProvider).cacheAffinity({
+        sessionKey: computePromptCacheKey(opts?.cacheSessionId ?? opts?.sessionId),
+        model: resolved.modelInfo,
+      })?.headers
+    : undefined;
   if (resolved.model) {
     resolved.model = wrapLanguageModel({
       model: resolved.model,
       middleware: {
         specificationVersion: "v3",
-        transformParams: async ({ params }) => ({ ...params, prompt: foldProviderSystemMessages(params.prompt) }),
+        transformParams: async ({ params }) => ({
+          ...params,
+          prompt: foldProviderSystemMessages(params.prompt),
+          ...(affinityHeaders ? { headers: { ...affinityHeaders, ...params.headers } } : {}),
+        }),
       },
     });
   }

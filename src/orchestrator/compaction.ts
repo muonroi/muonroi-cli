@@ -83,8 +83,10 @@ export async function proposeCompaction(
   modelId: string,
   messages: ModelMessage[],
   signal?: AbortSignal,
+  /** Prompt-cache affinity id (resolveModelRuntime `cacheSessionId`); metering unchanged. */
+  cacheSessionId?: string,
 ): Promise<CompactionProposal | null> {
-  const runtime = resolveModelRuntime(modelId, { stage: "compaction" });
+  const runtime = resolveModelRuntime(modelId, { stage: "compaction", cacheSessionId });
   const serialized = serializeConversation(messages);
   const deadlineMs = getProposerDeadlineMs();
   // The proposer returns per-message-index actions, so its input cannot be
@@ -999,6 +1001,7 @@ async function summarizeConversation(
   promptOverride?: string,
   signal?: AbortSignal,
   visibleLimit?: number,
+  cacheSessionId?: string,
 ): Promise<CompactionSummaryResult> {
   const serialized = serializeConversation(messages);
   const promptParts = [serialized];
@@ -1023,7 +1026,7 @@ async function summarizeConversation(
     promptParts.push(`Additional focus: ${customInstructions.trim()}`);
   }
 
-  const runtime = resolveModelRuntime(modelId);
+  const runtime = resolveModelRuntime(modelId, { cacheSessionId });
   // Ask for the cheapest reasoning the provider exposes: output tokens are
   // shared with reasoning, and a summary whose budget is spent thinking comes
   // back empty (see CompactionSummaryRejectedError). Providers with no knob
@@ -1178,6 +1181,8 @@ export async function generateCompactionSummary(
   preparation: PreparedCompaction,
   customInstructions?: string,
   signal?: AbortSignal,
+  /** Prompt-cache affinity id (resolveModelRuntime `cacheSessionId`); metering unchanged. */
+  cacheSessionId?: string,
 ): Promise<CompactionSummaryResult> {
   const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, settings, checkpointLedger } =
     preparation;
@@ -1196,6 +1201,7 @@ export async function generateCompactionSummary(
       undefined,
       signal,
       LEDGER_CHECKPOINT_MAX_TOKENS,
+      cacheSessionId,
     );
     return { ...result, summary: reconcileCheckpointSummary(result.summary, checkpointLedger) };
   }
@@ -1214,6 +1220,8 @@ export async function generateCompactionSummary(
             previousSummary,
             undefined,
             signal,
+            undefined,
+            cacheSessionId,
           )
         : Promise.resolve<CompactionSummaryResult>({ summary: previousSummary?.trim() || "", usage: emptyUsage() }),
       summarizeConversation(
@@ -1224,6 +1232,8 @@ export async function generateCompactionSummary(
         undefined,
         TURN_PREFIX_SUMMARIZATION_PROMPT,
         signal,
+        undefined,
+        cacheSessionId,
       ),
     ]);
 
@@ -1255,5 +1265,7 @@ export async function generateCompactionSummary(
     previousSummary,
     undefined,
     signal,
+    undefined,
+    cacheSessionId,
   );
 }

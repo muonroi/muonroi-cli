@@ -349,10 +349,12 @@ function sanitizeTitle(raw: string): string {
 async function genTitle(
   userMessage: string,
   modelId: string,
+  /** Prompt-cache affinity id (resolveModelRuntime `cacheSessionId`); metering unchanged. */
+  cacheSessionId?: string,
 ): Promise<{ title: string; modelId: string; usage?: { totalTokens?: number } }> {
   try {
     const { generateTextStreamed } = await import("../providers/streamed-generate.js");
-    const runtime = resolveModelRuntime(modelId, { stage: "title" });
+    const runtime = resolveModelRuntime(modelId, { stage: "title", cacheSessionId });
     const snippet = userMessage.length > 1500 ? `${userMessage.slice(0, 1500)}…` : userMessage;
 
     // A title is a ≤60-char fixed shape — reasoning on it is pure waste. On
@@ -388,6 +390,9 @@ async function genTitle(
   }
   return { title: fallbackTitle(userMessage), modelId };
 }
+
+/** Test-only handle on the private title generator. @internal */
+export const __testGenTitle = genTitle;
 
 async function toolSetToBatchTools(_tools: ToolSet): Promise<BatchFunctionTool[]> {
   // Batch API not supported with Anthropic in Phase 0. Phase 1 may add this.
@@ -1235,7 +1240,7 @@ export class Agent {
       return "New session";
     }
 
-    const generated = await genTitle(userMessage, this.modelId);
+    const generated = await genTitle(userMessage, this.modelId, this.getPromptCacheSessionId());
     this.recordUsage(generated.usage, "title", generated.modelId);
     if (this.sessionStore && this.session && !this.session.title && generated.title) {
       this.sessionStore.setTitle(this.session.id, generated.title);
@@ -3199,7 +3204,7 @@ export class Agent {
     // Phase 1: ask the compaction proposer model whether to compact and what to keep/drop.
     // Only compact if the model says yes. On error/skip, fall back to heuristic.
     const compactModelId = this._resolveCompactModel();
-    const proposal = await proposeCompaction(compactModelId, sourceMessages, signal);
+    const proposal = await proposeCompaction(compactModelId, sourceMessages, signal, this.getPromptCacheSessionId());
 
     if (proposal !== null) {
       // Model decided — compact only if model says shouldCompact
@@ -3377,7 +3382,13 @@ export class Agent {
         throw new Error(`compaction model ${modelId} is cooling down after a recent failure this session`);
       }
       try {
-        const result = await generateCompactionSummary(modelId, preparation, customInstructions, signal);
+        const result = await generateCompactionSummary(
+          modelId,
+          preparation,
+          customInstructions,
+          signal,
+          this.getPromptCacheSessionId(),
+        );
         // A success resets the backoff: the next failure starts at the base cooldown again.
         clearCompactionModelCooldown(sessionIdForCooldown, modelId);
         return result;
