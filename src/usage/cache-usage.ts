@@ -24,10 +24,10 @@
  *   - DeepSeek: `prompt_cache_hit_tokens`.
  *   - StepFun: top-level `cached_tokens`.
  *   - Anthropic: `cache_read_input_tokens` / `cache_creation_input_tokens`;
- *     `providerMetadata.anthropic.cacheCreationInputTokens` (@ai-sdk/anthropic index.mjs:3810).
+ *     `providerMetadata.<provider>.cacheCreationInputTokens` (@ai-sdk/anthropic index.mjs:3810).
  *   - Legacy, kept for output parity with the previous extractor (not emitted
- *     by the installed packages): `providerMetadata.deepseek.promptCacheHitTokens`,
- *     `providerMetadata.openai.cachedPromptTokens`.
+ *     by the installed packages): `providerMetadata.<provider>.promptCacheHitTokens`
+ *     (DeepSeek), `providerMetadata.<provider>.cachedPromptTokens` (OpenAI).
  */
 
 export interface NormalizedCacheUsage {
@@ -40,12 +40,20 @@ export interface NormalizedCacheUsage {
 type Root = { usage: unknown; providerMetadata: unknown };
 type Candidate = readonly [name: string, path: readonly string[]];
 
+/**
+ * Path segment matching EVERY key at that level. `providerMetadata` is keyed by
+ * AI SDK provider id; the candidates below must not spell those ids (Zero
+ * Hardcode Rule), and the field names alone (`promptCacheHitTokens`,
+ * `cacheCreationInputTokens`, ...) are unambiguous, so the provider key is a wildcard.
+ */
+const ANY_KEY = "*";
+
 /** Ordered: on a tie the earliest candidate names the source. */
 const READ_CANDIDATES: readonly Candidate[] = [
   ["usage.cachedInputTokens", ["usage", "cachedInputTokens"]],
   ["usage.inputTokenDetails.cacheReadTokens", ["usage", "inputTokenDetails", "cacheReadTokens"]],
-  ["providerMetadata.deepseek.promptCacheHitTokens", ["providerMetadata", "deepseek", "promptCacheHitTokens"]],
-  ["providerMetadata.openai.cachedPromptTokens", ["providerMetadata", "openai", "cachedPromptTokens"]],
+  ["providerMetadata.*.promptCacheHitTokens", ["providerMetadata", ANY_KEY, "promptCacheHitTokens"]],
+  ["providerMetadata.*.cachedPromptTokens", ["providerMetadata", ANY_KEY, "cachedPromptTokens"]],
   ["usage.raw.prompt_cache_hit_tokens", ["usage", "raw", "prompt_cache_hit_tokens"]],
   ["usage.raw.prompt_tokens_details.cached_tokens", ["usage", "raw", "prompt_tokens_details", "cached_tokens"]],
   ["usage.raw.input_tokens_details.cached_tokens", ["usage", "raw", "input_tokens_details", "cached_tokens"]],
@@ -55,21 +63,24 @@ const READ_CANDIDATES: readonly Candidate[] = [
 
 const WRITE_CANDIDATES: readonly Candidate[] = [
   ["usage.inputTokenDetails.cacheWriteTokens", ["usage", "inputTokenDetails", "cacheWriteTokens"]],
-  [
-    "providerMetadata.anthropic.cacheCreationInputTokens",
-    ["providerMetadata", "anthropic", "cacheCreationInputTokens"],
-  ],
+  ["providerMetadata.*.cacheCreationInputTokens", ["providerMetadata", ANY_KEY, "cacheCreationInputTokens"]],
   ["usage.raw.cache_creation_input_tokens", ["usage", "raw", "cache_creation_input_tokens"]],
   ["usage.raw.input_tokens_details.cache_write_tokens", ["usage", "raw", "input_tokens_details", "cache_write_tokens"]],
 ];
 
-function readPath(root: Root, path: readonly string[]): number | undefined {
-  let cur: unknown = root;
-  for (const key of path) {
-    if (!cur || typeof cur !== "object") return undefined;
-    cur = (cur as Record<string, unknown>)[key];
+/** Max of the finite numbers at `path` under `node`; a wildcard segment fans out over every key. */
+function readPath(node: unknown, path: readonly string[]): number | undefined {
+  if (path.length === 0) return typeof node === "number" && Number.isFinite(node) ? node : undefined;
+  if (!node || typeof node !== "object") return undefined;
+  const [key, ...rest] = path as [string, ...string[]];
+  const record = node as Record<string, unknown>;
+  if (key !== ANY_KEY) return readPath(record[key], rest);
+  let best: number | undefined;
+  for (const child of Object.values(record)) {
+    const v = readPath(child, rest);
+    if (v !== undefined && (best === undefined || v > best)) best = v;
   }
-  return typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
+  return best;
 }
 
 function maxOf(root: Root, candidates: readonly Candidate[]): { value?: number; source?: string } {

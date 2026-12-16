@@ -98,6 +98,18 @@ describe("normalizeCacheUsage — one case per provider shape", () => {
     expect(r).toEqual({ cacheReadTokens: 1_536, source: "usage.raw.cached_tokens" });
   });
 
+  it("providerMetadata fields are read under ANY provider key (no provider ids in the normalizer)", () => {
+    const r = normalizeCacheUsage(
+      { inputTokens: 1_000 },
+      { someNewProvider: { promptCacheHitTokens: 640, cacheCreationInputTokens: 120 } },
+    );
+    expect(r).toEqual({
+      cacheReadTokens: 640,
+      cacheWriteTokens: 120,
+      source: "providerMetadata.*.promptCacheHitTokens",
+    });
+  });
+
   it("none: no cache field anywhere", () => {
     expect(normalizeCacheUsage({ inputTokens: 100, outputTokens: 5 })).toEqual({ source: "none" });
     expect(normalizeCacheUsage(undefined)).toEqual({ source: "none" });
