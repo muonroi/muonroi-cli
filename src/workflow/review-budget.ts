@@ -19,6 +19,13 @@ export interface PlanReviewBudget {
    * attempt cap; at the degraded-rerun cap no further verify council is bought.
    */
   degradedVerifyRuns?: number;
+  /**
+   * FC4 — verify councils bought this request, healthy or not (an attempt counts
+   * when the council is started). At the cap flow_verify buys no further council.
+   * Lives on this budget, so it has the plan-review allowance's lifetime.
+   */
+  verifyCouncilRuns?: number;
+  verifyCouncilCap?: number;
 }
 
 /**
@@ -32,6 +39,9 @@ export type PlanReviewExhaustionPolicy = "proceed" | "stop";
 
 /** Default number of degraded councils tolerated per request before stop_and_report (F3 I2). */
 export const DEFAULT_PLAN_REVIEW_DEGRADED_RERUNS = 2;
+
+/** Default total verify-council attempts per request before flow_verify stops buying them (FC4). */
+export const DEFAULT_FLOW_VERIFY_COUNCIL_CAP = 3;
 
 /** Documented default round allowance when neither env nor planning config sets one. */
 export const DEFAULT_PLAN_REVIEW_ROUNDS = 3;
@@ -92,6 +102,22 @@ export function resolvePlanReviewDegradedRerunCap(cwd?: string): number {
     if (fromConfig !== undefined) return fromConfig;
   }
   return DEFAULT_PLAN_REVIEW_DEGRADED_RERUNS;
+}
+
+/**
+ * Verify-council attempt cap. Precedence: env `MUONROI_FLOW_VERIFY_COUNCIL_CAP` →
+ * planning config `workflow.verify_council_cap` → 3. Same shape as the
+ * degraded-rerun cap above.
+ */
+export function resolveFlowVerifyCouncilCap(cwd?: string): number {
+  const fromEnv = parseRounds(process.env.MUONROI_FLOW_VERIFY_COUNCIL_CAP);
+  if (fromEnv !== undefined) return fromEnv;
+  if (cwd) {
+    const { found, value } = resolveConfigKey("workflow.verify_council_cap", loadConfig(cwd));
+    const fromConfig = found ? parseRounds(value) : undefined;
+    if (fromConfig !== undefined) return fromConfig;
+  }
+  return DEFAULT_FLOW_VERIFY_COUNCIL_CAP;
 }
 
 export function createPlanReviewBudget(cwd?: string): PlanReviewBudget {

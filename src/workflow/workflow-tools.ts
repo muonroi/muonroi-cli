@@ -28,6 +28,7 @@ import {
   createPlanReviewBudget,
   type PlanReviewBudget,
   planReviewBudgetStatus,
+  resolveFlowVerifyCouncilCap,
   resolvePlanReviewDegradedRerunCap,
   resolvePlanReviewExhaustionPolicy,
 } from "./review-budget.js";
@@ -278,6 +279,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
     });
   };
   const degradedRerunCap = () => reviewBudget.degradedRerunCap ?? resolvePlanReviewDegradedRerunCap(cwd);
+  const verifyCouncilCap = () => reviewBudget.verifyCouncilCap ?? resolveFlowVerifyCouncilCap(cwd);
   const degradedCapReached = () => (reviewBudget.degradedReruns ?? 0) >= degradedRerunCap();
   /** F3 I2 — repeated degraded councils end in stop_and_report, never settlement. */
   const degradedCapResponse = () => {
@@ -808,13 +810,19 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
       // cap no further verify council is bought: the verify fails and main is
       // told to stop and report.
       let verifyDegradedStop = false;
+      // FC4 — set when the total verify-council attempt cap is reached: no council is bought and
+      // the verification stands on the executed-check evidence alone.
+      let verifyCapReached = false;
       if (effectivePassed && depth !== "quick" && (reviewBudget.degradedVerifyRuns ?? 0) >= degradedRerunCap()) {
         effectivePassed = false;
         verifyDegradedStop = true;
         councilConcerns = [
           `Verify council came back DEGRADED ${reviewBudget.degradedVerifyRuns} time(s) in this request (cap ${degradedRerunCap()}); no further verify council is bought. Stop and report the failing council leader steps.`,
         ];
+      } else if (effectivePassed && depth !== "quick" && (reviewBudget.verifyCouncilRuns ?? 0) >= verifyCouncilCap()) {
+        verifyCapReached = true;
       } else if (effectivePassed && depth !== "quick") {
+        reviewBudget.verifyCouncilRuns = (reviewBudget.verifyCouncilRuns ?? 0) + 1;
         try {
           const diff = readImplementationDiff(cwd);
           let workerEvidence = "";
@@ -840,6 +848,8 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             // Carries the council record's `degraded` (F3 I3): a degraded verify council never passes.
             runDebate: opts.runDebate ? (topic, contract) => opts.runDebate!(topic, abortSignal, contract) : undefined,
           });
+          // A council that was skipped bought nothing: it is not an attempt against the cap.
+          if (council.skipped) reviewBudget.verifyCouncilRuns = Math.max(0, (reviewBudget.verifyCouncilRuns ?? 1) - 1);
           if (!council.skipped && council.verdict !== "pass") {
             effectivePassed = false;
             councilConcerns = council.concerns;
@@ -858,7 +868,16 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
 
       abortSignal?.throwIfAborted();
       const verdictLine = effectivePassed ? "verdict: pass" : "verdict: fail";
+      // FC4 — mirrors the plan-review exhaustion policy: `proceed` carries on, `stop` ends and reports.
+      const verifyCapPolicy = resolvePlanReviewExhaustionPolicy(cwd);
+      const verifyCapMessage = verifyCapReached
+        ? `Verify-council cap reached (${reviewBudget.verifyCouncilRuns ?? 0}/${verifyCouncilCap()}): no further verify council is bought; this verification is recorded from the executed-check evidence alone, without council adjudication. ` +
+          (verifyCapPolicy === "stop"
+            ? "Stop and report this to the user (the unadjudicated verification is stated, not hidden)."
+            : "Proceed, and state in the report that the goal check was not council-adjudicated after the cap.")
+        : "";
       const concernBlock =
+        (verifyCapReached ? `\n\n## Verify council\n${verifyCapMessage}` : "") +
         (deliverableConcerns.length
           ? `\n\n## Host deliverable check (unmet; measured from git and the filesystem)\n${deliverableConcerns.map((c) => `- ${c}`).join("\n")}`
           : "") +
@@ -892,6 +911,13 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           ? {
               degradedVerifyRuns: { count: reviewBudget.degradedVerifyRuns ?? 0, cap: degradedRerunCap() },
               nextAction: "stop_and_report",
+            }
+          : {}),
+        ...(verifyCapReached
+          ? {
+              verifyCouncilCap: { count: reviewBudget.verifyCouncilRuns ?? 0, cap: verifyCouncilCap() },
+              nextAction: verifyCapPolicy === "stop" ? "stop_and_report" : "proceed",
+              message: verifyCapMessage,
             }
           : {}),
         ...(deliverableConcerns.length
