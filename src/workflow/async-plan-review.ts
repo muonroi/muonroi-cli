@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { CouncilDegradedStep } from "../council/types.js";
 import type { ToolResult } from "../types/index.js";
 import { planningArtifact, planningRoot } from "./paths.js";
 
@@ -32,6 +33,11 @@ export interface CompletedPlanReview {
   /** Recheck inputs and native evidence at the last write boundary. */
   assertCurrent: () => void | Promise<void>;
   revalidation?: PlanReviewRead & { sourceJobId: string; sourceResultVersion: string; inputsDigest: string };
+  /**
+   * F3 — the council record's leader fallbacks (`CouncilMemoryRecord.degraded`).
+   * Non-empty → the verdict is never admission. Absent on legacy jobs = healthy.
+   */
+  degraded?: CouncilDegradedStep[];
 }
 
 export interface AsyncPlanReviewHost {

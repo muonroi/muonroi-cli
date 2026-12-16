@@ -604,6 +604,11 @@ export interface CouncilConfig {
    */
   leaderNeedsResearch?: boolean;
   /**
+   * F3 — receives one entry each time a leader control step inside the debate
+   * (research-need evaluation, round evaluation) falls back to a default.
+   */
+  onDegraded?: CouncilDegradedSink;
+  /**
    * When true, the working directory has no source code yet.
    *
    * This is a HINT into the research-mode decision, not the decision itself:
@@ -733,6 +738,18 @@ export interface CouncilConfig {
  * Loaded on follow-up turns so the agent can answer "who is the leader?",
  * "what did the X role say?", and cite specific positions.
  */
+/**
+ * F3 — one leader control step that failed and fell back to a host default
+ * (default roster, FALLBACK_PLAN, "research needed", eval-unavailable, …).
+ * Council probes 1/2 (2026-12-16) ran on such defaults while the record still
+ * said `confidence: high`. `reason` is `describeError(err).message`.
+ */
+export interface CouncilDegradedStep {
+  phase: string;
+  reason: string;
+}
+export type CouncilDegradedSink = (step: CouncilDegradedStep) => void;
+
 export interface CouncilMemoryRecord {
   topic: string;
   spec: ClarifiedSpec;
@@ -748,6 +765,12 @@ export interface CouncilMemoryRecord {
     evidenceDensity: number;
     rounds: number;
   };
+  /**
+   * F3 — leader control steps that fell back during this run. Always written
+   * (empty when healthy); absent on records written before F3, which read as
+   * not degraded. Non-empty caps `confidence.level` at "low".
+   */
+  degraded?: CouncilDegradedStep[];
   stats: { calls: number; durationMs: number; phases: Array<{ name: string; durationMs: number }> };
   timestamp: string;
 }

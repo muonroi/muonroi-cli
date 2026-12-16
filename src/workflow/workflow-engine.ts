@@ -140,6 +140,11 @@ export interface FlowStatusPayload {
     revisionRequired: boolean | null;
     parseFailed: boolean | null;
     verdictSource: string | null;
+    /**
+     * F3 — set when the last review came from a degraded council (leader
+     * control steps fell back). Never admission; the next action is a rerun.
+     */
+    degraded: { phases: string[]; rerunRequired: true } | null;
     concerns: string[];
     concernsTruncated: boolean;
     artifactPath: string;
@@ -181,6 +186,12 @@ export function buildFlowStatusPayload(cwd: string, depth: string): FlowStatusPa
     .map((line) => /^-\s+(.+)$/.exec(line)?.[1])
     .filter((line): line is string => !!line && line !== "(none)");
   const parseFailed = /^verdictParseFailed:\s*(yes|no)\s*$/im.exec(verify)?.[1]?.toLowerCase();
+  const degradedPhases = /^verdict:\s*degraded\s*$/im.test(verify)
+    ? (/^degradedPhases:\s*(.*)$/im.exec(verify)?.[1] ?? "")
+        .split(",")
+        .map((phase) => phase.trim())
+        .filter(Boolean)
+    : null;
   return {
     completion: readCompletionScope(cwd),
     review: {
@@ -193,6 +204,7 @@ export function buildFlowStatusPayload(cwd: string, depth: string): FlowStatusPa
       revisionRequired: verdict ? verdict !== "pass" : null,
       parseFailed: parseFailed ? parseFailed === "yes" : null,
       verdictSource: /^verdictSource:\s*(structured|heuristic-fallback|parse-failed)\s*$/im.exec(verify)?.[1] ?? null,
+      degraded: degradedPhases ? { phases: degradedPhases, rerunRequired: true } : null,
       concerns: concernLines.slice(0, 12).map((line) => line.slice(0, 500)),
       concernsTruncated: concernLines.length > 12 || concernLines.some((line) => line.length > 500),
       artifactPath: verifyPath,
@@ -302,8 +314,11 @@ export function readPlanVerifyVerdict(cwd: string): "pass" | "revise" | "block" 
   const path = planningArtifact(cwd, "PLAN-VERIFY.md");
   if (!existsSync(path)) return null;
   const content = readFileSync(path, "utf8");
-  const match = content.match(/verdict:\s*(pass|revise|block)/i);
-  return match ? (match[1].toLowerCase() as "pass" | "revise" | "block") : null;
+  // Line-anchored: a degraded review (F3) writes `verdict: degraded`, and its
+  // model-authored concerns below must not be able to supply a "verdict: pass".
+  const match = content.match(/^verdict:\s*(pass|revise|block|degraded)\b/im);
+  const verdict = match?.[1]?.toLowerCase();
+  return verdict === "pass" || verdict === "revise" || verdict === "block" ? verdict : null;
 }
 
 export function canExecute(cwd: string, depth: string): { allowed: boolean; reason?: string } {

@@ -13,6 +13,7 @@ import { logFlowNativeEvent } from "./ee-closure.js";
 import { isFlowNativeEnabled } from "./flags.js";
 import { getFlowLoopHost, loopHostContext, taskToRunPerspectiveFn } from "./loop-host.js";
 import { planningArtifact, planningRoot } from "./paths.js";
+import type { PlanDebateResult } from "./plan-council.js";
 import type { PlanPerspective } from "./plan-council-prompts.js";
 import {
   assessConvergence,
@@ -49,7 +50,12 @@ export interface FlowWorkflowToolOpts extends AsyncPlanReviewHost {
   depth?: string;
   planReviewBudget?: PlanReviewBudget;
   runTask?: (request: TaskRequest, abortSignal?: AbortSignal) => Promise<ToolResult>;
-  runDebate?: (topic: string, abortSignal?: AbortSignal, synthesisOutputContract?: string) => Promise<string>;
+  /** A `PlanDebateResult` carries the council record's degraded steps (F3); a string means "not degraded". */
+  runDebate?: (
+    topic: string,
+    abortSignal?: AbortSignal,
+    synthesisOutputContract?: string,
+  ) => Promise<string | PlanDebateResult>;
   /** Host-recorded evidence of this session's finished workers, handed to the verify council. */
   verifyWorkerEvidence?: () => Promise<string>;
   /** Host-measured deliverable facts and refusals (commits, tracked files, fidelity probe) for the completion/verify gate. */
@@ -602,7 +608,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             ? taskToRunPerspectiveFn((request) => runTask(request, abortSignal), sessionModelId)
             : undefined,
           runDebate: completed
-            ? async () => completed.synthesis
+            ? async () => ({ synthesis: completed.synthesis, degraded: completed.degraded })
             : opts.runDebate
               ? (topic, contract) => opts.runDebate!(topic, abortSignal, contract)
               : undefined,
@@ -621,7 +627,13 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         if (councilResult.overlayError)
           return json({ ok: false, code: "plan_review_failed", message: councilResult.overlayError });
         const reviewResult = await host.firePoint("plan-review:post", ctx);
-        const settled = readState(cwd).planVerified ? null : convergenceOutcome(reviewBudget.used >= reviewBudget.max);
+        // F3 — a degraded council is never admission: not even by settlement on
+        // this call. The rerun decides; settlement stays with healthy rounds.
+        const degradedReview = buildFlowStatusPayload(cwd, reviewDepth).review.degraded;
+        const settled =
+          readState(cwd).planVerified || degradedReview
+            ? null
+            : convergenceOutcome(reviewBudget.used >= reviewBudget.max);
         const state = readState(cwd);
         if (state.planVerified) reviewBudget.stopRequested = false;
         const status = buildFlowStatusPayload(cwd, reviewDepth);
@@ -645,6 +657,16 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
               ? { nonConvergence: { reason: settled.reason, detail: settled.detail, policy: "stop" } }
               : {}),
           ...(!state.planVerified && reviewBudget.used >= reviewBudget.max ? { nextAction: "stop_and_report" } : {}),
+          ...(degradedReview
+            ? {
+                degraded: degradedReview,
+                message:
+                  `DEGRADED: ${degradedReview.phases.join(", ")} — the council's leader control steps fell back to defaults, ` +
+                  "so its verdict is not plan admission (planVerified stays false). Its concerns are information only. " +
+                  "Rerun required: start a fresh flow_plan_review once the leader provider is healthy" +
+                  (reviewBudget.used >= reviewBudget.max ? ", or report that the review allowance is spent." : "."),
+              }
+            : {}),
         });
       },
     });
@@ -743,7 +765,13 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             runPerspectiveFn: runTask
               ? verifyRunPerspectiveFn((request) => runTask(request, abortSignal), sessionModelId)
               : undefined,
-            runDebate: opts.runDebate ? (topic, contract) => opts.runDebate!(topic, abortSignal, contract) : undefined,
+            // Verify council reads text only; degraded-verify handling is not part of F3.
+            runDebate: opts.runDebate
+              ? async (topic, contract) => {
+                  const out = await opts.runDebate!(topic, abortSignal, contract);
+                  return typeof out === "string" ? out : out.synthesis;
+                }
+              : undefined,
           });
           if (!council.skipped && council.verdict !== "pass") {
             effectivePassed = false;

@@ -4,12 +4,13 @@ import type { CouncilQuestionOption, StreamChunk } from "../types/index.js";
 import { logger } from "../utils/logger.js";
 import { getCouncilLanguage } from "../utils/settings.js";
 import type { GrayAreaQuestion } from "../workflow/gray-areas.js";
+import { reportDegraded } from "./degraded.js";
 import { pickCouncilTaskModel } from "./leader.js";
 import { tracedAsync, tracedGenerate, tracedGenerateWithFallback } from "./llm.js";
 import { phaseDone, phaseError, phaseStart } from "./phase-events.js";
 import { buildClarificationPrompt, buildReadinessJudgePrompt, buildSpecSynthesisPrompt } from "./prompts.js";
 import { decideInternetFirst } from "./research-mode.js";
-import type { ClarifiedSpec, CouncilLLM, QuestionResponder } from "./types.js";
+import type { ClarifiedSpec, CouncilDegradedSink, CouncilLLM, QuestionResponder } from "./types.js";
 
 /**
  * Debt 3 — `runClarification`'s per-question `respondToQuestion` await (below)
@@ -192,6 +193,8 @@ export async function judgeReadiness(
   llm: CouncilLLM,
   leaderModelId: string,
   costAware: boolean,
+  /** F3 — receives a `readiness_judge` entry when the verdict falls back to "not ready". */
+  onDegraded?: CouncilDegradedSink,
 ): Promise<{ ready: boolean; confidence: number; gaps: string[] }> {
   const judgeModel = pickCouncilTaskModel("readiness_judge", leaderModelId, costAware);
   const { system, prompt } = buildReadinessJudgePrompt(topic, qa, spec);
@@ -204,6 +207,7 @@ export async function judgeReadiness(
     // loop continues rather than breaking on transient errors. Worst case it
     // runs up to MAX_CLARIFY_ROUNDS and exits with ready=false.
     console.error(`[council/clarifier] readiness judge LLM call failed: ${(err as Error)?.message}`);
+    reportDegraded(onDegraded, "readiness_judge", err);
     return { ready: false, confidence: 0, gaps: [] };
   }
 
@@ -222,8 +226,22 @@ export async function judgeReadiness(
         : [];
       return { ready, confidence, gaps: ready ? [] : gaps };
     }
-  } catch {
-    // JSON parse failed — fall through
+    logger.warn(
+      "orchestrator",
+      "[council/clarifier] readiness judge returned no JSON object, defaulting to not ready",
+      {
+        judgeModel,
+        rawHead: raw.slice(0, 160),
+      },
+    );
+    reportDegraded(onDegraded, "readiness_judge", new Error("readiness judge returned no JSON object"));
+  } catch (err) {
+    // JSON parse failed — fall through to "not ready" (conservative: keep interviewing).
+    logger.warn("orchestrator", "[council/clarifier] readiness judge JSON parse failed, defaulting to not ready", {
+      judgeModel,
+      error: (err as Error)?.message,
+    });
+    reportDegraded(onDegraded, "readiness_judge", err);
   }
 
   return { ready: false, confidence: 0, gaps: [] };
@@ -536,6 +554,8 @@ export async function* runClarification(
    * ground in. Defaults to false (codebase-first). See research-mode.ts.
    */
   repoIsEmpty = false,
+  /** F3 — receives an entry for each clarify / readiness / spec-synthesis fallback. */
+  onDegraded?: CouncilDegradedSink,
 ): AsyncGenerator<StreamChunk, ClarifiedSpec, unknown> {
   // P5: use MAX_CLARIFY_ROUNDS (12) as the hard cap; respect explicit override
   // from callers that pass maxRounds (e.g. tests that want old 3-round behavior).
@@ -640,13 +660,36 @@ export async function* runClarification(
           errorMessage: msg,
         });
         yield { type: "content", content: `[Clarification error: ${msg}]\n` };
+        logger.error(
+          "orchestrator",
+          "[council/clarifier] clarification question generation failed, ending the interview",
+          {
+            round: round + 1,
+            error: msg,
+          },
+        );
+        reportDegraded(onDegraded, "clarify", err);
         break;
       }
 
       try {
         const match = questionsRaw.match(/\[[\s\S]*\]/);
+        if (!match) {
+          // No array at all reads as "no questions" (= ready) below — a format
+          // failure, not the leader's "[]".
+          logger.warn("orchestrator", "[council/clarifier] clarification output has no JSON array, asking nothing", {
+            round: round + 1,
+            rawHead: questionsRaw.slice(0, 160),
+          });
+          reportDegraded(onDegraded, "clarify", new Error("clarification output has no JSON array"));
+        }
         questions = match ? JSON.parse(match[0]) : [];
-      } catch {
+      } catch (err) {
+        logger.warn("orchestrator", "[council/clarifier] clarification JSON parse failed, asking nothing", {
+          round: round + 1,
+          error: (err as Error)?.message,
+        });
+        reportDegraded(onDegraded, "clarify", err);
         questions = [];
       }
     }
@@ -793,7 +836,7 @@ export async function* runClarification(
       scope: "",
       rawQA: allQA,
     };
-    const verdict = await judgeReadiness(partialSpec, topic, allQA, llm, leaderModelId, costAware);
+    const verdict = await judgeReadiness(partialSpec, topic, allQA, llm, leaderModelId, costAware, onDegraded);
     gateReady = verdict.ready;
     gateConfidence = verdict.confidence;
     gateGaps = verdict.gaps;
@@ -812,7 +855,16 @@ export async function* runClarification(
     detail: allQA.length > 0 ? `${allQA.length} Q&A` : "no clarification needed",
   });
 
-  const spec = yield* synthesizeSpec(topic, conversationContext, allQA, leaderModelId, llm, costAware, fallbackModels);
+  const spec = yield* synthesizeSpec(
+    topic,
+    conversationContext,
+    allQA,
+    leaderModelId,
+    llm,
+    costAware,
+    fallbackModels,
+    onDegraded,
+  );
 
   // P5: attach ready-gate metadata to the returned spec
   spec.confidenceScore = gateConfidence;
@@ -880,6 +932,8 @@ export async function* inferSpecFromTopicOnly(
   llm: CouncilLLM,
   costAware: boolean,
   fallbackModels: string[] = [],
+  /** F3 — receives a `spec_synthesis` entry when the spec falls back to the topic-only default. */
+  onDegraded?: CouncilDegradedSink,
 ): AsyncGenerator<StreamChunk, ClarifiedSpec, unknown> {
   const system =
     `You are extracting an implicit specification from a short topic statement. ` +
@@ -937,6 +991,11 @@ export async function* inferSpecFromTopicOnly(
         rawQA: [],
       };
     }
+    logger.error("orchestrator", "[council/clarifier] inferSpecFromTopicOnly: no JSON object, using topic-only spec", {
+      topic: topic.slice(0, 80),
+      rawHead: (raw ?? "").slice(0, 160),
+    });
+    reportDegraded(onDegraded, "spec_synthesis", new Error("spec inference returned no JSON object"));
   } catch (err) {
     // No-Silent-Catch: this is the LLM call the auto-council path (index.ts)
     // relies on for a real spec on the S1 launch card. Log with context, then
@@ -955,6 +1014,7 @@ export async function* inferSpecFromTopicOnly(
       error: (err as Error)?.message,
       stack: (err as Error)?.stack?.split("\n").slice(0, 3),
     });
+    reportDegraded(onDegraded, "spec_synthesis", err);
   }
   return buildSpecFromTopic(topic, conversationContext);
 }
@@ -967,12 +1027,21 @@ async function* synthesizeSpec(
   llm: CouncilLLM,
   costAware = false,
   fallbackModels: string[] = [],
+  onDegraded?: CouncilDegradedSink,
 ): AsyncGenerator<StreamChunk, ClarifiedSpec, unknown> {
   if (qa.length === 0) {
     // Clarifier asked 0 questions OR user skipped all of them. Use the LLM to
     // pull implicit criteria/constraints/scope from the topic alone instead of
     // returning the single-criterion fallback that makes leader-eval trivial.
-    return yield* inferSpecFromTopicOnly(topic, conversationContext, leaderModelId, llm, costAware, fallbackModels);
+    return yield* inferSpecFromTopicOnly(
+      topic,
+      conversationContext,
+      leaderModelId,
+      llm,
+      costAware,
+      fallbackModels,
+      onDegraded,
+    );
   }
 
   const { system, prompt } = buildSpecSynthesisPrompt(topic, conversationContext, qa);
@@ -1007,8 +1076,18 @@ async function* synthesizeSpec(
         resolved,
       };
     }
-  } catch {
-    // Fall through to default
+    logger.error("orchestrator", "[council/clarifier] spec synthesis: no JSON object, using the topic-only spec", {
+      topic: topic.slice(0, 80),
+      rawHead: (raw ?? "").slice(0, 160),
+    });
+    reportDegraded(onDegraded, "spec_synthesis", new Error("spec synthesis returned no JSON object"));
+  } catch (err) {
+    // Fall through to the topic-only default spec.
+    logger.error("orchestrator", "[council/clarifier] spec synthesis failed, using the topic-only spec", {
+      topic: topic.slice(0, 80),
+      error: (err as Error)?.message,
+    });
+    reportDegraded(onDegraded, "spec_synthesis", err);
   }
 
   return {

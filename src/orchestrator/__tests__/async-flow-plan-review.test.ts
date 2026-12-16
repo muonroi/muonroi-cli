@@ -1021,6 +1021,38 @@ describe("durable nonblocking root Flow plan review", () => {
     expect(snapshot()).toEqual(before);
     expect(canExecute(cwd, "heavy").allowed).toBe(false);
   });
+  it("F3: a degraded council trace travels to readPlanReview and the delegation result says so", async () => {
+    const started = await manager.startPlanReview({ depth: "heavy", revisionCycle: 0 }, options);
+    const { saveDelegationCouncilTrace } = await import("../delegations.js");
+    const degraded = [
+      { phase: "panel_select", reason: "insufficient_quota" },
+      { phase: "plan_debate", reason: "insufficient_quota" },
+    ];
+    await saveDelegationCouncilTrace(jobPath(), {
+      topic: "plan review",
+      spec: { problemStatement: "p", constraints: [], successCriteria: [], scope: "", rawQA: [] },
+      debatePlan: {
+        intentSummary: "(planner unavailable — using generic stances)",
+        stances: [],
+        outputShape: { kind: "decision", sections: [], guardrails: [] },
+      },
+      leaderModel: "fixture-model",
+      participants: [],
+      finalPositions: [],
+      archive: [],
+      synthesis: verdict("approve"),
+      confidence: { level: "low", evidenceDensity: 0.9, rounds: 1 },
+      degraded,
+      stats: { calls: 1, durationMs: 1, phases: [] },
+      timestamp: new Date(0).toISOString(),
+    });
+    await completeDelegation(jobPath(), verdict("approve"));
+    const record = await loadDelegation(jobPath());
+    const output = await readForMain(started.delegation!.id);
+    expect(output).toContain("DEGRADED: panel_select, plan_debate");
+    const read = await manager.readPlanReview({ jobId: record.id, resultVersion: record.resultVersion! });
+    expect(read.degraded).toEqual(degraded);
+  });
   it("host-ACKs a plan review once main has read its findings dossier, without paging the prose result to its end", async () => {
     const started = await manager.startPlanReview({ depth: "heavy", revisionCycle: 0 }, options);
     await completeDelegation(jobPath(), verdict("approve"));

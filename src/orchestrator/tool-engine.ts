@@ -548,6 +548,8 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
       externalTopic?: boolean;
       skipPil?: boolean;
       synthesisOutputContract?: string;
+      /** F3 — the run's council record (carries `degraded`), handed over before persistence. */
+      onCouncilRecord?: import("../council/index.js").RunCouncilOptions["onCouncilRecord"];
       abortSignal?: AbortSignal;
     },
   ): AsyncGenerator<StreamChunk, void, unknown>;
@@ -1241,6 +1243,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // synthesis (orchestrator.setLastSynthesis) cannot return a STALE
             // synthesis from a prior council run.
             deps.councilManager.setLastSynthesis(null);
+            // F3 — the plan review must know when the council's leader steps
+            // fell back; the synthesis text alone cannot say so.
+            let councilDegraded: import("../council/types.js").CouncilDegradedStep[] = [];
             const gen = deps.runCouncilV2(topic, {
               infrastructure: true,
               abortSignal: combineAbortSignals(signal, abortSignal),
@@ -1255,6 +1260,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // this call site's behaviour is unchanged by the C2 flag split.
               suppressPreDebateCards: true,
               suppressPostDebate: true,
+              onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
+                councilDegraded = record.degraded ?? [];
+              },
             });
             // Capture a tail of content chunks so an empty-synthesis failure
             // (provider unreachable / sub-phase fail-open / abort — all of which
@@ -1279,7 +1287,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   `${lastContentHint ? ` (last council chunk: ${lastContentHint})` : ""}`,
               );
             }
-            return synthesis;
+            return councilDegraded.length > 0 ? { synthesis, degraded: councilDegraded } : synthesis;
           },
         });
         // Top-level cumulative cap state. We accumulate the raw tool set

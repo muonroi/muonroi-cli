@@ -3,6 +3,7 @@ import { execFile, spawn } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
+import { formatDegradedLine } from "../council/degraded.js";
 import { getModelInfo } from "../models/registry.js";
 import {
   isRateLimitError,
@@ -801,11 +802,15 @@ export class DelegationManager {
       assertPlanReviewCurrent(this.getCwd(), record.planReview!);
     };
     await assertCurrent();
+    // F3 — the council that produced the judged synthesis: the source council
+    // for a revalidation, this job otherwise.
+    const degraded = (original?.source ?? record).councilTrace?.degraded;
     return {
       synthesis,
       binding: record.planReview,
       assertCurrent,
       requiresAdjudication: true,
+      ...(degraded?.length ? { degraded } : {}),
       ...(record.planRevalidation
         ? {
             revalidation: {
@@ -1318,6 +1323,7 @@ export class DelegationManager {
         const acknowledged = current.acknowledgedVersion === current.resultVersion;
         const accepted = current.acceptance ? await this.acceptanceIsCurrent(current) : false;
         const handling = [
+          ...councilDegradedNotice(current),
           ...((current.status === "error" || current.status === "cancelled") && !current.failureRecovery
             ? [failureRecoveryGuidance(workerFailureRecovery(current))]
             : []),
@@ -2672,6 +2678,19 @@ export function withoutInlineResults(notice: string): string {
   return `${notice.slice(0, begin)}[result delivered inline in the completion notice above]${notice.slice(end + INLINE_RESULT_END.length)}`;
 }
 
+/**
+ * F3 — a council job whose leader control steps fell back says so wherever main
+ * reads it. Its verdict is never plan admission (flow_plan_review refuses it).
+ */
+function councilDegradedNotice(record: StoredDelegation): string[] {
+  const line = formatDegradedLine(record.councilTrace?.degraded);
+  if (!line) return [];
+  return [
+    `Council ${line} — leader control steps fell back to defaults (${record.councilTrace!.degraded!.map((d) => `${d.phase}: ${d.reason}`).join("; ")}). ` +
+      "Its verdict is not plan admission; completing it records a degraded review and a rerun is required.",
+  ];
+}
+
 function formatNotification(record: StoredDelegation, output?: string, inlineChars = inlineResultChars()): string {
   const title = record.title || record.description || record.id;
   const summary = record.summary || (record.error ? createSummary(record.error) : "No summary available.");
@@ -2683,6 +2702,7 @@ function formatNotification(record: StoredDelegation, output?: string, inlineCha
     ...(failedVerification ? [`Review blocked: ${failedVerification}`] : []),
     `Title: ${title}`,
     `Summary: ${summary}`,
+    ...councilDegradedNotice(record),
   ];
   if (record.writeConflictPaths?.length)
     lines.push(`Writes refused after the file changed on disk: ${JSON.stringify(record.writeConflictPaths)}`);

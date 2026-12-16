@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { formatDegradedLine } from "../council/degraded.js";
 import type { CouncilMemoryRecord } from "../council/types.js";
 import { isLinkFreeBelow } from "../utils/link-free-path.js";
 import { verdictFindings } from "../workflow/review-findings.js";
@@ -45,6 +46,11 @@ export function writeCouncilReport(
       "A plan risk is conditional, not a reproduced implementation failure. Reproduction instructions below have NOT been executed by this packaging step.",
       `Captured native tool calls: ${record.toolArtifacts?.length ?? 0}. Zero captures means there is no host tool execution proof.`,
       `Participant trace: ${record.councilTrace ? "captured from this council run" : "unavailable (legacy or incomplete run); do not infer role coverage"}.`,
+      ...(formatDegradedLine(record.councilTrace?.degraded)
+        ? [
+            `Council ${formatDegradedLine(record.councilTrace?.degraded)}: leader control steps fell back to defaults (see participants.json "degraded"). This verdict is not plan admission; a rerun is required.`,
+          ]
+        : []),
       "",
       "- leader.md: final leader synthesis (model claims)",
       "- findings.json: claim IDs, blocking/advisory classification, references and closure conditions",

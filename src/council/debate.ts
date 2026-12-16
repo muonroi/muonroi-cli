@@ -24,6 +24,7 @@ import {
   writeDebateCheckpoint,
 } from "./debate-checkpoint.js";
 import { resolveDebateSummary } from "./debate-summary.js";
+import { reportDegraded } from "./degraded.js";
 import { pickCouncilTaskModel } from "./leader.js";
 import { councilStreamLivenessReader, tracedAsync, tracedGenerate } from "./llm.js";
 import { createPanelLedger, LEADER_LEDGER_ROLE } from "./panel-ledger.js";
@@ -42,6 +43,7 @@ import type {
   ClarifiedSpec,
   CouncilCallUsage,
   CouncilConfig,
+  CouncilDegradedSink,
   CouncilLLM,
   CouncilParticipant,
   DebateStance,
@@ -920,7 +922,7 @@ export async function* runDebate(
       : researchSkipOverride
         ? false
         : (leaderNeedsResearch ??
-          (yield* evaluateResearchNeed(spec, leaderModelId, conversationContext, llm, costAware)));
+          (yield* evaluateResearchNeed(spec, leaderModelId, conversationContext, llm, costAware, config.onDegraded)));
 
   if (researchSkipOverride) {
     yield {
@@ -1971,6 +1973,10 @@ export async function* runDebate(
       lastCriteriaDeferred,
       lastCriteriaEvidence,
     );
+    // F3 — the leader's own evaluation failure, if any (reported once the
+    // fallback loop below has run, so the entry says whether it recovered).
+    let leaderEvalFailed = false;
+    let leaderEvalFailure: unknown;
     let evaluation = yield* evaluateDebate(
       spec,
       allExchangeText,
@@ -1984,6 +1990,10 @@ export async function* runDebate(
       (usage, modelUsed) => panelLedger.recordUsage(LEADER_LEDGER_ROLE, modelUsed, usage, `evaluate r${round}`),
       priorVerdicts,
       roundItemFocus?.text,
+      (err) => {
+        leaderEvalFailed = true;
+        leaderEvalFailure = err;
+      },
     );
     panelLedger.recordTurn(LEADER_LEDGER_ROLE, leaderModelId);
     // Eval robustness: the leader's cost-tier eval model can be on a flaky proxy
@@ -1999,7 +2009,12 @@ export async function* runDebate(
       let firstTried: string | null = null;
       try {
         firstTried = pickCouncilTaskModel("evaluate_round", leaderModelId, costAware);
-      } catch {
+      } catch (err) {
+        logger.warn("orchestrator", "[council] eval fallback skipped: evaluate_round model unresolvable", {
+          round,
+          leaderModelId,
+          error: describeError(err).message,
+        });
         firstTried = null;
       }
       if (firstTried) {
@@ -2026,6 +2041,16 @@ export async function* runDebate(
           if (evaluation) break;
         }
       }
+    }
+    if (leaderEvalFailed) {
+      const { message } = describeError(leaderEvalFailure);
+      reportDegraded(
+        config.onDegraded,
+        "evaluate",
+        new Error(
+          `round ${round}: ${message}${evaluation ? " (recovered on a fallback model)" : " (evaluation unavailable)"}`,
+        ),
+      );
     }
 
     if (evaluation) {
@@ -2550,7 +2575,12 @@ export async function* runDebate(
           startedAt: sumStart,
           detail: headline,
         });
-      } catch {
+      } catch (err) {
+        // Mechanical condensation (not a leader decision): the prior summary is kept.
+        logger.warn("orchestrator", `[council] round ${round} summary failed, skipped`, {
+          round,
+          error: describeError(err).message,
+        });
         yield phaseDone({
           phaseId: sumPhaseId,
           kind: "summary",
@@ -2738,7 +2768,11 @@ export async function* runDebate(
           maxTokens: 512,
         });
         yield phaseDone({ phaseId: closeId, kind: "summary", label: "Closing summary", startedAt: closeStart });
-      } catch {
+      } catch (err) {
+        // Falls through to the deterministic summary below.
+        logger.warn("orchestrator", "[council] closing summary failed, using the deterministic summary", {
+          error: describeError(err).message,
+        });
         yield phaseDone({
           phaseId: closeId,
           kind: "summary",
@@ -2796,6 +2830,8 @@ export async function* evaluateResearchNeed(
   conversationContext: string,
   llm: CouncilLLM,
   costAware = false,
+  /** F3 — receives a `research_need` entry when the decision falls back to "research needed". */
+  onDegraded?: CouncilDegradedSink,
 ): AsyncGenerator<StreamChunk, boolean, unknown> {
   try {
     const modelId = pickCouncilTaskModel("research_need", leaderModelId, costAware);
@@ -2816,6 +2852,13 @@ export async function* evaluateResearchNeed(
       const parsed = JSON.parse(match[0]) as { needsResearch?: boolean };
       return parsed.needsResearch === true;
     }
+    // Same default as the catch below, previously silent.
+    const reason = `leader returned no JSON object (${raw.length} chars); defaulting to research`;
+    logger.error("orchestrator", `[council] research-need evaluation: ${reason}`, {
+      leaderModelId,
+      rawHead: raw.slice(0, 160),
+    });
+    reportDegraded(onDegraded, "research_need", new Error(reason));
   } catch (err) {
     // Default to research for safety — but name the failure (council probe:
     // this leader call failed silently on the wrong credential).
@@ -2827,6 +2870,7 @@ export async function* evaluateResearchNeed(
       errorType: described.type,
       status: described.status,
     });
+    reportDegraded(onDegraded, "research_need", err);
   }
   return true;
 }
@@ -2871,6 +2915,8 @@ async function* evaluateDebate(
    * to `buildLeaderEvaluationPrompt`'s own `focus` field.
    */
   itemFocusText?: string,
+  /** F3 — told WHY this attempt produced no evaluation (call failure, no JSON, parse failure). */
+  onFailure?: (err: unknown) => void,
 ): AsyncGenerator<StreamChunk, LeaderEvaluation | null, unknown> {
   try {
     const { system, prompt } = buildLeaderEvaluationPrompt({
@@ -2947,6 +2993,7 @@ async function* evaluateDebate(
       `[council] round-${round} eval: no JSON object in output from ${modelOverride ?? leaderModelId} ` +
         `(${raw.length} chars): ${raw.slice(0, 160).replace(/\s+/g, " ")}`,
     );
+    onFailure?.(new Error(`no JSON object in evaluation output (${raw.length} chars)`));
   } catch (err) {
     // F3a — parse or generate failure. Log with context instead of swallowing:
     // which model, which round, the message. The debate still continues (returns
@@ -2957,6 +3004,7 @@ async function* evaluateDebate(
       ...fields,
       stack: (err as Error)?.stack?.split("\n").slice(0, 3),
     });
+    onFailure?.(err);
   }
   return null;
 }

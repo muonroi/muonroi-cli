@@ -18,6 +18,7 @@
  * criteria) must not collide.
  */
 import { z } from "zod";
+import type { CouncilDegradedStep } from "../council/types.js";
 import { logger } from "../utils/logger.js";
 
 export const CouncilFindingSchema = z
@@ -60,7 +61,27 @@ export const PlanCouncilVerdictSchema = z.object({
   findings: z.array(CouncilFindingSchema).optional(),
 });
 
-export type PlanCouncilVerdict = z.infer<typeof PlanCouncilVerdictSchema>;
+export type PlanCouncilVerdict = z.infer<typeof PlanCouncilVerdictSchema> & {
+  /**
+   * F3 — host-stamped, never model-controlled (the schema strips a model's own
+   * `degraded` key). True when the council record behind this verdict says a
+   * leader control step fell back; such a verdict is never plan admission.
+   * Absent = not degraded (every pre-F3 record).
+   */
+  degraded?: true;
+  degradedPhases?: string[];
+};
+
+/** Host facts about the council run that produced the verdict text. */
+export interface StructuredVerdictHostContext {
+  /** The council record's `degraded` list (CouncilMemoryRecord.degraded). */
+  degraded?: readonly CouncilDegradedStep[];
+}
+
+function stampHost(verdict: PlanCouncilVerdict, host?: StructuredVerdictHostContext): PlanCouncilVerdict {
+  const phases = [...new Set((host?.degraded ?? []).map((step) => step.phase))];
+  return phases.length > 0 ? { ...verdict, degraded: true, degradedPhases: phases } : verdict;
+}
 
 /** Validate + coerce a candidate JSON object to the verdict shape, or null. */
 function validate(candidate: unknown, issues: string[]): PlanCouncilVerdict | null {
@@ -147,15 +168,18 @@ function tryJson(s: string, issues: string[]): PlanCouncilVerdict | null {
  * Returns null when no valid verdict block is found — caller MUST treat null
  * as "parse failed" (conservative revise), never as "approve".
  */
-export function extractStructuredVerdict(raw: string): PlanCouncilVerdict | null {
-  return inspectStructuredVerdict(raw).verdict;
+export function extractStructuredVerdict(raw: string, host?: StructuredVerdictHostContext): PlanCouncilVerdict | null {
+  return inspectStructuredVerdict(raw, host).verdict;
 }
 
 /** Schema diagnostics preserve fail-closed admission without guessing from prose. */
-export function inspectStructuredVerdict(raw: string): { verdict: PlanCouncilVerdict | null; issues: string[] } {
+export function inspectStructuredVerdict(
+  raw: string,
+  host?: StructuredVerdictHostContext,
+): { verdict: PlanCouncilVerdict | null; issues: string[] } {
   const issues: string[] = [];
   const result = (verdict: PlanCouncilVerdict | null) => ({
-    verdict,
+    verdict: verdict ? stampHost(verdict, host) : null,
     issues: verdict ? [] : [...new Set(issues)].slice(0, 12),
   });
   if (!raw || !raw.trim()) return result(null);

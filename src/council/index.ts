@@ -31,6 +31,7 @@ import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import { detectOutOfStackProposals, writeDecisionsLock } from "./decisions-lock.js";
+import { capConfidenceForDegraded, degradedPhases, formatDegradedLine, reportDegraded } from "./degraded.js";
 import { INTENT_COPY, parseIntentAnswer } from "./intent-card.js";
 import { buildLaunchCard, cheapRunShape, EDIT_SPEC_OPTION_VALUE } from "./launch-card.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "./leader.js";
@@ -974,6 +975,14 @@ export async function* runCouncil(
     if (!options?.sprintPlanningMode) yield { type: "done" };
   };
 
+  // F3 — every leader control step that falls back to a default lands here.
+  // Non-empty caps the record's confidence at "low", adds a visible DEGRADED
+  // line, and keeps a plan review from treating the verdict as admission.
+  const degraded: import("./types.js").CouncilDegradedStep[] = [];
+  const onDegraded = (step: import("./types.js").CouncilDegradedStep): void => {
+    degraded.push(step);
+  };
+
   // ── Resolve models ──────────────────────────────────────────────────────────
   const leaderResolution = await resolveLeaderModelDetailed(sessionModelId);
   const leaderModelId = leaderResolution.modelId;
@@ -985,10 +994,15 @@ export async function* runCouncil(
   if (participants.length >= 2 && isTaskAwarePanelEnabled()) {
     try {
       const pool = await buildCouncilCandidatePool(participants);
-      const taskAware = yield* selectTaskAwarePanel({ topic, pool, leaderModelId, llm });
+      const taskAware = yield* selectTaskAwarePanel({ topic, pool, leaderModelId, llm, onDegraded });
       if (taskAware && taskAware.length >= 2) participants = taskAware;
-    } catch {
-      /* fail-open — keep the default roster */
+    } catch (err) {
+      // Fail-open — keep the default roster, but never silently.
+      logger.error("orchestrator", "[council] task-aware panel selection threw, keeping the default roster", {
+        leaderModelId,
+        error: describeError(err).message,
+      });
+      reportDegraded(onDegraded, "panel_select", err);
     }
   }
 
@@ -1132,6 +1146,7 @@ export async function* runCouncil(
         // Same hint the debate research phase gets — so scope research and
         // debate research resolve the mode identically (research-mode.ts).
         repoIsEmpty,
+        onDegraded,
       );
       let clarifyResult: IteratorResult<StreamChunk, ClarifiedSpec>;
       do {
@@ -1163,6 +1178,7 @@ export async function* runCouncil(
             llm,
             costAware,
             participants.map((p) => p.model),
+            onDegraded,
           );
           let inferResult: IteratorResult<StreamChunk, ClarifiedSpec>;
           do {
@@ -1191,6 +1207,7 @@ export async function* runCouncil(
               stack: (err as Error)?.stack?.split("\n").slice(0, 3),
             },
           );
+          reportDegraded(onDegraded, "spec_synthesis", err);
         }
       }
       yield { type: "content", content: `\n> Auto-council: skipping clarification (PIL pre-classified).\n` };
@@ -1284,7 +1301,7 @@ export async function* runCouncil(
     yield { type: "council_meta", councilMeta: { researchMode: false } };
   } else {
     try {
-      const needGen = evaluateResearchNeed(spec, leaderModelId, conversationContext, llm, costAware);
+      const needGen = evaluateResearchNeed(spec, leaderModelId, conversationContext, llm, costAware, onDegraded);
       let needStep: IteratorResult<StreamChunk, boolean>;
       do {
         needStep = await needGen.next();
@@ -1309,6 +1326,7 @@ export async function* runCouncil(
     } catch (err) {
       // fail-open — leaderNeedsResearch stays undefined so runDebate re-evaluates.
       console.error(`[council] research-need pre-check failed (fail-open): ${(err as Error)?.message}`);
+      reportDegraded(onDegraded, "research_need", err);
     }
   }
 
@@ -1344,6 +1362,7 @@ export async function* runCouncil(
     pilCtx?.taskType ?? undefined,
     pilCtx?.complexityTier ?? undefined,
     options?.signal,
+    onDegraded,
   );
   let planStep: IteratorResult<StreamChunk, import("./types.js").DebatePlan>;
   do {
@@ -1572,6 +1591,7 @@ export async function* runCouncil(
       signal: options?.signal,
       researchSkipOverride,
       leaderNeedsResearch,
+      onDegraded,
       repoIsEmpty,
       externalTopic,
       // S1 — a "cheap run" pick at the launch card flips this on for the debate.
@@ -1753,6 +1773,22 @@ export async function* runCouncil(
     return null;
   }
   let { outcome, plan, synthesisText } = planResult.value;
+  // F3 — say it where the verdict is read. Every leader control step has run by
+  // now (panel, research need, plan, round evals), so the list is complete.
+  if (degraded.length > 0) {
+    logger.warn("orchestrator", "[council] degraded run: leader control steps fell back", {
+      leaderModelId,
+      degraded,
+    });
+    yield {
+      type: "content",
+      content:
+        `\n> **${formatDegradedLine(degraded)}** — leader control step(s) fell back to defaults; confidence is capped at low ` +
+        `and this verdict does not count as plan admission. Re-run when the leader is healthy.\n` +
+        degraded.map((d) => `>   - ${d.phase}: ${d.reason}`).join("\n") +
+        "\n",
+    };
+  }
   // `let`, not `const`: sprintPlanningMode re-invokes `runPlanning` a SECOND
   // time (the plan-lock re-synthesis below) and reassigns `synthesisText` from
   // that call's result — this must track the reason for THAT run's failure,
@@ -1898,38 +1934,49 @@ export async function* runCouncil(
       // the debate model tripped the tool-verification circuit breaker and ran
       // tool-free, so no claims could be grounded). Session 65b66c99ed36.
       const confidenceNotMeasured = !synthesisFailed && (taggedClaims === 0 || evidenceDensity === 0);
-      const confidenceLevel: "high" | "medium" | "low" = synthesisFailed
+      // Density-only level: drives the badge/reason wording. `confidenceLevel`
+      // (capped at "low" for a degraded run, F3) drives every decision below.
+      const densityLevel: "high" | "medium" | "low" = synthesisFailed
         ? "low"
         : evidenceDensity >= 0.6
           ? "high"
           : evidenceDensity >= 0.3
             ? "medium"
             : "low";
+      const confidenceLevel: "high" | "medium" | "low" = capConfidenceForDegraded(densityLevel, degraded);
 
       // When synthesis genuinely failed, asking blind clarification questions
       // ("what should go in Agreed Approach?") is useless — the user can't be
       // expected to do the synthesizer's job. Surface WHY confidence is low
       // and offer concrete recovery actions instead.
-      const confidenceReason: string = synthesisFailed
+      const confidenceReasonBase: string = synthesisFailed
         ? (synthesisFailReason ??
           "The synthesizer produced no usable output. The debate exchanges above are still readable, but no structured outcome could be extracted.")
         : confidenceNotMeasured
           ? "The debate produced no explicitly tagged claims ([CONFIRMED]/[REFUTED]/[UNVERIFIED]), so evidence grounding could not be measured — this is NOT a 0% score. The exchanges above may still be substantive; read them directly, or re-run with research enabled to force citations."
-          : confidenceLevel === "low"
+          : densityLevel === "low"
             ? `Only ${(evidenceDensity * 100).toFixed(0)}% of claims in the final round carried citations or were resolved — most positions remained asserted without backing evidence.`
-            : confidenceLevel === "medium"
+            : densityLevel === "medium"
               ? `${(evidenceDensity * 100).toFixed(0)}% of claims carried citations or were resolved — some open points remain.`
               : `${(evidenceDensity * 100).toFixed(0)}% of claims were cited or resolved.`;
+      const confidenceReason: string =
+        degraded.length > 0
+          ? `Leader control steps fell back to defaults (${degraded.map((d) => `${d.phase}: ${d.reason}`).join("; ")}), so confidence is capped at low. ${confidenceReasonBase}`
+          : confidenceReasonBase;
 
-      const confidenceBadge = synthesisFailed
+      const degradedBadge = formatDegradedLine(degraded);
+      const confidenceBadgeBase = synthesisFailed
         ? `❌ Synthesis failed — confidence cannot be computed`
         : confidenceNotMeasured
           ? `◐ Confidence not measured — the debate emitted no tagged claims`
-          : confidenceLevel === "high"
+          : densityLevel === "high"
             ? `✅ High confidence (evidence density ${evidenceDensity.toFixed(2)})`
-            : confidenceLevel === "medium"
+            : densityLevel === "medium"
               ? `⚠ Medium confidence (evidence density ${evidenceDensity.toFixed(2)})`
               : `⚠ Low confidence (evidence density ${evidenceDensity.toFixed(2)})`;
+      const confidenceBadge = degradedBadge
+        ? `⚠ ${degradedBadge} — confidence capped at low (${confidenceBadgeBase})`
+        : confidenceBadgeBase;
 
       // F1 — did the debate actually satisfy its PINNED success criteria? This is
       // distinct from evidence density (a confidently-worded synthesis can still
@@ -2865,8 +2912,10 @@ export async function* runCouncil(
   // Detached councils have no session row. Emit the same actual participants,
   // stances and round contributions to the host before optional DB persistence.
   const evidenceDensityPersist = debateState.finalEvidenceDensity ?? 0;
-  const confidenceLevelPersist: "high" | "medium" | "low" =
-    evidenceDensityPersist >= 0.6 ? "high" : evidenceDensityPersist >= 0.3 ? "medium" : "low";
+  const confidenceLevelPersist: "high" | "medium" | "low" = capConfidenceForDegraded(
+    evidenceDensityPersist >= 0.6 ? "high" : evidenceDensityPersist >= 0.3 ? "medium" : "low",
+    degraded,
+  );
   const councilRecord: import("./types.js").CouncilMemoryRecord = {
     topic,
     spec,
@@ -2881,6 +2930,7 @@ export async function* runCouncil(
       evidenceDensity: evidenceDensityPersist,
       rounds: debateState.roundCount,
     },
+    degraded: [...degraded],
     stats: { calls: stats.calls, durationMs: Date.now() - stats.startMs, phases: stats.phases },
     timestamp: new Date().toISOString(),
   };
@@ -2934,6 +2984,7 @@ export async function* runCouncil(
             synthesisExcerpt: synthesisText.slice(0, 1500),
             evidenceDensity: evidenceDensityPersist,
             confidenceLevel: confidenceLevelPersist,
+            degradedPhases: degradedPhases(degraded),
             recommendation: outcome?.recommendation?.slice(0, 400) ?? null,
             agreedCount: outcome?.agreed?.length ?? 0,
           },

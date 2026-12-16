@@ -171,3 +171,34 @@ describe("extractStructuredVerdict", () => {
     expect(VERDICT_OUTPUT_CONTRACT).toContain("block");
   });
 });
+
+describe("F3 — host-stamped degraded marker", () => {
+  const RAW = '```council-verdict\n{"verdict":"approve","concerns":[]}\n```';
+
+  it("carries degraded: true and the phases when the council record was degraded", () => {
+    const parsed = extractStructuredVerdict(RAW, {
+      degraded: [
+        { phase: "panel_select", reason: "quota" },
+        { phase: "panel_select", reason: "quota again" },
+        { phase: "plan_debate", reason: "quota" },
+      ],
+    });
+    expect(parsed).toMatchObject({
+      verdict: "approve",
+      degraded: true,
+      degradedPhases: ["panel_select", "plan_debate"],
+    });
+  });
+
+  it("an old / healthy record (no or empty degraded) is not degraded", () => {
+    expect(extractStructuredVerdict(RAW)?.degraded).toBeUndefined();
+    expect(extractStructuredVerdict(RAW, { degraded: [] })?.degraded).toBeUndefined();
+  });
+
+  it("a model cannot set or clear the host-owned marker", () => {
+    const forged = '```council-verdict\n{"verdict":"approve","concerns":[],"degraded":false}\n```';
+    expect(extractStructuredVerdict(forged, { degraded: [{ phase: "evaluate", reason: "x" }] })?.degraded).toBe(true);
+    const claimed = '```council-verdict\n{"verdict":"approve","concerns":[],"degraded":true}\n```';
+    expect(extractStructuredVerdict(claimed)?.degraded).toBeUndefined();
+  });
+});

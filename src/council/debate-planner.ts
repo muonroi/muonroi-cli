@@ -7,11 +7,13 @@ import { describeError } from "../utils/describe-error.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { type CouncilExperienceMode, getProviderStallTimeoutMs } from "../utils/settings.js";
+import { reportDegraded } from "./degraded.js";
 import { ensureCouncilFactory, tracedGenerate } from "./llm.js";
 import { buildDebatePlanPrompt } from "./prompts.js";
 import { differentiateOverlappingStances } from "./stance-overlap.js";
 import type {
   ClarifiedSpec,
+  CouncilDegradedSink,
   CouncilLLM,
   DebatePlan,
   DebateStance,
@@ -186,6 +188,7 @@ export async function* planDebate(
   taskType?: string, // CQ-11: task type from PIL (e.g. "architecture", "bugfix")
   complexityTier?: string, // CQ-11: complexity tier from PIL (e.g. "heavy", "medium", "light")
   signal?: AbortSignal, // user-abort signal — threaded into the direct generateObject attempt
+  onDegraded?: CouncilDegradedSink, // F3 — receives a `plan_debate` entry when FALLBACK_PLAN is used
 ): AsyncGenerator<StreamChunk, DebatePlan, unknown> {
   const eeSnippets = eeWarnings?.map((w) => w.text).filter(Boolean) ?? [];
   const { system: baseSystem, prompt } = buildDebatePlanPrompt(spec);
@@ -238,6 +241,9 @@ export async function* planDebate(
       error: err instanceof Error ? err.message : String(err),
     });
   }
+
+  // F3 — why the debate ends up on FALLBACK_PLAN (last failure wins).
+  let fallbackCause: unknown;
 
   // Attempt 1: generateObject with Zod schema
   try {
@@ -292,6 +298,7 @@ export async function* planDebate(
     // T-15-07: Slice error to 200 chars to prevent prompt blowout from verbose Zod errors
     const structured = describeError(structuredErr);
     const schemaFeedback = structured.message;
+    fallbackCause = new Error(`retry returned no usable plan; first attempt: ${structured.message}`);
     logger.warn("orchestrator", "[council/plan_debate] structured attempt failed, retrying with schema feedback", {
       leaderModelId,
       ...structured,
@@ -311,7 +318,12 @@ export async function* planDebate(
       });
       const retryParsed = parsePlan(retryRaw);
       if (retryParsed) return finalizePlan(retryParsed);
+      logger.error("orchestrator", "[council/plan_debate] retry returned no usable plan, using the fallback plan", {
+        leaderModelId,
+        rawHead: retryRaw.slice(0, 200),
+      });
     } catch (retryErr) {
+      fallbackCause = retryErr;
       const described = describeError(retryErr);
       logger.error("orchestrator", "[council/plan_debate] retry failed, using the fallback plan", {
         leaderModelId,
@@ -325,6 +337,7 @@ export async function* planDebate(
   }
 
   // All attempts exhausted — return fallback
+  reportDegraded(onDegraded, "plan_debate", fallbackCause);
   return finalizePlan(FALLBACK_PLAN);
 }
 

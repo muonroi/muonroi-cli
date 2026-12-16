@@ -13,9 +13,10 @@
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import type { ModelRole } from "../utils/settings.js";
+import { reportDegraded } from "./degraded.js";
 import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
-import type { CouncilLLM } from "./types.js";
+import type { CouncilDegradedSink, CouncilLLM } from "./types.js";
 
 const ALL_ROLES: ModelRole[] = ["implement", "verify", "research"];
 
@@ -38,8 +39,10 @@ export async function* selectTaskAwarePanel(opts: {
   pool: CouncilCandidate[];
   leaderModelId: string;
   llm: CouncilLLM;
+  /** F3 — one `panel_select` entry per branch that keeps the default roster after a leader call. */
+  onDegraded?: CouncilDegradedSink;
 }): AsyncGenerator<StreamChunk, Array<{ role: ModelRole; model: string }> | null, unknown> {
-  const { topic, pool, leaderModelId, llm } = opts;
+  const { topic, pool, leaderModelId, llm, onDegraded } = opts;
   if (pool.length < 2) return null;
 
   const poolList = pool
@@ -70,6 +73,7 @@ export async function* selectTaskAwarePanel(opts: {
       poolSize: pool.length,
       ...fields,
     });
+    reportDegraded(onDegraded, "panel_select", err);
     return null;
   }
 
@@ -79,6 +83,7 @@ export async function* selectTaskAwarePanel(opts: {
       leaderModelId,
       rawHead: raw.slice(0, 200),
     });
+    reportDegraded(onDegraded, "panel_select", new Error("leader returned no JSON object; kept the default roster"));
     return null;
   }
   let parsed: { members?: Array<{ model?: unknown }> };
@@ -89,6 +94,7 @@ export async function* selectTaskAwarePanel(opts: {
       `[council/panel-select] leader selection JSON parse failed, keeping default roster: ${err instanceof Error ? err.message : String(err)}`,
       { leaderModelId, rawHead: match[0].slice(0, 200) },
     );
+    reportDegraded(onDegraded, "panel_select", err);
     return null;
   }
 
@@ -99,7 +105,13 @@ export async function* selectTaskAwarePanel(opts: {
     if (id && valid.has(id) && !picked.includes(id)) picked.push(id);
     if (picked.length >= 4) break;
   }
-  if (picked.length < 2) return null;
+  if (picked.length < 2) {
+    // Same fallback as the branches above (default roster), previously silent.
+    const reason = `leader selected ${picked.length} valid model id(s) from a pool of ${pool.length}; kept the default roster`;
+    console.error(`[council/panel-select] ${reason}`, { leaderModelId, rawHead: match[0].slice(0, 200) });
+    reportDegraded(onDegraded, "panel_select", new Error(reason));
+    return null;
+  }
 
   // Roles are internal cost-tier routing slots (hidden from UI); assign cyclically.
   return picked.map((model, i) => ({ role: ALL_ROLES[i % ALL_ROLES.length], model }));

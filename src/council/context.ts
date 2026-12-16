@@ -1,5 +1,7 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
+import { logger } from "../utils/logger.js";
+import { formatDegradedLine } from "./degraded.js";
 import type { CouncilMemoryRecord } from "./types.js";
 
 interface MessageLike {
@@ -223,7 +225,11 @@ function formatCouncilMemoryDigest(raw: string): string {
   let parsed: Partial<CouncilMemoryRecord> | null = null;
   try {
     parsed = JSON.parse(raw.slice(jsonStart)) as Partial<CouncilMemoryRecord>;
-  } catch {
+  } catch (err) {
+    // Not a JSON record (e.g. a plain [Council Decision] line) — render it as-is.
+    logger.debug("orchestrator", "[council/context] decision message is not a JSON record, rendering raw", {
+      error: (err as Error)?.message,
+    });
     return raw;
   }
   if (!parsed || typeof parsed !== "object") return raw;
@@ -235,6 +241,13 @@ function formatCouncilMemoryDigest(raw: string): string {
   if (parsed.confidence) {
     lines.push(
       `- confidence: **${parsed.confidence.level}** (evidence density ${parsed.confidence.evidenceDensity.toFixed(2)}, ${parsed.confidence.rounds} rounds)`,
+    );
+  }
+  // F3 — a record without `degraded` predates the field and reads as healthy.
+  const degradedLine = Array.isArray(parsed.degraded) ? formatDegradedLine(parsed.degraded) : "";
+  if (degradedLine) {
+    lines.push(
+      `- **${degradedLine}** — leader control steps fell back to defaults; not admissible as a plan review verdict`,
     );
   }
   if (Array.isArray(parsed.participants) && parsed.participants.length > 0) {

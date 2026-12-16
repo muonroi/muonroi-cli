@@ -160,7 +160,7 @@ interface ToolRegistryOpts {
    */
   sessionId?: string;
   planReviewBudget?: PlanReviewBudget;
-  runDebate?: (topic: string, abortSignal?: AbortSignal, synthesisOutputContract?: string) => Promise<string>;
+  runDebate?: import("../workflow/workflow-tools.js").FlowWorkflowToolOpts["runDebate"];
   /**
    * When true, the `convene_council` tool is registered so the agent can
    * convene the multi-model council on demand mid-turn. Set by the tool-engine

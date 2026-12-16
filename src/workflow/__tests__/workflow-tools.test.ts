@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as leader from "../../council/leader.js";
 import { loadCatalog } from "../../models/registry.js";
 import type { DeliverableReport } from "../../orchestrator/deliverable-gate.js";
 import { filterExecutionTools } from "../../orchestrator/orchestration-policy.js";
 import { BashTool } from "../../tools/bash.js";
 import { createBuiltinTools } from "../../tools/registry.js";
+import { planReviewBinding } from "../async-plan-review.js";
 import { ensurePlanningWorkspace } from "../config-bridge.js";
 import { planningArtifact } from "../paths.js";
 import { VERDICT_OUTPUT_CONTRACT } from "../verdict-schema.js";
@@ -76,6 +78,55 @@ describe("flow workflow tools registry", () => {
       expect(startPlanReview).toHaveBeenCalledWith(expect.objectContaining({ expectedCwd: target }), undefined);
       expect(existsSync(planningArtifact(tmp, "PLAN.md"))).toBe(false);
     } finally {
+      await bash.cleanup();
+    }
+  });
+  it.each([
+    { degraded: [{ phase: "panel_select", reason: "insufficient_quota" }], admitted: false },
+    { degraded: undefined, admitted: true },
+  ])("completing a background review with degraded=$degraded admits=$admitted", async ({ degraded, admitted }) => {
+    ensurePlanningWorkspace(tmp, "test-model");
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), "# Plan\n1. Edit src/a.ts\n2. Acceptance: bun test passes\n");
+    const binding = planReviewBinding(tmp, { depth: "standard", revisionCycle: 0 });
+    const leaderSpy = vi.spyOn(leader, "resolvePlanCouncilLeader").mockResolvedValue({ modelId: "test-model" });
+    const bash = new BashTool(tmp);
+    try {
+      const tools = createBuiltinTools(bash, "agent", {
+        modelId: "test-model",
+        depthTier: "standard",
+        executionRole: "orchestrator",
+        startPlanReview: vi.fn(async () => ({ success: true, output: "queued" })),
+        readPlanReview: async () => ({
+          synthesis: '```council-verdict\n{"verdict":"approve","concerns":[],"evidence":["PLAN.md"]}\n```',
+          requiresAdjudication: true,
+          binding,
+          assertCurrent: () => {},
+          ...(degraded ? { degraded } : {}),
+        }),
+      });
+      const raw = await tools.flow_plan_review!.execute!(
+        {
+          action: "complete",
+          jobId: "job-1",
+          resultVersion: "v1",
+          assessment: "Read the dossier; no open findings.",
+          decisions: [],
+        },
+        { toolCallId: "complete-degraded", messages: [] },
+      );
+      const out = JSON.parse(String(raw));
+      expect(out.planVerified).toBe(admitted);
+      expect(canExecute(tmp, "standard").allowed).toBe(admitted);
+      if (admitted) {
+        expect(out.degraded).toBeUndefined();
+      } else {
+        expect(out.degraded).toMatchObject({ phases: ["panel_select"], rerunRequired: true });
+        expect(out.review.degraded).toMatchObject({ phases: ["panel_select"] });
+        expect(out.message).toContain("DEGRADED");
+        expect(out.message).toContain("not plan admission");
+      }
+    } finally {
+      leaderSpy.mockRestore();
       await bash.cleanup();
     }
   });

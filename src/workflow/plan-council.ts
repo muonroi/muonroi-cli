@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { degradedPhases } from "../council/degraded.js";
 import { resolvePlanCouncilLeader } from "../council/leader.js";
+import type { CouncilDegradedStep } from "../council/types.js";
 import type { ToolResult } from "../types/index.js";
 import { buildCouncilContextBundle, type CouncilContextBundle } from "./council-context.js";
 import { getPlanReviewDebateRetries } from "./flags.js";
@@ -38,6 +40,15 @@ export interface PerspectiveResult {
   raw?: string;
 }
 
+/**
+ * F3 — a debate result that carries the host's record of leader fallbacks.
+ * A plain string (every pre-F3 caller) means "not degraded".
+ */
+export interface PlanDebateResult {
+  synthesis: string;
+  degraded?: CouncilDegradedStep[];
+}
+
 export interface PlanCouncilResult {
   reviewId?: string;
   concerns?: string[];
@@ -45,7 +56,10 @@ export interface PlanCouncilResult {
   perspectives: PerspectiveResult[];
   planReviewPath?: string;
   planVerifyPath?: string;
-  verdict: PerspectiveVerdict | "pass";
+  /** "degraded" = the council's leader control steps fell back; never admission, rerun required. */
+  verdict: PerspectiveVerdict | "pass" | "degraded";
+  /** Present only when `verdict === "degraded"`. */
+  degraded?: { phases: string[]; steps: CouncilDegradedStep[]; councilVerdict: PerspectiveVerdict | null };
   leaderModelId?: string;
   revisionRequired: boolean;
   /** Chars of FLOW context fed to council (telemetry — surfaces grounding quality). */
@@ -70,7 +84,7 @@ export interface PlanCouncilOpts {
   /** Optional LLM runner for perspective sub-agents (tests use heuristic when omitted). */
   runPerspectiveFn?: RunPerspectiveFn;
   revisionCycle?: number;
-  runDebate?: (topic: string, synthesisOutputContract?: string) => Promise<string>;
+  runDebate?: (topic: string, synthesisOutputContract?: string) => Promise<string | PlanDebateResult>;
   abortSignal?: AbortSignal;
 }
 
@@ -237,6 +251,112 @@ function recordConvergenceRound(
   }
 }
 
+/**
+ * F3 — a council whose leader control steps fell back is not a plan review.
+ * Its verdict (even "approve") is never admission: PLAN-VERIFY records
+ * `verdict: degraded` (the execute gate reads no pass), STATE stays unverified
+ * and the phase is left where it is. Its concerns are still surfaced — they are
+ * information — but the finding ledger and convergence history are untouched,
+ * so a degraded run can neither close nor re-raise findings, nor count as a
+ * non-converging round. Council probes 1/2 (2026-12-16).
+ */
+async function recordDegradedReview(input: {
+  opts: PlanCouncilOpts;
+  cwd: string;
+  reviewId: string;
+  revisionCycle: number;
+  leaderModelId: string;
+  bundle: CouncilContextBundle;
+  synthesis: string;
+  steps: CouncilDegradedStep[];
+}): Promise<PlanCouncilResult> {
+  const { opts, cwd, reviewId, revisionCycle, leaderModelId, bundle, synthesis, steps } = input;
+  const parsed = extractStructuredVerdict(synthesis, { degraded: steps });
+  const phases = degradedPhases(steps);
+  const councilVerdict = parsed?.verdict ?? null;
+  const concerns = parsed
+    ? [
+        ...parsed.concerns.map(String),
+        ...verdictFindings(parsed)
+          .filter((f) => f.status === "open")
+          .map((f) => `[${f.id}] ${f.claim}`),
+      ]
+    : ["Council leader did not emit a structured verdict block."];
+  const degradedLine = `DEGRADED: ${phases.join(", ")}`;
+  const stepLines = steps.map((s) => `- ${s.phase}: ${s.reason}`).join("\n");
+  console.error(
+    `[flow] plan-review council ${reviewId} degraded (${phases.join(", ")}) — not admitted; rerun required`,
+  );
+
+  const planReviewPath = planningArtifact(cwd, "PLAN-REVIEW.md");
+  const planVerifyPath = planningArtifact(cwd, "PLAN-VERIFY.md");
+  const reviewContent = [
+    "# PLAN-REVIEW",
+    "",
+    `Leader: \`${leaderModelId}\``,
+    `Revision cycle: ${revisionCycle}`,
+    `reviewId: ${reviewId}`,
+    `Verdict source: ${parsed ? "structured" : "parse-failed"} (council degraded — not admitted)`,
+    "",
+    `**${degradedLine}** — leader control steps fell back to defaults, so this council's verdict is not a plan review. Rerun required.`,
+    "",
+    stepLines,
+    "",
+    "## Council Debate Synthesis",
+    "",
+    synthesis.trim() || "No synthesis generated.",
+    "",
+    "## Merged Concerns",
+    "",
+    concerns.length ? concerns.map((c) => `- ${c}`).join("\n") : "- (none)",
+  ].join("\n");
+  const verifyContent = [
+    "# PLAN-VERIFY",
+    `reviewId: ${reviewId}`,
+    "",
+    "verdict: degraded",
+    "revisionRequired: no",
+    "rerunRequired: yes",
+    `degradedPhases: ${phases.join(", ")}`,
+    `degradedCouncilRecommendation: ${councilVerdict ?? "none"}`,
+    `verdictSource: ${parsed ? "structured" : "parse-failed"}`,
+    `verdictParseFailed: ${parsed ? "no" : "yes"}`,
+    `verdictOwner: ${opts.mainAssessment ? "main" : "council"}`,
+    "",
+    "## Summary",
+    `Council degraded — rerun required (${phases.join(", ")}). Its ${councilVerdict ?? "missing"} verdict is not plan admission; the concerns below are information only.`,
+    "",
+    "## Degraded steps",
+    stepLines,
+    "",
+    "## Concerns",
+    concerns.length ? concerns.map((c) => `- ${c}`).join("\n") : "- (none)",
+  ].join("\n");
+
+  opts.abortSignal?.throwIfAborted();
+  await opts.beforePersist?.();
+  writeFileSync(planReviewPath, reviewContent, "utf8");
+  writeFileSync(planVerifyPath, verifyContent, "utf8");
+  setStateField(cwd, "Plan Verified", "no");
+
+  return {
+    skipped: false,
+    perspectives: [],
+    planReviewPath,
+    planVerifyPath,
+    verdict: "degraded",
+    degraded: { phases, steps, councilVerdict },
+    leaderModelId,
+    revisionRequired: false,
+    contextBundleChars: bundle.totalChars,
+    hadPriorConcerns: bundle.hadPriorConcerns,
+    verdictSource: parsed ? "structured" : "parse-failed",
+    verdictParseFailed: !parsed,
+    reviewId,
+    concerns,
+  };
+}
+
 export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncilResult> {
   opts.abortSignal?.throwIfAborted();
   const { cwd, sessionModelId, depth, runPerspectiveFn, revisionCycle = 0 } = opts;
@@ -271,11 +391,14 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
     // perspective path so an autonomous /ideal run never bricks with 0 code.
     const maxRetries = getPlanReviewDebateRetries();
     let synthesis = "";
+    let degradedSteps: CouncilDegradedStep[] = [];
     let lastDebateError: string | undefined;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       opts.abortSignal?.throwIfAborted();
       try {
-        synthesis = (await opts.runDebate(topic, VERDICT_OUTPUT_CONTRACT)) ?? "";
+        const out = await opts.runDebate(topic, VERDICT_OUTPUT_CONTRACT);
+        synthesis = (typeof out === "string" ? out : out?.synthesis) ?? "";
+        degradedSteps = typeof out === "string" ? [] : (out?.degraded ?? []);
       } catch (err) {
         lastDebateError = (err as Error).message;
         console.error(`[flow] plan-review debate threw (attempt ${attempt + 1}/${maxRetries + 1}): ${lastDebateError}`);
@@ -305,6 +428,17 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
           `${lastDebateError ? ` (last error: ${lastDebateError})` : ""} — ` +
           `falling back to perspective review`,
       );
+    } else if (degradedSteps.length > 0) {
+      return await recordDegradedReview({
+        opts,
+        cwd,
+        reviewId,
+        revisionCycle,
+        leaderModelId: leader.modelId,
+        bundle,
+        synthesis,
+        steps: degradedSteps,
+      });
     } else {
       const parsed = extractStructuredVerdict(synthesis);
       const parseFailed = parsed === null;

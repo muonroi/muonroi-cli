@@ -254,6 +254,85 @@ describe("plan-council", () => {
     expect(result.verdictSource).toBe("structured");
   });
 
+  it("debate path: a DEGRADED council's approve is never admitted — recorded as rerun required", async () => {
+    tmp = mkdtempSync(join(tmpdir(), "pc-debate-degraded-"));
+    ensurePlanningWorkspace(tmp, SESSION_MODEL);
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), GOOD_PLAN, "utf8");
+
+    const result = await runPlanCouncil({
+      cwd: tmp,
+      sessionModelId: SESSION_MODEL,
+      depth: "standard",
+      runDebate: async () => ({
+        synthesis: [
+          "No blockers.",
+          "```council-verdict",
+          '{"verdict":"approve","concerns":[],"evidence":["PLAN.md covers retry"],"rationale":"plan is complete"}',
+          "```",
+        ].join("\n"),
+        degraded: [
+          { phase: "panel_select", reason: "insufficient_quota" },
+          { phase: "plan_debate", reason: "insufficient_quota" },
+        ],
+      }),
+    });
+
+    expect(result.verdict).toBe("degraded");
+    expect(result.degraded).toMatchObject({ phases: ["panel_select", "plan_debate"], councilVerdict: "approve" });
+    expect(readPlanVerifyVerdict(tmp)).toBeNull();
+    expect(canExecute(tmp, "standard").allowed).toBe(false);
+    const verify = readFileSync(planningArtifact(tmp, "PLAN-VERIFY.md"), "utf8");
+    expect(verify).toContain("verdict: degraded");
+    expect(verify).toContain("degraded — rerun required");
+    expect(verify).toContain("panel_select, plan_debate");
+    const review = readFileSync(planningArtifact(tmp, "PLAN-REVIEW.md"), "utf8");
+    expect(review).toContain("DEGRADED: panel_select, plan_debate");
+  });
+
+  it("debate path: a DEGRADED revise still surfaces its concerns, marked degraded", async () => {
+    tmp = mkdtempSync(join(tmpdir(), "pc-debate-degraded-revise-"));
+    ensurePlanningWorkspace(tmp, SESSION_MODEL);
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), GOOD_PLAN, "utf8");
+
+    const result = await runPlanCouncil({
+      cwd: tmp,
+      sessionModelId: SESSION_MODEL,
+      depth: "standard",
+      runDebate: async () => ({
+        synthesis: '```council-verdict\n{"verdict":"revise","concerns":["Name the rollback command"]}\n```',
+        degraded: [{ phase: "evaluate", reason: "round 1: upstream 502" }],
+      }),
+    });
+
+    expect(result.verdict).toBe("degraded");
+    expect(result.concerns).toContain("Name the rollback command");
+    expect(result.degraded?.councilVerdict).toBe("revise");
+    const verify = readFileSync(planningArtifact(tmp, "PLAN-VERIFY.md"), "utf8");
+    expect(verify).toContain("- Name the rollback command");
+    expect(verify).toContain("degraded — rerun required");
+    expect(canExecute(tmp, "standard").allowed).toBe(false);
+  });
+
+  it("debate path: a healthy object result with an empty degraded list is admitted as before", async () => {
+    tmp = mkdtempSync(join(tmpdir(), "pc-debate-healthy-obj-"));
+    ensurePlanningWorkspace(tmp, SESSION_MODEL);
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), GOOD_PLAN, "utf8");
+
+    const result = await runPlanCouncil({
+      cwd: tmp,
+      sessionModelId: SESSION_MODEL,
+      depth: "standard",
+      runDebate: async () => ({
+        synthesis: '```council-verdict\n{"verdict":"approve","concerns":[]}\n```',
+        degraded: [],
+      }),
+    });
+
+    expect(result.verdict).toBe("pass");
+    expect(result.degraded).toBeUndefined();
+    expect(canExecute(tmp, "standard").allowed).toBe(true);
+  });
+
   it("debate path: parse-fail forces conservative revise (never silent approve)", async () => {
     tmp = mkdtempSync(join(tmpdir(), "pc-debate-fail-"));
     ensurePlanningWorkspace(tmp, SESSION_MODEL);
