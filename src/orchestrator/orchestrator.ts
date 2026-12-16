@@ -6498,8 +6498,6 @@ export class Agent {
           MessageProcessorDeps["fireHook"]
         >,
       consumeBackgroundNotifications: () => self.consumeNotificationsForTurn(),
-      hasPendingWorkerQuestion: async () =>
-        (await self.delegations.ledgerSnapshot()).some((job) => job.status === "running" && !!job.pendingQuestionId),
       initOAuthProvider: () => self._initOAuthProvider(),
       buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
       estimateProjectSize: () => self._estimateProjectSize(),

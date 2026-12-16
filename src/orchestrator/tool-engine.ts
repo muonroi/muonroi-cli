@@ -206,7 +206,7 @@ import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import {
   buildDispatchStatusLine,
   type DispatchStepLike,
-  dispatchOnlyStepJobs,
+  explicitEndTurnDispatch,
   isEndTurnAfterDispatchEnabled,
   type StartedJob,
 } from "./dispatch-only-turn.js";
@@ -507,12 +507,6 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
     eeMatches: import("../hooks/types.js").EEMatchEntry[];
   }>;
   consumeBackgroundNotifications(): Promise<string[]>;
-  /**
-   * Whether an owned running worker has an unanswered question. A dispatch-only
-   * step ends the turn without a closing model call (dispatch-only-turn.ts) only
-   * when this resolves false; absent = never end the turn that way.
-   */
-  hasPendingWorkerQuestion?: () => Promise<boolean>;
   initOAuthProvider(): Promise<void>;
   buildRecentTurnsSummary(): string | null;
   estimateProjectSize(): "small" | "medium" | "large" | null;
@@ -1982,15 +1976,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         });
         const _noProgress = _stepLimits.stopOnNoProgress ? createNoProgressGuard() : null;
         let _noProgressHit = false;
-        // S1b — end a dispatch-only turn without the closing model call
-        // (dispatch-only-turn.ts). Only where a finished job is guaranteed to
+        // S1b (R30) — end the turn without the closing model call only when the
+        // model asked for it (endTurn:true on a dispatch-only step; see
+        // dispatch-only-turn.ts). Only where a finished job is guaranteed to
         // wake the agent again: orchestrator role, TUI running the auto-wake
         // poll, auto-wake on. Set by dynamicStopWhen, read by the F6 block.
-        let _dispatchOnlyJobs: StartedJob[] | null = null;
-        const _hasPendingWorkerQuestion = deps.hasPendingWorkerQuestion as (() => Promise<boolean>) | undefined;
+        let _dispatchEndTurn: { jobs: StartedJob[]; text: string } | null = null;
         const _endTurnAfterDispatch =
           deps.executionRole === "orchestrator" &&
-          typeof _hasPendingWorkerQuestion === "function" &&
           isEndTurnAfterDispatchEnabled() &&
           isBackgroundAutoWakeEnabled() &&
           isTuiActive();
@@ -2205,26 +2198,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // tool-result part, so the flag would race.
           const _steps = state.steps as ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName?: string }> }>;
           if (shouldHaltOnResponseTool(_steps)) return true;
-          // S1b — the last step only launched background workers: their results
-          // wake the agent, so a closing call would only narrate the launch.
-          // An unanswered worker question keeps the model in the loop.
-          if (_endTurnAfterDispatch && _hasPendingWorkerQuestion) {
-            const jobs = dispatchOnlyStepJobs(state.steps.at(-1) as DispatchStepLike | undefined);
-            if (jobs) {
-              let questionPending = true;
-              try {
-                questionPending = await _hasPendingWorkerQuestion();
-              } catch (err) {
-                logger.warn("orchestrator", "dispatch-only turn end skipped: worker question check failed", {
-                  sessionId: deps.session?.id,
-                  jobIds: jobs.map((job) => job.id),
-                  error: err instanceof Error ? err.message : String(err),
-                });
-              }
-              if (!questionPending) {
-                _dispatchOnlyJobs = jobs;
-                return true;
-              }
+          // S1b (R30) — the model marked its background dispatch as the last
+          // action of the turn (endTurn:true) and the step only launched
+          // workers: their results wake the agent, so no closing call.
+          if (_endTurnAfterDispatch) {
+            const endTurn = explicitEndTurnDispatch(state.steps.at(-1) as DispatchStepLike | undefined);
+            if (endTurn) {
+              _dispatchEndTurn = endTurn;
+              return true;
             }
           }
           const base = await _baseDynamicStopWhen(state);
@@ -4612,7 +4593,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // below — running both would double-bill and duplicate text.
             let _f6SynthesisText: string | null = null;
             // Assigned inside the dynamicStopWhen closure, which TS flow analysis does not see.
-            const _dispatchedJobs = _dispatchOnlyJobs as StartedJob[] | null;
+            const _dispatchedEndTurn = _dispatchEndTurn as { jobs: StartedJob[]; text: string } | null;
             const _f6LastMsg = scrubbed.at(-1);
             const _f6LastRole = _f6LastMsg?.role ?? "none";
             let _f6Outcome:
@@ -4621,7 +4602,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               | "skip_response_tool"
               | "skip_explicit_limit"
               | "pending_review"
-              | "dispatch_only"
+              | "dispatch_end_turn"
               | "fired_empty"
               | "fired_text"
               | "error" = "skip_ceiling";
@@ -4651,19 +4632,22 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               })();
               if (!_needsSynthesis) {
                 _f6Outcome = "skip_has_text";
-              } else if (_dispatchedJobs && _f6LastMsg?.role === "tool") {
-                // S1b — the loop stopped on a dispatch-only step. The host
-                // writes the status line from the launch receipts instead of a
-                // full-context closing call; each job's result wakes the agent.
-                const status = buildDispatchStatusLine(
-                  _dispatchedJobs,
-                  detectReplyLanguageHint(userMessage) === "Vietnamese",
-                );
-                _f6SynthesisText = status;
-                _f6Outcome = "dispatch_only";
-                const content = assistantText.length ? `\n\n${status}` : status;
-                assistantText += content;
-                yield { type: "content", content };
+              } else if (_dispatchedEndTurn && _f6LastMsg?.role === "tool") {
+                // S1b (R30) — the model ended its turn with endTurn:true on a
+                // dispatch-only step. Its own same-step text (already streamed
+                // and in `scrubbed`) is the answer; only when it wrote none does
+                // the host add a status line from the launch receipts.
+                _f6Outcome = "dispatch_end_turn";
+                if (!_dispatchedEndTurn.text.trim()) {
+                  const status = buildDispatchStatusLine(
+                    _dispatchedEndTurn.jobs,
+                    detectReplyLanguageHint(userMessage) === "Vietnamese",
+                  );
+                  _f6SynthesisText = status;
+                  const content = assistantText.length ? `\n\n${status}` : status;
+                  assistantText += content;
+                  yield { type: "content", content };
+                }
               } else if (await hasPendingPlanReview(_f6LastMsg)) {
                 // FLOW intentionally paused for a background job. The receipt is
                 // enough to close this turn without a provider call or a verdict.
@@ -4761,8 +4745,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     ceilingHit: _ceilingHit,
                     scrubbedLen: scrubbed.length,
                     recoveryScheduled: retryEmptyFinal,
-                    ...(_f6Outcome === "dispatch_only" && _dispatchedJobs
-                      ? { dispatchedJobs: _dispatchedJobs.map((job) => job.id) }
+                    ...(_f6Outcome === "dispatch_end_turn" && _dispatchedEndTurn
+                      ? {
+                          dispatchedJobs: _dispatchedEndTurn.jobs.map((job) => job.id),
+                          hostStatusLine: !_dispatchedEndTurn.text.trim(),
+                        }
                       : {}),
                   },
                 });

@@ -1,9 +1,11 @@
 /**
- * S1b — a dispatch-only step ends the orchestrator turn with no further model
- * call and a host status line; any other tool in that step keeps the model in
- * the loop; MUONROI_END_TURN_AFTER_DISPATCH=0 restores the closing call.
- * Driven through the real Agent → message-processor → tool-engine streamText
- * loop with the offline mock model.
+ * S1b (R30): the orchestrator turn ends host-side only on explicit model
+ * intent, a dispatch-only step whose delegate/task call carries endTurn:true.
+ * The model's own same-step text is the visible answer (a host status line only
+ * when it wrote none). Without endTurn the model gets the next step exactly as
+ * before; a non-dispatch tool or a refusal in the step continues; the kill
+ * switch never ends early. Driven through the real Agent -> message-processor ->
+ * tool-engine streamText loop with the offline mock model.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,7 +81,7 @@ describe("dispatch-only turn end (S1b)", () => {
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  async function run(firstStep: (modelId: string) => StreamChunks, opts: { pendingQuestion?: boolean } = {}) {
+  async function run(firstStep: (modelId: string) => StreamChunks, opts: { refuse?: boolean } = {}) {
     const model = MODELS.find((row) => row.tier === "fast" && row.provider && row.supportsClientTools !== false)!;
     vi.spyOn(settings, "isModelDisabled").mockImplementation((id) => id !== model.id);
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
@@ -99,23 +101,11 @@ describe("dispatch-only turn end (S1b)", () => {
     });
     const dispatch = vi
       .spyOn(root as unknown as { runDelegation: () => Promise<unknown> }, "runDelegation")
-      .mockResolvedValue({ success: true, output: receipt("calm-teal-owl") });
-    const delegations = (root as unknown as { delegations: { ledgerSnapshot: () => Promise<unknown[]> } }).delegations;
-    const ledger = vi.spyOn(delegations, "ledgerSnapshot").mockResolvedValue(
-      opts.pendingQuestion
-        ? [
-            {
-              id: "quiet-ruby-hare",
-              agent: "general",
-              description: "worker waiting on main",
-              status: "running",
-              startedAt: new Date().toISOString(),
-              acknowledged: false,
-              pendingQuestionId: "q-1",
-            },
-          ]
-        : [],
-    );
+      .mockResolvedValue(
+        opts.refuse
+          ? { success: false, output: "Refused: parallel worker limit reached." }
+          : { success: true, output: receipt("calm-teal-owl") },
+      );
     try {
       const chunks = [];
       for await (const chunk of root.processMessage("Survey the repo layout in the background")) chunks.push(chunk);
@@ -129,13 +119,14 @@ describe("dispatch-only turn end (S1b)", () => {
       const stored = JSON.stringify(
         getDatabase().prepare("select message_json from messages where session_id=?").all(sessionId),
       );
+      const calls = handle.model.doStreamCalls.filter((c) => c.tools?.length);
       return {
         text,
         errors: chunks.filter((c) => c.type === "error"),
-        modelCalls: handle.model.doStreamCalls.filter((c) => c.tools?.length).length,
+        modelCalls: calls.length,
+        secondPrompt: calls[1] ? JSON.stringify(calls[1].prompt) : "",
         finalizeCalls: finalize.mock.calls.length,
         dispatchCalls: dispatch.mock.calls.length,
-        ledgerReads: ledger.mock.calls.length,
         events,
         stored,
       };
@@ -145,63 +136,104 @@ describe("dispatch-only turn end (S1b)", () => {
     }
   }
 
-  const delegateOnly = (modelId: string) =>
-    toolCallStream({
-      toolCallId: "dispatch-1",
-      toolName: "delegate",
-      input: { agent: "explore", description: "Repo survey", prompt: "Map the repo layout", modelId },
-    });
+  const UPDATE = "Repo survey is running in the background; I will summarise the layout when it reports back.";
+  const finish = toolCallStream({ toolCallId: "x", toolName: "noop", input: {} }).filter((p) => p.type === "finish");
+  const delegateCall = (modelId: string, extra: Record<string, unknown> = {}) => ({
+    type: "tool-call" as const,
+    toolCallId: "dispatch-1",
+    toolName: "delegate",
+    input: JSON.stringify({
+      agent: "explore",
+      description: "Repo survey",
+      prompt: "Map the repo layout",
+      modelId,
+      ...extra,
+    }),
+  });
+  const step =
+    (opts: { endTurn?: boolean; text?: string; readFile?: boolean }) =>
+    (modelId: string): StreamChunks => [
+      { type: "stream-start", warnings: [] },
+      ...(opts.text
+        ? ([
+            { type: "text-start", id: "t1" },
+            { type: "text-delta", id: "t1", delta: opts.text },
+            { type: "text-end", id: "t1" },
+          ] as StreamChunks)
+        : []),
+      delegateCall(modelId, opts.endTurn === undefined ? {} : { endTurn: opts.endTurn }),
+      ...(opts.readFile
+        ? ([
+            {
+              type: "tool-call",
+              toolCallId: "read-1",
+              toolName: "read_file",
+              input: JSON.stringify({ path: "notes.txt" }),
+            },
+          ] as StreamChunks)
+        : []),
+      ...finish,
+    ];
 
-  it("ends the loop after a step with only a background delegate: no further model call, host status line", async () => {
-    const r = await run(delegateOnly);
+  it("endTurn:true on a dispatch-only step: no closing call, the model's same-step text is the answer", async () => {
+    const r = await run(step({ endTurn: true, text: UPDATE }));
     expect(r.errors).toEqual([]);
     expect(r.dispatchCalls).toBe(1);
     expect(r.modelCalls).toBe(1);
     expect(r.finalizeCalls).toBe(0);
-    expect(r.ledgerReads).toBeGreaterThan(0);
+    expect(r.text).toContain(UPDATE);
     expect(r.text).not.toContain(CLOSING);
-    expect(r.text).toContain("Started in the background: `calm-teal-owl` (explore)");
-    expect(r.stored).toContain("Started in the background: `calm-teal-owl` (explore)");
-    expect(r.events.some((e) => e.metadata_json.includes('"outcome":"dispatch_only"'))).toBe(true);
+    expect(r.text).not.toContain("Started in the background");
+    expect(r.stored).toContain(UPDATE);
+    expect(r.events.some((e) => e.metadata_json.includes('"outcome":"dispatch_end_turn"'))).toBe(true);
   }, 30000);
 
-  it("continues when the step also called read_file", async () => {
-    const r = await run((modelId) => [
-      { type: "stream-start", warnings: [] },
-      {
-        type: "tool-call",
-        toolCallId: "dispatch-1",
-        toolName: "delegate",
-        input: JSON.stringify({ agent: "explore", description: "Repo survey", prompt: "Map the layout", modelId }),
-      },
-      { type: "tool-call", toolCallId: "read-1", toolName: "read_file", input: JSON.stringify({ path: "notes.txt" }) },
-      ...toolCallStream({ toolCallId: "x", toolName: "noop", input: {} }).filter((p) => p.type === "finish"),
-    ]);
+  it("endTurn:true with no step text: host status line instead of a closing call", async () => {
+    const r = await run(step({ endTurn: true }));
+    expect(r.modelCalls).toBe(1);
+    expect(r.finalizeCalls).toBe(0);
+    expect(r.text).toContain("Started in the background: `calm-teal-owl` (explore)");
+    expect(r.stored).toContain("Started in the background: `calm-teal-owl` (explore)");
+    expect(r.text).not.toContain(CLOSING);
+  }, 30000);
+
+  it("without endTurn the model gets the next step exactly as before (golden)", async () => {
+    for (const endTurn of [undefined, false]) {
+      const r = await run(step({ endTurn, text: UPDATE }));
+      expect(r.modelCalls).toBe(2);
+      // The next step sees the launch receipt as the tool result.
+      expect(r.secondPrompt).toContain("Delegation started: calm-teal-owl");
+      expect(r.text).toContain(UPDATE);
+      expect(r.text).toContain(CLOSING);
+      expect(r.text).not.toContain("Started in the background");
+      expect(r.events.some((e) => e.metadata_json.includes("dispatch_end_turn"))).toBe(false);
+    }
+  }, 60000);
+
+  it("endTurn:true but the step also called read_file: continues", async () => {
+    const r = await run(step({ endTurn: true, text: UPDATE, readFile: true }));
     expect(r.dispatchCalls).toBe(1);
     expect(r.modelCalls).toBe(2);
     expect(r.text).toContain(CLOSING);
-    expect(r.text).not.toContain("Started in the background");
   }, 30000);
 
-  it("continues while an owned worker question is pending", async () => {
-    const r = await run(delegateOnly, { pendingQuestion: true });
-    expect(r.ledgerReads).toBeGreaterThan(0);
+  it("endTurn:true but the dispatch was refused: continues", async () => {
+    const r = await run(step({ endTurn: true, text: UPDATE }), { refuse: true });
+    expect(r.dispatchCalls).toBe(1);
     expect(r.modelCalls).toBe(2);
     expect(r.text).toContain(CLOSING);
-    expect(r.text).not.toContain("Started in the background");
   }, 30000);
 
-  it("MUONROI_END_TURN_AFTER_DISPATCH=0 restores the model's closing call", async () => {
-    process.env.MUONROI_END_TURN_AFTER_DISPATCH = "0";
-    const r = await run(delegateOnly);
+  it("MUONROI_END_TURN_AFTER_DISPATCH=off never ends early, even with endTurn:true", async () => {
+    process.env.MUONROI_END_TURN_AFTER_DISPATCH = "off";
+    const r = await run(step({ endTurn: true, text: UPDATE }));
     expect(r.modelCalls).toBe(2);
     expect(r.text).toContain(CLOSING);
-    expect(r.text).not.toContain("Started in the background");
   }, 30000);
 
   it("does not end the turn when finished jobs cannot wake the agent (auto-wake off)", async () => {
     process.env.MUONROI_BACKGROUND_AUTOWAKE = "0";
-    const r = await run(delegateOnly);
+    const r = await run(step({ endTurn: true, text: UPDATE }));
     expect(r.modelCalls).toBe(2);
     expect(r.text).toContain(CLOSING);
   }, 30000);

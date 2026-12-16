@@ -173,15 +173,27 @@ export function parseWakeNotices(notices: readonly string[]): ParsedWakeNotices 
 }
 
 /**
+ * Shared on/off vocabulary for the cost-control env switches: 1/true/on/yes →
+ * true, 0/false/off/no → false (case and surrounding space ignored), anything
+ * else or unset → undefined so each caller applies its own default.
+ */
+export function parseEnvFlag(raw: string | undefined): boolean | undefined {
+  const v = raw?.trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "on" || v === "yes") return true;
+  if (v === "0" || v === "false" || v === "off" || v === "no") return false;
+  return undefined;
+}
+
+/**
  * Progress-wake policy. Default `null`: a progress-only batch never wakes the
  * orchestrator (Codex model) — measured on session 63b5a05fece7, 10 progress
  * wakes cost $2.59 (18% of the orchestrator) and the 60s debounce deferred none.
- * `MUONROI_WAKE_ON_PROGRESS=1` restores the debounced wake: progress closer than
- * the returned ms to the job's previous progress wake is deferred (0 = every
- * progress wakes), tuned by `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS`.
+ * `MUONROI_WAKE_ON_PROGRESS=1` (or true/on/yes) restores the debounced wake:
+ * progress closer than the returned ms to the job's previous progress wake is
+ * deferred (0 = every progress wakes), tuned by `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS`.
  */
 export function getProgressWakeDebounceMs(env: NodeJS.ProcessEnv = process.env): number | null {
-  if (env.MUONROI_WAKE_ON_PROGRESS?.trim() !== "1") return null;
+  if (parseEnvFlag(env.MUONROI_WAKE_ON_PROGRESS) !== true) return null;
   const DEFAULT_MS = 60_000;
   const raw = env.MUONROI_PROGRESS_WAKE_DEBOUNCE_MS?.trim();
   if (!raw || !/^\d+$/.test(raw)) return DEFAULT_MS;

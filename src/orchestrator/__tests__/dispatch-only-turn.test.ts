@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { asSchema } from "ai";
+import { describe, expect, it, vi } from "vitest";
+import { BashTool } from "../../tools/bash.js";
+import { createBuiltinTools } from "../../tools/registry.js";
 import { BACKGROUND_WAIT_GUIDANCE, formatDelegationStarted } from "../../utils/background-jobs.js";
-import { buildDispatchStatusLine, dispatchOnlyStepJobs, isEndTurnAfterDispatchEnabled } from "../dispatch-only-turn.js";
+import {
+  buildDispatchStatusLine,
+  dispatchOnlyStepJobs,
+  explicitEndTurnDispatch,
+  isEndTurnAfterDispatchEnabled,
+} from "../dispatch-only-turn.js";
+import { ORCHESTRATOR_CONTRACT } from "../orchestration-policy.js";
 
 // The exact receipt shape delegations.ts writes for a background launch.
 const receipt = (id: string, agent = "explore") =>
@@ -87,11 +99,68 @@ describe("dispatchOnlyStepJobs", () => {
 });
 
 describe("isEndTurnAfterDispatchEnabled", () => {
-  it("is on by default and off with MUONROI_END_TURN_AFTER_DISPATCH=0", () => {
+  it("is on by default; 0/false/off/no disable it, 1/true/on/yes keep it on", () => {
     expect(isEndTurnAfterDispatchEnabled({})).toBe(true);
-    expect(isEndTurnAfterDispatchEnabled({ MUONROI_END_TURN_AFTER_DISPATCH: "1" })).toBe(true);
-    expect(isEndTurnAfterDispatchEnabled({ MUONROI_END_TURN_AFTER_DISPATCH: "0" })).toBe(false);
-    expect(isEndTurnAfterDispatchEnabled({ MUONROI_END_TURN_AFTER_DISPATCH: "off" })).toBe(false);
+    for (const v of ["1", "true", "on", "yes", "TRUE"])
+      expect(isEndTurnAfterDispatchEnabled({ MUONROI_END_TURN_AFTER_DISPATCH: v })).toBe(true);
+    for (const v of ["0", "false", "off", "no", " Off "])
+      expect(isEndTurnAfterDispatchEnabled({ MUONROI_END_TURN_AFTER_DISPATCH: v })).toBe(false);
+  });
+});
+
+// R30: the host cannot infer "finished" from a dispatch-only step — on the real
+// DB 38/53 such steps were followed by more tool work in the same turn. It ends
+// the turn only when the model said so with endTurn:true on a dispatch.
+describe("explicitEndTurnDispatch", () => {
+  const withInput = (toolCallId: string, toolName: string, input: Record<string, unknown>) => ({
+    ...call(toolCallId, toolName),
+    input,
+  });
+  it("returns jobs and the step's own text when a dispatch-only step carries endTurn:true", () => {
+    const step = {
+      text: "Started the repo survey; I will report when it lands.",
+      toolCalls: [withInput("c1", "delegate", { agent: "explore", endTurn: true })],
+      toolResults: [result("c1", "delegate", receipt("calm-teal-owl"))],
+    };
+    expect(explicitEndTurnDispatch(step)).toEqual({
+      jobs: [{ id: "calm-teal-owl", agent: "explore" }],
+      text: "Started the repo survey; I will report when it lands.",
+    });
+  });
+  it("is null without endTurn:true (the model keeps the next step)", () => {
+    for (const input of [
+      { agent: "explore" },
+      { agent: "explore", endTurn: false },
+      { agent: "explore", endTurn: "true" },
+    ])
+      expect(
+        explicitEndTurnDispatch({
+          toolCalls: [withInput("c1", "delegate", input)],
+          toolResults: [result("c1", "delegate", receipt("calm-teal-owl"))],
+        }),
+      ).toBeNull();
+  });
+  it("is null with endTurn:true when the step also ran a non-dispatch tool or a dispatch was refused", () => {
+    expect(
+      explicitEndTurnDispatch({
+        toolCalls: [withInput("c1", "delegate", { endTurn: true }), withInput("c2", "read_file", { path: "a" })],
+        toolResults: [result("c1", "delegate", receipt("calm-teal-owl")), result("c2", "read_file", "text")],
+      }),
+    ).toBeNull();
+    expect(
+      explicitEndTurnDispatch({
+        toolCalls: [withInput("c1", "task", { endTurn: true })],
+        toolResults: [result("c1", "task", { success: false, error: "worker_role_refused" })],
+      }),
+    ).toBeNull();
+  });
+  it("text is empty when the model wrote nothing in that step", () => {
+    expect(
+      explicitEndTurnDispatch({
+        toolCalls: [withInput("c1", "task", { endTurn: true })],
+        toolResults: [result("c1", "task", receipt("brisk-amber-fox", "general"))],
+      })?.text,
+    ).toBe("");
   });
 });
 
@@ -109,5 +178,42 @@ describe("buildDispatchStatusLine", () => {
     // The final-answer grounding check flags unverified counts; the line has none.
     expect(line).not.toMatch(/\d/);
     expect(buildDispatchStatusLine([{ id: "calm-teal-owl", agent: "explore" }], true)).toContain("Đã chạy nền");
+  });
+});
+
+describe("endTurn intent surface", () => {
+  const props = (tool: unknown) =>
+    (
+      asSchema((tool as { inputSchema: Parameters<typeof asSchema>[0] }).inputSchema).jsonSchema as {
+        properties: Record<string, { type?: string; description?: string }>;
+      }
+    ).properties;
+
+  it("orchestrator delegate/task schemas offer an optional boolean endTurn; worker schemas do not", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "endturn-schema-"));
+    const run = vi.fn().mockResolvedValue({ success: true, output: "receipt" });
+    try {
+      const bash = new BashTool(cwd);
+      const root = createBuiltinTools(bash, "agent", {
+        executionRole: "orchestrator",
+        runTask: run,
+        runDelegation: run,
+      });
+      for (const name of ["delegate", "task"] as const) {
+        const endTurn = props(root[name])?.endTurn;
+        expect(endTurn?.type).toBe("boolean");
+        expect(endTurn?.description).toContain("last action this turn");
+      }
+      const worker = createBuiltinTools(bash, "agent", { executionRole: "worker", runTask: run, runDelegation: run });
+      for (const name of ["delegate", "task"] as const)
+        if (worker[name]) expect(props(worker[name])).not.toHaveProperty("endTurn");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it("the orchestrator contract tells the model to write its update in the dispatch step and set endTurn", () => {
+    expect(ORCHESTRATOR_CONTRACT).toContain("When only background jobs remain, end the turn; each result wakes you.");
+    expect(ORCHESTRATOR_CONTRACT).toContain("endTurn:true");
   });
 });

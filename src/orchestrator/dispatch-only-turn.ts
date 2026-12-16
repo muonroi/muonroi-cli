@@ -1,31 +1,39 @@
 /**
  * src/orchestrator/dispatch-only-turn.ts
  *
- * S1b (cost control): a turn whose LAST step only launched background workers
- * ends without one more model call. Measured on session 63b5a05fece7 (flagship
- * orchestrator, $14.38): turn-closing text steps cost $4.46 (31%), largely a
- * full-context call that only narrates "I started job X; I'll wait". The
- * orchestrator contract already says "When only background jobs remain, end the
- * turn; each result wakes you" (orchestration-policy.ts), so the host ends the
- * turn itself and writes a truthful status line from the dispatch receipts.
+ * S1b (cost control): end the orchestrator turn without one more model call
+ * when the model itself says its background dispatch is its last action.
+ * Measured on session 63b5a05fece7 (flagship orchestrator, $14.38): turn-closing
+ * text steps cost $4.46 (31%).
  *
- * Fail closed: the turn continues (today's behaviour) unless EVERY tool call of
- * the last step is a `delegate`/`task` whose result is a host launch receipt
- * (`Delegation started: <id>` on its first line). Any other tool, a tool error,
- * a refusal, a foreground task result or an unparseable output keeps the model
- * in the loop. The caller adds the conditions that are not visible in the step
- * (orchestrator role, auto-wake on, TUI active, no pending worker question).
+ * R30: the host must NOT infer "finished" from the step's shape. On the real DB,
+ * 38 of 53 dispatch-only steps (all calls delegate/task, all results launch
+ * receipts) were followed by more tool work in the same turn (root-goal pin
+ * updates, more dispatches, own reads while the worker ran, plan revalidation,
+ * todo_write, delegation_read), and the rest by text that was often the turn's
+ * real answer. So the turn ends host-side only on explicit intent: a dispatch
+ * call carrying `endTurn: true` (schema in tools/registry.ts, contract line in
+ * orchestration-policy.ts). The model's same-step text is the visible answer.
+ *
+ * Fail closed: the turn continues (today's behaviour) unless the last step
+ * carries that intent AND every tool call of it is a `delegate`/`task` whose
+ * result is a host launch receipt (`Delegation started: <id>` on its first line).
+ * Any other tool, a tool error, a refusal, a foreground task result or an
+ * unparseable output keeps the model in the loop. The caller adds the conditions
+ * not visible in the step (orchestrator role, auto-wake on, TUI active).
  */
-import { parseDelegationStartedId } from "../utils/background-jobs.js";
+import { parseDelegationStartedId, parseEnvFlag } from "../utils/background-jobs.js";
 
 /** Tools whose successful result can be a background launch receipt. */
 const DISPATCH_TOOL_NAMES: ReadonlySet<string> = new Set(["delegate", "task"]);
 
 /** The parts of an AI SDK step record this module reads. */
 export interface DispatchStepLike {
-  toolCalls?: ReadonlyArray<{ toolCallId?: string; toolName?: string }>;
+  toolCalls?: ReadonlyArray<{ toolCallId?: string; toolName?: string; input?: unknown }>;
   toolResults?: ReadonlyArray<{ toolCallId?: string; toolName?: string; output?: unknown }>;
   content?: ReadonlyArray<{ type?: string }>;
+  /** Text the model wrote in this step (AI SDK StepResult.text). */
+  text?: string;
 }
 
 export interface StartedJob {
@@ -35,12 +43,12 @@ export interface StartedJob {
 }
 
 /**
- * `MUONROI_END_TURN_AFTER_DISPATCH=0` (or false/off/no) restores the model's own
- * closing call after a dispatch-only step. On by default.
+ * `MUONROI_END_TURN_AFTER_DISPATCH=0` (or false/off/no) ignores `endTurn` and
+ * always gives the model its closing call. On by default (it only honours the
+ * model's own explicit request).
  */
 export function isEndTurnAfterDispatchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = env.MUONROI_END_TURN_AFTER_DISPATCH?.trim().toLowerCase();
-  return !(v === "0" || v === "false" || v === "off" || v === "no");
+  return parseEnvFlag(env.MUONROI_END_TURN_AFTER_DISPATCH) !== false;
 }
 
 /**
@@ -70,6 +78,23 @@ export function dispatchOnlyStepJobs(step: DispatchStepLike | undefined): Starte
     if (!jobs.some((job) => job.id === id)) jobs.push({ id, agent });
   }
   return jobs;
+}
+
+/**
+ * The explicit end-of-turn request: the step is dispatch-only with launch
+ * receipts (see {@link dispatchOnlyStepJobs}) AND at least one of its dispatch
+ * calls set `endTurn: true` (boolean). Returns the started jobs and the text the
+ * model wrote in that step ("" when none); null = the turn continues.
+ */
+export function explicitEndTurnDispatch(
+  step: DispatchStepLike | undefined,
+): { jobs: StartedJob[]; text: string } | null {
+  const requested = (step?.toolCalls ?? []).some(
+    (call) => (call?.input as { endTurn?: unknown } | undefined)?.endTurn === true,
+  );
+  if (!requested) return null;
+  const jobs = dispatchOnlyStepJobs(step);
+  return jobs ? { jobs, text: step?.text ?? "" } : null;
 }
 
 /** Host-written turn end. Carries only receipt data (ids, agent types), never model text. */

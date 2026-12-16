@@ -212,6 +212,11 @@ describe("progress never wakes (default)", () => {
   it("is the default: no env yields the never-wake policy (null)", () => {
     expect(getProgressWakeDebounceMs({})).toBeNull();
     expect(getProgressWakeDebounceMs({ MUONROI_WAKE_ON_PROGRESS: "0" })).toBeNull();
+    for (const v of ["false", "off", "no", "maybe"])
+      expect(getProgressWakeDebounceMs({ MUONROI_WAKE_ON_PROGRESS: v })).toBeNull();
+    // Same truthy vocabulary as MUONROI_END_TURN_AFTER_DISPATCH (1/true/on/yes).
+    for (const v of ["1", "true", "on", "yes", " YES "])
+      expect(getProgressWakeDebounceMs({ MUONROI_WAKE_ON_PROGRESS: v })).toBe(60_000);
     // The debounce knob alone no longer turns progress wakes back on.
     expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "0" })).toBeNull();
     expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "15000" })).toBeNull();

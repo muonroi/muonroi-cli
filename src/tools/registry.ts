@@ -324,6 +324,18 @@ function toolResultText(result: ToolResult): string {
   return result.success ? (result.output ?? "OK") : `ERROR: ${result.error ?? result.output ?? "Unknown error"}`;
 }
 
+/**
+ * Orchestrator-only dispatch flag (S1b, ruling R30): the host ends the turn
+ * after the step without another model call only when the model asks for it
+ * here — it cannot infer "finished" from the step (tool-engine dynamicStopWhen,
+ * orchestrator/dispatch-only-turn.ts).
+ */
+const END_TURN_SCHEMA = {
+  type: "boolean",
+  description:
+    "Set true only when this background dispatch is your last action this turn and you have already written your user-facing update in this same step; the host then ends the turn without another call. Omit otherwise.",
+} as const;
+
 function formatResult(result: ToolResult): string {
   return truncateOutput(toolResultText(result));
 }
@@ -1373,6 +1385,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               description:
                 "Optional maximum tool execution rounds. For research/explore use delegate + higher values (default 60); low values (≤20) only for task.",
             },
+            ...(opts?.executionRole === "orchestrator" ? { endTurn: END_TURN_SCHEMA } : {}),
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
           // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
@@ -1484,6 +1497,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               description:
                 "Optional maximum tool execution rounds (high values like 60+ expected for background research; do not use task for high values).",
             },
+            ...(opts?.executionRole === "orchestrator" ? { endTurn: END_TURN_SCHEMA } : {}),
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
           // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
