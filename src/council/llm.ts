@@ -8,6 +8,7 @@ import { buildMcpToolSet } from "../mcp/runtime.js";
 import { getModelInfo } from "../models/registry.js";
 import { isAuthenticationError, summarizeApiErrorForLog } from "../orchestrator/error-utils.js";
 import { createNoProgressStopWhen } from "../orchestrator/no-progress-guard.js";
+import { ownsSessionCostFor } from "../orchestrator/session-cost.js";
 import { createStallWatchdog, STALL_ERROR_MESSAGE } from "../orchestrator/stall-watchdog.js";
 import { applyAnthropicPromptCaching } from "../orchestrator/subagent-compactor.js";
 import { noteToolActivityProgress } from "../orchestrator/tool-activity.js";
@@ -358,7 +359,8 @@ export function recordCouncilUsage(
       in_tokens: prev.in_tokens + totalInput,
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
-      ...addRunSpend(prev, turnCostMicros / 1_000_000),
+      // Session total only when this council bills the primary agent's session.
+      ...addRunSpend(prev, turnCostMicros / 1_000_000, ownsSessionCostFor(sessionId)),
     });
   } catch (err) {
     logger.error("storage", "recordUsageEvent(council) failed — token cost not accounted", {

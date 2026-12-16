@@ -107,16 +107,21 @@ function makeStore() {
 export const statusBarStore = makeStore();
 
 /**
- * State patch for spend billed in this run: the run counter and — once seeded —
- * the session total grow by the same amount.
+ * State patch for spend billed in this run. The run counter (this process)
+ * always grows; the session total — once seeded — grows by the same amount only
+ * when the spend belongs to the session the primary agent owns
+ * (`countsToSession`), so another in-process agent (e.g. Telegram) never
+ * inflates it.
  */
 export function addRunSpend(
   prev: Pick<StatusBarState, "session_usd" | "session_total_usd">,
   usd: number,
+  countsToSession: boolean,
 ): Pick<StatusBarState, "session_usd" | "session_total_usd"> {
   return {
     session_usd: prev.session_usd + usd,
-    session_total_usd: prev.session_total_usd === undefined ? undefined : prev.session_total_usd + usd,
+    session_total_usd:
+      prev.session_total_usd === undefined || !countsToSession ? prev.session_total_usd : prev.session_total_usd + usd,
   };
 }
 

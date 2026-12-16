@@ -447,6 +447,8 @@ async function startInteractive(
     abortContext: orchestratorAbort,
     pendingCalls,
     permissionMode,
+    // The TUI's primary agent owns the status bar's session total (not Telegram agents).
+    ownsSessionCost: true,
   });
   // ── /Plan 00-07 boot order ────────────────────────────────────────────────
 
@@ -746,6 +748,7 @@ async function runHeadless(
     batchApi,
     permissionMode,
     explicitStepLimit,
+    ownsSessionCost: true,
   });
   const prelude = renderHeadlessPrelude(format, agent.getSessionId() || undefined);
   if (prelude.stdout) process.stdout.write(prelude.stdout);

@@ -116,7 +116,11 @@ function writeJob(owner: string, id: string): string {
 describe("session total on resume", () => {
   it("--session resume seeds prior usage + detached-job spend without blocking construction", async () => {
     const id = await seedPriorSession();
-    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, session: id });
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, {
+      persistSession: true,
+      session: id,
+      ownsSessionCost: true,
+    });
     // Seeding is deferred: construction returns before it runs.
     expect(statusBarStore.getState().session_total_usd).toBeUndefined();
     await vi.waitFor(() => expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10), {
@@ -129,7 +133,11 @@ describe("session total on resume", () => {
 
   it("a consumed completion notice adds the finished job's spend", async () => {
     const id = await seedPriorSession();
-    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, session: id });
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, {
+      persistSession: true,
+      session: id,
+      ownsSessionCost: true,
+    });
     await vi.waitFor(() => expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10), {
       timeout: 5_000,
     });
@@ -145,7 +153,11 @@ describe("session total on resume", () => {
 
   it("a new session restarts the total at the run counter", async () => {
     const id = await seedPriorSession();
-    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, session: id });
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, {
+      persistSession: true,
+      session: id,
+      ownsSessionCost: true,
+    });
     await vi.waitFor(() => expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10), {
       timeout: 5_000,
     });
@@ -155,7 +167,57 @@ describe("session total on resume", () => {
   });
 
   it("a brand-new session (no --session) starts equal to the run, so the UI shows Run only", () => {
-    new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true });
+    new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, ownsSessionCost: true });
     expect(statusBarStore.getState().session_total_usd).toBe(0);
+  });
+});
+
+describe("only the primary agent owns the session total", () => {
+  const rec = (agent: Agent, usage: Record<string, number>) =>
+    // biome-ignore lint/suspicious/noExplicitAny: recordUsage is private; it is the seam every loop calls.
+    (agent as any).recordUsage(usage, "message", MODEL, null);
+
+  async function seededOwner(): Promise<string> {
+    const id = await seedPriorSession();
+    new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, session: id, ownsSessionCost: true });
+    await vi.waitFor(() => expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10), {
+      timeout: 5_000,
+    });
+    return id;
+  }
+
+  it("a second in-process agent (Telegram-like, no --session) neither resets nor adds to it", async () => {
+    await seededOwner();
+    const other = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true });
+    rec(other, { inputTokens: 1_000_000, outputTokens: 1_000 });
+    other.startNewSession();
+    await new Promise((r) => setTimeout(r, 50));
+    // The run counter is this process's spend (Telegram included); the session total is the owner's.
+    expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10);
+    expect(statusBarStore.getState().detached_usd).toBeCloseTo(0.4, 10);
+  });
+
+  it("a second agent resuming ITS session does not replace the total, nor mix in its detached jobs", async () => {
+    await seededOwner();
+    const otherId = await seedPriorSession();
+    const other = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, session: otherId });
+    const jobPath = writeJob(otherId, "steady-ivory-panda");
+    await workerCostRow(otherId, "steady-ivory-panda", 0.7, 3003);
+    await completeDelegation(jobPath, "Done.");
+    expect((await other.consumeBackgroundNotifications()).length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(statusBarStore.getState().session_total_usd).toBeCloseTo(2.9, 10);
+    expect(statusBarStore.getState().detached_usd).toBeCloseTo(0.4, 10);
+  });
+
+  it("the owner's own usage still grows the total", async () => {
+    await seededOwner();
+    const owner = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true, ownsSessionCost: true });
+    const before = statusBarStore.getState();
+    rec(owner, { inputTokens: 1_000_000, outputTokens: 1_000 });
+    const after = statusBarStore.getState();
+    const runDelta = after.session_usd - before.session_usd;
+    expect(runDelta).toBeGreaterThan(0);
+    expect(after.session_total_usd! - before.session_total_usd!).toBeCloseTo(runDelta, 10);
   });
 });

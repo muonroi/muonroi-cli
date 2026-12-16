@@ -8,12 +8,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordCouncilUsage } from "../../council/llm.js";
+import { loadCatalog } from "../../models/registry.js";
 import { __resetStatusBarStoreForTests, addRunSpend, statusBarStore } from "../../state/status-bar-store.js";
 import { closeDatabase, getDatabase } from "../../storage/db.js";
 import { SessionStore } from "../../storage/sessions.js";
 import { appendCostLog } from "../../usage/cost-log.js";
 import { logger } from "../../utils/logger.js";
-import { refreshDetachedSpend, resetSessionCost, seedSessionCost } from "../session-cost.js";
+import {
+  ownsSessionCostFor,
+  refreshDetachedSpend,
+  registerSessionCostOwner,
+  resetSessionCost,
+  seedSessionCost,
+} from "../session-cost.js";
 
 const ENV_KEYS = ["HOME", "USERPROFILE", "MUONROI_CLI_HOME"] as const;
 const savedEnv: Record<string, string | undefined> = {};
@@ -121,15 +129,53 @@ describe("seedSessionCost", () => {
 describe("run spend increments", () => {
   it("adds the same per-turn cost to run and session totals", () => {
     statusBarStore.setState({ session_usd: 1, session_total_usd: 3 });
-    statusBarStore.setState(addRunSpend(statusBarStore.getState(), 0.25));
+    statusBarStore.setState(addRunSpend(statusBarStore.getState(), 0.25, true));
     expect(statusBarStore.getState().session_usd).toBeCloseTo(1.25, 10);
     expect(statusBarStore.getState().session_total_usd).toBeCloseTo(3.25, 10);
   });
 
   it("leaves an unseeded session total undefined", () => {
-    statusBarStore.setState(addRunSpend(statusBarStore.getState(), 0.25));
+    statusBarStore.setState(addRunSpend(statusBarStore.getState(), 0.25, true));
     expect(statusBarStore.getState().session_usd).toBeCloseTo(0.25, 10);
     expect(statusBarStore.getState().session_total_usd).toBeUndefined();
+  });
+
+  it("spend of a session the primary agent does not own grows the run only", () => {
+    statusBarStore.setState({ session_usd: 1, session_total_usd: 3 });
+    statusBarStore.setState(addRunSpend(statusBarStore.getState(), 0.25, false));
+    expect(statusBarStore.getState().session_usd).toBeCloseTo(1.25, 10);
+    expect(statusBarStore.getState().session_total_usd).toBe(3);
+  });
+
+  it("council spend counts toward the total only for the owner's current session", async () => {
+    await loadCatalog();
+    const store = new SessionStore(tmpHome);
+    const owned = store.createSession("deepseek-v4-flash", "agent", tmpHome).id;
+    const foreign = store.createSession("deepseek-v4-flash", "agent", tmpHome).id;
+    let current = owned;
+    const unregister = registerSessionCostOwner(() => current);
+    try {
+      expect(ownsSessionCostFor(owned)).toBe(true);
+      expect(ownsSessionCostFor(foreign)).toBe(false);
+      statusBarStore.setState({ session_usd: 0, session_total_usd: 3 });
+      const usage = { inputTokens: 1_000_000, outputTokens: 1_000, cachedInputTokens: 0 };
+
+      recordCouncilUsage(foreign, "deepseek-v4-flash", usage);
+      const afterForeign = statusBarStore.getState();
+      expect(afterForeign.session_usd).toBeGreaterThan(0);
+      expect(afterForeign.session_total_usd).toBe(3);
+
+      recordCouncilUsage(owned, "deepseek-v4-flash", usage);
+      const afterOwned = statusBarStore.getState();
+      expect(afterOwned.session_total_usd! - 3).toBeCloseTo(afterOwned.session_usd - afterForeign.session_usd, 10);
+
+      // A rotation moves the owner to a new session id: the live getter follows it.
+      current = foreign;
+      expect(ownsSessionCostFor(foreign)).toBe(true);
+    } finally {
+      unregister();
+    }
+    expect(ownsSessionCostFor(owned)).toBe(false);
   });
 
   it("resetSessionCost starts a brand-new session at the run counter", () => {

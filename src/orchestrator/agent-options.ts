@@ -156,6 +156,13 @@ export interface AgentOptions {
   executionRole?: import("./orchestration-policy.js").ExecutionRole;
   reasoningEffort?: import("../types/index.js").ReasoningEffort;
   persistSession?: boolean;
+  /**
+   * This agent owns the status bar's session total (session_total_usd /
+   * detached_usd): it seeds it on resume, resets it on a new session and grows
+   * it with its spend. Set ONLY by the primary TUI/headless agent (src/index.ts);
+   * other in-process agents (Telegram) leave it alone.
+   */
+  ownsSessionCost?: boolean;
   /** Stands in for the session id when deriving the OpenAI promptCacheKey (detached workers have no session). */
   promptCacheSeed?: string;
   session?: string;

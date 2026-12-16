@@ -264,7 +264,13 @@ import { RequestHistory } from "./request-history.js";
 import { withStreamRetry } from "./retry-stream.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
 import { salvageSubSessionOutput } from "./salvage-sub-session-output.js";
-import { deferSessionCost, refreshDetachedSpend, resetSessionCost, seedSessionCost } from "./session-cost.js";
+import {
+  deferSessionCost,
+  refreshDetachedSpend,
+  registerSessionCostOwner,
+  resetSessionCost,
+  seedSessionCost,
+} from "./session-cost.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { noteElidedForCap, type SubAgentCapState } from "./sub-agent-cap.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
@@ -546,6 +552,8 @@ export class Agent {
   private mode: AgentMode = "agent";
   private modelId: string;
   private readonly executionRole: ExecutionRole;
+  /** Primary TUI/headless agent: owns the status bar's session total (see session-cost.ts). */
+  private readonly ownsSessionCost: boolean;
   private readonly requestedReasoningEffort?: import("../types/index.js").ReasoningEffort;
   private maxTokens: number;
   private planContext: string | null = null;
@@ -834,6 +842,9 @@ export class Agent {
 
     const initialMode: AgentMode = "agent";
     this.executionRole = options.executionRole ?? "orchestrator";
+    this.ownsSessionCost = options.ownsSessionCost === true;
+    // Live getter: follows rotations and sub-session forks of this agent.
+    if (this.ownsSessionCost) registerSessionCostOwner(() => this.session?.id);
     this.requestedReasoningEffort = options.reasoningEffort;
     const preferredModel =
       model?.trim() ||
@@ -901,7 +912,9 @@ export class Agent {
       this.mode = this.session.mode;
       // Session total in the status bar: a resumed session carries its prior
       // spend (seeded off the startup path); a new one starts at the run.
-      if (this.executionRole === "orchestrator") {
+      // Only the primary agent: another in-process agent (Telegram) must not
+      // replace the total with its own session's spend.
+      if (this.ownsSessionCost) {
         if (options.session === undefined) resetSessionCost();
         else {
           const sessionId = this.session.id;
@@ -1427,7 +1440,7 @@ export class Agent {
       compaction_summary: undefined,
     });
     // The new session has no prior or detached spend: its total is the run.
-    resetSessionCost();
+    if (this.ownsSessionCost) resetSessionCost();
 
     this._compactionStats = { count: 0, totalSaved: 0 };
     this._lastCompactionTokensAfter = null;
@@ -1738,7 +1751,7 @@ export class Agent {
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       cache_creation_tokens: (prev.cache_creation_tokens ?? 0) + cacheCreate,
-      ...addRunSpend(prev, turnCostMicros / 1_000_000),
+      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost),
       provider: this.providerId,
       // Auxiliary usage is billed to its actual model, but does not replace
       // the owning orchestrator shown in the TUI.
@@ -1893,7 +1906,7 @@ export class Agent {
       const delegationNotices = await this.delegations.consumeNotifications(persistNotification);
       // A finished detached job's spend is in the cost log once its notice is
       // here: re-read the session's detached total (off this turn's path).
-      if (delegationNotices.length > 0 && this.session) {
+      if (this.ownsSessionCost && delegationNotices.length > 0 && this.session) {
         const sessionId = this.session.id;
         deferSessionCost(() => refreshDetachedSpend(sessionId));
       }

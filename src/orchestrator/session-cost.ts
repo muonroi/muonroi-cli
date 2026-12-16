@@ -11,12 +11,33 @@
  * Both reads come from `collectSessionSpend` — the collectors `usage forensics`
  * uses — loaded lazily so the forensics module stays off the startup path.
  * A generation counter drops a result that resolves after the session changed.
+ *
+ * The store is process-global, so only ONE agent owns the total: the primary
+ * TUI/headless agent (AgentOptions.ownsSessionCost). Other in-process agents
+ * (Telegram) still add to the run counter but never seed, reset or grow the total.
  */
 
 import { statusBarStore } from "../state/status-bar-store.js";
 import { logger } from "../utils/logger.js";
 
 let generation = 0;
+let ownerSessionId: (() => string | null | undefined) | null = null;
+
+/**
+ * Register the primary agent's live session id (it follows rotations and
+ * sub-session forks). Returns an unregister function.
+ */
+export function registerSessionCostOwner(currentSessionId: () => string | null | undefined): () => void {
+  ownerSessionId = currentSessionId;
+  return () => {
+    if (ownerSessionId === currentSessionId) ownerSessionId = null;
+  };
+}
+
+/** Whether spend billed to `sessionId` belongs to the session the primary agent is on. */
+export function ownsSessionCostFor(sessionId: string | null | undefined): boolean {
+  return !!sessionId && ownerSessionId !== null && ownerSessionId() === sessionId;
+}
 
 /** A brand-new (or switched-to empty) session: the total equals the run, detached jobs are none. */
 export function resetSessionCost(): void {
