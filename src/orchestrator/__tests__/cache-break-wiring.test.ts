@@ -13,7 +13,10 @@ import { CACHE_BREAK_CALLSITE, setCostLogAttribution } from "../../usage/cost-lo
 import { reportDays, reportRows } from "../../usage/report-history.js";
 import { Agent } from "../orchestrator.js";
 
+// Catalog fixture (tests/fixtures/catalog-server.ts) prices cached input for this model.
 const MODEL = "deepseek-v4-pro";
+// Catalog fixture model WITHOUT a cached-input price.
+const UNPRICED_MODEL = "gpt-5.4";
 
 beforeAll(async () => {
   await loadCatalog();
@@ -30,8 +33,9 @@ afterEach(() => {
   }
 });
 
-// biome-ignore lint/suspicious/noExplicitAny: recordUsage is private; it is the seam every loop calls.
-const rec = (agent: Agent, usage: Record<string, number>) => (agent as any).recordUsage(usage, "message", MODEL, null);
+const rec = (agent: Agent, usage: Record<string, number>, model = MODEL) =>
+  // biome-ignore lint/suspicious/noExplicitAny: recordUsage is private; it is the seam every loop calls.
+  (agent as any).recordUsage(usage, "message", model, null);
 
 function breakRows(agent: Agent) {
   return getDatabase()
@@ -51,6 +55,32 @@ describe("cache-break detector wiring", () => {
     expect(rows[0]?.model).toBe(MODEL);
     expect(rows[0]?.input_tokens).toBe(61_000);
     expect(JSON.parse(rows[0]!.metadata_json)).toMatchObject({ missedTokens: 60_000, prevInputTokens: 60_000 });
+  });
+
+  it("catalog-priced model with 0 reads from call 1 (cache defeated from the start) is reported", () => {
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true });
+    rec(agent, { inputTokens: 60_000, outputTokens: 10, cacheReadTokens: 0 });
+    rec(agent, { inputTokens: 61_000, outputTokens: 10, cacheReadTokens: 0 });
+    expect(breakRows(agent)).toHaveLength(1);
+  });
+
+  it("model without a catalog cache price that never reads cache: no breaks", () => {
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true });
+    rec(agent, { inputTokens: 60_000, outputTokens: 10, cacheReadTokens: 0 }, UNPRICED_MODEL);
+    rec(agent, { inputTokens: 61_000, outputTokens: 10, cacheReadTokens: 0 }, UNPRICED_MODEL);
+    rec(agent, { inputTokens: 62_000, outputTokens: 10, cacheReadTokens: 0 }, UNPRICED_MODEL);
+    expect(breakRows(agent)).toHaveLength(0);
+  });
+
+  it("uncatalogued model arms after its first read > 0", () => {
+    const agent = new Agent("sk-dummy", undefined, MODEL, undefined, { persistSession: true });
+    const unknown = "uncatalogued-fixture-model";
+    rec(agent, { inputTokens: 60_000, outputTokens: 10, cacheReadTokens: 0 }, unknown);
+    rec(agent, { inputTokens: 61_000, outputTokens: 10, cacheReadTokens: 0 }, unknown);
+    expect(breakRows(agent)).toHaveLength(0);
+    rec(agent, { inputTokens: 62_000, outputTokens: 10, cacheReadTokens: 60_000 }, unknown);
+    rec(agent, { inputTokens: 63_000, outputTokens: 10, cacheReadTokens: 0 }, unknown);
+    expect(breakRows(agent)).toHaveLength(1);
   });
 
   it("a deliberate compaction silences the next call only", () => {

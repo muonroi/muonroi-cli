@@ -53,15 +53,17 @@ describe("detectCacheBreak", () => {
 });
 
 describe("CacheBreakTracker", () => {
+  const priced = { model: M, cachePriced: true };
+
   it("tracks per scope and silences exactly one call after noteCompaction", () => {
     const t = new CacheBreakTracker();
-    expect(t.observe("s1", { inputTokens: 40_000, cacheReadTokens: 0, model: M })?.broken).toBe(false);
+    expect(t.observe("s1", { inputTokens: 40_000, cacheReadTokens: 0, ...priced })?.broken).toBe(false);
     // Another scope does not see s1's prefix.
-    expect(t.observe("s2", { inputTokens: 40_000, cacheReadTokens: 0, model: M })?.broken).toBe(false);
+    expect(t.observe("s2", { inputTokens: 40_000, cacheReadTokens: 0, ...priced })?.broken).toBe(false);
     t.noteCompaction("s1");
-    expect(t.observe("s1", { inputTokens: 10_000, cacheReadTokens: 0, model: M })?.broken).toBe(false);
+    expect(t.observe("s1", { inputTokens: 10_000, cacheReadTokens: 0, ...priced })?.broken).toBe(false);
     // Silenced once only.
-    expect(t.observe("s1", { inputTokens: 12_000, cacheReadTokens: 0, model: M })).toEqual({
+    expect(t.observe("s1", { inputTokens: 12_000, cacheReadTokens: 0, ...priced })).toEqual({
       broken: true,
       missedTokens: 10_000,
       prevInputTokens: 10_000,
@@ -70,9 +72,43 @@ describe("CacheBreakTracker", () => {
 
   it("skips detection when the provider reported no cache field, but still records the call", () => {
     const t = new CacheBreakTracker();
-    t.observe("s", { inputTokens: 40_000, cacheReadTokens: 30_000, model: M });
-    expect(t.observe("s", { inputTokens: 41_000, cacheReadTokens: undefined, model: M })).toBeNull();
-    expect(t.observe("s", { inputTokens: 42_000, cacheReadTokens: 0, model: M })?.missedTokens).toBe(41_000);
+    t.observe("s", { inputTokens: 40_000, cacheReadTokens: 30_000, ...priced });
+    expect(t.observe("s", { inputTokens: 41_000, cacheReadTokens: undefined, ...priced })).toBeNull();
+    expect(t.observe("s", { inputTokens: 42_000, cacheReadTokens: 0, ...priced })?.missedTokens).toBe(41_000);
+  });
+
+  // SDKs report a synthetic 0 when the provider sends no cache field
+  // (@ai-sdk/openai-compatible index.mjs:68, @ai-sdk/openai index.mjs:79/2696),
+  // so "0" alone cannot distinguish "broken cache" from "no cache at all".
+  it("catalog-priced cache: 0 reads from the very first call are reported as breaks", () => {
+    const t = new CacheBreakTracker();
+    t.observe("s", { inputTokens: 40_000, cacheReadTokens: 0, ...priced });
+    expect(t.observe("s", { inputTokens: 41_000, cacheReadTokens: 0, ...priced })).toEqual({
+      broken: true,
+      missedTokens: 40_000,
+      prevInputTokens: 40_000,
+    });
+  });
+
+  it("no catalog cache price and never a read: never armed, no breaks", () => {
+    const t = new CacheBreakTracker();
+    for (let i = 0; i < 4; i++) {
+      expect(t.observe("s", { inputTokens: 40_000 + i, cacheReadTokens: 0, model: M, cachePriced: false })).toBeNull();
+    }
+  });
+
+  it("uncatalogued model arms after its first cache read > 0 in the scope", () => {
+    const t = new CacheBreakTracker();
+    const u = { model: M, cachePriced: false };
+    expect(t.observe("s", { inputTokens: 40_000, cacheReadTokens: 0, ...u })).toBeNull();
+    expect(t.observe("s", { inputTokens: 41_000, cacheReadTokens: 39_000, ...u })?.broken).toBe(false);
+    expect(t.observe("s", { inputTokens: 42_000, cacheReadTokens: 0, ...u })).toEqual({
+      broken: true,
+      missedTokens: 41_000,
+      prevInputTokens: 41_000,
+    });
+    // Arming is per scope.
+    expect(t.observe("other", { inputTokens: 42_000, cacheReadTokens: 0, ...u })).toBeNull();
   });
 });
 

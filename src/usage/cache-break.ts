@@ -49,21 +49,37 @@ export function isCacheBreakDetectorEnabled(env: NodeJS.ProcessEnv = process.env
  * Per-loop state: one previous call per scope (session id, or a fixed key for
  * a session-less worker), so a helper session interleaved in the same process
  * never compares against another conversation's prefix.
+ *
+ * Arming. A reported cache read of 0 does not prove a miss: the installed SDKs
+ * fill 0 whenever the provider sends no cache field
+ * (@ai-sdk/openai-compatible index.mjs:68; @ai-sdk/openai index.mjs:79 chat,
+ * :2696 Responses), so a 0 also comes from models that never cache. Detection
+ * is therefore armed for a (scope, model) only when
+ *   - the caller says the model caches (`cachePriced`: the catalog prices
+ *     cached input), which arms it from the very first call — a breaker that
+ *     defeats caching from call 1 is still caught; or
+ *   - a cache read > 0 has been observed for that model in the scope
+ *     (models the catalog does not price).
  */
 export class CacheBreakTracker {
   private readonly prevByScope = new Map<string, CacheBreakPrev>();
+  private readonly armedByRead = new Set<string>();
 
   /**
    * Record a call and judge it against the previous one in `scope`. Returns
-   * null when the provider reported no cache field (unknown ≠ miss).
+   * null when the call is not judged: no cache field reported at all, or
+   * detection is not armed for this model (see class doc).
    */
   observe(
     scope: string,
-    cur: { inputTokens: number; cacheReadTokens: number | undefined; model: string },
+    cur: { inputTokens: number; cacheReadTokens: number | undefined; model: string; cachePriced: boolean },
   ): (CacheBreakResult & { prevInputTokens: number }) | null {
     const prev = this.prevByScope.get(scope);
     this.prevByScope.set(scope, { inputTokens: cur.inputTokens, model: cur.model, justCompacted: false });
     if (cur.cacheReadTokens === undefined) return null;
+    const armKey = `${scope}\u0000${cur.model}`;
+    if (cur.cacheReadTokens > 0) this.armedByRead.add(armKey);
+    if (!cur.cachePriced && !this.armedByRead.has(armKey)) return null;
     const result = detectCacheBreak(prev, {
       inputTokens: cur.inputTokens,
       cacheReadTokens: cur.cacheReadTokens,

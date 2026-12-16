@@ -1792,7 +1792,8 @@ export class Agent {
   }
 
   /**
-   * Judge this top-level call against the previous one in the same loop. A
+   * Judge this top-level call against the previous one in the same loop
+   * (armed per CacheBreakTracker: catalog cache pricing, else a first read > 0). A
    * main session logs `cache_break` to interaction_logs; a detached worker
    * (no session) appends a zero-spend cost-log row, which carries the
    * parentSessionId/delegationId attribution tags of its process.
@@ -1805,6 +1806,8 @@ export class Agent {
       inputTokens,
       cacheReadTokens: usage.cacheReadTokens,
       model,
+      // Catalog prices cached input → the model caches: arm from call 1.
+      cachePriced: typeof getModelInfo(model)?.cachedInputPrice === "number",
     });
     if (!result?.broken) return;
     const data = {
