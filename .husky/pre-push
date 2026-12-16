@@ -37,6 +37,18 @@ if [ -n "$SEMANTIC_MATCH" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Gate 1b — No Silent Catch ratchet (~1s). Per-file counts of silent error
+# handlers in production src may only hold or drop against
+# scripts/.silent-catch-baseline.json. The script prints every offending
+# file:line itself; this wrapper only adds the remedy.
+# ---------------------------------------------------------------------------
+echo "[pre-push] silent-catch ratchet"
+bun run lint:silent-catch || {
+  echo "[pre-push] silent-catch ratchet failed — log each file:line listed above (module, operation, err.message). Skip: git push --no-verify"
+  exit 1
+}
+
+# ---------------------------------------------------------------------------
 # Gate 2 — Self-verify. Fires when the push includes changes under src/ui/,
 # src/self-qa/, or src/agent-harness/ — surfaces unit tests can't fully cover.
 # ---------------------------------------------------------------------------

@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bestEffortRemoveSync } from "../__test-stubs__/cleanup";
-import { addedLineNumbers, formatQualityWarnings, scanAddedSilentCatches } from "./empty-catch-scan.js";
+import {
+  addedLineNumbers,
+  formatQualityWarnings,
+  scanAddedSilentCatches,
+  scanSilentCatches,
+} from "./empty-catch-scan.js";
 import { editFile, writeFile } from "./file.js";
 import { FileTracker } from "./file-tracker.js";
 
@@ -120,5 +125,34 @@ describe("write_file / edit_file surface the warning", () => {
 
   it("formatQualityWarnings is empty when there is nothing to report", () => {
     expect(formatQualityWarnings("a.ts", [])).toBe("");
+  });
+});
+
+describe("scanSilentCatches — whole-file scan used by the repo ratchet", () => {
+  it("scans every line (no diff) and keeps the host-warning detector unchanged by default", () => {
+    const src = "try { a(); } catch {}\ntry { b(); } catch { return null; }\n";
+    expect(scanSilentCatches("a.ts", src).map((w) => [w.line, w.kind])).toEqual([[1, "empty-catch"]]);
+  });
+
+  it.each([
+    "try { a(); } catch { return null; }",
+    "try { a(); } catch (e) { return []; }",
+    "try { a(); } catch (err: unknown) {\n  // fall back\n  return;\n}",
+    "try { a(); } catch { return String(v); }",
+  ])("includeReturnOnly flags %j", (code) => {
+    const w = scanSilentCatches("a.ts", `${code}\n`, { includeReturnOnly: true });
+    expect(w).toHaveLength(1);
+    expect(w[0]!.kind).toBe("return-only-catch");
+    expect(w[0]!.line).toBe(1);
+  });
+
+  it.each([
+    "try { a(); } catch (e) { return fail(e instanceof Error ? e.message : String(e)); }",
+    "try { a(); } catch (err) { return onError(err); }",
+    "try { a(); } catch (e) { logger.debug('x', { e }); return null; }",
+    "try { a(); } catch (e) { return e; }",
+    "// catch { return null; } is the anti-pattern",
+  ])("includeReturnOnly does not flag %j", (code) => {
+    expect(scanSilentCatches("a.ts", `${code}\n`, { includeReturnOnly: true })).toEqual([]);
   });
 });

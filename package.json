@@ -52,6 +52,7 @@
     "lint:reachability:strict": "bun run scripts/check-export-reachability.ts --strict",
     "lint:harness-skips": "bun run scripts/check-harness-skips.ts",
     "lint:harness-skips:strict": "bun run scripts/check-harness-skips.ts --strict",
+    "lint:silent-catch": "bun scripts/check-silent-catch.ts",
     "pre-commit": "lint-staged",
     "prepare": "husky",
     "postinstall": "node scripts/postinstall.cjs || exit 0",

@@ -18,7 +18,7 @@ import { diffLines } from "diff";
 
 export interface QualityWarning {
   rule: "no-silent-catch";
-  kind: "empty-catch" | "empty-promise-catch" | "except-pass";
+  kind: "empty-catch" | "empty-promise-catch" | "except-pass" | "return-only-catch";
   /** 1-based line in the NEW content where the handler starts. */
   line: number;
   snippet: string;
@@ -62,6 +62,28 @@ const EMPTY_PROMISE_CATCH_RE = new RegExp(
   "g",
 );
 
+// `catch { return null; }` / `catch (e) { return []; }` — the body is one bare
+// `return` that drops the error. Group 1 = the catch binding, group 2 = the
+// returned expression. Opt-in (`includeReturnOnly`): the per-write host warning
+// keeps accepting a fallback return; the repo ratchet counts it, because a
+// `catch { return null; }` is exactly how an HTTP 400 body went unlogged.
+const RETURN_ONLY_CATCH_RE = new RegExp(
+  String.raw`\bcatch\b\s*(?:\(([^()]*)\)\s*)?(?:when\s*\([^()]*\)\s*)?\{${EMPTY_BODY}return\b([^;{}\n]*);?${EMPTY_BODY}\}`,
+  "g",
+);
+
+export interface SilentCatchScanOptions {
+  /** Also flag a handler whose whole body is `return <expr>` not mentioning the caught error. */
+  includeReturnOnly?: boolean;
+}
+
+/** A return-only handler that hands the caught error on (`return onError(err)`) is not silent. */
+function returnPassesError(m: RegExpExecArray): boolean {
+  const binding = m[1]?.trim().match(/^[\w$]+/)?.[0];
+  if (!binding) return false;
+  return new RegExp(String.raw`(?<![\w$])${binding.replace(/\$/g, "\\$")}(?![\w$])`).test(m[2] ?? "");
+}
+
 function extensionOf(filePath: string): string {
   const m = filePath.toLowerCase().match(/\.[a-z0-9]+$/);
   return m ? m[0] : "";
@@ -102,28 +124,35 @@ function snippetOf(text: string): string {
   return flat.length > 80 ? `${flat.slice(0, 77)}...` : flat;
 }
 
-function scanBraceLanguage(after: string, added: Set<number>): QualityWarning[] {
+/** `added === null` scans every line (whole-file mode). */
+function scanBraceLanguage(
+  after: string,
+  added: Set<number> | null,
+  options: SilentCatchScanOptions = {},
+): QualityWarning[] {
   const out: QualityWarning[] = [];
-  const scan = (re: RegExp, kind: QualityWarning["kind"]) => {
+  const scan = (re: RegExp, kind: QualityWarning["kind"], skip?: (m: RegExpExecArray) => boolean) => {
     re.lastIndex = 0;
     for (let m = re.exec(after); m; m = re.exec(after)) {
       if (inCommentOrString(after, m.index)) continue;
+      if (skip?.(m)) continue;
       const start = lineAt(after, m.index);
       const end = start + (m[0].match(/\n/g)?.length ?? 0);
-      let touched = false;
-      for (let l = start; l <= end && !touched; l++) touched = added.has(l);
+      let touched = added === null;
+      for (let l = start; l <= end && !touched; l++) touched = added!.has(l);
       if (touched) out.push({ rule: "no-silent-catch", kind, line: start, snippet: snippetOf(m[0]) });
     }
   };
   scan(EMPTY_CATCH_RE, "empty-catch");
   scan(EMPTY_PROMISE_CATCH_RE, "empty-promise-catch");
-  return out;
+  if (options.includeReturnOnly) scan(RETURN_ONLY_CATCH_RE, "return-only-catch", returnPassesError);
+  return out.sort((a, b) => a.line - b.line);
 }
 
 const PY_EXCEPT_RE = /^(\s*)except\b[^:\n]*:\s*(.*)$/;
 const PY_NOOP_RE = /^(?:pass|\.\.\.)\s*(?:#.*)?$/;
 
-function scanPython(after: string, added: Set<number>): QualityWarning[] {
+function scanPython(after: string, added: Set<number> | null): QualityWarning[] {
   const lines = after.split("\n");
   const out: QualityWarning[] = [];
   const indentOf = (s: string) => s.match(/^[ \t]*/)![0].replace(/\t/g, "    ").length;
@@ -155,7 +184,7 @@ function scanPython(after: string, added: Set<number>): QualityWarning[] {
       silent = silent && any;
     }
     if (!silent) continue;
-    const touched = [i, ...bodyLines].some((idx) => added.has(idx + 1));
+    const touched = added === null || [i, ...bodyLines].some((idx) => added.has(idx + 1));
     if (touched)
       out.push({
         rule: "no-silent-catch",
@@ -177,6 +206,22 @@ export function scanAddedSilentCatches(filePath: string, before: string, after: 
   const added = addedLineNumbers(before, after);
   if (added.size === 0) return [];
   return brace ? scanBraceLanguage(after, added) : scanPython(after, added);
+}
+
+/**
+ * Every silent error handler in `content` (no diff) — the pure detector the repo
+ * ratchet (`scripts/check-silent-catch.ts`) shares with the per-write warning.
+ * Never throws.
+ */
+export function scanSilentCatches(
+  filePath: string,
+  content: string,
+  options: SilentCatchScanOptions = {},
+): QualityWarning[] {
+  const ext = extensionOf(filePath);
+  if (BRACE_LANG_EXT.has(ext)) return /\bcatch\b/.test(content) ? scanBraceLanguage(content, null, options) : [];
+  if (PYTHON_EXT.has(ext)) return /\bexcept\b/.test(content) ? scanPython(content, null) : [];
+  return [];
 }
 
 /** The text appended to a write/edit acknowledgement when warnings exist. */
