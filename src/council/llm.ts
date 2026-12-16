@@ -1,4 +1,4 @@
-import type { LanguageModel, ModelMessage, ToolSet } from "ai";
+import type { LanguageModel, ModelMessage, SystemModelMessage, ToolSet } from "ai";
 import { Output, stepCountIs, streamText } from "ai";
 import type { ZodType } from "zod";
 import { getDefaultEEClient } from "../ee/intercept.js";
@@ -11,7 +11,7 @@ import { isAuthenticationError, summarizeApiErrorForLog } from "../orchestrator/
 import { createNoProgressStopWhen } from "../orchestrator/no-progress-guard.js";
 import { ownsSessionCostFor } from "../orchestrator/session-cost.js";
 import { createStallWatchdog, STALL_ERROR_MESSAGE } from "../orchestrator/stall-watchdog.js";
-import { applyAnthropicPromptCaching } from "../orchestrator/subagent-compactor.js";
+import { applyAnthropicPromptCaching, isAnthropicPromptCachingModel } from "../orchestrator/subagent-compactor.js";
 import { noteToolActivityProgress } from "../orchestrator/tool-activity.js";
 import { combineAbortSignals } from "../orchestrator/tool-utils.js";
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "../orchestrator/turn-progress.js";
@@ -41,6 +41,7 @@ import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { appendDiagnostic, logger } from "../utils/logger.js";
 import { getFirstTokenTimeoutMs, getProviderStallTimeoutMs, loadMcpServers } from "../utils/settings.js";
 import { withVisibleRetry } from "../utils/visible-retry.js";
+import { splitCouncilSystem } from "./council-brief.js";
 import { beginCouncilCall, breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
 import {
   blockModel,
@@ -596,6 +597,29 @@ export function councilStreamLivenessReader(): () => { streamedChars: number; la
   });
 }
 
+/**
+ * R1 fix round 1 — a council system string → what `streamText` gets as
+ * `system`. A builder-marked string (council-brief.ts COUNCIL_SYSTEM_BOUNDARY)
+ * becomes one SystemModelMessage per part: the AI SDK sends each as its own
+ * `developer` item on the OpenAI Responses wire, and the ChatGPT backend reuses
+ * cache at item boundaries (cache-exp Experiment 4, arm I: 4,864 cached vs 0
+ * for the same tokens inside one item). On an Anthropic model the FIRST part
+ * (the shared block) carries a cache breakpoint at its end. An unmarked string
+ * is returned unchanged.
+ */
+function toCouncilSystemMessages(system: string, modelId?: string): string | SystemModelMessage[] {
+  const parts = splitCouncilSystem(system);
+  if (parts.length < 2) return system;
+  const breakpoint = !!modelId && isAnthropicPromptCachingModel(modelId);
+  return parts.map((content, i) => ({
+    role: "system" as const,
+    content,
+    ...(i === 0 && breakpoint
+      ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" as const } } } }
+      : {}),
+  }));
+}
+
 async function collectStreamText(args: {
   model: LanguageModel;
   /** Catalog id of `model`; gates the Anthropic cache breakpoints (applyAnthropicPromptCaching). */
@@ -638,13 +662,17 @@ async function collectStreamText(args: {
   // that never got it. Re-armed on ANY chunk, so a slow-but-alive reasoning
   // model is never cut short; disabled with MUONROI_PROVIDER_STALL_TIMEOUT_MS=0.
   const stall = createStallWatchdog(getProviderStallTimeoutMs());
-  // Anthropic caches nothing without a cache_control breakpoint. The main loop
-  // and workers mark the last message of every step; the council sent none
-  // (system + prompt string), so research/debate tool steps re-paid the whole
-  // prefix. Marked ONLY on tool calls: there step N reads what step N-1 wrote.
-  // A no-tools call is a single request whose prompt block no later council
-  // call repeats, so a breakpoint would only add the 1.25x write premium.
-  // Same helper, same model-id gate; other calls keep the exact `prompt` request.
+  // Anthropic caches nothing without a cache_control breakpoint. Two kinds here:
+  //  1. Last-message breakpoint, ONLY on tool calls: step N reads what step
+  //     N-1 wrote. The prompt block itself is per call (transcript, directive),
+  //     so on a no-tools call it would only add the 1.25x write premium.
+  //  2. Shared-block breakpoint (R1 fix round 1, review I1), on tool AND
+  //     no-tools calls: the end of the first system message when the builder
+  //     marked one (council-brief.ts). That message is byte-identical across
+  //     every call this model makes in the council, so the next call reads it.
+  // Same model-id gate as applyAnthropicPromptCaching; calls with an unmarked
+  // system string (research, legacy) keep their exact request.
+  const system = toCouncilSystemMessages(args.system, args.modelId);
   const promptMessages: ModelMessage[] = [{ role: "user", content: args.prompt }];
   const cachedMessages =
     hasTools && args.modelId ? applyAnthropicPromptCaching(promptMessages, args.modelId) : promptMessages;
@@ -657,7 +685,7 @@ async function collectStreamText(args: {
     : args.prepareStep;
   const result = streamText({
     model: args.model,
-    system: args.system,
+    system,
     ...(cacheModelId ? { messages: cachedMessages } : { prompt: args.prompt }),
     ...(args.maxOutputTokens === undefined ? {} : { maxOutputTokens: args.maxOutputTokens }),
     maxRetries: 0,

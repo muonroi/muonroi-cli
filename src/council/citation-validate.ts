@@ -324,13 +324,16 @@ function dropReasonKey(reason: string): string {
 /**
  * T-obs — the audit record of one grounding-verify pass for the council trace
  * (`DebateState.groundingVerify` → `CouncilMemoryRecord.groundingVerify`).
- * `v` undefined = the verifier returned no output: the pass still ran, so it is
- * recorded with zero counts.
+ * `v` undefined = the verifier returned no output ("empty" or "failed"): the
+ * pass still ran, so it is recorded with zero counts. Units (fix round 1, M5):
+ * verified / droppedCount / webCount count ROWS; dropReasons and examples are
+ * per dropped CITATION (one row can drop several).
  */
 export function summarizeGroundingVerify(
   v: CitationValidation | undefined,
   ranAtRound: number | "post",
   modelId: string,
+  outcome: CouncilGroundingVerifyTrace["outcome"],
 ): CouncilGroundingVerifyTrace {
   const dropReasons: Record<string, number> = {};
   for (const d of v?.dropped ?? []) {
@@ -340,8 +343,10 @@ export function summarizeGroundingVerify(
   return {
     ranAtRound,
     modelId,
+    outcome,
     verified: v?.verifiedRows.length ?? 0,
-    droppedCount: v?.dropped.length ?? 0,
+    // A dropped citation carries its whole row's text; distinct rows = rows dropped.
+    droppedCount: new Set((v?.dropped ?? []).map((d) => d.text)).size,
     webCount: v?.webRows.length ?? 0,
     dropReasons,
     examples: (v?.dropped ?? [])

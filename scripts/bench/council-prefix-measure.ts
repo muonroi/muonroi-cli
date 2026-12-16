@@ -30,6 +30,9 @@ const ROOT = join(import.meta.dir, "..", "..");
 
 interface Call {
   label: string;
+  /** Input items in wire order: each system message, then the user prompt. */
+  items: string[];
+  /** The items joined with "\n" — the char-level view F4 measured. */
   text: string;
 }
 
@@ -59,11 +62,16 @@ async function main(): Promise<void> {
   const { evaluateResearchNeed } = await import("../../src/council/debate.js");
   const { selectTaskAwarePanel } = await import("../../src/council/panel-select.js");
   let sharedBlockOf: ((spec: unknown) => string) | undefined;
+  // Fix round 1: a council system string carries several system messages
+  // split by a boundary marker; each is its own input item on the wire.
+  let splitSystem: (system: string) => string[] = (system) => [system];
   try {
     const brief = (await import("../../src/council/council-brief.js")) as {
       buildCouncilSharedBlock?: (s: unknown) => string;
     };
     sharedBlockOf = brief.buildCouncilSharedBlock;
+    const split = (brief as { splitCouncilSystem?: (s: string) => string[] }).splitCouncilSystem;
+    if (split) splitSystem = split;
   } catch (err) {
     // Pre-R1 tree: no shared-block module. Report "n/a" for its size.
     console.error(
@@ -164,14 +172,17 @@ async function main(): Promise<void> {
       leaderDirective: `${directive} (after round ${round - 1})`,
     });
 
-  const ser = (p: { system: string; prompt: string }) => `${p.system}\n${p.prompt}`;
+  const ser = (p: { system: string; prompt: string }) => {
+    const items = [...splitSystem(p.system), p.prompt];
+    return { items, text: items.join("\n") };
+  };
   const m: Record<string, Call> = {
-    opening: { label: "opening", text: ser(opening) },
-    respB: { label: "round-1 response(partner B)", text: ser(respB) },
-    respC: { label: "round-1 response(partner C)", text: ser(respC) },
-    sum1: { label: "round-1 summary", text: ser(summary(1)) },
-    f2: { label: "round-2 follow-up", text: ser(follow(2)) },
-    f3: { label: "round-3 follow-up", text: ser(follow(3)) },
+    opening: { label: "opening", ...ser(opening) },
+    respB: { label: "round-1 response(partner B)", ...ser(respB) },
+    respC: { label: "round-1 response(partner C)", ...ser(respC) },
+    sum1: { label: "round-1 summary", ...ser(summary(1)) },
+    f2: { label: "round-2 follow-up", ...ser(follow(2)) },
+    f3: { label: "round-3 follow-up", ...ser(follow(3)) },
   };
 
   // ── leader (one model) ──────────────────────────────────────────────────
@@ -223,12 +234,12 @@ async function main(): Promise<void> {
     verifiedEvidence: "- CONFIRMED src/council/prompts.ts:416 builder exists",
   });
   const l: Record<string, Call> = {
-    panel: { label: "panel_select", text: ser(captured[0]!) },
-    need: { label: "research_need (evaluate)", text: ser(captured[1]!) },
-    plan: { label: "plan_debate", text: ser(plan) },
-    e1: { label: "round-1 eval", text: ser(eval1) },
-    e2: { label: "round-2 eval", text: ser(eval2) },
-    synth: { label: "synthesis", text: ser(synth) },
+    panel: { label: "panel_select", ...ser(captured[0]!) },
+    need: { label: "research_need (evaluate)", ...ser(captured[1]!) },
+    plan: { label: "plan_debate", ...ser(plan) },
+    e1: { label: "round-1 eval", ...ser(eval1) },
+    e2: { label: "round-2 eval", ...ser(eval2) },
+    synth: { label: "synthesis", ...ser(synth) },
   };
 
   const pairs: Array<[string, Call, Call]> = [
@@ -252,9 +263,16 @@ async function main(): Promise<void> {
     `Shared block: ${shared ? `${tok(shared).toLocaleString("en-US")} tok (${shared.length.toLocaleString("en-US")} chars)` : "n/a (pre-R1 layout)"}`,
   );
   console.log("");
-  console.log("| Pair | Shared prefix | Call sizes | Diverges at |");
-  console.log("|---|---|---|---|");
+  console.log("| Pair | Shared prefix | Call sizes | message[0] identical | Leading identical items | Diverges at |");
+  console.log("|---|---|---|---|---|---|");
   for (const [who, a, b] of pairs) {
+    // Per-ITEM identity: the ChatGPT backend reuses cache at input-item
+    // boundaries (cache-exp Experiments 3-4), so what counts is how many
+    // leading items are byte-identical, not the char prefix inside one item.
+    let lead = 0;
+    while (lead < Math.min(a.items.length, b.items.length) && a.items[lead] === b.items[lead]) lead++;
+    const leadTok = tok(a.items.slice(0, lead).join("\n"));
+    const first = a.items[0] === b.items[0] ? `yes (${tok(a.items[0]!).toLocaleString("en-US")} tok)` : "no";
     const n = commonPrefixLength(a.text, b.text);
     const sharedTok = tok(a.text.slice(0, n));
     const diverge =
@@ -262,7 +280,7 @@ async function main(): Promise<void> {
         ? "none"
         : `\`${oneLine(a.text.slice(n), 28)}\` vs \`${oneLine(b.text.slice(n), 28)}\``;
     console.log(
-      `| ${who}: ${a.label} → ${b.label} | **${sharedTok.toLocaleString("en-US")} tok** | ${tok(a.text).toLocaleString("en-US")} / ${tok(b.text).toLocaleString("en-US")} | ${diverge} |`,
+      `| ${who}: ${a.label} → ${b.label} | **${sharedTok.toLocaleString("en-US")} tok** | ${tok(a.text).toLocaleString("en-US")} / ${tok(b.text).toLocaleString("en-US")} | ${first} | ${lead} of ${a.items.length}/${b.items.length} (${leadTok.toLocaleString("en-US")} tok) | ${diverge} |`,
     );
   }
 }

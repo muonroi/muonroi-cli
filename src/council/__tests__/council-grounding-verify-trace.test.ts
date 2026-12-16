@@ -11,6 +11,7 @@ import type { CouncilGroundingVerifyTrace, CouncilMemoryRecord, DebateState } fr
 const TRACE: CouncilGroundingVerifyTrace = {
   ranAtRound: 2,
   modelId: "mock-bal",
+  outcome: "ok",
   verified: 3,
   droppedCount: 1,
   webCount: 1,

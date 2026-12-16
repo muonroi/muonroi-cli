@@ -48,7 +48,9 @@ const REAL_ROW = "- cache invalidation is write-through [CONFIRMED via src/cache
 const FAKE_ROW = "- a retry queue exists [CONFIRMED via src/retry-queue.ts:88]";
 const PAST_END_ROW = "- the cache has a TTL [REFUTED via src/cache.ts:400]";
 const WEB_ROW = "- the vendor caps at 4096 tokens [CONFIRMED via https://example.com/limits]";
-const GV_OUTPUT = `## Grounding Check\n${REAL_ROW}\n${FAKE_ROW}\n${PAST_END_ROW}\n${WEB_ROW}\n- latency budget unknown [UNVERIFIED]`;
+// One row, two unresolvable citations: counts as ONE dropped row (fix round 1, M5).
+const TWO_BAD_ROW = "- both stores agree [CONFIRMED via src/a-missing.ts:3, src/b-missing.ts:4]";
+const GV_OUTPUT = `## Grounding Check\n${REAL_ROW}\n${FAKE_ROW}\n${PAST_END_ROW}\n${TWO_BAD_ROW}\n${WEB_ROW}\n- latency budget unknown [UNVERIFIED]`;
 
 const EVAL_JSON = JSON.stringify({
   allCriteriaMet: true,
@@ -119,13 +121,16 @@ describe("T-obs — grounding-verify trace on the debate state", () => {
     // F5 picks the balanced native-web model for grounding-verify.
     expect(gv!.modelId).toBe("mid");
     expect(gv!.verified).toBe(1);
-    expect(gv!.droppedCount).toBe(2);
+    expect(gv!.outcome).toBe("ok");
+    // Rows, like verified / webCount: FAKE_ROW, PAST_END_ROW, TWO_BAD_ROW.
+    expect(gv!.droppedCount).toBe(3);
     expect(gv!.webCount).toBe(1);
+    // Per dropped CITATION (TWO_BAD_ROW contributes two).
     expect(gv!.dropReasons).toEqual({
-      "file not found under the council cwd": 1,
+      "file not found under the council cwd": 3,
       "line N is outside the file (N lines)": 1,
     });
-    expect(gv!.examples).toHaveLength(2);
+    expect(gv!.examples).toHaveLength(4);
     expect(gv!.examples.some((e) => e.includes("src/retry-queue.ts:88"))).toBe(true);
     expect(gv!.examples.some((e) => e.includes("src/cache.ts:400"))).toBe(true);
   });
@@ -138,13 +143,28 @@ describe("T-obs — grounding-verify trace on the debate state", () => {
     expect(state.groundingVerify).toBeUndefined();
   });
 
-  it("records a run whose verifier returned nothing (zero counts, no examples)", async () => {
-    const runIsolatedTask = vi.fn(async () => ({ success: false, output: "" }));
+  it('a verifier that succeeded with no output is outcome "empty"', async () => {
+    const runIsolatedTask = vi.fn(async () => ({ success: true, output: "  " }));
+    const state = await drain(runDebate(spec(), config({ runIsolatedTask }), llm));
+    expect(state.groundingVerify?.outcome).toBe("empty");
+  });
+
+  it('a verifier that threw is outcome "failed"', async () => {
+    const runIsolatedTask = vi.fn(async () => {
+      throw new Error("explore sub-agent crashed");
+    });
+    const state = await drain(runDebate(spec(), config({ runIsolatedTask }), llm));
+    expect(state.groundingVerify?.outcome).toBe("failed");
+  });
+
+  it('records a failed verifier (success=false): outcome "failed", zero counts, no examples', async () => {
+    const runIsolatedTask = vi.fn(async () => ({ success: false, output: "", error: "budget exhausted" }));
     const state = await drain(runDebate(spec(), config({ runIsolatedTask }), llm));
     expect(runIsolatedTask).toHaveBeenCalledTimes(1);
     expect(state.groundingVerify).toEqual({
       ranAtRound: 1,
       modelId: "mid",
+      outcome: "failed",
       verified: 0,
       droppedCount: 0,
       webCount: 0,
@@ -160,7 +180,8 @@ describe("T-obs — summarizeGroundingVerify", () => {
     const dropped = Array.from({ length: 7 }, (_, i) => ({
       kind: "fileline" as const,
       value: `${long}${i}`,
-      text: "row",
+      // Seven dropped citations on six rows (the last two share a row).
+      text: `row ${Math.min(i, 5)}`,
       citation: `${long}${i}`,
       reason:
         i % 2 === 0 ? "file not found under the council cwd" : `ambiguous: ${i + 2} files under the cwd match a${i}.ts`,
@@ -169,12 +190,14 @@ describe("T-obs — summarizeGroundingVerify", () => {
       { text: "", verifiedRows: ["a", "b"], webRows: ["w"], dropped },
       "post",
       "model-x",
+      "ok",
     );
     expect(t.ranAtRound).toBe("post");
+    expect(t.outcome).toBe("ok");
     expect(t.modelId).toBe("model-x");
     expect(t.verified).toBe(2);
     expect(t.webCount).toBe(1);
-    expect(t.droppedCount).toBe(7);
+    expect(t.droppedCount).toBe(6);
     expect(t.dropReasons).toEqual({
       "file not found under the council cwd": 4,
       "ambiguous: N files under the cwd match <path>": 3,

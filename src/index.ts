@@ -972,6 +972,7 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
           suppressPostDebate: true,
           returnOnly: true,
           synthesisOutputContract: brief.outputContract,
+          outputLanguage: brief.outputLanguage,
           onCouncilRecord: async (record) => {
             try {
               const { saveDelegationCouncilTrace } = await import("./orchestrator/delegations.js");

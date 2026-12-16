@@ -178,15 +178,25 @@ export interface CouncilGroundingVerifyTrace {
   ranAtRound: number | "post";
   /** Model the verifier ran on. */
   modelId: string;
-  /** Rows whose file citations all resolved (fed to evaluation + synthesis). */
+  /**
+   * How the verifier ended: "ok" = it returned output (counted below);
+   * "empty" = it succeeded with no output; "failed" = it reported failure or
+   * threw. The counts are 0 unless "ok".
+   */
+  outcome: "ok" | "empty" | "failed";
+  /** ROWS whose file citations all resolved (fed to evaluation + synthesis). */
   verified: number;
-  /** Rows dropped because a citation did not resolve. */
+  /** ROWS dropped because at least one of their file citations did not resolve. */
   droppedCount: number;
-  /** URL-only rows (fed as unchecked web evidence, never counted). */
+  /** URL-only ROWS (fed as unchecked web evidence, never counted). */
   webCount: number;
-  /** Drop reason (numbers and paths normalized) → count. */
+  /**
+   * Drop reason (numbers and paths normalized) → number of dropped CITATIONS
+   * with that reason. A dropped row can have several bad citations, so these
+   * counts can sum to more than `droppedCount`.
+   */
   dropReasons: Record<string, number>;
-  /** Up to 5 dropped citations with their reason, each at most 200 chars. */
+  /** Up to 5 dropped citations ("<citation> — <reason>"), each at most 200 chars. */
   examples: string[];
 }
 

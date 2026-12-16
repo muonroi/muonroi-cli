@@ -1,4 +1,9 @@
-import { buildCouncilSharedBlock } from "./council-brief.js";
+import {
+  buildCouncilSharedBlock,
+  contextBeyondBrief,
+  joinCouncilSystem,
+  ongoingContextInstruction,
+} from "./council-brief.js";
 import { buildStackLockSection } from "./decisions-lock.js";
 import { buildResearchSourcePreference } from "./research-mode.js";
 import type { ClarifiedSpec, DebatePlan, DebateStance, OutputSection, OutputShape } from "./types.js";
@@ -267,8 +272,12 @@ export function buildLanguageRule(lang?: string): string {
 export function buildSynthesisLanguageRule(lang?: string, callerOwnsFormat = false): string {
   const pinned = lang && lang !== "english" && lang !== "auto" ? lang : undefined;
   if (callerOwnsFormat) {
+    // R35 — a contract council's language is resolved up front
+    // (contract-language.ts), so an explicit "english" is a fixed language
+    // too, not "detect it". Only "auto"/undefined still detects.
+    const fixed = lang === "english" ? "English" : pinned;
     return (
-      `## Language Rule\nUse ${pinned ?? "the user's language from the Problem Statement"} for free-text prose. ` +
+      `## Language Rule\nUse ${fixed ?? "the user's language from the Problem Statement"} for free-text prose. ` +
       `Preserve the caller's literal keys, enum values, code and citation tags. ` +
       `The caller's output contract controls the entire answer format.\n\n`
     );
@@ -408,27 +417,33 @@ export function buildOpeningPrompt(ctx: {
     : "";
   const focusLine = me.focus ? `\nYour specific focus: ${me.focus}\n` : "";
   const stackLock = buildStackLockSection(ctx.spec);
+  // R1 fix round 1 (M2): the block already carries the parent context, which
+  // `conversationContext` starts with; send only what the block does not.
+  const conversationContext = ctx.conversationContext
+    ? contextBeyondBrief(ctx.spec, ctx.conversationContext)
+    : ctx.conversationContext;
   return {
-    // R1 — shared block first (see council-brief.ts); the brief that used to sit
-    // before "Deliver your opening analysis" is that block. It now also carries
-    // the parent context, which `conversationContext` below repeats in full.
-    system:
-      buildCouncilSharedBlock(ctx.spec) +
+    // R1 — two system messages (council-brief.ts): the shared block (the brief
+    // that used to sit before "Deliver your opening analysis"), then this
+    // opening's instructions.
+    system: joinCouncilSystem(
+      buildCouncilSharedBlock(ctx.spec),
       `You are the "${me.label}", and you own that chair. Your lens: ${me.lens}. ` +
-      `Speak like someone who has watched this exact class of problem fail before — not like a document.\n` +
-      `You are entering a discussion with the "${them.label}" (${them.lens}). ` +
-      `They are sharp and they will push back; a claim you cannot defend is a claim you should not open with.\n` +
-      focusLine +
-      buildLanguageRule(ctx.language) +
-      EVIDENCE_RULE_OPENING +
-      DEBATE_SCOPE_RULE +
-      concisenessRule(220) +
-      (stackLock ? `\n${stackLock}\n` : "") +
-      guardrails +
-      (ctx.conversationContext ? `\n## Conversation Context\n${ctx.conversationContext}\n\n---\n\n` : "\n") +
-      `Deliver your opening analysis in your own voice. Take the success criteria one by one: say plainly ` +
-      `which are easy, which are hard, and where — from your seat — the bodies are buried. ` +
-      `Close by putting one pointed question to the "${them.label}": the question you most need answered before you would sign off.`,
+        `Speak like someone who has watched this exact class of problem fail before — not like a document.\n` +
+        `You are entering a discussion with the "${them.label}" (${them.lens}). ` +
+        `They are sharp and they will push back; a claim you cannot defend is a claim you should not open with.\n` +
+        focusLine +
+        buildLanguageRule(ctx.language) +
+        EVIDENCE_RULE_OPENING +
+        DEBATE_SCOPE_RULE +
+        concisenessRule(220) +
+        (stackLock ? `\n${stackLock}\n` : "") +
+        guardrails +
+        (conversationContext ? `\n## Conversation Context\n${conversationContext}\n\n---\n\n` : "\n") +
+        `Deliver your opening analysis in your own voice. Take the success criteria one by one: say plainly ` +
+        `which are easy, which are hard, and where — from your seat — the bodies are buried. ` +
+        `Close by putting one pointed question to the "${them.label}": the question you most need answered before you would sign off.`,
+    ),
     prompt: `Open the debate from your stated lens. Stake out a real position — a stance nobody could disagree with is not a stance. Be specific and evidence-based, and do not drift into another role's perspective; your value here is depth, not coverage.`,
   };
 }
@@ -459,26 +474,29 @@ export function buildResponsePrompt(ctx: {
   const them = personaOf(ctx.partnerRole, ctx.partnerStance);
   const stackLock = buildStackLockSection(ctx.spec);
   return {
-    // R1 — shared block first; the Discussion Brief + ongoing context that sat
-    // after the stack lock are that block.
-    system:
-      buildCouncilSharedBlock(ctx.spec) +
+    // R1 — two system messages: the shared block (the Discussion Brief + ongoing
+    // context data that sat after the stack lock), then this turn's
+    // instructions, which keep the ongoing-context instruction where it was.
+    system: joinCouncilSystem(
+      buildCouncilSharedBlock(ctx.spec),
       `You are the "${me.label}" (lens: ${me.lens}) responding to the "${them.label}" (lens: ${them.lens}). ` +
-      `This is a working session between peers — candid, specific, zero diplomacy theater.\n` +
-      buildLanguageRule(ctx.language) +
-      EVIDENCE_RULE_RESPONSE +
-      DEBATE_SCOPE_RULE +
-      concisenessRule(160) +
-      (stackLock ? `\n${stackLock}\n` : "") +
-      `\n` +
-      `React the way a good colleague does:\n` +
-      `- Where they are right, concede fast — one line — then build their point somewhere they did not take it\n` +
-      `- Where they are wrong, say so plainly and name the exact assumption that breaks\n` +
-      `- Name the blind spot: the thing your lens sees that theirs structurally cannot\n\n` +
-      `End by pressing them with one sharp question — aimed at the weakest joint in their argument.\n\n` +
-      `Do NOT include round numbers (e.g. "Round N", "Round 2 Response", "Reply #3") ` +
-      `or any numeric counter referring to the discussion round in your output. ` +
-      `The orchestrator already prints round headers above your response.`,
+        `This is a working session between peers — candid, specific, zero diplomacy theater.\n` +
+        buildLanguageRule(ctx.language) +
+        EVIDENCE_RULE_RESPONSE +
+        DEBATE_SCOPE_RULE +
+        concisenessRule(160) +
+        (stackLock ? `\n${stackLock}\n` : "") +
+        `\n` +
+        ongoingContextInstruction(ctx.spec) +
+        `React the way a good colleague does:\n` +
+        `- Where they are right, concede fast — one line — then build their point somewhere they did not take it\n` +
+        `- Where they are wrong, say so plainly and name the exact assumption that breaks\n` +
+        `- Name the blind spot: the thing your lens sees that theirs structurally cannot\n\n` +
+        `End by pressing them with one sharp question — aimed at the weakest joint in their argument.\n\n` +
+        `Do NOT include round numbers (e.g. "Round N", "Round 2 Response", "Reply #3") ` +
+        `or any numeric counter referring to the discussion round in your output. ` +
+        `The orchestrator already prints round headers above your response.`,
+    ),
     prompt:
       (ctx.focus ? `## This round's item focus\n${ctx.focus}\n\n` : "") +
       `Their analysis (${them.label}):\n${ctx.partnerPosition}\n\n` +
@@ -550,28 +568,32 @@ export function buildFollowupPrompt(ctx: {
     // "auto" language rule come loose (defect (c)) — it pointed at a brief that
     // was not in the prompt. Derived only from `spec`, so it is byte-identical
     // across every call this model makes in the council, not just round 2..N.
-    system:
-      buildCouncilSharedBlock(ctx.spec) +
+    // Fix round 1: the block is its own (first) system message.
+    system: joinCouncilSystem(
+      buildCouncilSharedBlock(ctx.spec),
       `You are the "${me.label}" (lens: ${me.lens}) continuing a discussion with the "${them.label}" (lens: ${them.lens}). ` +
-      `The easy points are settled; what remains is the hard residue — spend your words only there.\n` +
-      buildLanguageRule(ctx.language) +
-      EVIDENCE_RULE_FOLLOWUP +
-      concisenessRule(140) +
-      (stackLock ? `\n${stackLock}\n` : "") +
-      `\n## Success Criteria (what we need to resolve)\n` +
-      ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
-      `\n\n` +
-      `Read their latest response like a peer, not a debater scoring points. Then:\n` +
-      `- If they landed a real hit, say so and update — changing your mind on evidence is strength, not defeat\n` +
-      `- If you still disagree, do not repeat yourself louder; bring NEW evidence or attack from an angle you have not used\n` +
-      `- If you have genuinely converged, declare it in one sentence and stop arguing\n\n` +
-      `Stay in your lane — your lens, not theirs. ` +
-      `Be concise. End with: do you agree on where we've landed?\n\n` +
-      `When a "Discussion State So Far" summary is present in the message below, ` +
-      `focus on UNRESOLVED points only — restating agreed positions is dead weight.\n\n` +
-      `Do NOT include round numbers (e.g. "Round N", "Response Round 2", "Round 4") ` +
-      `or any numeric counter referring to the discussion round in your output. ` +
-      `The orchestrator already prints round headers above your response.`,
+        `The easy points are settled; what remains is the hard residue — spend your words only there.\n` +
+        buildLanguageRule(ctx.language) +
+        EVIDENCE_RULE_FOLLOWUP +
+        concisenessRule(140) +
+        (stackLock ? `\n${stackLock}\n` : "") +
+        `\n` +
+        ongoingContextInstruction(ctx.spec) +
+        `## Success Criteria (what we need to resolve)\n` +
+        ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
+        `\n\n` +
+        `Read their latest response like a peer, not a debater scoring points. Then:\n` +
+        `- If they landed a real hit, say so and update — changing your mind on evidence is strength, not defeat\n` +
+        `- If you still disagree, do not repeat yourself louder; bring NEW evidence or attack from an angle you have not used\n` +
+        `- If you have genuinely converged, declare it in one sentence and stop arguing\n\n` +
+        `Stay in your lane — your lens, not theirs. ` +
+        `Be concise. End with: do you agree on where we've landed?\n\n` +
+        `When a "Discussion State So Far" summary is present in the message below, ` +
+        `focus on UNRESOLVED points only — restating agreed positions is dead weight.\n\n` +
+        `Do NOT include round numbers (e.g. "Round N", "Response Round 2", "Round 4") ` +
+        `or any numeric counter referring to the discussion round in your output. ` +
+        `The orchestrator already prints round headers above your response.`,
+    ),
     // Per-round dynamic content lives here so the `system` prefix above stays
     // cacheable. The first user message already changes every round (partner's
     // latest response differs), so nothing cacheable is lost by placing the
@@ -715,62 +737,65 @@ export function buildLeaderEvaluationPrompt(ctx: {
       `When all positions stay within the locked stack, set "consensusQuality" to "full".\n\n`
     : "";
   return {
-    // R1 — shared block first (the ongoing context that sat after the criteria
-    // is part of it); the moderator instructions follow, unchanged.
-    system:
-      buildCouncilSharedBlock(ctx.spec) +
+    // R1 — two system messages: the shared block (it carries the ongoing context
+    // data that sat after the criteria), then the moderator instructions, which
+    // keep the ongoing-context instruction where it was.
+    system: joinCouncilSystem(
+      buildCouncilSharedBlock(ctx.spec),
       `You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.\n` +
-      buildLanguageRule(ctx.language) +
-      (stackLock ? `\n${stackLock}\n` : "") +
-      `\n## Success Criteria to Evaluate\n` +
-      ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
-      `\n\n` +
-      `For EACH criterion, determine:\n` +
-      `- Is it adequately addressed by the debate? (met/not-met)\n` +
-      `- What evidence from the debate supports this?\n\n` +
-      `If the debate is stuck because participants lack factual information (not opinions), set needsResearch=true and provide the research query.\n\n` +
-      `## Early-exit bias (IMPORTANT)\n` +
-      `Set shouldContinue=false aggressively when ANY of these convergence signals appear in the latest exchanges:\n` +
-      `- Multiple participants use phrases like "final position", "where we've landed", "agreed approach", "I concede", "you're right", "I've updated my view"\n` +
-      `- The remaining disagreements are minor wording, not substantive trade-offs\n` +
-      `- The next round would mostly repeat already-stated positions\n` +
-      `Continuing past convergence wastes ~120-150s per round and adds no new content. Prefer to stop early — the user can always /ask-followup to clarify a specific point.\n\n` +
-      // B1 — continuity rule. STATIC on purpose: it is emitted every round with
-      // identical bytes (including round 1, where it is inert) so the `system`
-      // prefix stays cacheable. The per-round DATA it refers to lives in the
-      // prompt tail, per the same discipline buildFollowupPrompt documents.
-      `## Continuity with your own prior verdict (IMPORTANT)\n` +
-      `When a "Your verdict last round" block appears in the message below, it lists what YOU already decided ` +
-      `for each criterion and the reason you gave. It is your record, not a suggestion from anyone else.\n` +
-      `- Start from it. Do not re-derive every criterion from scratch — the debate is cumulative, and evidence ` +
-      `that satisfied a criterion in an earlier round does not stop counting because it is no longer in the ` +
-      `most recent exchanges below.\n` +
-      `- A criterion you previously marked MET may be marked not-met again ONLY if you state, in that ` +
-      `criterion's "evidence", what specifically un-did it (an objection raised since, a fact that turned out ` +
-      `wrong, a scope change). Name it.\n` +
-      `- Silently flipping MET back to not-met with no such statement is a grading error, not a valid outcome: ` +
-      `it makes the run look like it is losing ground when nothing changed.\n` +
-      `- A criterion previously marked DEFERRED stays deferred unless the debate has since made it settleable ` +
-      `by argument.\n\n` +
-      stanceRule +
-      outOfStackCheck +
-      `Output ONLY a JSON object (no markdown):\n` +
-      `{\n` +
-      `  "nextRoundFocus": "one short phrase naming the single most important point the NEXT round should resolve (empty string if you are stopping)",\n` +
-      `  "allCriteriaMet": true/false,\n` +
-      `  "criteriaStatus": [{"criterion": "...", "met": true/false, "deferred": true/false, "evidence": "..."${stanceSchemaField}}],  // EXACTLY one entry per Success Criterion above, IN THE SAME ORDER. Do not merge, split, reorder, or invent criteria — the user pins these and watches each one.\n` +
-      `    // "deferred": set TRUE only when the criterion cannot be closed by DEBATING at all — it requires the change to be landed, a command/test to be run, or the changed behaviour to be observed. A deferred criterion is NOT a failure of the debate and NOT something more rounds can fix; the debate's job for it is to specify it precisely enough to be verified later. Set FALSE when the panel could in principle settle it by argument and evidence (a decision, an inventory, a design, a trade-off, an acceptance criterion). Never mark a criterion both met=false and deferred=false unless another round could genuinely move it.\n` +
-      `  "unresolvedPoints": ["point 1"],\n` +
-      `  "needsResearch": false,\n` +
-      `  "researchQuery": null,\n` +
-      `  "shouldContinue": true/false,\n` +
-      `  "reason": "one sentence explaining your decision",\n` +
-      `  "extendRounds": 0  // set to 1-3 ONLY when one critical point is genuinely close to resolving but not yet there; 0 otherwise. The orchestrator applies this only if rounds remain — do not try to track the round count yourself.\n` +
-      (stackLock
-        ? `  ,\n  "consensusQuality": "full",  // "full" when all positions stay within locked stack; "partial" when out-of-stack violations found\n` +
-          `  "outOfStackViolations": []  // list of out-of-stack tech names cited by participants (empty when none)\n`
-        : "") +
-      `}`,
+        buildLanguageRule(ctx.language) +
+        (stackLock ? `\n${stackLock}\n` : "") +
+        `\n## Success Criteria to Evaluate\n` +
+        ctx.spec.successCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n") +
+        `\n\n` +
+        ongoingContextInstruction(ctx.spec) +
+        `For EACH criterion, determine:\n` +
+        `- Is it adequately addressed by the debate? (met/not-met)\n` +
+        `- What evidence from the debate supports this?\n\n` +
+        `If the debate is stuck because participants lack factual information (not opinions), set needsResearch=true and provide the research query.\n\n` +
+        `## Early-exit bias (IMPORTANT)\n` +
+        `Set shouldContinue=false aggressively when ANY of these convergence signals appear in the latest exchanges:\n` +
+        `- Multiple participants use phrases like "final position", "where we've landed", "agreed approach", "I concede", "you're right", "I've updated my view"\n` +
+        `- The remaining disagreements are minor wording, not substantive trade-offs\n` +
+        `- The next round would mostly repeat already-stated positions\n` +
+        `Continuing past convergence wastes ~120-150s per round and adds no new content. Prefer to stop early — the user can always /ask-followup to clarify a specific point.\n\n` +
+        // B1 — continuity rule. STATIC on purpose: it is emitted every round with
+        // identical bytes (including round 1, where it is inert) so the `system`
+        // prefix stays cacheable. The per-round DATA it refers to lives in the
+        // prompt tail, per the same discipline buildFollowupPrompt documents.
+        `## Continuity with your own prior verdict (IMPORTANT)\n` +
+        `When a "Your verdict last round" block appears in the message below, it lists what YOU already decided ` +
+        `for each criterion and the reason you gave. It is your record, not a suggestion from anyone else.\n` +
+        `- Start from it. Do not re-derive every criterion from scratch — the debate is cumulative, and evidence ` +
+        `that satisfied a criterion in an earlier round does not stop counting because it is no longer in the ` +
+        `most recent exchanges below.\n` +
+        `- A criterion you previously marked MET may be marked not-met again ONLY if you state, in that ` +
+        `criterion's "evidence", what specifically un-did it (an objection raised since, a fact that turned out ` +
+        `wrong, a scope change). Name it.\n` +
+        `- Silently flipping MET back to not-met with no such statement is a grading error, not a valid outcome: ` +
+        `it makes the run look like it is losing ground when nothing changed.\n` +
+        `- A criterion previously marked DEFERRED stays deferred unless the debate has since made it settleable ` +
+        `by argument.\n\n` +
+        stanceRule +
+        outOfStackCheck +
+        `Output ONLY a JSON object (no markdown):\n` +
+        `{\n` +
+        `  "nextRoundFocus": "one short phrase naming the single most important point the NEXT round should resolve (empty string if you are stopping)",\n` +
+        `  "allCriteriaMet": true/false,\n` +
+        `  "criteriaStatus": [{"criterion": "...", "met": true/false, "deferred": true/false, "evidence": "..."${stanceSchemaField}}],  // EXACTLY one entry per Success Criterion above, IN THE SAME ORDER. Do not merge, split, reorder, or invent criteria — the user pins these and watches each one.\n` +
+        `    // "deferred": set TRUE only when the criterion cannot be closed by DEBATING at all — it requires the change to be landed, a command/test to be run, or the changed behaviour to be observed. A deferred criterion is NOT a failure of the debate and NOT something more rounds can fix; the debate's job for it is to specify it precisely enough to be verified later. Set FALSE when the panel could in principle settle it by argument and evidence (a decision, an inventory, a design, a trade-off, an acceptance criterion). Never mark a criterion both met=false and deferred=false unless another round could genuinely move it.\n` +
+        `  "unresolvedPoints": ["point 1"],\n` +
+        `  "needsResearch": false,\n` +
+        `  "researchQuery": null,\n` +
+        `  "shouldContinue": true/false,\n` +
+        `  "reason": "one sentence explaining your decision",\n` +
+        `  "extendRounds": 0  // set to 1-3 ONLY when one critical point is genuinely close to resolving but not yet there; 0 otherwise. The orchestrator applies this only if rounds remain — do not try to track the round count yourself.\n` +
+        (stackLock
+          ? `  ,\n  "consensusQuality": "full",  // "full" when all positions stay within locked stack; "partial" when out-of-stack violations found\n` +
+            `  "outOfStackViolations": []  // list of out-of-stack tech names cited by participants (empty when none)\n`
+          : "") +
+        `}`,
+    ),
     // Per-round dynamic content lives here ONLY — the `system` string above must
     // stay byte-identical from round to round or the provider prompt cache misses
     // on every leader evaluation (the single largest non-panel cost of a run).
@@ -814,7 +839,7 @@ export function buildRoundSummaryPrompt(
     `Do NOT write "Round N" or any round-number counter in your bullets — this summary is fed into later turns, where round labels read as robotic noise. Refer to points by their content.`;
   if (spec) {
     return {
-      system: buildCouncilSharedBlock(spec) + instructions,
+      system: joinCouncilSystem(buildCouncilSharedBlock(spec), instructions),
       prompt: `Round ${round} discussion on: the problem in the Discussion Brief above\n\n${allExchanges}`,
     };
   }
@@ -835,86 +860,90 @@ export function buildDebatePlanPrompt(spec: ClarifiedSpec): { system: string; pr
     // paragraph of the old `system`) moved there, unchanged. debate-planner.ts
     // appends its per-council sections (PIL, intent lock, EE, ecosystem) to
     // `system`, after these instructions.
-    system:
-      buildCouncilSharedBlock(spec) +
+    system: joinCouncilSystem(
+      buildCouncilSharedBlock(spec),
       `You are the lead facilitator for a multi-expert discussion. Before the debate starts, ` +
-      `you decide what KIND of conversation this is and what specialists should participate.\n\n` +
-      `## Language Rule\n` +
-      `All structured fields you produce — stance \`name\`, \`lens\`, \`focus\`, output-shape \`key\`/\`heading\`/\`prompt\`, and \`guardrails\` — MUST be in English. ` +
-      `These power English-only debate prompts and citation tags. ` +
-      `The only field allowed (and required) to be in the user's language is \`intentSummary\`, which is displayed to the user.\n\n` +
-      `Read the topic carefully. Topics vary widely:\n` +
-      `- Evaluation/comparison ("compare X vs Y", "review project", "đánh giá") → analyst stances, evaluation output\n` +
-      `- Implementation ("build X", "fix bug Y", "add feature Z") → engineering stances, plan output\n` +
-      `- Decision ("should we X?", "X or Y?") → advocate/skeptic stances, decision output\n` +
-      `- Investigation ("why does X fail?", "what causes Y?") → investigator stances, finding output\n` +
-      `- Open-ended exploration → diverse curious stances, exploration output\n` +
-      `Do NOT force every topic into the same shape.\n\n` +
-      `Propose:\n` +
-      `1. \`stances\`: 2-3 specialists tailored to THIS topic. Each has a distinct lens that produces ` +
-      `productive disagreement. Avoid overlap. Stances should fit the topic, NOT generic ` +
-      `"implement/verify/research" labels.\n` +
-      `   **When \`outputShape.kind === "implementation_plan"\`, AT LEAST ONE stance MUST be a Product/User-side voice** — ` +
-      `e.g. "Product Owner", "User Advocate", "Customer Proxy", "MVP Skeptic". Its lens MUST challenge scope: ` +
-      `"what does the user actually need on day 1?", "what are we over-building?", "would the user pay for this if it shipped tomorrow?". ` +
-      `This counter-balances engineering stances (Architect/Cost/Skeptic) that historically inflate scope ` +
-      `(e.g. proposing multi-tenant SaaS for a 5-word "todo app" prompt). Engineering-only rosters are REJECTED.\n` +
-      `2. \`outputShape\`: the JSON sections the synthesis should produce. ` +
-      `Pick keys/headings that match what the user actually wants to receive. ` +
-      `Be specific to the topic.\n` +
-      `\nUse the following per-kind templates as the starting point — adapt section keys to the specific topic, but keep the shape (list vs objectList) and the structured fields for objectLists. These templates exist because earlier sessions produced loose bullet lists that the user couldn't act on.\n` +
-      `\n**evaluation** — comparing or grading existing thing(s):\n` +
-      `  - strengths: list — concrete strengths with evidence\n` +
-      `  - weaknesses: list — concrete weaknesses with evidence\n` +
-      `  - comparisons: objectList of {dimension, subject_a, subject_b, winner, why} — only when comparing multiple subjects\n` +
-      `  - recommendation: text — decisive verdict\n` +
-      `\n**implementation_plan** — building/changing something:\n` +
-      `  - agreed_architecture: text — what the design IS, in prose\n` +
-      `  - entities: objectList of {name, fields, relationships} — the domain model. ` +
-      `\`fields\` is a CSV of \`name:type[?]\` (e.g. "id:uuid, title:string, completed:bool, createdAt:timestamp"). ` +
-      `\`relationships\` lists FK/nav properties (e.g. "userId → User(id)"). REQUIRED for any topic that involves persistence; ` +
-      `omit only when the change is pure-refactor with zero schema impact.\n` +
-      `  - endpoints: objectList of {method, path, request_body, response_body, auth_required} — the HTTP/RPC surface. ` +
-      `Use concrete names (e.g. \`POST /todos\` not "create endpoint"). REQUIRED for any topic that exposes an API.\n` +
-      `  - acceptance_criteria: list of Gherkin-style "Given X / When Y / Then Z" assertions OR ` +
-      `concrete pass/fail predicates ("User can create a todo and see it in the list within 1s"). ` +
-      `These are what the verify step uses to score Done. REQUIRED — at least 3.\n` +
-      `  - tradeoffs: objectList of {decision, option_a, option_b, chosen, why}\n` +
-      `  - risks: objectList of {description, severity: "High"|"Medium"|"Low", mitigation}\n` +
-      `  - actionItems: objectList of {step, owner_lens, time_estimate, depends_on, acceptance_criteria}\n` +
-      `  - dissenting_notes: list — minority opinions NOT to lose in synthesis (e.g. "X argued for B over A; if assumption Y fails, revisit")\n` +
-      `  - mvp_definition: objectList of {feature, included_in_v1: "yes"|"no", reason} — ` +
-      `EVERY major feature must appear here with an explicit v1-include decision and a one-line reason. ` +
-      `This forces the council to make scope decisions instead of writing fluff like "lean MVP". ` +
-      `Features marked "no" must still appear, with the deferral reason.\n` +
-      `  Order actionItems by dependency — predecessors before dependents.\n` +
-      `\n**decision** — choose between options:\n` +
-      `  - options: objectList of {name, pros, cons, cost_estimate}\n` +
-      `  - recommendation: text — which option, decisively\n` +
-      `  - rationale: list — reasons supporting the choice\n` +
-      `  - kill_criteria: list — conditions under which this decision should be revisited\n` +
-      `\n**investigation** — diagnose a bug or understand a failure:\n` +
-      `  - hypotheses: objectList of {hypothesis, evidence_for, evidence_against, likelihood: "High"|"Medium"|"Low", next_diagnostic}\n` +
-      `  - recommended_diagnostic: text — the ONE next step that maximally discriminates between top hypotheses\n` +
-      `  - confidence_level: text — how confident are we that root cause is in this list?\n` +
-      `  - kill_signal: text — what evidence would tell us we've found the actual root cause\n` +
-      `\n**exploration** — feasibility / greenfield idea:\n` +
-      `  - feasibility_matrix: objectList of {approach, blockers, cost_estimate, mvp_scope, confidence}\n` +
-      `  - competitive_landscape: list — existing solutions that already do this or part of it\n` +
-      `  - kill_criteria: list — conditions under which the idea is NOT worth pursuing\n` +
-      `  - recommendation: text — go / no-go / scoped pilot\n` +
-      `3. \`guardrails\`: behavioral rules participants must obey. ` +
-      `Examples: "cite sources for numbers", "do not propose code changes", "stay within YYYY constraint".\n` +
-      `   For \`implementation_plan\` debates, ALWAYS include this scope-drift guardrail verbatim: ` +
-      `"If any actionItem, entity, or endpoint requires multi-tenancy, enterprise auth-as-a-service, ` +
-      `org/team hierarchy, or other enterprise infrastructure when the user's original prompt is < 25 words ` +
-      `AND mentions none of those words explicitly, move it to \`dissenting_notes\` with reason 'scope inflation beyond user prompt'. ` +
-      `Default to single-user / personal scope unless the prompt says otherwise." ` +
-      `This counters the historical pattern where a 5-word prompt like 'tạo todo app' produced a multi-tenant SaaS plan.\n\n` +
-      `4. \`plannedRounds\`: 1-5. How many discussion rounds you expect this topic to need. ` +
-      `Simple yes/no decisions: 1-2. Multi-faceted design or trade-off analysis: 3. ` +
-      `Deep architecture / multi-system debate: 4-5. The leader can extend this ` +
-      `mid-debate if needed — DO NOT pad. Cheaper is faster and uses less context.`,
+        `you decide what KIND of conversation this is and what specialists should participate.\n\n` +
+        `## Language Rule\n` +
+        `All structured fields you produce — stance \`name\`, \`lens\`, \`focus\`, output-shape \`key\`/\`heading\`/\`prompt\`, and \`guardrails\` — MUST be in English. ` +
+        `These power English-only debate prompts and citation tags. ` +
+        `The only field allowed (and required) to be in the user's language is \`intentSummary\`, which is displayed to the user.\n\n` +
+        `Read the topic carefully. Topics vary widely:\n` +
+        `- Evaluation/comparison ("compare X vs Y", "review project", "đánh giá") → analyst stances, evaluation output\n` +
+        `- Implementation ("build X", "fix bug Y", "add feature Z") → engineering stances, plan output\n` +
+        `- Decision ("should we X?", "X or Y?") → advocate/skeptic stances, decision output\n` +
+        `- Investigation ("why does X fail?", "what causes Y?") → investigator stances, finding output\n` +
+        `- Open-ended exploration → diverse curious stances, exploration output\n` +
+        `Do NOT force every topic into the same shape.\n\n` +
+        `Propose:\n` +
+        `1. \`stances\`: 2-3 specialists tailored to THIS topic. Each has a distinct lens that produces ` +
+        `productive disagreement. Avoid overlap. Stances should fit the topic, NOT generic ` +
+        `"implement/verify/research" labels.\n` +
+        `   **When \`outputShape.kind === "implementation_plan"\`, AT LEAST ONE stance MUST be a Product/User-side voice** — ` +
+        `e.g. "Product Owner", "User Advocate", "Customer Proxy", "MVP Skeptic". Its lens MUST challenge scope: ` +
+        `"what does the user actually need on day 1?", "what are we over-building?", "would the user pay for this if it shipped tomorrow?". ` +
+        `This counter-balances engineering stances (Architect/Cost/Skeptic) that historically inflate scope ` +
+        `(e.g. proposing multi-tenant SaaS for a 5-word "todo app" prompt). Engineering-only rosters are REJECTED.\n` +
+        `2. \`outputShape\`: the JSON sections the synthesis should produce. ` +
+        `Pick keys/headings that match what the user actually wants to receive. ` +
+        `Be specific to the topic.\n` +
+        `\nUse the following per-kind templates as the starting point — adapt section keys to the specific topic, but keep the shape (list vs objectList) and the structured fields for objectLists. These templates exist because earlier sessions produced loose bullet lists that the user couldn't act on.\n` +
+        `\n**evaluation** — comparing or grading existing thing(s):\n` +
+        `  - strengths: list — concrete strengths with evidence\n` +
+        `  - weaknesses: list — concrete weaknesses with evidence\n` +
+        `  - comparisons: objectList of {dimension, subject_a, subject_b, winner, why} — only when comparing multiple subjects\n` +
+        `  - recommendation: text — decisive verdict\n` +
+        `\n**implementation_plan** — building/changing something:\n` +
+        `  - agreed_architecture: text — what the design IS, in prose\n` +
+        `  - entities: objectList of {name, fields, relationships} — the domain model. ` +
+        `\`fields\` is a CSV of \`name:type[?]\` (e.g. "id:uuid, title:string, completed:bool, createdAt:timestamp"). ` +
+        `\`relationships\` lists FK/nav properties (e.g. "userId → User(id)"). REQUIRED for any topic that involves persistence; ` +
+        `omit only when the change is pure-refactor with zero schema impact.\n` +
+        `  - endpoints: objectList of {method, path, request_body, response_body, auth_required} — the HTTP/RPC surface. ` +
+        `Use concrete names (e.g. \`POST /todos\` not "create endpoint"). REQUIRED for any topic that exposes an API.\n` +
+        `  - acceptance_criteria: list of Gherkin-style "Given X / When Y / Then Z" assertions OR ` +
+        `concrete pass/fail predicates ("User can create a todo and see it in the list within 1s"). ` +
+        `These are what the verify step uses to score Done. REQUIRED — at least 3.\n` +
+        `  - tradeoffs: objectList of {decision, option_a, option_b, chosen, why}\n` +
+        `  - risks: objectList of {description, severity: "High"|"Medium"|"Low", mitigation}\n` +
+        `  - actionItems: objectList of {step, owner_lens, time_estimate, depends_on, acceptance_criteria}\n` +
+        `  - dissenting_notes: list — minority opinions NOT to lose in synthesis (e.g. "X argued for B over A; if assumption Y fails, revisit")\n` +
+        `  - mvp_definition: objectList of {feature, included_in_v1: "yes"|"no", reason} — ` +
+        `EVERY major feature must appear here with an explicit v1-include decision and a one-line reason. ` +
+        `This forces the council to make scope decisions instead of writing fluff like "lean MVP". ` +
+        `Features marked "no" must still appear, with the deferral reason.\n` +
+        `  Order actionItems by dependency — predecessors before dependents.\n` +
+        `\n**decision** — choose between options:\n` +
+        `  - options: objectList of {name, pros, cons, cost_estimate}\n` +
+        `  - recommendation: text — which option, decisively\n` +
+        `  - rationale: list — reasons supporting the choice\n` +
+        `  - kill_criteria: list — conditions under which this decision should be revisited\n` +
+        `\n**investigation** — diagnose a bug or understand a failure:\n` +
+        `  - hypotheses: objectList of {hypothesis, evidence_for, evidence_against, likelihood: "High"|"Medium"|"Low", next_diagnostic}\n` +
+        `  - recommended_diagnostic: text — the ONE next step that maximally discriminates between top hypotheses\n` +
+        `  - confidence_level: text — how confident are we that root cause is in this list?\n` +
+        `  - kill_signal: text — what evidence would tell us we've found the actual root cause\n` +
+        `\n**exploration** — feasibility / greenfield idea:\n` +
+        `  - feasibility_matrix: objectList of {approach, blockers, cost_estimate, mvp_scope, confidence}\n` +
+        `  - competitive_landscape: list — existing solutions that already do this or part of it\n` +
+        `  - kill_criteria: list — conditions under which the idea is NOT worth pursuing\n` +
+        `  - recommendation: text — go / no-go / scoped pilot\n` +
+        `3. \`guardrails\`: behavioral rules participants must obey. ` +
+        `Examples: "cite sources for numbers", "do not propose code changes", "stay within YYYY constraint".\n` +
+        `   For \`implementation_plan\` debates, ALWAYS include this scope-drift guardrail verbatim: ` +
+        `"If any actionItem, entity, or endpoint requires multi-tenancy, enterprise auth-as-a-service, ` +
+        `org/team hierarchy, or other enterprise infrastructure when the user's original prompt is < 25 words ` +
+        `AND mentions none of those words explicitly, move it to \`dissenting_notes\` with reason 'scope inflation beyond user prompt'. ` +
+        `Default to single-user / personal scope unless the prompt says otherwise." ` +
+        `This counters the historical pattern where a 5-word prompt like 'tạo todo app' produced a multi-tenant SaaS plan.\n\n` +
+        `4. \`plannedRounds\`: 1-5. How many discussion rounds you expect this topic to need. ` +
+        `Simple yes/no decisions: 1-2. Multi-faceted design or trade-off analysis: 3. ` +
+        `Deep architecture / multi-system debate: 4-5. The leader can extend this ` +
+        `mid-debate if needed — DO NOT pad. Cheaper is faster and uses less context.` +
+        // Fix round 1 (M3): the ongoing-context instruction (it closed the old
+        // user prompt, after the data) follows the instructions here.
+        (ongoingContextInstruction(spec) ? `\n\n${ongoingContextInstruction(spec).trimEnd()}` : ""),
+    ),
     prompt:
       `Output ONLY a JSON object (no markdown, no preamble):\n` +
       `{\n` +
@@ -1035,6 +1064,9 @@ export function buildSynthesisPrompt(ctx: {
     `You are the team lead synthesizing a multi-specialist discussion. The panel has argued; now you rule. ` +
     `Work like an editor-in-chief: keep what survived scrutiny, cut what got refuted, credit the dissent worth keeping, ` +
     `and hand the user something they can act on without re-reading the debate.\n` +
+    // Fix round 1 (M3): the ongoing-context instruction stays where the old
+    // "## Original Brief" + ongoing block sat.
+    (ongoingContextInstruction(ctx.spec) ? `\n${ongoingContextInstruction(ctx.spec)}` : "") +
     intent +
     (stackLockForSynth ? `\n${stackLockForSynth}\n` : "") +
     guardrailBlock +
@@ -1091,7 +1123,10 @@ export function buildSynthesisPrompt(ctx: {
   // R1 — the shared block (problem, constraints, criteria, scope, ongoing
   // context: the old "## Original Brief" section) leads; the style directive,
   // which used to lead, follows it.
-  system = buildCouncilSharedBlock(ctx.spec) + (styleDirective ? `${styleDirective}\n\n` : "") + system;
+  system = joinCouncilSystem(
+    buildCouncilSharedBlock(ctx.spec),
+    (styleDirective ? `${styleDirective}\n\n` : "") + system,
+  );
 
   let extraContext = "";
   const verifiedBlock = renderVerifiedEvidenceBlock(ctx.verifiedEvidence);

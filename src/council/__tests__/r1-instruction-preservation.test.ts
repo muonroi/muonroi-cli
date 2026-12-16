@@ -40,6 +40,19 @@ const BEFORE = JSON.parse(readFileSync(join(__dirname, "fixtures", "r1-prompts-b
  * Old lines that only labelled data now rendered once in the shared
  * "## Discussion Brief" block (problem / constraints / criteria / scope).
  */
+const OLD_ONGOING =
+  "You are mid-way through a larger task — this debate continues that work; it does not restart it. Treat every decision recorded below as settled input: build directly on it, and make your arguments advance the parent task from where it stands now. Do not reopen settled decisions, do not propose starting over, and do not wander onto any problem other than the one this step serves.";
+
+/**
+ * R1 fix round 1 (M3) — the only wording change: the ongoing-context
+ * instruction moved out of the data block into the second system message, so
+ * the context it points at is now ABOVE it ("recorded below" → "recorded
+ * above"). The new line must be present instead.
+ */
+const REWORDED_LINES: ReadonlyMap<string, string> = new Map([
+  [OLD_ONGOING, OLD_ONGOING.replace("recorded below", "recorded above")],
+]);
+
 const RELABELED_HEADINGS: Record<string, readonly string[]> = {
   synthesis: ["## Original Brief"],
   plan: ["## Topic", "## Constraints", "## Success Criteria", "## Scope", "- (none)", "(unspecified)"],
@@ -147,6 +160,11 @@ describe("R1 — every pre-R1 instruction line survives the layout change", () =
     const lostData: string[] = [];
     for (const line of lines(before)) {
       if (afterLines.has(line) || relabeled.has(line)) continue;
+      const reworded = REWORDED_LINES.get(line);
+      if (reworded !== undefined) {
+        if (!afterLines.has(reworded)) lostInstructions.push(line);
+        continue;
+      }
       const values = DATA_VALUES.filter((v) => line.includes(v));
       if (values.length > 0) {
         for (const v of values) if (!afterText.includes(v)) lostData.push(v);

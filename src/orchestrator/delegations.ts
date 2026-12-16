@@ -122,7 +122,19 @@ export interface StoredDelegation {
   agent: string;
   /** Native task workers may edit; the ordinary delegate contract remains read-only. */
   kind?: "task" | "council";
-  council?: { topic: string; reason: string; context: string; outputContract: string };
+  council?: {
+    topic: string;
+    reason: string;
+    context: string;
+    outputContract: string;
+    /**
+     * R35 — explicit output language for the detached contract council (e.g.
+     * the parent session's user language). Absent → the councilLanguage
+     * setting, else English. Plan review sets none today: the parent's
+     * language is not recorded on the delegation.
+     */
+    outputLanguage?: string;
+  };
   planReview?: PlanReviewBinding;
   /** Host-only independent revalidation, never accepted by task/delegate schemas. */
   planRevalidation?: { sourceJobId: string; sourceResultVersion: string; reason: string };

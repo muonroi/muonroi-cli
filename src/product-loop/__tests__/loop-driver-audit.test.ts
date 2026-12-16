@@ -142,6 +142,48 @@ describe("loop-driver audit logging", () => {
     expect(data.researchFindingsExcerpt).toContain("multi-tenant");
   });
 
+  // T-obs (R1 fix round 1, M7): the loop's council_summary row carries the
+  // debate's grounding-verify check, and omits the field when it did not run.
+  it("copies DebateState.groundingVerify onto the council_summary row", async () => {
+    const groundingVerify = {
+      ranAtRound: "post" as const,
+      modelId: "deepseek",
+      outcome: "ok" as const,
+      verified: 2,
+      droppedCount: 1,
+      webCount: 0,
+      dropReasons: { "file not found under the council cwd": 1 },
+      examples: ["src/missing.ts:4 — file not found under the council cwd"],
+    };
+    const base = {
+      spec: mockSpec,
+      exchangeLogs: new Map(),
+      runningSummary: "summary",
+      roundCount: 1,
+      active: [
+        { role: "research", model: "deepseek", position: "a" },
+        { role: "implement", model: "deepseek", position: "b" },
+      ],
+    };
+    const summaryData = async (state: Record<string, unknown>) => {
+      (logInteraction as ReturnType<typeof vi.fn>).mockClear();
+      // biome-ignore lint/correctness/useYield: mock generator returns immediately
+      (runDebate as ReturnType<typeof vi.fn>).mockImplementation(async function* () {
+        return state;
+      });
+      await drain(runLoopDriver(buildCtx()));
+      const row = (logInteraction as ReturnType<typeof vi.fn>).mock.calls.find(
+        (args) =>
+          args[1] === "council" &&
+          (args[2] as { eventSubtype?: string } | undefined)?.eventSubtype === "council_summary",
+      );
+      expect(row).toBeDefined();
+      return (row![2] as { data: Record<string, unknown> }).data;
+    };
+    expect((await summaryData({ ...base, groundingVerify })).groundingVerify).toEqual(groundingVerify);
+    expect("groundingVerify" in (await summaryData(base))).toBe(false);
+  });
+
   // Persist each speaker turn so forensics replay doesn't depend on TUI
   // scrollback (the only copy today — messages/usage_events stay empty
   // for the debate path).

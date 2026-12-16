@@ -93,6 +93,8 @@ export async function* runPlanning(
   refineContext?: string, // User refinement answers from post-debate askcard
   planEmphasis?: boolean, // If true, emphasize action plan generation
   synthesisOutputContract?: string,
+  /** R35 — fixed output language of a contract council; undefined → the councilLanguage setting. */
+  language?: string,
 ): AsyncGenerator<
   StreamChunk,
   {
@@ -142,7 +144,7 @@ export async function* runPlanning(
       synthesisOutputContract,
       // Feature B — synthesis output language follows the resolved council
       // debate language (auto → detect from the brief; pinned → that locale).
-      language: getCouncilLanguage(),
+      language: language ?? getCouncilLanguage(),
       // S1c — validated grounding-verify rows as a separate section (absent →
       // prompt byte-identical to before).
       verifiedEvidence: debateState.verifiedEvidence,

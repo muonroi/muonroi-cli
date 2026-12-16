@@ -27,6 +27,7 @@ import type { PerspectiveVerdict } from "../workflow/plan-council.js";
 import { advancePhase, canExecute, readState, setStateField } from "../workflow/workflow-engine.js";
 import { buildSpecFromTopic, inferSpecFromTopicOnly, runClarification } from "./clarifier.js";
 import { buildCouncilContext, buildProjectSnapshot } from "./context.js";
+import { resolveContractCouncilLanguage } from "./contract-language.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
@@ -192,6 +193,13 @@ export interface RunCouncilOptions {
   onCouncilRecord?: (record: import("./types.js").CouncilMemoryRecord) => void | Promise<void>;
   /** Final leader contract survives spec inference and debate shape selection. */
   synthesisOutputContract?: string;
+  /**
+   * R35 — the caller's explicit output language for a contract council (one with
+   * `synthesisOutputContract`), e.g. the parent session's user language. Used
+   * only when the councilLanguage setting is unset/"auto"; English otherwise.
+   * See contract-language.ts.
+   */
+  outputLanguage?: string;
   skipClarification?: boolean;
   userModelMessage?: ModelMessage;
   signal?: AbortSignal;
@@ -1019,6 +1027,12 @@ export async function* runCouncil(
   };
 
   // ── Resolve models ──────────────────────────────────────────────────────────
+  // R35 — a contract council (caller-owned output format) gets a FIXED output
+  // language: the councilLanguage setting if set, else the caller's explicit
+  // language, else English — never inferred from its machine-built topic.
+  const contractLanguage = options?.synthesisOutputContract?.trim()
+    ? resolveContractCouncilLanguage(getCouncilLanguage(), options.outputLanguage)
+    : undefined;
   const leaderResolution = await resolveLeaderModelDetailed(sessionModelId);
   const leaderModelId = leaderResolution.modelId;
   let participants = await resolveParticipants(sessionModelId, isCouncilMultiProviderPreferred());
@@ -1672,6 +1686,8 @@ export async function* runCouncil(
   const debateGen = runDebate(
     spec,
     {
+      // R35 — a contract council debates and answers in one fixed language.
+      ...(contractLanguage ? { debateLanguage: contractLanguage } : {}),
       topic,
       conversationContext,
       leaderModelId,
@@ -1841,6 +1857,7 @@ export async function* runCouncil(
     undefined,
     undefined,
     options?.synthesisOutputContract,
+    contractLanguage,
   );
 
   let planResult: IteratorResult<

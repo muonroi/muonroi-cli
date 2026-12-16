@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`S1c golden — no verified evidence → prompts byte-identical to pre-S1c > leader evaluation prompt (snapshot recorded before S1c) 1`] = `
+exports[`S1c golden — no verified evidence → no Verified evidence section (R1 layout) > leader evaluation prompt (golden) 1`] = `
 {
   "prompt": "## Your verdict last round (Round 1)
 1. [OPEN] Verified rows reach the evaluation.
@@ -20,6 +20,8 @@ Scope: backend
 
 ---
 
+
+<!-- council:system-boundary -->
 You are the discussion moderator evaluating whether a multi-expert debate has produced sufficient results.
 
 ## Language Rule (mandatory)
@@ -75,7 +77,7 @@ Output ONLY a JSON object (no markdown):
 }
 `;
 
-exports[`S1c golden — no verified evidence → prompts byte-identical to pre-S1c > synthesis prompt (snapshot recorded before S1c) 1`] = `
+exports[`S1c golden — no verified evidence → no Verified evidence section (R1 layout) > synthesis prompt (golden) 1`] = `
 {
   "prompt": "Final positions:
 **architect** (implement · m-a): verify first.
@@ -93,6 +95,8 @@ Scope: backend
 
 ---
 
+
+<!-- council:system-boundary -->
 You are the team lead synthesizing a multi-specialist discussion. The panel has argued; now you rule. Work like an editor-in-chief: keep what survived scrutiny, cut what got refuted, credit the dissent worth keeping, and hand the user something they can act on without re-reading the debate.
 
 ## Guardrails

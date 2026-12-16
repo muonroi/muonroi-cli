@@ -6,8 +6,10 @@
  * synthesis ever saw a CONFIRMED/REFUTED row. S1c adds a separate
  * "## Verified evidence" section to both prompts. Tests sniff prompt
  * substrings, so the section is ADDED in the per-call prompt tail and the
- * prompts are byte-identical to today when no verified evidence exists — the
- * golden snapshots below were recorded from the pre-S1c builders.
+ * prompts carry no such section when no verified evidence exists. The golden
+ * snapshots below were first recorded from the pre-S1c builders and
+ * re-recorded for the R1 layout (shared brief block as its own system message);
+ * the S1c property itself is asserted by the non-snapshot tests.
  */
 import { describe, expect, it } from "vitest";
 import { runPlanning } from "../planner.js";
@@ -43,12 +45,12 @@ const synthBase = {
   allExchanges: "### Discussion: architect ↔ qa\nverify first\n\nagreed",
 } as const;
 
-describe("S1c golden — no verified evidence → prompts byte-identical to pre-S1c", () => {
-  it("leader evaluation prompt (snapshot recorded before S1c)", () => {
+describe("S1c golden — no verified evidence → no Verified evidence section (R1 layout)", () => {
+  it("leader evaluation prompt (golden)", () => {
     expect(buildLeaderEvaluationPrompt({ ...evalBase })).toMatchSnapshot();
   });
 
-  it("synthesis prompt (snapshot recorded before S1c)", () => {
+  it("synthesis prompt (golden)", () => {
     expect(buildSynthesisPrompt({ ...synthBase })).toMatchSnapshot();
   });
 

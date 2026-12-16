@@ -1336,8 +1336,17 @@ export function applyCompactionHysteresis(args: {
  * e8a11770b19b, reproduced headlessly). Skipping past trailing system messages
  * keeps the cache prefix valid — it just ends one message earlier.
  */
+/**
+ * The model gate for Anthropic cache breakpoints, shared by every caller that
+ * places one (this file's applyAnthropicPromptCaching and the council's
+ * system-message breakpoint in council/llm.ts).
+ */
+export function isAnthropicPromptCachingModel(modelId: string): boolean {
+  return modelId.startsWith("claude");
+}
+
 export function applyAnthropicPromptCaching(messages: readonly ModelMessage[], modelId: string): ModelMessage[] {
-  if (!modelId.startsWith("claude")) {
+  if (!isAnthropicPromptCachingModel(modelId)) {
     return messages as ModelMessage[];
   }
   if (messages.length === 0) {

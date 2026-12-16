@@ -23,7 +23,7 @@ import {
   UNCHECKED_WEB_LABEL,
   validateGroundingCitations,
 } from "./citation-validate.js";
-import { buildCouncilSharedBlock } from "./council-brief.js";
+import { buildCouncilSharedBlock, contextBeyondBrief, joinCouncilSystem } from "./council-brief.js";
 import {
   buildDebateCheckpoint,
   checkpointMatches,
@@ -986,8 +986,20 @@ export async function* runDebate(
       detail: "verifying claims against evidence",
     });
     const gvTraces: string[] = [];
+    // T-obs (M6): "failed" unless the verifier reports otherwise.
+    const gvEnd: { outcome: "ok" | "empty" | "failed" } = { outcome: "failed" };
     const gvOut = yield* tracedAsync(
-      () => runGroundingVerify(runIsolatedTask, gvModel, spec.problemStatement, preText, (t) => gvTraces.push(t)),
+      () =>
+        runGroundingVerify(
+          runIsolatedTask,
+          gvModel,
+          spec.problemStatement,
+          preText,
+          (t) => gvTraces.push(t),
+          (o) => {
+            gvEnd.outcome = o;
+          },
+        ),
       { phase: "research", label: "Verifying claims against evidence", role: "verify" },
     );
     for (const t of gvTraces) yield { type: "council_status" as const, content: t };
@@ -998,12 +1010,17 @@ export async function* runDebate(
       startedAt: gvStart,
     });
     if (!gvOut) {
-      groundingVerifyTrace = summarizeGroundingVerify(undefined, ranAtRound, gvModel);
+      groundingVerifyTrace = summarizeGroundingVerify(
+        undefined,
+        ranAtRound,
+        gvModel,
+        gvEnd.outcome === "ok" ? "empty" : gvEnd.outcome,
+      );
       return;
     }
     // R29 — validate citations before anything counts or is fed.
     const validated = validateGroundingCitations(gvOut, citationCwd);
-    groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel);
+    groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel, "ok");
     if (validated.dropped.length > 0) {
       logDroppedCitations(validated, gvModel, citationCwd);
       yield {
@@ -2963,6 +2980,18 @@ export async function* runDebate(
   };
 }
 
+/**
+ * R1 fix round 1 (M2) — research_need's Context window (first 3,000 chars of
+ * the conversation context) minus the parent context the shared block already
+ * carries. When the block covers the whole window, a pointer to it; when there
+ * is nothing to strip, the window unchanged.
+ */
+function researchNeedContext(spec: ClarifiedSpec, conversationContext: string): string {
+  const window = conversationContext.slice(0, 3000);
+  const beyond = contextBeyondBrief(spec, window);
+  return beyond || beyond === window ? beyond : "see the Ongoing Task Context above.";
+}
+
 export async function* evaluateResearchNeed(
   spec: ClarifiedSpec,
   leaderModelId: string,
@@ -2978,15 +3007,19 @@ export async function* evaluateResearchNeed(
       phase: "evaluate",
       label: "Leader deciding if research is needed",
       modelId,
-      // R1 — shared block first (council-brief.ts): its Problem / Constraints
-      // lines are the topic and constraints that used to open the prompt.
-      system:
-        buildCouncilSharedBlock(spec) +
+      // R1 — two system messages (council-brief.ts): the shared block (its
+      // Problem / Constraints lines are the topic and constraints that used to
+      // open the prompt), then the instructions.
+      system: joinCouncilSystem(
+        buildCouncilSharedBlock(spec),
         `You are deciding whether a codebase research phase is needed before a multi-expert discussion.\n` +
-        `If the discussion topic requires knowledge of specific files, functions, errors, or configurations in the codebase, answer true.\n` +
-        `If the discussion is about general strategy, architecture concepts, or trade-offs that don't need codebase data, answer false.\n` +
-        `Output ONLY: {"needsResearch": true/false, "reason": "one sentence"}`,
-      prompt: `Context: ${conversationContext.slice(0, 3000)}`,
+          `If the discussion topic requires knowledge of specific files, functions, errors, or configurations in the codebase, answer true.\n` +
+          `If the discussion is about general strategy, architecture concepts, or trade-offs that don't need codebase data, answer false.\n` +
+          `Output ONLY: {"needsResearch": true/false, "reason": "one sentence"}`,
+      ),
+      // Fix round 1 (M2): the block already carries the parent context this
+      // window starts with; send only the rest, or point at the block.
+      prompt: `Context: ${researchNeedContext(spec, conversationContext)}`,
       maxTokens: 256,
     });
     const match = raw.match(/\{[\s\S]*\}/);
@@ -3365,6 +3398,13 @@ export async function runGroundingVerify(
   problemStatement: string,
   exchangeText: string,
   traceCb: (t: string) => void,
+  /**
+   * T-obs (fix round 1, M6) — how the verifier ended: "ok" (output returned),
+   * "empty" (succeeded, no output) or "failed" (reported failure or threw).
+   * Both non-ok cases still return "", so callers that only read the text are
+   * unchanged.
+   */
+  onOutcome?: (outcome: "ok" | "empty" | "failed") => void,
 ): Promise<string> {
   traceCb(`[grounding-verify] isolated explore sub-agent via ${model}`);
   const claims = exchangeText.length > 6000 ? `${exchangeText.slice(0, 6000)}\n…[truncated]` : exchangeText;
@@ -3394,10 +3434,15 @@ export async function runGroundingVerify(
       getIsolatedTaskDeadlineMs(),
       "council-grounding-verify",
     );
-    if (result.success && result.output?.trim()) return result.output.trim();
+    if (result.success && result.output?.trim()) {
+      onOutcome?.("ok");
+      return result.output.trim();
+    }
+    onOutcome?.(result.success ? "empty" : "failed");
     traceCb(`[grounding-verify] produced nothing: ${result.error ?? "no output"}`);
     return "";
   } catch (err) {
+    onOutcome?.("failed");
     traceCb(`[grounding-verify] threw: ${err instanceof Error ? err.message : String(err)}`);
     return "";
   }

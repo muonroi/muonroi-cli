@@ -22,44 +22,69 @@
 
 import type { ClarifiedSpec } from "./types.js";
 
+/** Parent context is capped at this many chars inside the block. */
+const PARENT_CONTEXT_CAP = 4000;
+
 /**
- * Ongoing-task context block, threaded from `spec.parentContext`. Both the
+ * The part of `spec.parentContext` the block carries: the trimmed text, cut at
+ * the cap. "" when there is none.
+ */
+export function carriedParentContext(spec: ClarifiedSpec, cap = PARENT_CONTEXT_CAP): string {
+  const ctx = spec.parentContext?.trim();
+  return ctx ? ctx.slice(0, cap) : "";
+}
+
+/**
+ * Ongoing-task context DATA, threaded from `spec.parentContext`. Both the
  * explicit `/council` path and auto-council attach the session/task context onto
  * the spec (see council/index.ts), so EVERY debate stage stays anchored to the
  * parent task and the decisions already made, instead of drifting off the
  * isolated sub-task. Capped so a long session context cannot blow the per-turn
- * debate prompt budget. (Moved verbatim from prompts.ts by R1.)
+ * debate prompt budget.
+ *
+ * R1 fix round 1 (M3): data only. The instruction paragraph that used to sit
+ * under this heading is {@link ongoingContextInstruction}, sent only by the
+ * calls that had it before R1, in their own (second) system message.
  */
-export function ongoingContextBlock(spec: ClarifiedSpec, cap = 4000): string {
+function ongoingContextData(spec: ClarifiedSpec): string {
   const ctx = spec.parentContext?.trim();
   if (!ctx) return "";
-  const body = ctx.length > cap ? `${ctx.slice(0, cap)}\n…(earlier context truncated)` : ctx;
+  const body = ctx.length > PARENT_CONTEXT_CAP ? `${carriedParentContext(spec)}\n…(earlier context truncated)` : ctx;
+  return `\n## Ongoing Task Context\n${body}\n\n---\n\n`;
+}
+
+/**
+ * The ongoing-context instruction, moved out of the data block. One word
+ * changed: "recorded below" → "recorded above", because the context it points
+ * at now sits in the shared block, before this message. "" without a parent
+ * context (as before R1).
+ */
+export function ongoingContextInstruction(spec: ClarifiedSpec): string {
+  if (!spec.parentContext?.trim()) return "";
   return (
-    `\n## Ongoing Task Context\n` +
     `You are mid-way through a larger task — this debate continues that work; it does not restart it. ` +
-    `Treat every decision recorded below as settled input: build directly on it, and make your arguments advance the parent task from where it stands now. ` +
-    `Do not reopen settled decisions, do not propose starting over, and do not wander onto any problem other than the one this step serves.\n` +
-    `${body}\n\n---\n\n`
+    `Treat every decision recorded above as settled input: build directly on it, and make your arguments advance the parent task from where it stands now. ` +
+    `Do not reopen settled decisions, do not propose starting over, and do not wander onto any problem other than the one this step serves.\n\n`
   );
 }
 
 /**
  * The first bytes of the shared block: the brief heading and the problem line.
  * Panel selection runs before the spec exists (council/index.ts resolves the
- * panel, then clarifies), so it can only start with this head; when the
- * problem statement is the topic (the skip-clarification path a plan review
- * takes) the leader's panel_select → research_need pair shares it.
+ * panel, then clarifies), so its first system message is only this head; when
+ * the problem statement is the topic (the skip-clarification path a plan review
+ * takes) it is a byte prefix of the research_need call's first message.
  */
 export function renderCouncilBriefHead(problemStatement: string): string {
   return `## Discussion Brief\nProblem: ${problemStatement}\n`;
 }
 
 /**
- * The shared block itself. A function of the spec alone. Always ends with a
- * `---` separator line so the phase instructions after it start cleanly.
+ * The shared block itself: DATA ONLY, a function of the spec alone. Always ends
+ * with a `---` separator line.
  */
 export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
-  const ongoing = ongoingContextBlock(spec);
+  const ongoing = ongoingContextData(spec);
   return (
     renderCouncilBriefHead(spec.problemStatement) +
     // `?? []` / `?? ""`: before R1 only the opening rendered constraints and
@@ -69,4 +94,51 @@ export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
     `Scope: ${spec.scope ?? ""}\n` +
     (ongoing || "\n---\n\n")
   );
+}
+
+/**
+ * R1 fix round 1 — boundary between a council call's system MESSAGES.
+ *
+ * Live evidence (ChatGPT Codex backend, cache-exp Experiments 3-4): a shared
+ * prefix INSIDE one system message read 0 cached on the next call (4/4
+ * replays); the same tokens as their own message read 4,864 cached. The AI SDK
+ * sends each system message as its own `developer` input item. Builders return
+ * `system` as one string with this marker between the shared block and the
+ * per-call instructions, so every existing consumer (mocks, tests, retries,
+ * ledgers) keeps a plain string; `collectStreamText` (llm.ts) splits it into
+ * separate system messages right before the wire. An HTML comment, so a
+ * transport that did not split would leak only an inert comment.
+ */
+export const COUNCIL_SYSTEM_BOUNDARY = "\n<!-- council:system-boundary -->\n";
+
+/** One system string carrying two system messages: the shared block, then the instructions. */
+export function joinCouncilSystem(shared: string, instructions: string): string {
+  return `${shared}${COUNCIL_SYSTEM_BOUNDARY}${instructions}`;
+}
+
+/** The system messages a council system string carries (one part when unmarked). */
+export function splitCouncilSystem(system: string): string[] {
+  return system.split(COUNCIL_SYSTEM_BOUNDARY);
+}
+
+/**
+ * R1 fix round 1 (M2) — `context` minus the parent context the shared block
+ * already carries. The opening's conversation context and research_need's
+ * Context line both start with the same text as `spec.parentContext`
+ * (council/index.ts sets it to the trimmed conversation context), so repeating
+ * it costs tokens on every such call. Only the CARRIED part (the first 4,000
+ * chars) is stripped; a leading `---` separator left behind is dropped.
+ * Returns "" when the block covers all of `context`, and `context` unchanged
+ * when it does not start with the carried text (or there is no parent context).
+ */
+export function contextBeyondBrief(spec: ClarifiedSpec, context: string): string {
+  const carried = carriedParentContext(spec);
+  if (!carried) return context;
+  const t = context.trim();
+  if (carried.startsWith(t)) return "";
+  if (!t.startsWith(carried)) return context;
+  return t
+    .slice(carried.length)
+    .replace(/^(?:\s*-{3,}\s*)+/, "")
+    .trim();
 }

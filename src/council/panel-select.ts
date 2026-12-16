@@ -14,7 +14,7 @@ import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
 import { getRoleModels, type ModelRole } from "../utils/settings.js";
-import { renderCouncilBriefHead } from "./council-brief.js";
+import { joinCouncilSystem, renderCouncilBriefHead } from "./council-brief.js";
 import { reportDegraded } from "./degraded.js";
 import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
@@ -191,11 +191,12 @@ export async function* selectTaskAwarePanel(opts: {
         `- ${c.model}${c.tier ? ` [${c.tier}]` : ""}${c.provider ? ` (${c.provider})` : ""}${priceLabel(c)}: ${c.description.slice(0, 120)}`,
     )
     .join("\n");
-  // R1 — the task leads `system`, as the head of the council's shared brief
-  // (council-brief.ts): this is the leader's first call and the spec does not
-  // exist yet, but when the problem statement is the topic (skip-clarification,
-  // e.g. a plan review) the next leader call reuses this cached head.
-  const system = `${renderCouncilBriefHead(topic)}\n---\n\n${SELECT_SYSTEM}`;
+  // R1 — the task is the first system message, as the head of the council's
+  // shared brief (council-brief.ts); SELECT_SYSTEM is the second. This is the
+  // leader's first call and the spec does not exist yet, but when the problem
+  // statement is the topic (skip-clarification, e.g. a plan review) this first
+  // message is a byte prefix of the next leader call's first message.
+  const system = joinCouncilSystem(renderCouncilBriefHead(topic), SELECT_SYSTEM);
   const prompt = `## Available models\n${poolList}\n\nSelect the 2-4 models best suited to debate this task.`;
 
   let raw: string;
