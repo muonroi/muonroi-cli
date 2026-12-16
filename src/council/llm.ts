@@ -126,7 +126,7 @@ export function getCouncilFactoryDeadlineMs(): number {
   return 10_000;
 }
 
-async function ensureCouncilFactory(providerId: ProviderId): Promise<void> {
+export async function ensureCouncilFactory(providerId: ProviderId): Promise<void> {
   // Durable phase breadcrumb: distinguishes "credential resolution is slow/
   // hung" from "the actual model call is slow/hung" the next time this fires
   // — see the CONFIRMED evidence above. A `.start` with no matching `.end`

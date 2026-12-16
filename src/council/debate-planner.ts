@@ -1,13 +1,12 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import type { CouncilWarning } from "../ee/council-bridge.js";
-import { loadKeyForProvider } from "../providers/keychain.js";
-import { createProviderFactory, detectProviderForModel, resolveModelRuntime } from "../providers/runtime.js";
+import { detectProviderForModel, resolveModelRuntime } from "../providers/runtime.js";
 import type { StreamChunk } from "../types/index.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { type CouncilExperienceMode, getProviderStallTimeoutMs } from "../utils/settings.js";
-import { tracedGenerate } from "./llm.js";
+import { ensureCouncilFactory, tracedGenerate } from "./llm.js";
 import { buildDebatePlanPrompt } from "./prompts.js";
 import { differentiateOverlappingStances } from "./stance-overlap.js";
 import type {
@@ -241,10 +240,11 @@ export async function* planDebate(
 
   // Attempt 1: generateObject with Zod schema
   try {
-    const providerId = detectProviderForModel(leaderModelId);
-    const key = await loadKeyForProvider(providerId);
-    // Registers the leader provider's factory so resolveModelRuntime can derive it.
-    createProviderFactory(providerId, { apiKey: key });
+    // Registers the leader provider's factory only when none exists, OAuth-aware.
+    // An unconditional API-key registration here replaced the subscription-primary
+    // factory for every later call of that provider (council probe: platform API
+    // credit_balance_exhausted).
+    await ensureCouncilFactory(detectProviderForModel(leaderModelId));
     const runtime = resolveModelRuntime(leaderModelId);
 
     // Bound attempt-1: a wedged provider response here would freeze the whole

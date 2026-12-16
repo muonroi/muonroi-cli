@@ -40,6 +40,7 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     vi.doMock("../../providers/runtime.js", () => ({
       detectProviderForModel: vi.fn().mockReturnValue("openai"),
+      hasProviderFactory: vi.fn().mockReturnValue(true),
       createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
       resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
     }));
@@ -90,6 +91,7 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     vi.doMock("../../providers/runtime.js", () => ({
       detectProviderForModel: vi.fn().mockReturnValue("openai"),
+      hasProviderFactory: vi.fn().mockReturnValue(true),
       createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
       resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
     }));
@@ -98,6 +100,7 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     // Mock tracedGenerate to return valid JSON on retry
     vi.doMock("../llm.js", () => ({
+      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
       tracedGenerate: vi.fn().mockImplementation(async function* (_llm: unknown, opts: { prompt: string }) {
         capturedRetryPrompt = opts.prompt;
         yield { type: "content", content: "" };
@@ -152,6 +155,7 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     vi.doMock("../../providers/runtime.js", () => ({
       detectProviderForModel: vi.fn().mockReturnValue("openai"),
+      hasProviderFactory: vi.fn().mockReturnValue(true),
       createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
       resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
     }));
@@ -160,6 +164,8 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     // tracedGenerate also fails
     vi.doMock("../llm.js", () => ({
+      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
+      // biome-ignore lint/correctness/useYield: mocks a generator that fails before its first chunk
       tracedGenerate: vi.fn().mockImplementation(async function* () {
         throw new Error("Retry also failed");
       }),
@@ -198,6 +204,7 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
     }));
     vi.doMock("../../providers/runtime.js", () => ({
       detectProviderForModel: vi.fn().mockReturnValue("openai"),
+      hasProviderFactory: vi.fn().mockReturnValue(true),
       createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
       resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
     }));
@@ -207,6 +214,8 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
 
     let capturedPrompt = "";
     vi.doMock("../llm.js", () => ({
+      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
+      // biome-ignore lint/correctness/useYield: mocks a generator that fails before its first chunk
       tracedGenerate: vi.fn().mockImplementation(async function* (_llm: unknown, opts: { prompt: string }) {
         capturedPrompt = opts.prompt;
         throw new Error("retry fail");

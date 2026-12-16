@@ -4049,6 +4049,11 @@ export class Agent {
   private async *runCouncilV2Core(
     ...[topic, options]: Parameters<Agent["runCouncilV2"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
+    // Detached councils enter here without processMessage's auth initialization:
+    // without this, the constructor's API-key factory served the leader's
+    // panel_select / evaluate / plan_debate (live probes: credit_balance_exhausted,
+    // "Incorrect API key provided: oauth"). Idempotent for in-process callers.
+    await this._initOAuthProvider();
     if (this.executionRole === "orchestrator" && !options?.infrastructure) {
       const receipt = await this.startCouncil({
         topic,

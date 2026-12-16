@@ -31,6 +31,7 @@ async function planWith(object: unknown): Promise<DebatePlan> {
   vi.doMock("../../providers/keychain.js", () => ({ loadKeyForProvider: vi.fn().mockResolvedValue("k") }));
   vi.doMock("../../providers/runtime.js", () => ({
     detectProviderForModel: vi.fn().mockReturnValue("openai"),
+    hasProviderFactory: vi.fn().mockReturnValue(true),
     createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
     resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
   }));

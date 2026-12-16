@@ -37,6 +37,7 @@ function mockPlannerDeps(object: unknown) {
   }));
   vi.doMock("../../providers/runtime.js", () => ({
     detectProviderForModel: vi.fn().mockReturnValue("openai"),
+    hasProviderFactory: vi.fn().mockReturnValue(true),
     createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
     resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
   }));
