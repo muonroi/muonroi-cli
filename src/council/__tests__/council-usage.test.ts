@@ -21,18 +21,23 @@ vi.mock("../../utils/logger.js", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-vi.mock("../../state/status-bar-store.js", () => {
-  const state = {
+vi.mock("../../state/status-bar-store.js", async (importOriginal) => {
+  // Keep the real addRunSpend (llm.ts spreads it into setState): a mock without
+  // it makes recordCouncilUsage throw inside its try, so no counter moves.
+  const { addRunSpend } = await importOriginal<typeof import("../../state/status-bar-store.js")>();
+  const state: Record<string, number | string | undefined> = {
     in_tokens: 0,
     out_tokens: 0,
     cache_read_tokens: 0,
     cache_creation_tokens: 0,
     session_usd: 0,
+    session_total_usd: undefined,
     ctx_tokens: 99,
     ctx_pct: 42,
     model: "main-model",
   };
   return {
+    addRunSpend,
     statusBarStore: {
       getState: () => state,
       setState: vi.fn((p: Record<string, unknown>) => Object.assign(state, p)),
@@ -44,6 +49,7 @@ vi.mock("../../models/registry.js", () => ({
   getModelInfo: () => ({ inputPrice: 1, outputPrice: 2, cachedInputPrice: 0.1 }),
 }));
 
+import { registerSessionCostOwner } from "../../orchestrator/session-cost.js";
 import { statusBarStore } from "../../state/status-bar-store.js";
 import { recordUsageEvent } from "../../storage/index.js";
 import { logger } from "../../utils/logger.js";
@@ -71,6 +77,7 @@ describe("recordCouncilUsage", () => {
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       session_usd: 0,
+      session_total_usd: undefined,
       ctx_tokens: 99,
       ctx_pct: 42,
       model: "main-model",
@@ -145,6 +152,24 @@ describe("recordCouncilUsage", () => {
       expect(keys).not.toContain("ctx_pct");
       expect(keys).not.toContain("model");
       expect(keys).not.toContain("provider");
+    }
+  });
+
+  it("grows the session total only for the session the primary agent owns", () => {
+    const unregister = registerSessionCostOwner(() => "sess-owner");
+    try {
+      mockStatusBar.__state.session_total_usd = 1;
+      const usage = { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 400 };
+
+      recordCouncilUsage("sess-other", "deepseek-v4-flash", usage);
+      expect(mockStatusBar.__state.session_usd).toBeCloseTo(0.00104, 8);
+      expect(mockStatusBar.__state.session_total_usd).toBe(1);
+
+      recordCouncilUsage("sess-owner", "deepseek-v4-flash", usage);
+      expect(mockStatusBar.__state.session_usd).toBeCloseTo(0.00208, 8);
+      expect(mockStatusBar.__state.session_total_usd).toBeCloseTo(1.00104, 8);
+    } finally {
+      unregister();
     }
   });
 
