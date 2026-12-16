@@ -6,7 +6,6 @@ import { emitMatches } from "../ee/render.js";
 import { getMcpKey } from "../mcp/mcp-keychain.js";
 import type { McpToolBundle } from "../mcp/runtime.js";
 import { buildMcpToolSet } from "../mcp/runtime.js";
-import { getModelInfo } from "../models/registry.js";
 import { isAuthenticationError, summarizeApiErrorForLog } from "../orchestrator/error-utils.js";
 import { createNoProgressStopWhen } from "../orchestrator/no-progress-guard.js";
 import { ownsSessionCostFor } from "../orchestrator/session-cost.js";
@@ -41,6 +40,7 @@ import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { appendDiagnostic, logger } from "../utils/logger.js";
 import { getFirstTokenTimeoutMs, getProviderStallTimeoutMs, loadMcpServers } from "../utils/settings.js";
 import { withVisibleRetry } from "../utils/visible-retry.js";
+import { addCouncilCallCost, councilCallCostUsd } from "./cost.js";
 import { splitCouncilSystem } from "./council-brief.js";
 import { beginCouncilCall, breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
 import {
@@ -367,19 +367,15 @@ export function recordCouncilUsage(
     const totalInput = usage.inputTokens;
     const output = usage.outputTokens;
     const cacheRead = usage.cachedInputTokens;
-    const info = getModelInfo(modelId);
-    const priceIn = info?.inputPrice ?? 0;
-    const priceCached = info?.cachedInputPrice ?? priceIn * 0.1;
-    const priceOut = info?.outputPrice ?? 0;
-    const nonCachedInput = Math.max(0, totalInput - cacheRead);
-    const turnCostMicros = nonCachedInput * priceIn + cacheRead * priceCached + output * priceOut;
+    // FC3 — the one catalog price formula, shared with the per-council cost record.
+    const turnCostUsd = councilCallCostUsd(modelId, usage);
     const prev = statusBarStore.getState();
     statusBarStore.setState({
       in_tokens: prev.in_tokens + totalInput,
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       // Session total only when this council bills the primary agent's session.
-      ...addRunSpend(prev, turnCostMicros / 1_000_000, ownsSessionCostFor(sessionId)),
+      ...addRunSpend(prev, turnCostUsd, ownsSessionCostFor(sessionId)),
     });
   } catch (err) {
     logger.error("storage", "recordUsageEvent(council) failed — token cost not accounted", {
@@ -920,7 +916,27 @@ export function createCouncilLLM(
   // Stamp every subsequent breadcrumb with this session so a crash trail can be
   // tied back to the run in interaction_logs / usage_events.
   setBreadcrumbSession(sessionId);
+  // FC3 — one paid call: the session usage row (when there is a session) AND the
+  // per-council cost record, from the same usage. The cost record never depends on
+  // a session id, so detached councils report their spend too.
+  const billCouncilCall = (
+    phase: string,
+    modelId: string,
+    usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
+  ): void => {
+    recordCouncilUsage(sessionId, modelId, usage);
+    try {
+      addCouncilCallCost(stats, phase, modelId, usage);
+    } catch (err) {
+      logger.error("orchestrator", "[council.cost] per-council cost accumulation failed", {
+        phase,
+        modelId,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
   return {
+    councilStats: stats,
     isModelBlocked(modelId: string): boolean {
       return isModelBlockedInScope(sessionId, modelId);
     },
@@ -1085,7 +1101,7 @@ export function createCouncilLLM(
           durationMs: durMs,
         });
         onUsage?.(callUsage);
-        recordCouncilUsage(sessionId, modelId, callUsage);
+        billCouncilCall("generate", modelId, callUsage);
         writeDebugRecord({
           kind: "generate",
           modelId,
@@ -1221,7 +1237,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
         });
         onUsage?.(callUsage);
-        recordCouncilUsage(sessionId, modelId, callUsage);
+        billCouncilCall("structured", modelId, callUsage);
         return result.output as T;
       } catch (err) {
         const described = describeError(err);
@@ -1415,7 +1431,7 @@ export function createCouncilLLM(
           stepCount: toolCalls.length,
         });
         onUsage?.(debateUsage);
-        recordCouncilUsage(sessionId, modelId, debateUsage);
+        billCouncilCall("debate", modelId, debateUsage);
         writeDebugRecord({
           kind: "debate",
           modelId,
@@ -1637,7 +1653,7 @@ export function createCouncilLLM(
           stepCount: (result.toolCalls ?? []).length,
         });
         onUsage?.(researchUsage);
-        recordCouncilUsage(sessionId, modelId, researchUsage);
+        billCouncilCall("research", modelId, researchUsage);
         writeDebugRecord({
           kind: "research",
           modelId,

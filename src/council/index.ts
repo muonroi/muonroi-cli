@@ -28,6 +28,7 @@ import { advancePhase, canExecute, readState, setStateField } from "../workflow/
 import { buildSpecFromTopic, inferSpecFromTopicOnly, runClarification } from "./clarifier.js";
 import { buildCouncilContext, buildProjectSnapshot } from "./context.js";
 import { resolveContractCouncilLanguage } from "./contract-language.js";
+import { councilCostDelta, createCouncilBudgetGuard, formatCouncilCostLine, snapshotCouncilCost } from "./cost.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
@@ -64,6 +65,7 @@ import { makeStanceRecall } from "./stance-recall.js";
 import type {
   ActionPlan,
   ClarifiedSpec,
+  CouncilCost,
   CouncilLLM,
   CouncilParticipant,
   CouncilStats,
@@ -992,6 +994,15 @@ export async function* runCouncil(
   options?: RunCouncilOptions,
 ): AsyncGenerator<StreamChunk, string | null, unknown> {
   const stats: CouncilStats = options?.councilStats ?? { calls: 0, startMs: Date.now(), phases: [] };
+  // FC3 — this council's spend: the stats object its LLM bills into (the same object
+  // as `stats` on the orchestrator path), measured from here so a stats object shared
+  // with other councils still yields a per-council figure. The budget guard counts
+  // from the same baseline, so pre-debate calls (plan, leader steps) count too.
+  const costStats: CouncilStats = rawLlm.councilStats ?? stats;
+  const costBaseline = snapshotCouncilCost(costStats);
+  const budgetGuard = createCouncilBudgetGuard(costStats);
+  const councilCostNow = (): CouncilCost => councilCostDelta(costBaseline, snapshotCouncilCost(costStats));
+  const councilCostLine = (): string => formatCouncilCostLine(councilCostNow(), budgetGuard.stop());
   const costAware = isCouncilCostAware();
   // Inject the user-abort signal into every generate-based sub-call (clarify,
   // research-need, leader-eval, opening, summary, synthesis, debate-plan retry).
@@ -1716,6 +1727,8 @@ export async function* runCouncil(
       cwd: projectCwd,
       // S1 — a "cheap run" pick at the launch card flips this on for the debate.
       costAware: launchCostAware,
+      // FC3 — optional debate work stops once this council's spend passes the budget.
+      budget: budgetGuard,
       runId: sessionId,
       // Sprint-2 item 3 — per-stance recall at debate opening. Only the product
       // loop wired this (loop-driver.ts); runCouncil (interactive /council,
@@ -2455,7 +2468,8 @@ export async function* runCouncil(
         debateState.roundCount > 0
           ? `\n\n📋 All ${debateState.roundCount} debate round(s) are archived — run \`/council inspect ${sessionId}\` to re-read the full exchange.`
           : "";
-      const headerBlock = `${heading}\n\n> ${confidenceBadge}${runReceipt ? `\n>\n> **Run:** ${runReceipt}` : ""}\n>\n> **Why:** ${confidenceReason}${outcomeLine}\n\n${recommendLine}${roundsArchivedLine}\n\nLeader: \`${leaderModelId}\`. What would you like to do next?`;
+      const costLine = councilCostLine();
+      const headerBlock = `${heading}\n\n> ${confidenceBadge}${runReceipt ? `\n>\n> **Run:** ${runReceipt}` : ""}${costLine ? `\n>\n> ${costLine}` : ""}\n>\n> **Why:** ${confidenceReason}${outcomeLine}\n\n${recommendLine}${roundsArchivedLine}\n\nLeader: \`${leaderModelId}\`. What would you like to do next?`;
 
       let answer: string;
       if (options?.sprintPlanningMode) {
@@ -2495,6 +2509,7 @@ export async function* runCouncil(
               // what did it get me" is the first thing users ask after a debate,
               // and until now it was nowhere on this card.
               (runReceipt ? `${runReceipt}\n` : "") +
+              (costLine ? `${costLine}\n` : "") +
               `${confidenceBadge}\n${confidenceReason}` +
               (inconclusive ? `\nUnmet criteria: ${critOutcome.unmetLabels.join("; ")}` : "") +
               (critOutcome.deferredLabels.length > 0
@@ -3102,6 +3117,8 @@ export async function* runCouncil(
     evidenceDensityPersist >= 0.6 ? "high" : evidenceDensityPersist >= 0.3 ? "medium" : "low",
     degraded,
   );
+  const recordCost = councilCostNow();
+  const recordBudgetStop = budgetGuard.stop();
   const councilRecord: import("./types.js").CouncilMemoryRecord = {
     topic,
     spec,
@@ -3120,6 +3137,10 @@ export async function* runCouncil(
     ...(panelTierDecision ? { panelTierPolicy: panelTierDecision } : {}),
     // T-obs — the grounding-verify citation check, auditable after the run.
     ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
+    // FC3 — what this council spent, and the optional work the budget skipped. A budget
+    // stop is NOT a degraded step: `degraded` above is untouched by it.
+    cost: recordCost,
+    ...(recordBudgetStop ? { budgetStop: recordBudgetStop } : {}),
     stats: { calls: stats.calls, durationMs: Date.now() - stats.startMs, phases: stats.phases },
     timestamp: new Date().toISOString(),
   };
@@ -3176,6 +3197,8 @@ export async function* runCouncil(
             degradedPhases: degradedPhases(degraded),
             recoveredPhases: recoveredPhases(degraded),
             ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
+            cost: recordCost,
+            ...(recordBudgetStop ? { budgetStop: recordBudgetStop } : {}),
             recommendation: outcome?.recommendation?.slice(0, 400) ?? null,
             agreedCount: outcome?.agreed?.length ?? 0,
           },
@@ -3366,7 +3389,8 @@ export async function* runCouncil(
         `\n---\n` +
         `> Council stats: ${stats.calls} API calls, ${(totalMs / 1000).toFixed(1)}s total, ` +
         `${active.length} participants, ${debateState.roundCount} rounds\n` +
-        `> Phases: ${stats.phases.map((p) => `${p.name}=${(p.durationMs / 1000).toFixed(1)}s`).join(", ")}\n`,
+        `> Phases: ${stats.phases.map((p) => `${p.name}=${(p.durationMs / 1000).toFixed(1)}s`).join(", ")}\n` +
+        (councilCostLine() ? `> ${councilCostLine()}\n` : ""),
     };
 
     yield { type: "done" };

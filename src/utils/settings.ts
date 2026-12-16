@@ -247,6 +247,13 @@ export interface UserSettings {
   autoCompactAbsoluteFloorTokens?: number;
   roleModels?: Partial<Record<ModelRole, string>>;
   councilRounds?: number;
+  /**
+   * Per-council spend budget in USD. Once a council's accumulated spend passes it,
+   * optional work (extra rounds, round extensions, mid-debate research, the
+   * grounding-verify pass) is skipped and the council goes straight to synthesis.
+   * Default 2.50; 0 disables. Env: MUONROI_COUNCIL_MAX_USD.
+   */
+  councilMaxUsd?: number;
   /** Allow the leader model to request council using convene_council. */
   autoCouncil?: boolean;
   /** Legacy PIL trigger setting, retained for settings compatibility only. */

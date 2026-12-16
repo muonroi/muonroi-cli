@@ -23,6 +23,7 @@ import {
   UNCHECKED_WEB_LABEL,
   validateGroundingCitations,
 } from "./citation-validate.js";
+import { createCouncilBudgetGuard } from "./cost.js";
 import { buildCouncilSharedParts, contextBeyondBrief, joinCouncilSystem } from "./council-brief.js";
 import {
   buildDebateCheckpoint,
@@ -49,6 +50,7 @@ import { buildResearchSourcePreference, decideInternetFirst } from "./research-m
 import { buildStanceRows } from "./stance.js";
 import type {
   ClarifiedSpec,
+  CouncilBudgetGuard,
   CouncilCallUsage,
   CouncilConfig,
   CouncilDegradedSink,
@@ -927,6 +929,19 @@ export async function* runDebate(
   const repoIsEmpty = config.repoIsEmpty === true;
   const externalTopic = config.externalTopic === true;
   const costAware = config.costAware === true;
+  // FC3 — per-council cost budget. From the caller when it owns the council's whole
+  // spend (runCouncil counts the pre-debate calls too), else from the stats the
+  // llm bills into, measured from here. Only OPTIONAL work consults it: a spent
+  // budget declines to START more, never aborts a call, and never touches
+  // synthesis. The decline is recorded on the guard (`state.budgetStop`) and is
+  // not a degraded step.
+  const budget: CouncilBudgetGuard | undefined =
+    config.budget ?? (llm.councilStats ? createCouncilBudgetGuard(llm.councilStats) : undefined);
+  const budgetBlocks = (what: string): boolean => {
+    if (!budget?.exceeded()) return false;
+    budget.skip(what);
+    return true;
+  };
   // Feature B — resolved council debate language. The chosen language IS the
   // debate language (no translate-back pass). "auto" (default) follows the
   // user's brief; "english" is the historical behavior; any other value pins
@@ -975,6 +990,7 @@ export async function* runDebate(
       return;
     }
     groundingVerifyRan = true;
+    if (budgetBlocks("grounding_verify")) return;
     const runIsolatedTask = config.runIsolatedTask;
     const gvStart = Date.now();
     // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
@@ -1635,6 +1651,9 @@ export async function* runDebate(
       };
       break;
     }
+    // FC3 — a round past the planned ones is optional work; with the budget spent
+    // none starts, whichever path granted it (leader, coverage, auto-remedy, user).
+    if (round > effectivePlannedRounds && budgetBlocks("extra_round")) break;
     roundCount = round;
     // Set when the user extends the debate at this round's stop boundary (B4
     // escalation). Guards the convergence-exit below so a user "extend" isn't
@@ -2429,7 +2448,7 @@ export async function* runDebate(
       });
       nextTopic = evaluation.nextRoundFocus;
 
-      if (evaluation.needsResearch && evaluation.researchQuery && !externalTopic) {
+      if (evaluation.needsResearch && evaluation.researchQuery && !externalTopic && !budgetBlocks("mid_research")) {
         const midPhaseId = `phase:mid-research-${round}`;
         const midStart = Date.now();
         const researchCandidate = participants.find((c) => c.role === "research") ?? participants[0];
@@ -2540,7 +2559,7 @@ export async function* runDebate(
         // C2b fix — `lastRoundOwnDeferred`, not the carried `lastCriteriaDeferred`
         // (see its declaration above): this gate needs THIS round's own verdict.
         const untouched = zeroEngagementCriteria(lastStanceRows, lastRoundOwnDeferred);
-        if (untouched.length > 0) {
+        if (untouched.length > 0 && !budgetBlocks("coverage_extension")) {
           coverageExtensionUsed = true;
           coverageExtendedThisRound = true;
           const newMax = Math.min(absoluteMaxRounds(), Math.max(maxRounds, round) + COVERAGE_EXTEND_ROUNDS);
@@ -2579,7 +2598,10 @@ export async function* runDebate(
           // don't second-guess it with the fuzzy per-criterion alignment (which
           // can miss a match and show a false unmet). Escalate only on a genuine
           // stop-with-unmet the leader itself signalled.
-          !evaluation.allCriteriaMet
+          !evaluation.allCriteriaMet &&
+          // FC3 — the escalation's only way forward is more rounds; over budget it is not offered.
+          // (An auto-accepted escalation shows no card and always concludes, so it needs no gate.)
+          (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))
         ) {
           // Deferred criteria are excluded from the open list too — offering to
           // "extend N rounds to close them" is an offer the debate cannot honour.
@@ -2653,7 +2675,8 @@ export async function* runDebate(
           leaderAskedExtend,
           autoRemedy,
           roundsSinceProgress,
-        })
+        }) &&
+        !budgetBlocks("round_extension")
       ) {
         const requested = leaderAskedExtend ? Math.max(1, Math.floor(evaluation.extendRounds as number)) : 1;
         const newMax = Math.min(effectiveCeiling, maxRounds + requested);
@@ -2693,7 +2716,8 @@ export async function* runDebate(
           pinnedUnmet,
           stuck: roundsSinceProgress >= 2,
           atCeiling: maxRounds >= effectiveCeiling,
-        })
+        }) &&
+        (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))
       ) {
         const openList = spec.successCriteria.filter((_, i) => !aligned[i]).map((c) => shortCriterion(c, 56));
         yield* escalateStop(roundsSinceProgress >= 2, pinnedUnmet, openList);
@@ -2733,7 +2757,7 @@ export async function* runDebate(
         const unmetIdx = spec.successCriteria
           .map((_, i) => i)
           .filter((i) => lastCriteriaMet[i] !== true && lastCriteriaDeferred[i] !== true);
-        if (unmetIdx.length > 0) {
+        if (unmetIdx.length > 0 && (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))) {
           const openList = unmetIdx.map((i) => shortCriterion(spec.successCriteria[i], 56));
           yield* escalateStop(true, unmetIdx.length, openList);
         }
@@ -2876,6 +2900,13 @@ export async function* runDebate(
   // BEFORE its planned last round (leader stop, convergence, failed rounds),
   // so its rows still reach synthesis. No-op when the pass already ran.
   yield* runGroundingVerifyPass("post");
+  const budgetStop = budget?.stop();
+  if (budgetStop) {
+    yield {
+      type: "content",
+      content: `\n> Council budget $${budgetStop.budgetUsd.toFixed(2)} exceeded at $${budgetStop.atUsd.toFixed(2)} — skipped optional work (${budgetStop.skipped.join(", ")}); going to synthesis.\n`,
+    };
+  }
 
   const fullExchangeText =
     [...exchangeLogs.values()].flat().join("\n\n") + (groundingVerifyText ? `\n\n${groundingVerifyText}` : "");
@@ -2966,6 +2997,7 @@ export async function* runDebate(
     finalTaggedClaims,
     verifiedEvidence,
     groundingVerify: groundingVerifyTrace,
+    ...(budgetStop ? { budgetStop } : {}),
     escalation,
     // F1 — expose the last successful round's criteria alignment so the
     // post-debate card can frame an unmet outcome as provisional. Undefined when

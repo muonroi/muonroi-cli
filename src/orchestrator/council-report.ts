@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { formatCouncilCostLine } from "../council/cost.js";
 import { formatDegradedLine } from "../council/degraded.js";
 import type { CouncilMemoryRecord } from "../council/types.js";
 import { isLinkFreeBelow } from "../utils/link-free-path.js";
@@ -50,6 +51,9 @@ export function writeCouncilReport(
         ? [
             `Council ${formatDegradedLine(record.councilTrace?.degraded)}: leader control steps fell back to defaults (see participants.json "degraded"). This verdict is not plan admission; a rerun is required.`,
           ]
+        : []),
+      ...(formatCouncilCostLine(record.councilTrace?.cost, record.councilTrace?.budgetStop)
+        ? [formatCouncilCostLine(record.councilTrace?.cost, record.councilTrace?.budgetStop)]
         : []),
       "",
       "- leader.md: final leader synthesis (model claims)",

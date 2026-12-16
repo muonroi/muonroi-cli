@@ -3,6 +3,7 @@ import { execFile, spawn } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
+import { formatCouncilCostLine } from "../council/cost.js";
 import { degradingSteps, formatDegradedLine } from "../council/degraded.js";
 import { getModelInfo } from "../models/registry.js";
 import {
@@ -1361,6 +1362,7 @@ export class DelegationManager {
         const accepted = current.acceptance ? await this.acceptanceIsCurrent(current) : false;
         const handling = [
           ...councilDegradedNotice(current),
+          ...councilCostNotice(current),
           ...((current.status === "error" || current.status === "cancelled") && !current.failureRecovery
             ? [failureRecoveryGuidance(workerFailureRecovery(current))]
             : []),
@@ -2520,6 +2522,7 @@ function renderOutput(record: StoredDelegation, content: string): string {
     ...(record.writeConflictPaths?.length
       ? [`**Writes refused after the file changed on disk:** ${JSON.stringify(record.writeConflictPaths)}`]
       : []),
+    ...councilCostNotice(record),
     ...(record.councilReport
       ? [
           `**Council dossier digest:** ${record.councilReport.digest}`,
@@ -2730,6 +2733,12 @@ function councilDegradedNotice(record: StoredDelegation): string[] {
   ];
 }
 
+/** FC3 — the council's spend (and budget stop), one line, wherever main reads the council's result. */
+function councilCostNotice(record: StoredDelegation): string[] {
+  const line = formatCouncilCostLine(record.councilTrace?.cost, record.councilTrace?.budgetStop);
+  return line ? [line] : [];
+}
+
 function formatNotification(record: StoredDelegation, output?: string, inlineChars = inlineResultChars()): string {
   const title = record.title || record.description || record.id;
   const summary = record.summary || (record.error ? createSummary(record.error) : "No summary available.");
@@ -2742,6 +2751,7 @@ function formatNotification(record: StoredDelegation, output?: string, inlineCha
     `Title: ${title}`,
     `Summary: ${summary}`,
     ...councilDegradedNotice(record),
+    ...councilCostNotice(record),
   ];
   if (record.writeConflictPaths?.length)
     lines.push(`Writes refused after the file changed on disk: ${JSON.stringify(record.writeConflictPaths)}`);

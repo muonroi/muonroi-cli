@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { councilCostDelta, createCouncilBudgetGuard, snapshotCouncilCost } from "../council/cost.js";
 import { runDebate } from "../council/debate.js";
 import {
   deleteDebateInputs,
@@ -792,6 +793,12 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
           return Number.isFinite(n) && n >= 0 ? n : 1;
         })();
 
+        // FC3 — this debate's own spend and budget. The product loop's stats object is
+        // shared by every council of the run, so both count from here.
+        const debateStats = ctx.llm.councilStats;
+        const debateCostBefore = debateStats ? snapshotCouncilCost(debateStats) : undefined;
+        const debateBudget = debateStats ? createCouncilBudgetGuard(debateStats) : undefined;
+
         for (let attempt = 0; ; attempt++) {
           const debateGen = runDebate(
             clarifiedSpec,
@@ -844,6 +851,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
               // there is no evidence — `undefined` restores today's (safe)
               // default rather than guessing.
               repoIsEmpty: audit ? !audit.hasProject : undefined,
+              ...(debateBudget ? { budget: debateBudget } : {}),
             },
             ctx.llm,
           );
@@ -952,6 +960,11 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             ...(panelTierPolicy ? { panelTierPolicy } : {}),
             // T-obs — the grounding-verify citation check, auditable after the run.
             ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
+            // FC3 — this debate's spend, and the optional work its budget skipped.
+            ...(debateStats && debateCostBefore
+              ? { cost: councilCostDelta(debateCostBefore, snapshotCouncilCost(debateStats)) }
+              : {}),
+            ...(debateBudget?.stop() ? { budgetStop: debateBudget.stop() } : {}),
             summaryExcerpt: (debateState.runningSummary ?? "").slice(0, 4000),
             researchFindingsExcerpt: (debateState.researchFindings ?? "").slice(0, 4000),
             durationMs: Date.now() - researchPhaseStartMs,

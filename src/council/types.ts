@@ -228,6 +228,8 @@ export interface DebateState {
    * Undefined when the pass did not run.
    */
   groundingVerify?: CouncilGroundingVerifyTrace;
+  /** FC3 — optional work the council cost budget skipped; undefined when none was. */
+  budgetStop?: CouncilBudgetStop;
   /** Role-indexed per-round positions for follow-up citations. */
   archive?: DebateArchiveEntry[];
   /**
@@ -680,6 +682,11 @@ export interface CouncilConfig {
   /** When true, leader sub-tasks downshift to cheaper tier models on the same provider. */
   costAware?: boolean;
   /**
+   * FC3 — this council's cost budget. When omitted, runDebate builds one from
+   * `llm.councilStats` (baseline = spend at debate start); with neither it is inert.
+   */
+  budget?: CouncilBudgetGuard;
+  /**
    * Feature B — council debate language override. When set, runDebate uses this
    * instead of reading `getCouncilLanguage()` from settings. Values: "auto"
    * (follow the brief's language), "english" (historical English-only debate),
@@ -830,6 +837,45 @@ export interface CouncilPanelTierDecision {
   excludedFlagship: Array<{ model: string; replacedBy?: string }>;
 }
 
+/**
+ * FC3 — what one council run spent, from the same per-call usage the council
+ * already records (`recordCouncilUsage`), priced from the model catalog only.
+ * Covers every call made through the council's own `CouncilLLM`; work run in an
+ * isolated sub-agent (`runIsolatedTask`: isolated research, grounding-verify) is
+ * billed to the session by the sub-agent runner and is NOT attributed here.
+ */
+export interface CouncilCost {
+  usd: number;
+  /** Total input tokens (cached tokens included). */
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** Spend per call kind: `generate` (leader/control), `structured`, `debate`, `research`. */
+  byPhase: Record<string, { usd: number; calls: number }>;
+}
+
+/**
+ * FC3 — the council cost budget was exceeded and optional work was skipped.
+ * Synthesis always runs; a budget stop is NOT a degraded run (F3).
+ */
+export interface CouncilBudgetStop {
+  /** Council spend when the first optional step was skipped. */
+  atUsd: number;
+  budgetUsd: number;
+  /** Optional steps not started: `mid_research`, `grounding_verify`, `round_extension`, … */
+  skipped: string[];
+}
+
+/** FC3 — per-council budget check handed to the debate loop. */
+export interface CouncilBudgetGuard {
+  /** True once this council's spend passes the budget (always false when disabled). */
+  exceeded(): boolean;
+  /** Record an optional step that was not started because the budget is spent. */
+  skip(what: string): void;
+  /** The recorded stop, or undefined when nothing was skipped. */
+  stop(): CouncilBudgetStop | undefined;
+}
+
 export interface CouncilMemoryRecord {
   topic: string;
   spec: ClarifiedSpec;
@@ -855,6 +901,10 @@ export interface CouncilMemoryRecord {
   panelTierPolicy?: CouncilPanelTierDecision;
   /** T-obs — the grounding-verify citation check; absent when the pass did not run. */
   groundingVerify?: CouncilGroundingVerifyTrace;
+  /** FC3 — what this council spent (see {@link CouncilCost}). */
+  cost?: CouncilCost;
+  /** FC3 — present only when the cost budget skipped optional work. Not a degraded marker. */
+  budgetStop?: CouncilBudgetStop;
   stats: { calls: number; durationMs: number; phases: Array<{ name: string; durationMs: number }> };
   timestamp: string;
 }
@@ -865,6 +915,13 @@ export interface CouncilStats {
   calls: number;
   startMs: number;
   phases: Array<{ name: string; durationMs: number }>;
+  /**
+   * FC3 — running spend of every call made through the `CouncilLLM` that owns this
+   * stats object (see {@link CouncilCost}). A stats object shared by several
+   * councils (the product loop) accumulates across them; per-council figures are
+   * deltas from a snapshot taken at the council's start.
+   */
+  cost?: CouncilCost;
   /**
    * Set by `runCouncil` immediately before it resolves to a bailed or empty
    * result, naming WHY. Threaded back to the caller through this stats object
@@ -1048,6 +1105,12 @@ export interface CouncilLLM {
    * surfaces the warning once, not once per call.
    */
   takeModelBlockWarning?(modelId: string): string | undefined;
+  /**
+   * FC3 — the stats object this LLM bills into (set by `createCouncilLLM`). Lets
+   * the debate loop read running spend without a second accounting path. Absent
+   * on mocks, which therefore have no cost budget.
+   */
+  councilStats?: CouncilStats;
 }
 
 /**

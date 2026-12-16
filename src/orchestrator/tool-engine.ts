@@ -52,6 +52,7 @@
 
 import { safeParseJSON } from "@ai-sdk/provider-utils";
 import { type ModelMessage, type StopCondition, stepCountIs, streamText, type ToolSet } from "ai";
+import { appendCouncilCostLine, formatCouncilCostLine } from "../council/cost.js";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
 import { recordArtifact } from "../ee/artifact-cache.js";
@@ -4412,6 +4413,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 continue; // re-enter with the suggestion as the tool result
               }
               conveneRunsThisTurn++;
+              // FC3 — the council's spend, appended to the synthesis the model reads.
+              let conveneCostLine = "";
               yield { type: "content", content: "\n[Convening the council…]\n" };
               // Filter the terminal `done` runCouncilV2 emits on its
               // non-continuation path (orchestrator.ts ~2274): letting it through
@@ -4434,6 +4437,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // Gate A — thread the main turn's already-classified scope so
                 // runCouncil skips a redundant self-classify round-trip.
                 externalTopic: pilCtx.scopeKind === "external",
+                onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
+                  conveneCostLine = formatCouncilCostLine(record.cost, record.budgetStop);
+                },
               })) {
                 if ((chunk as { type?: string }).type === "done") continue;
                 yield chunk;
@@ -4441,7 +4447,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               const synthesis = deps.councilManager.lastSynthesis;
               const spliceValue =
                 synthesis && synthesis.trim().length > 0
-                  ? synthesis
+                  ? appendCouncilCostLine(synthesis, conveneCostLine)
                   : `[Council could not produce a conclusion${req?.reason ? ` for: ${req.reason}` : ""}. Proceed using your own judgment.]`;
               if (!synthesis || synthesis.trim().length === 0) {
                 logger.warn("orchestrator", "convene: council returned no synthesis", { reason: req?.reason ?? null });
