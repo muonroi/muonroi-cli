@@ -534,13 +534,73 @@ export async function pickResearchWebModel(
   llm: CouncilLLM,
 ): Promise<{ model: string; webTier: "native" | "tavily" | "none" }> {
   const isBlocked = (id: string) => llm.isModelBlocked?.(id) === true;
-  const reachable = new Set([candidateModel, ...reachablePool].filter((id) => !!id && !isBlocked(id)));
-  const nativeModel = getWebResearchModel(reachable);
-  if (nativeModel) {
-    return { model: nativeModel.id, webTier: "native" };
-  }
+  const reachable = [...new Set([candidateModel, ...reachablePool].filter((id) => !!id && !isBlocked(id)))];
   const tavily = await hasTavilyKey();
-  return { model: candidateModel, webTier: tavily ? "tavily" : "none" };
+  // F5 — cheapest capable tier first. Within a tier: a native-web model (catalog
+  // order, via getWebResearchModel), else — with Tavily — a tool-capable model,
+  // the candidate first. Only when no tier qualifies does the old fallback hold.
+  for (const bucket of researchTierBuckets(reachable)) {
+    const native = getWebResearchModel(new Set(bucket));
+    if (native) return noteFlagshipResearch({ model: native.id, webTier: "native" }, reachable);
+    if (tavily) {
+      const toolCapable = bucket.filter(acceptsResearchTools);
+      const pick = toolCapable.includes(candidateModel) ? candidateModel : toolCapable[0];
+      if (pick) return noteFlagshipResearch({ model: pick, webTier: "tavily" }, reachable);
+    }
+  }
+  // No web capability on any reachable model: research runs codebase-only on
+  // any tool-capable model, so a flagship candidate still yields to a cheaper one.
+  const cheaper = isPremiumTier(candidateModel)
+    ? researchTierBuckets(reachable)
+        .flat()
+        .find((id) => !isPremiumTier(id) && acceptsResearchTools(id))
+    : undefined;
+  return noteFlagshipResearch({ model: cheaper ?? candidateModel, webTier: tavily ? "tavily" : "none" }, reachable);
+}
+
+/**
+ * F5 — research tier preference, cheapest CAPABLE first: `balanced` (the tier
+ * the catalog's own council routing assigns the research role), then `fast`,
+ * then models the catalog does not tier, and `premium` (the flagship leader
+ * tier) last. councilprobe-3 spent $0.374 (21% of the council) running the
+ * grounding-verify research pass on the flagship leader; research needs web
+ * capability + tools, not the flagship's judgment.
+ */
+const RESEARCH_TIER_ORDER: ReadonlyArray<string | undefined> = ["balanced", "fast", undefined, "premium"];
+
+function researchTierBuckets(ids: readonly string[]): string[][] {
+  const tierOf = (id: string): string | undefined => {
+    const tier = getModelInfo(id)?.tier;
+    return tier && RESEARCH_TIER_ORDER.includes(tier) ? tier : undefined;
+  };
+  return RESEARCH_TIER_ORDER.map((tier) => ids.filter((id) => tierOf(id) === tier)).filter((b) => b.length > 0);
+}
+
+function isPremiumTier(id: string): boolean {
+  return getModelInfo(id)?.tier === "premium";
+}
+
+/** Research drives builtin tools (web_search via Tavily, grep, read_file); catalog flag, default true. */
+function acceptsResearchTools(id: string): boolean {
+  return getModelInfo(id)?.supportsClientTools !== false;
+}
+
+function noteFlagshipResearch<T extends { model: string; webTier: "native" | "tavily" | "none" }>(
+  choice: T,
+  reachable: readonly string[],
+): T {
+  if (isPremiumTier(choice.model)) {
+    logger.info(
+      "orchestrator",
+      "[council] research stays on a flagship (premium) model: no cheaper reachable model has the research capability",
+      {
+        model: choice.model,
+        webTier: choice.webTier,
+        reachable,
+      },
+    );
+  }
+  return choice;
 }
 
 /**
@@ -2689,6 +2749,8 @@ export async function* runDebate(
       computeEvidenceDensity(preText) < GROUNDING_VERIFY_THRESHOLD
     ) {
       const gvStart = Date.now();
+      // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
+      const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
       yield phaseStart({
         phaseId: "phase:grounding-verify",
         kind: "grounding_verify",
@@ -2698,9 +2760,7 @@ export async function* runDebate(
       const gvTraces: string[] = [];
       const gvOut = yield* tracedAsync(
         () =>
-          runGroundingVerify(config.runIsolatedTask!, leaderModelId, spec.problemStatement, preText, (t) =>
-            gvTraces.push(t),
-          ),
+          runGroundingVerify(config.runIsolatedTask!, gvModel, spec.problemStatement, preText, (t) => gvTraces.push(t)),
         { phase: "research", label: "Verifying claims against evidence", role: "verify" },
       );
       for (const t of gvTraces) yield { type: "council_status" as const, content: t };
@@ -2718,7 +2778,7 @@ export async function* runDebate(
           type: "council_message" as const,
           councilMessage: {
             kind: "research" as const,
-            speaker: { role: "verify", model: leaderModelId },
+            speaker: { role: "verify", model: gvModel },
             text: gvOut,
           },
         };
