@@ -9,16 +9,23 @@
  * that outlives those rebuilds, a process restart and a session resume.
  *
  * What a "run" is: the PLAN it verifies. The state records the digest of the PLAN.md
- * it was counted against; a different digest (a new run, or a revised plan, which must
- * pass plan review again under its own budget) reads as a fresh state — no attempts, and
- * no `last` verdict carried across. The same plan keeps its counter however many times
- * `flow_plan` rewrites it byte-identically, and whichever path wrote PLAN.md.
+ * it was counted against. When the plan's bytes change:
+ *  - the new digest is ADMITTED (the review-round ledger holds a `pass` round — or a host
+ *    settlement — for exactly that digest): a new run, fresh counter, no verdict carried;
+ *  - otherwise (a phase tick, an amend, a raw edit): the attempts carry forward — an edit
+ *    must never buy more councils — but the `last` verdict is DROPPED, because a verdict is
+ *    only valid for the digest it judged.
+ * The same plan keeps its counter however it was rewritten, and whichever path wrote PLAN.md.
+ *
+ * Host settlement (`settlePlanReview`) does not record the digest it admits; it marks the
+ * newest round `settled`. That round's own digest is what the ledger can vouch for, so a
+ * settled round counts as admission only for the digest it reviewed.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { planningArtifact } from "./paths.js";
-import { currentPlanDigest } from "./plan-review-convergence.js";
+import { currentPlanDigest, readReviewRounds } from "./plan-review-convergence.js";
 import type { VerifyVerdict } from "./verify-council.js";
 
 const FILE = "VERIFY-COUNCIL-STATE.json";
@@ -37,15 +44,24 @@ export interface VerifyCouncilState {
 
 const fresh = (planDigest: string | null): VerifyCouncilState => ({ planDigest, runs: 0 });
 
+/** The review-round ledger admitted exactly this plan content (council pass, or host settlement of it). */
+function planDigestAdmitted(cwd: string, digest: string | null): boolean {
+  if (digest === null) return false;
+  return readReviewRounds(cwd).rounds.some((r) => r.planDigest === digest && (r.verdict === "pass" || !!r.settled));
+}
+
 export function readVerifyCouncilState(cwd: string): VerifyCouncilState {
   const planDigest = currentPlanDigest(cwd);
   const path = planningArtifact(cwd, FILE);
   if (!existsSync(path)) return fresh(planDigest);
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<VerifyCouncilState>;
-    // Another plan's (or an older, digest-less) state is not this run's: start clean.
-    if ((parsed.planDigest ?? null) !== planDigest || !("planDigest" in parsed)) return fresh(planDigest);
     const runs = Number.isSafeInteger(parsed.runs) && (parsed.runs as number) >= 0 ? (parsed.runs as number) : 0;
+    // The plan's bytes changed (or this is an older, digest-less state).
+    if (!("planDigest" in parsed) || (parsed.planDigest ?? null) !== planDigest) {
+      if (planDigestAdmitted(cwd, planDigest)) return fresh(planDigest);
+      return { planDigest, runs };
+    }
     const last =
       parsed.last && typeof parsed.last.verdict === "string" && Array.isArray(parsed.last.concerns)
         ? { verdict: parsed.last.verdict, concerns: parsed.last.concerns.map(String) }
@@ -61,11 +77,11 @@ export function readVerifyCouncilState(cwd: string): VerifyCouncilState {
 }
 
 /** Returns false (and logs) when the state could not be persisted: callers must then fail closed. */
-export function writeVerifyCouncilState(cwd: string, state: Omit<VerifyCouncilState, "planDigest">): boolean {
+export function writeVerifyCouncilState(cwd: string, state: VerifyCouncilState): boolean {
   const path = planningArtifact(cwd, FILE);
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify({ ...state, planDigest: currentPlanDigest(cwd) }, null, 2)}\n`, "utf8");
+    writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, "utf8");
     return true;
   } catch (err) {
     console.error(`[flow] verify-council state not persisted (${path}): ${(err as Error).message}`);

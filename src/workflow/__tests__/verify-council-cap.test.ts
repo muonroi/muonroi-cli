@@ -9,6 +9,7 @@
  * starts a new run. At the cap no further council is bought, and the newest
  * council's verdict is carried: a `revise` is never turned into a recorded pass.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ import { BashTool } from "../../tools/bash.js";
 import { createBuiltinTools } from "../../tools/registry.js";
 import { ensurePlanningWorkspace } from "../config-bridge.js";
 import { planningArtifact } from "../paths.js";
+import { currentPlanDigest, recordReviewRound } from "../plan-review-convergence.js";
 import {
   DEFAULT_FLOW_VERIFY_COUNCIL_CAP,
   type PlanReviewBudget,
@@ -192,10 +194,21 @@ describe("flow_verify verify-council cap", () => {
     expect(runDebate).toHaveBeenCalledTimes(3);
   });
 
-  it("a CHANGED plan gets a fresh counter and no verdict carried from the old one", async () => {
+  /** The review-round ledger admits exactly the plan on disk now (a council pass for its digest). */
+  const admitCurrentPlan = (verdict: "pass" | "revise" = "pass", settled = false) =>
+    recordReviewRound(cwd, {
+      reviewId: `admit-${Math.random().toString(36).slice(2)}`,
+      planDigest: currentPlanDigest(cwd),
+      verdict,
+      openBlocking: [],
+      ...(settled ? { settled: { reason: "budget_exhausted" as const, at: new Date().toISOString() } } : {}),
+    });
+
+  it("a CHANGED plan that plan review ADMITTED gets a fresh counter and no verdict carried from the old one", async () => {
     const { verify, runDebate } = verifier();
     for (let i = 0; i < 3; i++) await verify();
     await writePlan(planTools(runDebate), "# New plan\n1. Do it");
+    admitCurrentPlan();
     const state = readVerifyCouncilState(cwd);
     expect(state.runs).toBe(0);
     expect(state.last).toBeUndefined();
@@ -203,9 +216,57 @@ describe("flow_verify verify-council cap", () => {
     expect(runDebate).toHaveBeenCalledTimes(4);
   });
 
-  it("run A (revise, revise, pass) then run B on a plan written WITHOUT flow_plan: B's first verify buys a council, never a no-council pass", async () => {
+  it("a host-SETTLED round admits only the digest it reviewed", async () => {
+    const { verify, runDebate } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    // The plan changes and the host settles that plan: a new run.
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Settled plan\n1. Do it\n");
+    admitCurrentPlan("revise", true);
+    expect(readVerifyCouncilState(cwd).runs).toBe(0);
+    for (let i = 0; i < 3; i++) await verify();
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+    // The plan changes again: that settlement does not vouch for the new bytes.
+    writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Yet another\n1. Different again\n");
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
+    expect(runDebate).toHaveBeenCalledTimes(6);
+  });
+
+  it("a RAW PLAN.md edit after 3 councils buys NO 4th council: the verdict is dropped, the verify fails and says to re-run plan review", async () => {
+    const { verify, runDebate } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    // phase ticks (plan-execution), the amend path and write_file/edit_file all write PLAN.md directly.
+    writeFileSync(
+      planningArtifact(cwd, "PLAN.md"),
+      `${readFileSync(planningArtifact(cwd, "PLAN.md"), "utf8")}- [x] 1\n`,
+    );
+    const state = readVerifyCouncilState(cwd);
+    expect(state.runs).toBe(3);
+    expect(state.last).toBeUndefined();
+    const out = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(out).toMatchObject({ passed: false, verifyCouncilCap: { count: 3, cap: 3 } });
+    expect(out.councilConcerns[0]).toContain("No verify council verdict is on record for this plan");
+    expect(out.councilConcerns[0]).toContain("Re-run plan review");
+    expect(verifyMd()).toContain("verdict: fail");
+    expect(verifyMd()).not.toContain("verdict: pass");
+  });
+
+  it("a phase-tick rewrite BELOW the cap keeps the counter and still buys councils normally", async () => {
+    const { verify, runDebate } = verifier();
+    await verify();
+    writeFileSync(
+      planningArtifact(cwd, "PLAN.md"),
+      `${readFileSync(planningArtifact(cwd, "PLAN.md"), "utf8")}- [x] 1\n`,
+    );
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1 });
+    const second = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(2);
+    expect(second.verifyCouncilCap).toBeUndefined();
+    expect(readVerifyCouncilState(cwd).runs).toBe(2);
+  });
+
+  it("run A (revise, revise, pass) then an unadmitted raw rewrite: no 4th council and never a no-council pass", async () => {
     let call = 0;
-    // Run A: revise, revise, approve. Run B's first council: revise.
     const runDebate = vi.fn(async () => {
       call += 1;
       const approve = call === 3;
@@ -222,10 +283,34 @@ describe("flow_verify verify-council cap", () => {
     // The /council planner and the amend path write PLAN.md directly (no flow_plan call).
     writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Run B\n1. Something else entirely\n");
     const first = await verify();
-    expect(runDebate).toHaveBeenCalledTimes(4);
-    expect(first.verifyCouncilCap).toBeUndefined();
+    expect(runDebate).toHaveBeenCalledTimes(3);
     expect(first.passed).toBe(false);
     expect(verifyMd()).toContain("verdict: fail");
+
+    // Once plan review admits run B's plan it is a new run: councils are bought again.
+    admitCurrentPlan();
+    const second = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(4);
+    expect(second.verifyCouncilCap).toBeUndefined();
+    expect(second.passed).toBe(false);
+  });
+
+  it("a PLAN.md change DURING the council does not file the old plan's count under the new digest", async () => {
+    const runDebate = vi.fn(async () => {
+      writeFileSync(planningArtifact(cwd, "PLAN.md"), "# Edited while the council ran\n");
+      return {
+        synthesis: '```council-verdict\n{"verdict":"approve","concerns":[],"evidence":[]}\n```',
+      };
+    });
+    const planBefore = readFileSync(planningArtifact(cwd, "PLAN.md"), "utf8");
+    const { verify } = verifier(runDebate as never);
+    await verify();
+    const filed = JSON.parse(readFileSync(planningArtifact(cwd, "VERIFY-COUNCIL-STATE.json"), "utf8"));
+    expect(filed.planDigest).toBe(createHash("sha256").update(planBefore.trim()).digest("hex"));
+    expect(filed.planDigest).not.toBe(currentPlanDigest(cwd));
+    // The changed plan is unadmitted: attempts carry, the old plan's verdict does not.
+    expect(readVerifyCouncilState(cwd)).toMatchObject({ runs: 1 });
+    expect(readVerifyCouncilState(cwd).last).toBeUndefined();
   });
 
   it("with NO plan on record, a council pass is never carried by the cap", async () => {
@@ -259,17 +344,27 @@ describe("flow_verify verify-council cap", () => {
     const { verify, runDebate } = verifier();
     const out = await verify();
     expect(runDebate).not.toHaveBeenCalled();
-    expect(out).toMatchObject({ passed: false, nextAction: "proceed_with_open_items" });
-    expect(out.message).toContain("Verify-council cap reached");
-    expect(out.message).toContain("fails closed");
+    expect(out).toMatchObject({ passed: false, nextAction: "retry", verifyCouncilState: { persisted: false } });
+    // Not the cap: no "reached (0/3)" label, no cap object.
+    expect(out.message).not.toContain("Verify-council cap reached");
+    expect(out.verifyCouncilCap).toBeUndefined();
+    expect(out.message).toContain("could not be persisted");
+    expect(out.message).toContain("fail closed");
     expect(out.councilConcerns[0]).toContain("could not be persisted");
     expect(verifyMd()).toContain("verdict: fail");
+  });
+
+  it("an unpersisted counter under `stop` says stop_and_report", async () => {
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "stop");
+    mkdirSync(planningArtifact(cwd, "VERIFY-COUNCIL-STATE.json"), { recursive: true });
+    const out = await verifier().verify();
+    expect(out).toMatchObject({ passed: false, nextAction: "stop_and_report" });
   });
 
   it("writeVerifyCouncilState creates a missing planning directory", () => {
     const bare = mkdtempSync(join(tmpdir(), "verify-state-bare-"));
     try {
-      expect(writeVerifyCouncilState(bare, { runs: 1 })).toBe(true);
+      expect(writeVerifyCouncilState(bare, { planDigest: null, runs: 1 })).toBe(true);
       expect(readVerifyCouncilState(bare).runs).toBe(1);
     } finally {
       rmSync(bare, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
