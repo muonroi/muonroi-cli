@@ -351,8 +351,16 @@ function outputEndsWithReminders(output: unknown, reminders: ReadonlyArray<strin
  * plus a new tail. One instance per streamText loop; in prepareStep call
  * `reapply` (after compaction) BEFORE any new `attach`.
  *
+ * Retained notes accumulate, so two guards keep that bounded and visible:
+ *   - `attach` skips a note byte-identical to one still retained in the view
+ *     (e.g. unchanged completion-scope guidance every step): the earlier copy
+ *     stays in history via reapply, so the model still sees it.
+ *   - `retainedChars` reports the note text the view carries, so a loop that
+ *     sizes compaction from the annotation-free history can count it.
+ *
  * Kill switch (read at construction): MUONROI_STICKY_ANNOTATIONS=0 → `attach`
- * is plain attachReminderToMessages and `reapply` is identity.
+ * is plain attachReminderToMessages, `reapply` is identity and
+ * `retainedChars` is 0.
  */
 export class StickyAnnotations {
   private readonly enabled = isStickyAnnotationsEnabled();
@@ -363,15 +371,23 @@ export class StickyAnnotations {
    */
   private readonly byToolCallId = new Map<string, { base: string | null; reminders: string[] }>();
 
-  /** Same output as attachReminderToMessages; records where the note landed. */
+  /** Fingerprints by output object, so a step re-hashes only new outputs. */
+  private readonly fingerprints = new WeakMap<object, string | null>();
+
+  /**
+   * Same output as attachReminderToMessages; records where the note landed.
+   * A note byte-identical to one still retained in `messages` is not attached
+   * again (input returned by identity).
+   */
   attach<T>(messages: ReadonlyArray<T>, reminder: string): T[] {
+    if (this.enabled && reminder && this.isRetained(messages, reminder)) return messages as T[];
     const { messages: out, toolCallId } = attachReminderWithTarget(messages, reminder);
     if (this.enabled && toolCallId !== undefined) {
       const entry = this.byToolCallId.get(toolCallId);
       if (entry) entry.reminders.push(reminder);
       else
         this.byToolCallId.set(toolCallId, {
-          base: fingerprintOutput(findToolOutput(messages, toolCallId)),
+          base: this.fingerprint(findToolOutput(messages, toolCallId)),
           reminders: [reminder],
         });
     }
@@ -393,18 +409,9 @@ export class StickyAnnotations {
       let newParts: Record<string, unknown>[] | null = null;
       for (let pi = 0; pi < parts.length; pi++) {
         const p = parts[pi]!;
-        if (p.type !== "tool-result" || typeof p.toolCallId !== "string") continue;
-        const entry = this.byToolCallId.get(p.toolCallId);
-        if (!entry) continue;
-        const reminders = entry.reminders;
-        // Longest already-applied prefix of the recorded chain; append the rest.
-        let applied = reminders.length;
-        while (applied > 0 && !outputEndsWithReminders(p.output, reminders.slice(0, applied))) applied--;
-        if (applied === reminders.length) continue;
-        // Bare output: only re-annotate the exact output first annotated. A
-        // stubbed / rewritten result keeps its id but loses its notes — the
-        // deliberate one-time rewrite the compactor already made.
-        if (applied === 0 && (entry.base === null || fingerprintOutput(p.output) !== entry.base)) continue;
+        const plan = this.planPart(p);
+        if (!plan || plan.applied === plan.reminders.length) continue;
+        const { reminders, applied } = plan;
         let output = p.output;
         for (const r of reminders.slice(applied)) output = appendReminderToToolOutput(output, r);
         newParts ??= parts.slice();
@@ -416,6 +423,74 @@ export class StickyAnnotations {
       }
     }
     return out ?? (messages as T[]);
+  }
+
+  /**
+   * Chars of note text the view carries once reapplied: for every recorded id
+   * present and not stubbed, `"\n\n" + reminder` per retained note. Same value
+   * on the bare and the annotated view.
+   */
+  retainedChars(messages: ReadonlyArray<unknown>): number {
+    let total = 0;
+    this.forEachRetained(messages, (reminders) => {
+      for (const r of reminders) total += 2 + r.length;
+      return false;
+    });
+    return total;
+  }
+
+  /** True iff `reminder` is retained (present, not stubbed) somewhere in `messages`. */
+  private isRetained(messages: ReadonlyArray<unknown>, reminder: string): boolean {
+    let found = false;
+    this.forEachRetained(messages, (reminders) => {
+      found = reminders.includes(reminder);
+      return found;
+    });
+    return found;
+  }
+
+  /** Visit the reminder chain of every retained tool result; stop when `visit` returns true. */
+  private forEachRetained(
+    messages: ReadonlyArray<unknown>,
+    visit: (reminders: ReadonlyArray<string>) => boolean,
+  ): void {
+    if (!this.enabled || this.byToolCallId.size === 0 || !Array.isArray(messages)) return;
+    for (const m of messages) {
+      const msg = m as { role?: string; content?: unknown } | undefined;
+      if (!msg || msg.role !== "tool" || !Array.isArray(msg.content)) continue;
+      for (const p of msg.content as ReadonlyArray<Record<string, unknown>>) {
+        const plan = this.planPart(p);
+        if (plan && visit(plan.reminders)) return;
+      }
+    }
+  }
+
+  /**
+   * For a recorded tool-result part: its reminder chain and how many of them
+   * the output already carries. null when the part is not recorded, or is
+   * bare but no longer the output first annotated — a stubbed / rewritten
+   * result keeps its id but loses its notes (the compactor's deliberate
+   * one-time rewrite).
+   */
+  private planPart(p: Record<string, unknown>): { reminders: string[]; applied: number } | null {
+    if (!p || p.type !== "tool-result" || typeof p.toolCallId !== "string") return null;
+    const entry = this.byToolCallId.get(p.toolCallId);
+    if (!entry) return null;
+    const reminders = entry.reminders;
+    // Longest already-applied prefix of the recorded chain.
+    let applied = reminders.length;
+    while (applied > 0 && !outputEndsWithReminders(p.output, reminders.slice(0, applied))) applied--;
+    if (applied === 0 && (entry.base === null || this.fingerprint(p.output) !== entry.base)) return null;
+    return { reminders, applied };
+  }
+
+  private fingerprint(output: unknown): string | null {
+    if (!output || typeof output !== "object") return fingerprintOutput(output);
+    const cached = this.fingerprints.get(output);
+    if (cached !== undefined) return cached;
+    const fp = fingerprintOutput(output);
+    this.fingerprints.set(output, fp);
+    return fp;
   }
 }
 

@@ -158,3 +158,78 @@ describe("StickyAnnotations", () => {
     expect(JSON.stringify(step2Sent)).not.toContain("note");
   });
 });
+
+describe("StickyAnnotations — retained size and dedupe (Task 4b fix round 1)", () => {
+  const GUIDANCE = '[Native completion scope; artifact facts]\n{"phase":"plan"}\nReport completed scope.';
+
+  /** Drive N main-loop-like steps: reapply, unique mirror, identical guidance. */
+  function runSteps(sticky: StickyAnnotations, n: number): Msg[] {
+    let history: Msg[] = [user("task")];
+    let sent: Msg[] = history;
+    for (let step = 1; step <= n; step++) {
+      history = [...history, call(`s${step}`), result(`s${step}`)];
+      const base = sticky.reapply(history);
+      const mirrored = sticky.attach(base, `[step ${step} mirror] ${step} call(s)`);
+      sent = sticky.attach(mirrored, GUIDANCE);
+    }
+    return sent;
+  }
+  const countOf = (msgs: ReadonlyArray<Msg>, needle: string) =>
+    JSON.stringify(msgs).split(JSON.stringify(needle).slice(1, -1)).length - 1;
+
+  it("N steps with unchanged guidance retain exactly one copy (interleaved with a changing mirror)", () => {
+    const sticky = new StickyAnnotations();
+    const sent = runSteps(sticky, 5);
+    expect(countOf(sent, GUIDANCE)).toBe(1);
+    for (let step = 1; step <= 5; step++) expect(countOf(sent, `[step ${step} mirror]`)).toBe(1);
+  });
+
+  it("re-attaches an identical note once the retained copy was stubbed away", () => {
+    const sticky = new StickyAnnotations();
+    sticky.attach([user("task"), call("a"), result("a")], GUIDANCE);
+    const stub = { type: "text", value: "[earlier tool_result (id=a) elided]" };
+    const later = [user("task"), call("a"), result("a", stub), call("b"), result("b")];
+    const sent = sticky.attach(sticky.reapply(later), GUIDANCE);
+    expect(countOf(sent, GUIDANCE)).toBe(1);
+    expect(JSON.stringify(sent[4])).toContain("Report completed scope.");
+  });
+
+  it("kill switch keeps attaching identical notes every step (legacy)", () => {
+    process.env.MUONROI_STICKY_ANNOTATIONS = "0";
+    const sticky = new StickyAnnotations();
+    const history = [user("task"), call("a"), result("a")];
+    expect(JSON.stringify(sticky.attach(history, GUIDANCE))).toBe(
+      JSON.stringify(attachReminderToMessages(history, GUIDANCE)),
+    );
+    expect(JSON.stringify(sticky.attach(history, GUIDANCE))).toBe(
+      JSON.stringify(attachReminderToMessages(history, GUIDANCE)),
+    );
+  });
+
+  it("retainedChars counts the annotation text reapply would carry for ids present", () => {
+    const sticky = new StickyAnnotations();
+    const step1 = [user("task"), call("a"), result("a")];
+    sticky.attach(sticky.attach(step1, "first"), "second-note");
+    const bare = [...step1, call("b"), result("b")];
+    const expected = "\n\nfirst".length + "\n\nsecond-note".length;
+    expect(sticky.retainedChars(bare)).toBe(expected);
+    // Same answer on the annotated view, and it equals the real size difference.
+    const annotated = sticky.reapply(bare);
+    expect(sticky.retainedChars(annotated)).toBe(expected);
+    const lenOf = (m: Msg) => ((m.content as Msg[])[0]!.output as { value: string }).value.length;
+    expect(lenOf(annotated[2]!) - lenOf(bare[2]!)).toBe(expected);
+  });
+
+  it("retainedChars is 0 for stubbed / absent ids and under the kill switch", () => {
+    const sticky = new StickyAnnotations();
+    sticky.attach([user("task"), call("a"), result("a")], "note");
+    expect(sticky.retainedChars([user("task"), call("b"), result("b")])).toBe(0);
+    const stub = { type: "text", value: "stub" };
+    expect(sticky.retainedChars([user("task"), call("a"), result("a", stub)])).toBe(0);
+    process.env.MUONROI_STICKY_ANNOTATIONS = "0";
+    const off = new StickyAnnotations();
+    const msgs = [user("task"), call("a"), result("a")];
+    off.attach(msgs, "note");
+    expect(off.retainedChars(msgs)).toBe(0);
+  });
+});

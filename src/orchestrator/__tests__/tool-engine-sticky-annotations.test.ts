@@ -21,7 +21,24 @@ import { appendMessages } from "../../storage/transcript.js";
 import * as settings from "../../utils/settings.js";
 import { Agent } from "../orchestrator.js";
 import { RequestHistory } from "../request-history.js";
+import { StickyAnnotations } from "../scope-reminder.js";
 
+// Capture the size inputs the main loop hands the compactor.
+const compactorEnvelopes: number[] = [];
+vi.mock("../subagent-compactor.js", async (original) => {
+  const actual = await original<typeof import("../subagent-compactor.js")>();
+  return {
+    ...actual,
+    compactSubAgentMessages: (...args: Parameters<typeof actual.compactSubAgentMessages>) => {
+      compactorEnvelopes.push(args[1]?.envelopeChars ?? 0);
+      return actual.compactSubAgentMessages(...args);
+    },
+    estimateCompactionPressure: (...args: Parameters<typeof actual.estimateCompactionPressure>) => {
+      compactorEnvelopes.push(args[1]?.envelopeChars ?? 0);
+      return actual.estimateCompactionPressure(...args);
+    },
+  };
+});
 vi.mock("../../pil/pipeline.js", () => ({ runPipeline: () => new Promise(() => {}) }));
 vi.mock("../../ee/intercept.js", async (original) => ({
   ...(await original<typeof import("../../ee/intercept.js")>()),
@@ -52,7 +69,7 @@ function toolOutputText(m: PromptMsg): string {
   );
 }
 
-async function runTurn(sticky: "default" | "off") {
+async function runTurn(sticky: "default" | "off", opts: { recompactEveryStep?: boolean } = {}) {
   await loadCatalog();
   const chosen = MODELS.find(
     (row) =>
@@ -78,6 +95,8 @@ async function runTurn(sticky: "default" | "off") {
     MUONROI_TOP_LEVEL_COMPACT_KEEP_LAST: "1",
     MUONROI_EE_BASE_URL: "http://127.0.0.1:1",
     MUONROI_STICKY_ANNOTATIONS: sticky === "off" ? "0" : undefined,
+    // 0 = hysteresis off, so the compactor runs (and reports its size inputs) every step.
+    MUONROI_COMPACT_HYSTERESIS: opts.recompactEveryStep ? "0" : undefined,
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   for (const [key, value] of Object.entries(env)) {
@@ -94,6 +113,8 @@ async function runTurn(sticky: "default" | "off") {
   vi.spyOn(settings, "isModelDisabled").mockImplementation((id) => id !== chosen.id);
   vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
   const remember = vi.spyOn(RequestHistory.prototype, "remember");
+  const retained = vi.spyOn(StickyAnnotations.prototype, "retainedChars");
+  compactorEnvelopes.length = 0;
   const handle = installMockModel({
     fixture: {
       autoClassify: true,
@@ -142,7 +163,8 @@ async function runTurn(sticky: "default" | "off") {
       .filter((call) => call.tools?.some((t) => t.name === "worker_models"))
       .map((call) => call.prompt as unknown as PromptMsg[]);
     const remembered = remember.mock.calls.map((args) => JSON.stringify(args[1]));
-    return { calls, remembered };
+    const retainedByStep = retained.mock.results.map((r) => r.value as number);
+    return { calls, remembered, retainedByStep, envelopes: [...compactorEnvelopes] };
   } finally {
     await agent.cleanup();
     handle.uninstall();
@@ -186,3 +208,21 @@ it("kill switch MUONROI_STICKY_ANNOTATIONS=0 restores the transient annotations"
   const laterCut = toolResultOf(calls[2]!, "sticky-a");
   expect(JSON.stringify(calls[2]!.slice(0, laterCut + 1))).not.toBe(JSON.stringify(calls[1]!.slice(0, cut + 1)));
 }, 60000);
+
+it("counts retained annotation chars in the size the main loop hands the compactor", async () => {
+  const on = await runTurn("default", { recompactEveryStep: true });
+  // One retainedChars per tool step: step 0 and 1 retain nothing yet (step 0's
+  // note took the system-message fallback), step 2 retains step 1's notes.
+  expect(on.retainedByStep.length).toBe(3);
+  expect(on.retainedByStep[2]).toBeGreaterThan(0);
+  // Exactly the note text step 2 re-sends on step 1's tool result.
+  const step2 = on.calls[2]!;
+  const value = JSON.parse(toolOutputText(step2[toolResultOf(step2, "sticky-a")]!))[0].output.value as string;
+  expect(on.retainedByStep[2]).toBe(value.length - value.indexOf("\n\n["));
+  // System prompt and tools are fixed within the loop, so the compactor's
+  // envelope grows by exactly the retained chars between step 0 and step 2.
+  expect(on.envelopes.at(-1)! - on.envelopes[0]!).toBe(on.retainedByStep[2]);
+
+  const off = await runTurn("off", { recompactEveryStep: true });
+  expect(off.envelopes.at(-1)! - off.envelopes[0]!).toBe(0);
+}, 90000);

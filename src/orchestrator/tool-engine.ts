@@ -2548,7 +2548,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // re-sent on every step. Without this the threshold check
             // ignored 20-50K of fixed prompt overhead and the compactor
             // sat dormant just below its limit while billed input climbed.
-            const envelopeChars = computeEnvelopeChars(systemForModel, tools);
+            //
+            // Task 4b — retained step annotations are re-sent on every step
+            // but are absent from `stripped` (the SDK history), so count them
+            // here too: one addend feeds the compactor, its C3 predictor, the
+            // hysteresis size (currChars) and the pre-compaction warning.
+            const envelopeChars =
+              computeEnvelopeChars(systemForModel, tools) + stickyAnnotations.retainedChars(stripped);
             // G1 + G2 — feed the model's context window so the compactor
             // can pick a token-aware threshold and shrink keepLastTurns
             // when the window is approaching its ceiling.
