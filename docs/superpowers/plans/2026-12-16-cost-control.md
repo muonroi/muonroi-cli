@@ -151,3 +151,23 @@ Notices are persisted before return (`orchestrator.ts:1774-1780`), so a deferred
 
 - Batching `[background jobs finished]` wakes (63b5: 27 calls / $4.10; c5d9 rows 32/33 duplicated 57 s apart).
 - Shrinking reference-tool outputs at source (`worker_capabilities` 11k chars, `flow_status` 5.7k).
+
+---
+
+## Phase F — Council quality (approved by the user 2026-12-16: "council is the backbone")
+
+Evidence: council probes councilprobe-1 (with OPENAI_API_KEY) and councilprobe-2 (key removed), pinned build 1d8e0935, same brief as job nimble-violet-panda. Ledger: `.superpowers/sdd/2026-12-16-cost-control/progress.md`.
+
+| # | Task | Proven cause / evidence |
+|---|---|---|
+| F1 | Initialize subscription auth before `runCouncilV2` (detached council path) | `runCouncilV2` (orchestrator.ts:4002) never calls `_initOAuthProvider()` (only processMessage / refreshAuthentication / runTaskRequest:2561-2562 do); the Agent ctor registers an API-key factory (orchestrator.ts:1174); `ensureCouncilFactory` reuses it (council/llm.ts:81). Probe 1: leader panel_select/evaluate/plan_debate → `credit_balance_exhausted`; probe 2 (no key): → `Incorrect API key provided: oauth`; both succeed only after research's runTaskRequest inits OAuth. |
+| F2 | Serialize council failures | stream error events are plain objects → `String(err)` = "[object Object]" (council/llm.ts:~983); real body only in console.error |
+| F3 | Degraded councils are marked and never count as plan admission | both probes: 3 leader phases failed, generic stances, yet `confidence: high` |
+| F4 | Council generate/debate prompt-cache key | council calls use resolve-time `runtime.providerOptions` (council/llm.ts:932,1144,1389) built without sessionId (base.strategy.ts:88-91) → no prompt_cache_key → OAuth wrapper adds no session-id; measured 0% on every generate/debate call in both probes |
+| F5 | Council research on a cheap model | research #2 ran on the leader flagship (gpt-6.3-astra, $0.24-0.34, ~33% of council cost) |
+| F6 | Critic model ≠ plan author model (catalog-driven) | morning run: Critical Reviewer = gpt-6-astra = author |
+| F7 | Detached council interaction logging | `logInteraction("unknown", …)` → FOREIGN KEY constraint failed, later errors suppressed |
+| F8 | Entitlement check before revalidation dispatch | morning: revalidation dispatched to a model rejected for ChatGPT accounts (HTTP 400) |
+| F0 | Auth policy: ambient env API keys are never primary or implicit backup; only explicit opt-in (first-run provider choice / keys set) | user decision 2026-12-16 |
+
+Order: F1 → F2 → live probe → F3 → F4 → F5 → live probe → F6 → F7 → F8 → F0. Every live probe runs with `env -u OPENAI_API_KEY`.
