@@ -30,6 +30,7 @@
  * ───────────────────────────────────────────────────────────────────────────
  */
 
+import { logger } from "../utils/logger.js";
 import { createAnthropicAdapter } from "./anthropic.js";
 import { getOAuthProviderConfig } from "./auth/registry.js";
 import { apiBaseFor } from "./endpoints.js";
@@ -133,7 +134,13 @@ export async function createAdapterAsync(id: ProviderId, config: ProviderConfig)
   try {
     const cfg = await getOAuthProviderConfig(id);
     if (cfg) {
-      const tokens = await cfg.loadTokensWithRefresh().catch(() => null);
+      const tokens = await cfg.loadTokensWithRefresh().catch((err: unknown) => {
+        logger.warn("orchestrator", "OAuth token load failed — falling back to API key", {
+          provider: id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      });
       if (tokens) {
         const oauthHeaders = cfg.provider.authHeaders(tokens);
         // OAuth tokens may target a different backend than API-key auth
@@ -143,8 +150,12 @@ export async function createAdapterAsync(id: ProviderId, config: ProviderConfig)
         return createAdapter(id, { ...config, baseURL, oauthHeaders });
       }
     }
-  } catch {
-    /* registry unavailable or token load failed — fall through to API key */
+  } catch (err) {
+    // Registry unavailable — fall through to API-key auth.
+    logger.warn("orchestrator", "OAuth registry lookup failed — falling back to API key", {
+      provider: id,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   return createAdapter(id, config);

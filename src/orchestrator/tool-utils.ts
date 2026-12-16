@@ -166,8 +166,12 @@ export function notifyObserver<T>(listener: ((payload: T) => void) | undefined, 
 
   try {
     listener(payload);
-  } catch {
-    // Observer failures should never break generation.
+  } catch (err) {
+    // Observer failures should never break generation. Debug level: observers
+    // run per stream chunk, so a throwing one would otherwise flood the log.
+    logger.debug("orchestrator", "stream observer threw", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 

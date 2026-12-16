@@ -14,6 +14,8 @@
  *    captured originals.
  */
 
+import { logger } from "../utils/logger.js";
+
 const schemaRegistry = new Map<string, Record<string, unknown>>();
 
 /**
@@ -49,7 +51,13 @@ export function captureToolSchemas(tools: Record<string, unknown>): void {
         delete converted.$schema;
         schemaRegistry.set(name, converted);
       }
-    } catch {}
+    } catch (err) {
+      // Not convertible by z.toJSONSchema — the Standard Schema path below may still capture it.
+      logger.debug("orchestrator", "tool schema capture: z.toJSONSchema failed", {
+        tool: name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
 
     // Standard Schema — extract via ~standard
     if ("~standard" in src) {
@@ -63,7 +71,13 @@ export function captureToolSchemas(tools: Record<string, unknown>): void {
             schemaRegistry.set(name, clean);
           }
         }
-      } catch {}
+      } catch (err) {
+        // No JSON Schema captured — the request keeps the AI SDK's own schema.
+        logger.debug("orchestrator", "tool schema capture: ~standard jsonSchema failed", {
+          tool: name,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
 }
@@ -81,7 +95,12 @@ export function patchZodToJsonSchema(): void {
           if (fixBrokenToolSchemas(body)) {
             init = { ...init, body: JSON.stringify(body) };
           }
-        } catch {}
+        } catch (err) {
+          // Body sent unpatched. Debug: this runs on every chat/completions request.
+          logger.debug("orchestrator", "tool schema fetch patch failed — sending body unpatched", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
     return originalFetch(input, init!);

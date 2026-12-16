@@ -292,9 +292,25 @@ export function meterCall(prompt: unknown, ctx: GateContext, op: "stream" | "gen
   try {
     if (!ctx.sessionId) return;
     logInteraction(ctx.sessionId, "call_accounting", buildAccountingRow(analyzePrompt(prompt), ctx, op));
-  } catch {
+  } catch (err) {
     // Fail-open — the meter must never break the call it measures.
+    reportMeterFailure("meterCall", err, ctx);
   }
+}
+
+let meterFailureWarned = false;
+/**
+ * A lost `call_accounting` row is a cost-accounting gap, so the FIRST failure
+ * per process is a warning; later ones (same broken DB, every call) are debug
+ * so a per-call path cannot flood the log.
+ */
+function reportMeterFailure(op: string, err: unknown, ctx: GateContext): void {
+  const level = meterFailureWarned ? "debug" : "warn";
+  meterFailureWarned = true;
+  logger[level]("storage", `${op}: call_accounting metering failed`, {
+    sessionId: ctx.sessionId,
+    error: err instanceof Error ? err.message : String(err),
+  });
 }
 
 /** Shape the `call_accounting` row from a walked composition (shared by meterCall + gateCall). */
@@ -371,9 +387,10 @@ function gateCall(prompt: unknown, ctx: GateContext, op: "stream" | "generate"):
     if (ctx.sessionId) {
       logInteraction(ctx.sessionId, "call_accounting", buildAccountingRow(comp, ctx, op));
     }
-  } catch {
+  } catch (err) {
     // Metering is fail-open — but enforcement must still run below if we got a
     // composition (a DB write failure must not disarm the ceiling).
+    reportMeterFailure("gateCall", err, ctx);
   }
   // Enforce OUTSIDE the fail-open catch so a genuine ceiling throw propagates.
   if (comp) enforceCeiling(comp, ctx);
@@ -388,8 +405,11 @@ function estimateCallTokens(prompt: unknown, comp: CallComposition | undefined, 
   if (!ctx.rateLimits?.tokensPerMinute) return 0;
   try {
     return (comp ?? analyzePrompt(prompt)).estInputTokens * TPM_ESTIMATE_CALIBRATION;
-  } catch {
+  } catch (err) {
     // An unwalkable prompt reserves nothing; settle() records the real usage.
+    logger.debug("orchestrator", "TPM reservation estimate failed — reserving 0", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return 0;
   }
 }

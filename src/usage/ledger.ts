@@ -19,6 +19,7 @@ import * as path from "node:path";
 import lockfile from "proper-lockfile";
 import { atomicReadJSON, atomicWriteJSON } from "../storage/atomic-io.js";
 import type { UsageState } from "../storage/usage-cap.js";
+import { logger } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { projectCostUSD } from "./estimator.js";
 import { appendProductLedger, type CostMeta } from "./product-ledger.js";
@@ -59,8 +60,12 @@ async function ensureUsageFile(filePath: string): Promise<void> {
     // the atomicWriteJSON may fail on rename. Swallow ENOENT/EBUSY and re-check.
     try {
       await atomicWriteJSON(filePath, emptyState());
-    } catch {
+    } catch (err) {
       // If file now exists (race loser), that's fine -- proceed.
+      logger.debug("storage", "usage file init write failed — re-checking (race loser?)", {
+        filePath,
+        error: err instanceof Error ? err.message : String(err),
+      });
       try {
         await fs.access(filePath);
       } catch {

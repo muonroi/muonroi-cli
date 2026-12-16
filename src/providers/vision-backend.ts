@@ -5,6 +5,7 @@
 import type { CatalogVisionProxyRouting, CatalogVisionProxySlot } from "../models/catalog-client.js";
 import { getModelInfo, getVisionProxyRouting, MODELS, SWITCH_PROVIDER_ORDER } from "../models/registry.js";
 import { recordUsageEvent } from "../storage/usage.js";
+import { logger } from "../utils/logger.js";
 import { apiBaseFor } from "./endpoints.js";
 import { loadKeyForProvider } from "./keychain.js";
 import type { ProviderId } from "./types.js";
@@ -87,7 +88,13 @@ async function resolveSlotTransport(slot: CatalogVisionProxySlot): Promise<{ api
   try {
     const apiKey = await loadKeyForProvider(slot.provider as ProviderId);
     return { apiKey, base: slot.api_base ?? apiBaseFor(slot.provider as ProviderId) };
-  } catch {
+  } catch (err) {
+    // No key for this slot's provider — the caller skips the slot.
+    logger.debug("orchestrator", "vision slot key load failed — slot skipped", {
+      provider: slot.provider,
+      model: slot.model_id,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return null;
   }
 }
@@ -332,8 +339,13 @@ export async function callVisionBackend(
             outputTokens: result.usage.outputTokens,
             totalTokens: result.usage.totalTokens,
           });
-        } catch {
-          /* usage recording is best-effort — never break the vision call */
+        } catch (err) {
+          // Usage recording is best-effort — never break the vision call.
+          logger.warn("storage", "vision usage recording failed — call not accounted", {
+            sessionId: meta.sessionId,
+            model: slot.model_id,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       }
       slotBreaker.delete(slotKey(slot));
@@ -491,11 +503,23 @@ async function callVisionModelAt(
 
   clearTimeout(timeout);
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
+    const errText = await res.text().catch((err: unknown) => {
+      logger.debug("orchestrator", "vision HTTP error body read failed", {
+        status: res.status,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return "";
+    });
     return { ok: false, reason: `HTTP ${res.status} ${errText.slice(0, 200)}` };
   }
 
-  const data = (await res.json().catch(() => null)) as {
+  const data = (await res.json().catch((err: unknown) => {
+    logger.warn("orchestrator", "vision response JSON parse failed", {
+      status: res.status,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  })) as {
     choices?: Array<{ message?: { content?: string } }>;
     usage?: {
       prompt_tokens?: number;

@@ -21,6 +21,7 @@
  *     refresh response shapes differ).
  */
 
+import { logger } from "../../utils/logger.js";
 import type { ProviderId } from "../types.js";
 import type { OAuthTokens, ProviderOAuth } from "./types.js";
 
@@ -83,8 +84,11 @@ export async function loadOAuthRegistry(): Promise<Partial<Record<ProviderId, OA
       },
       unsupportedParams: ["maxOutputTokens"],
     };
-  } catch {
-    /* openai-oauth unavailable */
+  } catch (err) {
+    // openai-oauth unavailable — the provider stays API-key only.
+    logger.warn("cli", "OAuth registry: openai-oauth module failed to load", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   try {
@@ -100,8 +104,11 @@ export async function loadOAuthRegistry(): Promise<Partial<Record<ProviderId, OA
       useResponsesApi: true,
       loadTokensWithRefresh: () => loadGrokTokensWithRefresh(),
     };
-  } catch {
-    /* grok-oauth unavailable */
+  } catch (err) {
+    // grok-oauth unavailable — the provider stays API-key only.
+    logger.warn("cli", "OAuth registry: grok-oauth module failed to load", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   _registry = r;

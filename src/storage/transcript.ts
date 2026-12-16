@@ -1025,7 +1025,14 @@ export function getSessionChain(sessionId: string): string[] {
       } else {
         break;
       }
-    } catch {
+    } catch (err) {
+      // The chain falls back to the subtree under the last resolved ancestor,
+      // which undercounts the resumed session's cost total — make that visible.
+      logger.warn("storage", "getSessionChain: parent lookup failed — chain truncated", {
+        sessionId,
+        at: rootId,
+        error: err instanceof Error ? err.message : String(err),
+      });
       break;
     }
   }

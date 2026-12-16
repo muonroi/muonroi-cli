@@ -1425,7 +1425,7 @@ export class Agent {
         session_id: this.session?.id,
         cwd: this.bash.getCwd(),
       };
-      this.fireHook(endInput).catch(() => {});
+      this.fireHook(endInput).catch(this.hookFailed("SessionEnd"));
       this.sessionStartHookFired = false;
     }
 
@@ -2626,7 +2626,7 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(startInput, abortSignal).catch(() => {});
+    await this.fireHook(startInput, abortSignal).catch(this.hookFailed("SubagentStart"));
 
     let result: ToolResult;
     try {
@@ -2690,7 +2690,7 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(stopInput, abortSignal).catch(() => {});
+    await this.fireHook(stopInput, abortSignal).catch(this.hookFailed("SubagentStop"));
 
     return result;
   }
@@ -2718,7 +2718,7 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(taskCreatedInput, abortSignal).catch(() => {});
+    await this.fireHook(taskCreatedInput, abortSignal).catch(this.hookFailed("TaskCreated"));
 
     let result: ToolResult;
     try {
@@ -2773,7 +2773,7 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(taskCompletedInput, abortSignal).catch(() => {});
+    await this.fireHook(taskCompletedInput, abortSignal).catch(this.hookFailed("TaskCompleted"));
 
     return result;
   }
@@ -3099,8 +3099,13 @@ export class Agent {
           keepRecentTokens = 8000;
         }
       }
-    } catch {
-      // Ignored
+    } catch (err) {
+      // Sub-session lookup failed: keep the default keepRecentTokens. Debug —
+      // this runs on every compaction-settings read.
+      logger.debug("orchestrator", "getCompactionSettings: sub-session lookup failed", {
+        sessionId: this.session?.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     return {
@@ -3915,7 +3920,12 @@ export class Agent {
         taken,
         reason,
         meta: { contextWindow, ...extra },
-      }).catch(() => undefined);
+      }).catch((err: unknown) => {
+        logger.debug("orchestrator", "postTurnCompact: decision-log append failed", {
+          sessionId: this.session?.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     };
 
     if (this._compactedThisTurn) return log(false, "already-compacted-this-turn");
@@ -5377,6 +5387,16 @@ export class Agent {
     signal?: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof executeEventHooks>>> {
     return executeEventHooks(input, this.bash.getCwd(), signal);
+  }
+
+  /** `.catch` handler for a hook whose failure must not fail the caller — logged, never swallowed. */
+  private hookFailed(event: string): (err: unknown) => void {
+    return (err) => {
+      logger.warn("orchestrator", `${event} hook failed`, {
+        sessionId: this.session?.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    };
   }
 
   private estimateConversationChars(): number {

@@ -486,7 +486,11 @@ function stringifyForSummary(value: unknown): string {
   if (typeof value === "string") return value;
   try {
     return JSON.stringify(value, null, 2);
-  } catch {
+  } catch (err) {
+    // Unserializable tool payload in the compaction summary: use its string form.
+    logger.debug("orchestrator", "compaction summary stringify failed — using String()", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return String(value);
   }
 }

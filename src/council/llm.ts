@@ -215,7 +215,11 @@ function capToolResult(result: unknown): unknown {
       _originalSize: serialized.length,
       preview: `${serialized.slice(0, TOOL_RESULT_CAP_CHARS)}…`,
     };
-  } catch {
+  } catch (err) {
+    // Unserializable result (cycle, BigInt): pass it through uncapped.
+    logger.debug("orchestrator", "council tool-result cap: serialize failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return result;
   }
 }
@@ -246,8 +250,12 @@ function wrapToolsWithEeCheck(tools: ToolSet, tenantId: string): ToolSet {
             scope: { kind: "global" },
           });
           emitMatches(resp?.matches);
-        } catch {
-          /* fail-open — tool must execute regardless */
+        } catch (err) {
+          // Fail-open — the tool must execute regardless of the EE intercept.
+          logger.debug("ee", "council EE PreToolUse intercept failed", {
+            tool: name,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
         const raw = await (tool as { execute: (args: unknown, opts: unknown) => unknown }).execute(args, opts);
         return capToolResult(raw);
@@ -306,7 +314,14 @@ function logCouncilCost(args: {
     cachedInputTokens: usage.cachedInputTokens,
     stepCount: args.stepCount,
     durationMs: args.durationMs,
-  }).catch(() => undefined);
+  }).catch((err: unknown) => {
+    logger.warn("storage", "council cost-log append failed", {
+      provider: args.provider,
+      model: args.modelId,
+      callsite: args.callsite,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
   return usage;
 }
 
@@ -1238,7 +1253,11 @@ export function createCouncilLLM(
         });
         return { text: `[debate failed: ${errMsg}]`, toolCalls: [] };
       } finally {
-        await mcpBundleForDebate?.close().catch(() => {});
+        await mcpBundleForDebate?.close().catch((err: unknown) => {
+          logger.debug("mcp", "council debate MCP bundle close failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
       }
     },
 
@@ -1482,7 +1501,11 @@ export function createCouncilLLM(
           `## Frontend Findings (live)\n_Not performed._`
         );
       } finally {
-        await mcpBundle?.close().catch(() => {});
+        await mcpBundle?.close().catch((err: unknown) => {
+          logger.debug("mcp", "council research MCP bundle close failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
         await researchBash.cleanup().catch((err: unknown) => {
           console.error(
             `[council/llm] research bash fork cleanup failed: ${err instanceof Error ? err.message : String(err)}`,

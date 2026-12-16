@@ -9,6 +9,7 @@
  * Exception: ollama is keyless by default.
  */
 
+import { logger } from "../utils/logger.js";
 import { redactor } from "../utils/redactor.js";
 import { clearEnvVar, persistEnvVar } from "./env-store.js";
 import type { ProviderId } from "./types.js";
@@ -118,7 +119,13 @@ export async function getConfiguredProviders(): Promise<ProviderId[]> {
     const { listOAuthProviderIds } = await import("./auth/registry.js");
     const { loadTokens } = await import("./auth/token-store.js");
     for (const p of await listOAuthProviderIds()) {
-      const t = await loadTokens(p).catch(() => null);
+      const t = await loadTokens(p).catch((err: unknown) => {
+        logger.debug("cli", "OAuth token probe failed", {
+          provider: p,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      });
       if (t?.accessToken) oauthAuthenticated.add(p);
     }
   } catch {
@@ -145,7 +152,10 @@ export async function getOAuthTokens(provider: ProviderId): Promise<import("./au
   try {
     const { loadTokensWithRefresh } = await import("./auth/openai-oauth.js");
     return await loadTokensWithRefresh("openai");
-  } catch {
+  } catch (err) {
+    logger.warn("cli", "getOAuthTokens: OpenAI token load failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return null;
   }
 }
@@ -164,8 +174,12 @@ export async function firstAvailableProvider(): Promise<ProviderId | null> {
     try {
       await loadKeyForProvider(p);
       return p;
-    } catch {
-      /* try next */
+    } catch (err) {
+      // No usable key for this provider — try the next one.
+      logger.debug("cli", "firstAvailableProvider: provider has no key", {
+        provider: p,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   return null;
@@ -196,7 +210,10 @@ export async function migrateLegacyKeysToEnv(): Promise<void> {
   let settings: import("../utils/settings.js").UserSettings;
   try {
     settings = settingsMod.loadUserSettings();
-  } catch {
+  } catch (err) {
+    logger.warn("cli", "key migration skipped: user settings unreadable", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return;
   }
   if (settings.keysMigratedToEnv) return;
@@ -235,8 +252,12 @@ export async function migrateLegacyKeysToEnv(): Promise<void> {
       if (keytar?.deletePassword) {
         try {
           await keytar.deletePassword("muonroi-cli", p);
-        } catch {
-          /* best-effort keychain cleanup */
+        } catch (err) {
+          // Best-effort keychain cleanup — the key already moved to the env store.
+          logger.debug("cli", "legacy keychain entry delete failed", {
+            provider: p,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       }
       if (providersPatch[p]?.apiKey) {

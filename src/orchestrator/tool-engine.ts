@@ -361,18 +361,44 @@ function computeEnvelopeChars(system: unknown, tools: unknown): number {
   else if (system && typeof system === "object") {
     try {
       n += JSON.stringify(system).length;
-    } catch {
-      /* ignore — best-effort estimate */
+    } catch (err) {
+      // Best-effort estimate: an unserializable system prompt adds 0. Debug — per step.
+      logger.debug("orchestrator", "compaction envelope: system prompt not serializable", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   if (tools && typeof tools === "object") {
     try {
       n += JSON.stringify(tools).length;
-    } catch {
-      /* ignore */
+    } catch (err) {
+      // Best-effort estimate: unserializable tool schemas add 0. Debug — per step.
+      logger.debug("orchestrator", "compaction envelope: tool schemas not serializable", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   return n;
+}
+
+/** `.catch` handler for a hook whose failure must not fail the turn — logged, never swallowed. */
+function hookFailed(event: string, sessionId: string | undefined): (err: unknown) => void {
+  return (err) => {
+    logger.warn("orchestrator", `${event} hook failed`, {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  };
+}
+
+/** `.catch` handler for the fire-and-forget post-turn compaction. */
+function postTurnCompactFailed(sessionId: string | undefined): (err: unknown) => void {
+  return (err) => {
+    logger.warn("orchestrator", "postTurnCompact failed", {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  };
 }
 
 import {
@@ -3724,7 +3750,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   session_id: deps.session?.id,
                   cwd: deps.bash.getCwd(),
                 };
-                await deps.fireHook(failInput, signal).catch(() => {});
+                await deps.fireHook(failInput, signal).catch(hookFailed("PostToolUseFailure", deps.session?.id));
               }
 
               try {
@@ -5228,7 +5254,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           session_id: deps.session?.id,
           cwd: deps.bash.getCwd(),
         };
-        await deps.fireHook(stopInput, signal).catch(() => {});
+        await deps.fireHook(stopInput, signal).catch(hookFailed("Stop", deps.session?.id));
 
         // Debug trace: emit pipeline summary
         if (_debugOn) {
@@ -5300,7 +5326,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // An awaited postTurnCompact blocks the generator's return, which
         // blocks the for-await loop, which blocks finalizeActiveTurn.
         if (modelInfo?.contextWindow) {
-          void deps.postTurnCompact(provider, system, modelInfo.contextWindow, signal).catch(() => {});
+          void deps
+            .postTurnCompact(provider, system, modelInfo.contextWindow, signal)
+            .catch(postTurnCompactFailed(deps.session?.id));
         }
         // Reactive delegation: report this turn's observed tool-output load so
         // the next turn can escalate to an isolated sub-session when it proves
@@ -5473,12 +5501,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           session_id: deps.session?.id,
           cwd: deps.bash.getCwd(),
         };
-        await deps.fireHook(stopFailureInput, signal).catch(() => {});
+        await deps.fireHook(stopFailureInput, signal).catch(hookFailed("StopFailure", deps.session?.id));
 
         // Yield done FIRST — same rationale as the success path above.
         // postTurnCompact fire-and-forget so generator returns immediately.
         if (modelInfo?.contextWindow) {
-          void deps.postTurnCompact(provider, system, modelInfo.contextWindow, signal).catch(() => {});
+          void deps
+            .postTurnCompact(provider, system, modelInfo.contextWindow, signal)
+            .catch(postTurnCompactFailed(deps.session?.id));
         }
         // Reactive delegation: report this turn's observed tool-output load so
         // the next turn can escalate to an isolated sub-session when it proves

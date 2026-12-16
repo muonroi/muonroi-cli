@@ -37,6 +37,7 @@
  */
 
 import { APICallError } from "@ai-sdk/provider";
+import { logger } from "../utils/logger.js";
 
 /** First rate-limit backoff step when the provider sends no Retry-After. */
 export const RATE_LIMIT_BASE_DELAY_MS = 4_000;
@@ -132,8 +133,11 @@ function errorText(err: unknown): string {
   if (e.data !== undefined) {
     try {
       parts.push(JSON.stringify(e.data));
-    } catch {
+    } catch (err) {
       // Unserializable provider payload — message/body above are enough to classify.
+      logger.debug("orchestrator", "rate-limit classify: error.data not serializable", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   return parts.join("\n");

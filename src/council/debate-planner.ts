@@ -232,8 +232,11 @@ export async function* planDebate(
     if (shouldApplyEcosystemBias({ cwd: process.cwd() })) {
       system += `\n\n${buildEcosystemDebateContext()}`;
     }
-  } catch {
-    /* graceful — never block debate planning */
+  } catch (err) {
+    // Graceful — ecosystem framing is optional; never block debate planning.
+    logger.debug("orchestrator", "debate planner ecosystem context failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // Attempt 1: generateObject with Zod schema
@@ -341,7 +344,12 @@ function parsePlan(raw: string): DebatePlan | null {
       outputShape,
       plannedRounds,
     };
-  } catch {
+  } catch (err) {
+    // Malformed JSON from the leader: the caller retries, then falls back.
+    logger.debug("orchestrator", "debate plan parse failed", {
+      error: err instanceof Error ? err.message : String(err),
+      rawChars: raw.length,
+    });
     return null;
   }
 }

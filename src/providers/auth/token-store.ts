@@ -10,6 +10,7 @@
 
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+import { logger } from "../../utils/logger.js";
 import { muonroiHome } from "../../utils/muonroi-home.js";
 import { redactor } from "../../utils/redactor.js";
 import type { OAuthTokens } from "./types.js";
@@ -77,8 +78,14 @@ export async function loadTokens(provider: string): Promise<OAuthTokens | null> 
     const tokens = JSON.parse(raw) as OAuthTokens;
     enrollTokensInRedactor(tokens);
     return tokens;
-  } catch {
-    // Missing/unreadable file → no tokens stored.
+  } catch (err) {
+    // Missing/unreadable file → no tokens stored. Logs the errno code or the
+    // error NAME only: a JSON parse message can echo token text from the file.
+    const code = (err as NodeJS.ErrnoException)?.code;
+    logger.debug("storage", "OAuth token load failed — treating as not stored", {
+      provider,
+      error: code ?? (err instanceof Error ? err.name : typeof err),
+    });
     return null;
   }
 }
@@ -89,7 +96,11 @@ export async function loadTokens(provider: string): Promise<OAuthTokens | null> 
 export async function deleteTokens(provider: string): Promise<void> {
   try {
     await unlink(fallbackPath(provider));
-  } catch {
-    // ignore — may not exist
+  } catch (err) {
+    // Ignored — the file may not exist (ENOENT is the normal case).
+    logger.debug("storage", "OAuth token delete failed", {
+      provider,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }

@@ -2,6 +2,7 @@ import { convertToBase64 } from "@ai-sdk/provider-utils";
 import type { ModelMessage } from "ai";
 import type { ToolCall, ToolResult } from "../types/index";
 import { normalizeCacheUsage } from "../usage/cache-usage.js";
+import { logger } from "../utils/logger.js";
 import type {
   BatchChatCompletionRequest,
   BatchChatCompletionResponse,
@@ -321,7 +322,12 @@ export function buildToolBatchMessage(toolParts: ExecutedBatchTool[]): ModelMess
 export function parseToolArgumentsOrRaw(raw: string): unknown {
   try {
     return raw.trim() ? JSON.parse(raw) : {};
-  } catch {
+  } catch (err) {
+    // Non-JSON tool arguments are passed through raw (the tool reports the shape error).
+    logger.debug("orchestrator", "tool arguments JSON parse failed — passing raw", {
+      error: err instanceof Error ? err.message : String(err),
+      rawChars: raw.length,
+    });
     return raw;
   }
 }
@@ -329,7 +335,11 @@ export function parseToolArgumentsOrRaw(raw: string): unknown {
 export function toSerializableValue(value: unknown): JsonValue {
   try {
     return JSON.parse(JSON.stringify(value ?? null)) as JsonValue;
-  } catch {
+  } catch (err) {
+    // Unserializable tool result (cycle, BigInt): fall back to its string form.
+    logger.debug("orchestrator", "tool result serialize failed — using String()", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return String(value);
   }
 }

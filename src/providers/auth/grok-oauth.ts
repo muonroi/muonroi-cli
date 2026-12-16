@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import * as readline from "node:readline";
 import type { OAuthCallbackServer } from "../../mcp/oauth-callback.js";
 import { startOAuthCallbackServer } from "../../mcp/oauth-callback.js";
+import { logger } from "../../utils/logger.js";
 import { openUrl } from "../../utils/open-url.js";
 import { exchangeBrowserCode, generatePKCE, refreshBrowserTokens } from "./browser-flow.js";
 import type { FetchFn } from "./device-flow.js";
@@ -345,8 +346,9 @@ export class GrokOAuthProvider implements ProviderOAuth {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: body.toString(),
       });
-    } catch {
-      // best-effort — caller deletes local tokens regardless
+    } catch (err) {
+      // Best-effort — the caller deletes local tokens regardless.
+      logger.warn("cli", "xAI OAuth revoke failed", { error: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -406,7 +408,13 @@ function extractIdTokenClaim<T>(idToken: string | undefined, key: string): T | u
   try {
     const payload = Buffer.from(parts[1] ?? "", "base64url").toString("utf8");
     return (JSON.parse(payload) as Record<string, unknown>)[key] as T | undefined;
-  } catch {
+  } catch (err) {
+    // Best-effort claim. Logs the error NAME only: a parse message can echo
+    // id_token payload text (email/claims).
+    logger.debug("cli", "xAI id_token claim decode failed", {
+      key,
+      error: err instanceof Error ? err.name : typeof err,
+    });
     return undefined;
   }
 }
@@ -437,8 +445,11 @@ export async function loadGrokTokensWithRefresh(oauthProvider?: GrokOAuthProvide
     try {
       tokens = await impl.refresh(tokens);
       await saveTokens("xai", tokens);
-    } catch {
+    } catch (err) {
       // Return stale tokens — the adapter will get a 401 on the real request.
+      logger.warn("cli", "xAI OAuth token refresh failed — using stale tokens", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

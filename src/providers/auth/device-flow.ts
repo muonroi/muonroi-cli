@@ -13,6 +13,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { logger } from "../../utils/logger.js";
 import type { DeviceCodeResponse, TokenExchangeResponse } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -145,8 +146,12 @@ export async function pollDeviceAuthorization(opts: PollOpts): Promise<TokenExch
     try {
       const errBody = (await res.json()) as { error?: string };
       errorCode = errBody.error;
-    } catch {
-      // non-JSON response — treat as unexpected
+    } catch (err) {
+      // Non-JSON response — treated as unexpected below (status reported there).
+      logger.debug("cli", "device-flow token error body is not JSON", {
+        status: res.status,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     switch (errorCode) {

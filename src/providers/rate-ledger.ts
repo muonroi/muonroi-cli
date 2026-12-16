@@ -302,8 +302,12 @@ async function waitOutCooldown(
     signal?.throwIfAborted();
     try {
       wait = cooldownWait(JSON.parse(raw) as LedgerFile, deps.now());
-    } catch {
+    } catch (err) {
       // Torn/corrupt file — no cooldown can be read, so none is enforced.
+      logger.debug("orchestrator", "rate ledger unreadable — no cooldown enforced", {
+        file,
+        error: err instanceof Error ? err.message : String(err),
+      });
       return;
     }
     if (!wait) return;

@@ -1696,8 +1696,12 @@ export class StreamRunner {
             totalChars: assistantText.length,
             finishReason: finishReason ?? "stop",
           });
-        } catch {
-          /* best-effort */
+        } catch (err) {
+          // Best-effort agent-runtime event; never break the stream.
+          logger.debug("orchestrator", "agent-runtime llm-done emit failed", {
+            correlationId: subCallId,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
         this.deps.setCurrentCallId("");
       },
@@ -1766,8 +1770,12 @@ export class StreamRunner {
               delta: part.text,
               tokenIndex: subTokenIndex++,
             });
-          } catch {
-            /* best-effort */
+          } catch (err) {
+            // Best-effort, per token — debug only so a broken runtime cannot flood the log.
+            logger.debug("orchestrator", "agent-runtime llm-token emit failed", {
+              correlationId: subCallId,
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
           continue;
         }
@@ -2179,7 +2187,12 @@ export class StreamRunner {
       // No try/finally needed — setup didn't open MCP if it short-circuited
       // BEFORE the MCP merge; but the computer-agent short-circuit happens
       // AFTER MCP open, so honor closeMcp if present.
-      if (outcome.closeMcp) await outcome.closeMcp().catch(() => {});
+      if (outcome.closeMcp)
+        await outcome.closeMcp().catch((err: unknown) => {
+          logger.debug("mcp", "sub-agent MCP close failed (short-circuit)", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
       return outcome.result;
     }
     const prepared = outcome.prepared;
@@ -2356,7 +2369,11 @@ export class StreamRunner {
         },
       };
     } finally {
-      await prepared.closeMcp?.().catch(() => {});
+      await prepared.closeMcp?.().catch((err: unknown) => {
+        logger.debug("mcp", "sub-agent MCP close failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
   }
 }

@@ -26,6 +26,7 @@
 import { randomBytes } from "node:crypto";
 import type { OAuthCallbackServer } from "../../mcp/oauth-callback.js";
 import { startOAuthCallbackServer } from "../../mcp/oauth-callback.js";
+import { logger } from "../../utils/logger.js";
 import { openUrl } from "../../utils/open-url.js";
 import { exchangeBrowserCode, generatePKCE, refreshBrowserTokens } from "./browser-flow.js";
 import type { FetchFn } from "./device-flow.js";
@@ -261,8 +262,11 @@ export class OpenAIOAuthProvider implements ProviderOAuth {
     if (!email) {
       try {
         email = await this._fetchUserEmail(tokenResponse.access_token);
-      } catch {
-        // non-fatal
+      } catch (err) {
+        // Non-fatal — login completes without an email.
+        logger.debug("cli", "OpenAI OAuth userinfo email fetch failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -338,8 +342,9 @@ export class OpenAIOAuthProvider implements ProviderOAuth {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: body.toString(),
       });
-    } catch {
-      // best-effort
+    } catch (err) {
+      // Best-effort — the caller deletes local tokens regardless.
+      logger.warn("cli", "OpenAI OAuth revoke failed", { error: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -398,7 +403,12 @@ function decodeIdTokenClaims(idToken: string | undefined): Record<string, unknow
   try {
     const payload = Buffer.from(parts[1] ?? "", "base64url").toString("utf8");
     return JSON.parse(payload) as Record<string, unknown>;
-  } catch {
+  } catch (err) {
+    // Best-effort claims. Logs the error NAME only: a parse message can echo
+    // id_token payload text (email/claims).
+    logger.debug("cli", "OpenAI id_token claims decode failed", {
+      error: err instanceof Error ? err.name : typeof err,
+    });
     return undefined;
   }
 }
@@ -456,8 +466,12 @@ export async function loadTokensWithRefresh(
     try {
       tokens = await impl.refresh(tokens);
       await saveTokens(provider, tokens);
-    } catch {
-      // stale tokens — adapter will get 401
+    } catch (err) {
+      // Stale tokens — the adapter will get a 401 on the real request.
+      logger.warn("cli", "OpenAI OAuth token refresh failed — using stale tokens", {
+        provider,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
