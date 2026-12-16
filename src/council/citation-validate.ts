@@ -51,7 +51,15 @@ const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", "out", "
 const TAG_RE = /\[(CONFIRMED|REFUTED) via ([^\]]+)\]/g;
 const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 // path, then an optional line: " line 12", " lines 12-20", ":12", ":12-20", ":12:5", "#L12", "#L12-L20".
-const TARGET_RE = /^(.+?)(?:\s+(?:lines?|L)\s*(\d+)(?:\s*[-–]\s*\d+)?|:(\d+)(?:\s*[-–:]\s*\d+)?|#L(\d+)(?:-L?\d+)?)?$/i;
+// Groups: 1 path · 2/3 " line N[-M]" · 4/5 ":N[-M]" (":N:col" has no end line) · 6/7 "#LN[-LM]".
+const TARGET_RE =
+  /^(.+?)(?:\s+(?:lines?|L)\s*(\d+)(?:\s*[-–]\s*(\d+))?|:(\d+)(?:\s*[-–]\s*(\d+)|:\d+)?|#L(\d+)(?:-L?(\d+))?)?$/i;
+// Fix round 2, N1 — a trailing "(line N)", "(lines N-M)", "(L N)", "(L N-M)",
+// "(:N)" or "(:N-M)" IS the line spec: it is rewritten to ":N[-M]" and
+// range-checked, never stripped (stripping let a fabricated line pass on file
+// existence alone). Only a digit-free note like "(read_file)" is stripped.
+const PAREN_LINE_SPEC_RE =
+  /\s*\(\s*(?:(?:lines?|L)\s*(\d+)(?:\s*[-–]\s*L?\s*(\d+))?|:\s*(\d+)(?:\s*[-–]\s*(\d+))?)\s*\)\s*$/i;
 // A leading tool name: `read_file:`, `grep:`, `web_fetch:`. Not a drive letter, not a URL scheme.
 const TOOL_PREFIX_RE = /^([A-Za-z_][\w-]*):(?!\/\/)(.+)$/;
 
@@ -78,10 +86,17 @@ export interface CitationValidation {
 export function normalizeCitationTarget(raw: string): string {
   let t = raw.replace(/`/g, "").trim();
   for (;;) {
-    const next = t
-      .replace(/\s*\([^()]*\)\s*$/, "")
-      .replace(/^[<'"(]+|[>'",.;)]+$/g, "")
-      .trim();
+    let next = t;
+    const spec = PAREN_LINE_SPEC_RE.exec(next);
+    if (spec) {
+      const start = spec[1] ?? spec[3];
+      const end = spec[2] ?? spec[4];
+      next = `${next.slice(0, spec.index)}:${start}${end ? `-${end}` : ""}`;
+    } else {
+      next = next.replace(/\s*\([^()\d]*\)\s*$/, "");
+    }
+    if (/^\(.*\)$/.test(next)) next = next.slice(1, -1);
+    next = next.replace(/^[<'"]+|[>'",.;]+$/g, "").trim();
     if (next === t) break;
     t = next;
   }
@@ -191,7 +206,8 @@ export function validateGroundingCitations(output: string, cwd: string): Citatio
     const m = TARGET_RE.exec(target);
     const pathPart = m?.[1]?.trim() ?? "";
     if (!pathPart) return "no file path";
-    const lineRaw = m?.[2] ?? m?.[3] ?? m?.[4];
+    const lineRaw = m?.[2] ?? m?.[4] ?? m?.[6];
+    const endRaw = m?.[3] ?? m?.[5] ?? m?.[7];
     let abs = resolve(root, pathPart);
     const rel = relative(root, abs);
     if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return "path is outside the council cwd";
@@ -206,6 +222,11 @@ export function validateGroundingCitations(output: string, cwd: string): Citatio
     if (lineRaw !== undefined) {
       const line = Number.parseInt(lineRaw, 10);
       if (!(line >= 1 && line <= total)) return `line ${line} is outside the file (${total} lines)`;
+    }
+    if (endRaw !== undefined) {
+      // A range's end line must exist too ("10-90000" on a 300-line file is fabricated).
+      const end = Number.parseInt(endRaw, 10);
+      if (!(end >= 1 && end <= total)) return `line ${end} is outside the file (${total} lines)`;
     }
     return null;
   };

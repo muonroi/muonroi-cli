@@ -152,6 +152,50 @@ describe("validateGroundingCitations", () => {
     expect(normalizeCitationTarget("C:\\repo\\a.ts:3")).toBe("C:\\repo\\a.ts:3");
   });
 
+  // Fix round 2, N1 — a trailing parenthetical carrying the line spec is parsed,
+  // never stripped: stripping it let a fabricated line pass on file existence.
+  it.each([
+    ["(line 999999)", "src/council/debate.ts (line 999999)"],
+    ["(lines 90000-90010)", "src/council/debate.ts (lines 90000-90010)"],
+    ["(L 99)", "src/council/debate.ts (L 99)"],
+    ["(:31)", "src/council/debate.ts (:31)"],
+    ["tool prefix + (line N)", "read_file:src/council/debate.ts (line 500)"],
+  ])("drops an out-of-range parenthetical line spec %s", (_label, target) => {
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.verifiedRows).toEqual([]);
+    expect(v.dropped[0]!.reason).toContain("outside the file");
+  });
+
+  it.each([
+    ["(lines 10-20)", "src/council/debate.ts (lines 10-20)"],
+    ["(line 30)", "src/council/debate.ts (line 30)"],
+    ["(L 12)", "src/council/debate.ts (L 12)"],
+    ["(L 3-5)", "src/council/debate.ts (L 3-5)"],
+    ["(:7)", "src/council/debate.ts (:7)"],
+    ["(read_file) still stripped", "src/council/debate.ts:10 (read_file)"],
+  ])("keeps an in-range parenthetical line spec %s", (_label, target) => {
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.dropped).toEqual([]);
+    expect(v.verifiedRows).toHaveLength(1);
+  });
+
+  it.each([
+    "src/council/debate.ts:10-90000",
+    "src/council/debate.ts (lines 10-90000)",
+    "src/council/debate.ts line 5-31",
+    "src/council/debate.ts#L5-L40",
+  ])("drops a range whose END line is past the file: %s", (target) => {
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.verifiedRows).toEqual([]);
+    expect(v.dropped[0]!.reason).toContain("outside the file");
+  });
+
+  it("an unrecognised parenthetical with digits is not stripped (citation dropped)", () => {
+    expect(normalizeCitationTarget("src/council/debate.ts (rev 2)")).toBe("src/council/debate.ts (rev 2)");
+    const v = validateGroundingCitations("- claim [CONFIRMED via src/council/debate.ts (rev 2)]", cwd);
+    expect(v.verifiedRows).toEqual([]);
+  });
+
   it("a row with one bad citation among several is dropped whole", () => {
     const v = validateGroundingCitations("- mixed [CONFIRMED via src/real.ts:1, src/ghost.ts:2]", cwd);
     expect(v.verifiedRows).toEqual([]);
