@@ -14,6 +14,7 @@
  */
 
 import { getModelInfo } from "../models/registry.js";
+import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { loadUserSettings } from "../utils/settings.js";
 import type { CouncilBudgetGuard, CouncilBudgetStop, CouncilCost, CouncilStats } from "./types.js";
 
@@ -86,7 +87,8 @@ export function councilCostDelta(before: CouncilCost | undefined, after: Council
 
 /**
  * Per-council budget in USD. Precedence: env `MUONROI_COUNCIL_MAX_USD` → user
- * setting `councilMaxUsd` → 2.50. `0` disables the guard. Unparseable or negative
+ * setting `councilMaxUsd` → 2.50 (0 inside an `/ideal` run, which has no limits by default).
+ * `0` disables the guard. Unparseable or negative
  * values are ignored (fall through to the next source).
  */
 export function resolveCouncilMaxUsd(): number {
@@ -99,6 +101,9 @@ export function resolveCouncilMaxUsd(): number {
   if (fromEnv !== undefined) return fromEnv;
   const fromSettings = parse(loadUserSettings().councilMaxUsd);
   if (fromSettings !== undefined) return fromSettings;
+  // `/ideal` has no limits (user decision, see utils/ideal-run-scope.ts): its default is
+  // "disabled". Only an explicit env/setting value above puts a budget on an /ideal council.
+  if (isIdealRunUnlimited()) return 0;
   return DEFAULT_COUNCIL_MAX_USD;
 }
 

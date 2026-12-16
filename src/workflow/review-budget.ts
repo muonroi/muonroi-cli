@@ -19,13 +19,6 @@ export interface PlanReviewBudget {
    * attempt cap; at the degraded-rerun cap no further verify council is bought.
    */
   degradedVerifyRuns?: number;
-  /**
-   * FC4 — verify councils bought this request, healthy or not (an attempt counts
-   * when the council is started). At the cap flow_verify buys no further council.
-   * Lives on this budget, so it has the plan-review allowance's lifetime.
-   */
-  verifyCouncilRuns?: number;
-  verifyCouncilCap?: number;
 }
 
 /**

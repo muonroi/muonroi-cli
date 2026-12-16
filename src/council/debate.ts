@@ -23,7 +23,7 @@ import {
   UNCHECKED_WEB_LABEL,
   validateGroundingCitations,
 } from "./citation-validate.js";
-import { createCouncilBudgetGuard } from "./cost.js";
+import { addCouncilCallCost, createCouncilBudgetGuard } from "./cost.js";
 import { buildCouncilSharedParts, contextBeyondBrief, joinCouncilSystem } from "./council-brief.js";
 import {
   buildDebateCheckpoint,
@@ -942,6 +942,33 @@ export async function* runDebate(
     budget.skip(what);
     return true;
   };
+  // FC3 — isolated sub-agent work (research, grounding-verify) runs outside this council's own
+  // LLM, so its spend never reaches `stats.cost` by itself. The sub-agent runner already
+  // recorded its usage to the session; the result carries those same figures, which are added to
+  // the council's cost (and so seen by the budget guard) WITHOUT recording them a second time.
+  const costStats = llm.councilStats;
+  const isolatedTask: IsolatedTaskRunner | undefined =
+    config.runIsolatedTask && costStats
+      ? async (request) => {
+          const result = await config.runIsolatedTask!(request);
+          if (result.usage) {
+            try {
+              addCouncilCallCost(
+                costStats,
+                request.description.startsWith("Council grounding-verify") ? "grounding_verify" : "research_isolated",
+                result.usage.modelId,
+                result.usage,
+              );
+            } catch (err) {
+              logger.error("orchestrator", "[council.cost] isolated task cost accumulation failed", {
+                description: request.description,
+                message: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
+          return result;
+        }
+      : config.runIsolatedTask;
   // Feature B — resolved council debate language. The chosen language IS the
   // debate language (no translate-back pass). "auto" (default) follows the
   // user's brief; "english" is the historical behavior; any other value pins
@@ -981,7 +1008,7 @@ export async function* runDebate(
     if (groundingVerifyRan) return;
     const preText = [...exchangeLogs.values()].flat().join("\n\n");
     if (
-      !config.runIsolatedTask ||
+      !isolatedTask ||
       externalTopic ||
       !groundingVerifyEnabled() ||
       signal?.aborted ||
@@ -991,7 +1018,7 @@ export async function* runDebate(
     }
     groundingVerifyRan = true;
     if (budgetBlocks("grounding_verify")) return;
-    const runIsolatedTask = config.runIsolatedTask;
+    const runIsolatedTask = isolatedTask;
     const gvStart = Date.now();
     // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
     const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
@@ -1176,7 +1203,7 @@ export async function* runDebate(
           (t) => researchTraces.push(t),
           { internetFirst },
           fallbackPool,
-          config.runIsolatedTask,
+          isolatedTask,
         ),
       {
         phase: "research",
@@ -2488,7 +2515,7 @@ export async function* runDebate(
               (t) => midTraces.push(t),
               { internetFirst: decideInternetFirst({ webCapable: midWebTier !== "none", repoIsEmpty }) },
               fallbackPool,
-              config.runIsolatedTask,
+              isolatedTask,
             ),
           {
             phase: "research",

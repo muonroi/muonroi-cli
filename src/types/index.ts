@@ -278,6 +278,12 @@ export interface VerifyArtifact {
 export interface ToolResult {
   /** Host collected; never parsed from model claims. */
   reviewEvidence?: ReviewToolEvidence[];
+  /**
+   * FC3 — tokens the sub-agent run billed (already recorded to the session as a `task`
+   * usage event). Lets a council attribute isolated research / grounding-verify spend to
+   * itself; never re-recorded, never shown to a model.
+   */
+  usage?: { modelId: string; inputTokens: number; outputTokens: number; cachedInputTokens: number };
   success: boolean;
   failureKind?: DelegationFailureKind;
   /** Validated file diff only; no mutation was applied. */

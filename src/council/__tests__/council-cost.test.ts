@@ -16,6 +16,13 @@ vi.mock("../../models/registry.js", async (importOriginal) => ({
     id === "unpriced" ? undefined : { inputPrice: 1, outputPrice: 2, cachedInputPrice: 0.1, id },
 }));
 
+const userSettings: { councilMaxUsd?: number } = {};
+vi.mock("../../utils/settings.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/settings.js")>()),
+  loadUserSettings: () => ({ ...userSettings }),
+}));
+
+import { runInIdealScope } from "../../utils/ideal-run-scope.js";
 import {
   addCouncilCallCost,
   appendCouncilCostLine,
@@ -73,7 +80,10 @@ describe("addCouncilCallCost / snapshot / delta", () => {
 });
 
 describe("resolveCouncilMaxUsd", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    delete userSettings.councilMaxUsd;
+  });
 
   it("defaults to 2.50", () => {
     vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "");
@@ -90,6 +100,39 @@ describe("resolveCouncilMaxUsd", () => {
     expect(resolveCouncilMaxUsd()).toBe(2.5);
     vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "-3");
     expect(resolveCouncilMaxUsd()).toBe(2.5);
+  });
+});
+
+describe("resolveCouncilMaxUsd — /ideal is exempt by default (user decision: /ideal has no limits)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    delete userSettings.councilMaxUsd;
+  });
+
+  it("is disabled inside an /ideal run when the user set nothing", () => {
+    vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "");
+    expect(resolveCouncilMaxUsd()).toBe(2.5);
+    expect(runInIdealScope(() => resolveCouncilMaxUsd())).toBe(0);
+  });
+
+  it("an explicit env value still applies inside /ideal", () => {
+    vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "1.5");
+    expect(runInIdealScope(() => resolveCouncilMaxUsd())).toBe(1.5);
+  });
+
+  it("an explicit councilMaxUsd setting still applies inside /ideal", () => {
+    vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "");
+    userSettings.councilMaxUsd = 4;
+    expect(runInIdealScope(() => resolveCouncilMaxUsd())).toBe(4);
+    expect(resolveCouncilMaxUsd()).toBe(4);
+  });
+
+  it("the guard inside /ideal never trips on its own default", () => {
+    vi.stubEnv("MUONROI_COUNCIL_MAX_USD", "");
+    const stats: CouncilStats = { calls: 0, startMs: 0, phases: [] };
+    const guard = runInIdealScope(() => createCouncilBudgetGuard(stats));
+    addCouncilCallCost(stats, "debate", "m", { inputTokens: 100_000_000, outputTokens: 0, cachedInputTokens: 0 });
+    expect(guard.exceeded()).toBe(false);
   });
 });
 

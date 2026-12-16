@@ -201,6 +201,42 @@ describe("runDebate budget guard — optional work is declined once the budget i
     expect(auto.state.escalation).toMatchObject({ action: "accept", auto: true });
   });
 
+  it("a council already over budget still runs ALL planned rounds and skips only optional work", async () => {
+    vi.stubEnv("MUONROI_LEADER_CONDUCTOR", "");
+    // The leader asks for more every round; the plan is 3 rounds (the `decision` kind ceiling).
+    const wantsMore = () => evalJson({ shouldContinue: true, extendRounds: 1 });
+    const { state, chunks } = await drain(
+      runDebate(spec(), config({ budget: fixedGuard(true) }, 3), llmWith(wantsMore).llm),
+    );
+    expect(state.roundCount).toBe(3);
+    expect(state.budgetStop?.skipped ?? []).not.toContain("extra_round");
+    expect(
+      chunks.filter((c) => c.type === "council_phase" && c.councilPhase?.phaseId?.startsWith("phase:round-")),
+    ).not.toHaveLength(0);
+  });
+
+  it("per-round item focus: every scoped item gets its round over budget; a granted extension past them does not", async () => {
+    vi.stubEnv("MUONROI_LEADER_CONDUCTOR", "");
+    const wantsMore = () => evalJson({ shouldContinue: true, extendRounds: 1 });
+    const perRoundFocus = [
+      { id: "a", text: "Argue item A" },
+      { id: "b", text: "Argue item B" },
+    ];
+    // plannedRounds is 1, but the item list makes the effective plan 2 rounds.
+    const over = await drain(
+      runDebate(spec(), config({ budget: fixedGuard(true), perRoundFocus } as never, 1), llmWith(wantsMore).llm),
+    );
+    expect(over.state.roundCount).toBe(2);
+    expect(over.state.budgetStop?.skipped).toContain("round_extension");
+    expect(over.state.budgetStop?.skipped).not.toContain("extra_round");
+
+    // Control: under budget the leader's extension goes through.
+    const under = await drain(
+      runDebate(spec(), config({ budget: fixedGuard(false), perRoundFocus } as never, 1), llmWith(wantsMore).llm),
+    );
+    expect(under.state.roundCount).toBeGreaterThan(2);
+  });
+
   it("grounding-verify: skipped over budget, the isolated task is never started", async () => {
     const runIsolatedTask = vi.fn(async () => ({ success: true, output: "## Grounding Check\n- x [UNVERIFIED]" }));
     const { llm } = llmWith(() => evalJson());

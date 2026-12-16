@@ -1,7 +1,8 @@
 import { writeFileSync } from "node:fs";
+import { formatCouncilCostLine } from "../council/cost.js";
 import { degradedPhases, hasDegradingStep } from "../council/degraded.js";
 import { resolvePlanCouncilLeader } from "../council/leader.js";
-import type { CouncilDegradedStep } from "../council/types.js";
+import type { CouncilBudgetStop, CouncilCost, CouncilDegradedStep } from "../council/types.js";
 import { planningArtifact } from "./paths.js";
 import { extractStructuredVerdict, VERDICT_OUTPUT_CONTRACT } from "./verdict-schema.js";
 import { buildVerifyContextBundle } from "./verify-context.js";
@@ -21,6 +22,10 @@ export interface VerifyCouncilResult {
   verifyCouncilPath?: string;
   leaderModelId?: string;
   verdictSource: "structured" | "heuristic-fallback" | "parse-failed" | "degraded";
+  /** FC3 — `Council cost: $X.XX (cache Y%)` (+ budget stop) when the council reported its spend. */
+  costLine?: string;
+  /** FC3 — optional steps the council budget skipped. NOT degraded. */
+  budgetStop?: CouncilBudgetStop;
 }
 
 export interface VerifyCouncilOpts {
@@ -36,7 +41,9 @@ export interface VerifyCouncilOpts {
   runDebate?: (
     topic: string,
     synthesisOutputContract?: string,
-  ) => Promise<string | { synthesis: string; degraded?: CouncilDegradedStep[] }>;
+  ) => Promise<
+    string | { synthesis: string; degraded?: CouncilDegradedStep[]; cost?: CouncilCost; budgetStop?: CouncilBudgetStop }
+  >;
   abortSignal?: AbortSignal;
 }
 
@@ -93,10 +100,15 @@ export async function runVerifyCouncil(opts: VerifyCouncilOpts): Promise<VerifyC
   if (opts.runDebate) {
     let synthesis = "";
     let degradedSteps: CouncilDegradedStep[] = [];
+    let spend: { costLine?: string; budgetStop?: CouncilBudgetStop } = {};
     try {
       const out = await opts.runDebate(buildVerifyDebateTopic(bundle), VERDICT_OUTPUT_CONTRACT);
       synthesis = (typeof out === "string" ? out : out?.synthesis) ?? "";
       degradedSteps = typeof out === "string" ? [] : (out?.degraded ?? []);
+      if (typeof out !== "string" && out) {
+        const costLine = formatCouncilCostLine(out.cost, out.budgetStop);
+        spend = { ...(costLine ? { costLine } : {}), ...(out.budgetStop ? { budgetStop: out.budgetStop } : {}) };
+      }
     } catch (err) {
       console.error(`[flow] verify-council debate failed: ${(err as Error).message}`);
     }
@@ -118,6 +130,7 @@ export async function runVerifyCouncil(opts: VerifyCouncilOpts): Promise<VerifyC
         concerns,
         verifyCouncilPath: path,
         leaderModelId: leader.modelId,
+        ...spend,
         verdictSource: "degraded",
       };
     }
@@ -130,6 +143,7 @@ export async function runVerifyCouncil(opts: VerifyCouncilOpts): Promise<VerifyC
         concerns,
         verifyCouncilPath: path,
         leaderModelId: leader.modelId,
+        ...spend,
         verdictSource: "parse-failed",
       };
     }
@@ -142,6 +156,7 @@ export async function runVerifyCouncil(opts: VerifyCouncilOpts): Promise<VerifyC
       concerns,
       verifyCouncilPath: path,
       leaderModelId: leader.modelId,
+      ...spend,
       verdictSource: "structured",
     };
   }

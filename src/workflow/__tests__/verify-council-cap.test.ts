@@ -3,11 +3,11 @@
  *
  * flow_verify bought a verify council on every call at standard/heavy depth; F3
  * capped only DEGRADED ones. Now the total number of verify-council attempts per
- * run is capped (default 3, env MUONROI_FLOW_VERIFY_COUNCIL_CAP, planning config
- * `workflow.verify_council_cap`). At the cap no further council is bought: the
- * verification is recorded from the executed-check evidence, and the result says
- * `Verify-council cap reached (N/N)` with a next action that mirrors the plan-review
- * exhaustion policy. The counter lives on the plan-review budget (same lifetime).
+ * RUN is capped (default 3, env MUONROI_FLOW_VERIFY_COUNCIL_CAP, planning config
+ * `workflow.verify_council_cap`). The counter lives in the run's own on-disk state
+ * (next to VERIFY.md), so it survives new messages and resumes; a new PLAN.md
+ * starts a new run. At the cap no further council is bought, and the newest
+ * council's verdict is carried: a `revise` is never turned into a recorded pass.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +24,7 @@ import {
   type PlanReviewBudget,
   resolveFlowVerifyCouncilCap,
 } from "../review-budget.js";
+import { readVerifyCouncilState } from "../verify-council-state.js";
 
 describe("resolveFlowVerifyCouncilCap", () => {
   let cwd: string;
@@ -85,73 +86,116 @@ describe("flow_verify verify-council cap", () => {
     rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  /** A HEALTHY council (not degraded) that keeps asking for revisions. */
-  const healthyRevise = () =>
+  const verdictDebate = (verdict: string, concerns: string[]) =>
     vi.fn(async () => ({
-      synthesis: '```council-verdict\n{"verdict":"revise","concerns":["Add a regression test"],"evidence":[]}\n```',
+      synthesis: `\`\`\`council-verdict\n${JSON.stringify({ verdict, concerns, evidence: [] })}\n\`\`\``,
     }));
+  /** A HEALTHY council (not degraded) that keeps asking for revisions. */
+  const healthyRevise = () => verdictDebate("revise", ["Add a regression test"]);
 
-  function setup(budget: PlanReviewBudget, runDebate = healthyRevise()) {
-    const tools = createBuiltinTools(bash, "agent", {
-      modelId: "test-model",
-      depthTier: "heavy",
-      runDebate,
-      planReviewBudget: budget,
-    });
-    const verify = async () =>
-      JSON.parse(
-        String(
-          await tools.flow_verify!.execute!(
-            { passed: true, evidence: "bun test: 12 passed" },
-            { toolCallId: "verify", messages: [] },
-          ),
-        ),
-      );
+  /**
+   * A fresh tool registry AND a fresh plan-review budget on every call: this is
+   * what a new user-typed message (the orchestrator resets its allowance) or a
+   * resumed process does. Nothing but the run's on-disk state can carry the counter.
+   */
+  function verifier(runDebate = healthyRevise()) {
+    const verify = async (args: { passed: boolean; evidence?: string } = { passed: true, evidence: "bun test ok" }) => {
+      const budget: PlanReviewBudget = { used: 0, max: 3 };
+      const tools = createBuiltinTools(bash, "agent", {
+        modelId: "test-model",
+        depthTier: "heavy",
+        runDebate,
+        planReviewBudget: budget,
+      });
+      return JSON.parse(String(await tools.flow_verify!.execute!(args, { toolCallId: "verify", messages: [] })));
+    };
     return { verify, runDebate };
   }
+  const verifyMd = () => readFileSync(planningArtifact(cwd, "VERIFY.md"), "utf8");
 
-  it("buys councils up to the cap, then records from executed evidence and says why (default policy: proceed)", async () => {
-    const budget: PlanReviewBudget = { used: 0, max: 3 };
-    const { verify, runDebate } = setup(budget);
+  it("at the cap a council `revise` is NEVER turned into a recorded pass: its concerns stay open", async () => {
+    const { verify, runDebate } = verifier();
     for (let i = 1; i <= 3; i++) {
       const out = await verify();
       expect(out.passed).toBe(false);
       expect(out.verifyCouncilCap).toBeUndefined();
     }
     expect(runDebate).toHaveBeenCalledTimes(3);
-    expect(budget.verifyCouncilRuns).toBe(3);
+    expect(readVerifyCouncilState(cwd).runs).toBe(3);
 
     const capped = await verify();
     expect(runDebate).toHaveBeenCalledTimes(3);
-    expect(capped).toMatchObject({ passed: true, nextAction: "proceed", verifyCouncilCap: { count: 3, cap: 3 } });
-    expect(capped.message).toContain("Verify-council cap reached (3/3)");
-    expect(capped.councilConcerns).toEqual([]);
-    expect(readFileSync(planningArtifact(cwd, "VERIFY.md"), "utf8")).toContain("verdict: pass");
-    expect(readFileSync(planningArtifact(cwd, "VERIFY.md"), "utf8")).toContain("Verify-council cap reached (3/3)");
-  });
-
-  it("the next action mirrors the plan-review exhaustion policy: stop → stop_and_report", async () => {
-    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "stop");
-    const { verify, runDebate } = setup({ used: 0, max: 3, verifyCouncilRuns: 3 });
-    const capped = await verify();
-    expect(runDebate).not.toHaveBeenCalled();
     expect(capped).toMatchObject({
-      passed: true,
-      nextAction: "stop_and_report",
+      passed: false,
+      councilConcerns: ["Add a regression test"],
+      nextAction: "proceed_with_open_items",
       verifyCouncilCap: { count: 3, cap: 3 },
     });
     expect(capped.message).toContain("Verify-council cap reached (3/3)");
+    expect(capped.message).toContain("NOT converted into a pass");
+    expect(verifyMd()).toContain("verdict: fail");
+    expect(verifyMd()).not.toContain("verdict: pass");
+    expect(verifyMd()).toContain("Add a regression test");
+    expect(verifyMd()).toContain("Verify-council cap reached (3/3)");
   });
 
-  it("a counter already on the budget (resumed run) is honoured; env lowers the cap", async () => {
+  it("under the `stop` exhaustion policy the cap records no pass and says stop_and_report", async () => {
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "stop");
+    const { verify, runDebate } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    const capped = await verify();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+    expect(capped).toMatchObject({
+      passed: false,
+      nextAction: "stop_and_report",
+      councilConcerns: ["Add a regression test"],
+    });
+    expect(verifyMd()).toContain("verdict: fail");
+  });
+
+  it("a council that PASSED is carried at the cap under `proceed`, but never under `stop`", async () => {
     vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
-    const budget: PlanReviewBudget = { used: 0, max: 3 };
-    const { verify, runDebate } = setup(budget);
+    const proceed = verifier(verdictDebate("approve", []));
+    expect((await proceed.verify()).passed).toBe(true);
+    const carried = await proceed.verify();
+    expect(proceed.runDebate).toHaveBeenCalledTimes(1);
+    expect(carried).toMatchObject({ passed: true, nextAction: "proceed", verifyCouncilCap: { count: 1, cap: 1 } });
+
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_ON_EXHAUSTION", "stop");
+    const stopped = await proceed.verify();
+    expect(stopped).toMatchObject({ passed: false, nextAction: "stop_and_report" });
+    expect(verifyMd()).toContain("verdict: fail");
+  });
+
+  it("the counter survives a new message / restart: fresh tools and a fresh budget each call, state is on disk", async () => {
+    const { verify, runDebate } = verifier();
+    await verify();
+    await verify();
+    expect(JSON.parse(readFileSync(planningArtifact(cwd, "VERIFY-COUNCIL-STATE.json"), "utf8")).runs).toBe(2);
+    await verify();
+    expect((await verify()).verifyCouncilCap).toEqual({ count: 3, cap: 3 });
+    expect(runDebate).toHaveBeenCalledTimes(3);
+  });
+
+  it("a new run (flow_plan writes a new PLAN.md) resets the counter", async () => {
+    const { verify, runDebate } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    expect((await verify()).verifyCouncilCap).toBeDefined();
+    const tools = createBuiltinTools(bash, "agent", { modelId: "test-model", depthTier: "heavy", runDebate });
+    await tools.flow_plan!.execute!({ body: "# New plan\n1. Do it" }, { toolCallId: "plan", messages: [] });
+    expect(readVerifyCouncilState(cwd).runs).toBe(0);
+    expect((await verify()).verifyCouncilCap).toBeUndefined();
+    expect(runDebate).toHaveBeenCalledTimes(4);
+  });
+
+  it("env lowers the cap", async () => {
+    vi.stubEnv("MUONROI_FLOW_VERIFY_COUNCIL_CAP", "1");
+    const { verify, runDebate } = verifier();
     expect((await verify()).passed).toBe(false);
     const capped = await verify();
     expect(runDebate).toHaveBeenCalledTimes(1);
     expect(capped.verifyCouncilCap).toEqual({ count: 1, cap: 1 });
-    expect(capped.message).toContain("Verify-council cap reached (1/1)");
+    expect(capped.passed).toBe(false);
   });
 
   it("counts a degraded attempt too, but the F3 degraded cap still ends in stop_and_report first", async () => {
@@ -160,28 +204,49 @@ describe("flow_verify verify-council cap", () => {
       degraded: [{ phase: "panel_select", reason: "quota", severity: "degraded" as const }],
     }));
     const budget: PlanReviewBudget = { used: 0, max: 3 };
-    const { verify } = setup(budget, degraded as never);
+    const tools = createBuiltinTools(bash, "agent", {
+      modelId: "test-model",
+      depthTier: "heavy",
+      runDebate: degraded as never,
+      planReviewBudget: budget,
+    });
+    const verify = async () =>
+      JSON.parse(
+        String(
+          await tools.flow_verify!.execute!(
+            { passed: true, evidence: "bun test ok" },
+            { toolCallId: "v", messages: [] },
+          ),
+        ),
+      );
     await verify();
     const second = await verify();
     expect(second).toMatchObject({ passed: false, nextAction: "stop_and_report" });
-    expect(budget.verifyCouncilRuns).toBe(2);
+    expect(readVerifyCouncilState(cwd).runs).toBe(2);
     expect(second.verifyCouncilCap).toBeUndefined();
   });
 
   it("a failing floor never buys a council and never trips the cap", async () => {
-    const budget: PlanReviewBudget = { used: 0, max: 3, verifyCouncilRuns: 3 };
-    const { runDebate } = setup(budget);
-    const tools = createBuiltinTools(bash, "agent", {
-      modelId: "test-model",
-      depthTier: "heavy",
-      runDebate,
-      planReviewBudget: budget,
-    });
-    const out = JSON.parse(
-      String(await tools.flow_verify!.execute!({ passed: false }, { toolCallId: "v", messages: [] })),
-    );
+    const { verify, runDebate } = verifier();
+    for (let i = 0; i < 3; i++) await verify();
+    const out = await verify({ passed: false });
     expect(out.passed).toBe(false);
     expect(out.verifyCouncilCap).toBeUndefined();
-    expect(runDebate).not.toHaveBeenCalled();
+    expect(runDebate).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the verify council's cost line and budget stop in the result and VERIFY.md (a budget stop is not degraded)", async () => {
+    const runDebate = vi.fn(async () => ({
+      synthesis: '```council-verdict\n{"verdict":"revise","concerns":["x"],"evidence":[]}\n```',
+      cost: { usd: 1.234, inputTokens: 1000, cachedInputTokens: 500, outputTokens: 10, byPhase: {} },
+      budgetStop: { atUsd: 2.6, budgetUsd: 2.5, skipped: ["mid_research"] },
+    }));
+    const { verify } = verifier(runDebate as never);
+    const out = await verify();
+    expect(out.councilCost).toContain("Council cost: $1.23 (cache 50%)");
+    expect(out.councilBudgetStop).toMatchObject({ skipped: ["mid_research"] });
+    expect(out.degradedVerifyRuns).toBeUndefined();
+    expect(verifyMd()).toContain("Council cost: $1.23 (cache 50%)");
+    expect(verifyMd()).toContain("skipped (mid_research)");
   });
 });

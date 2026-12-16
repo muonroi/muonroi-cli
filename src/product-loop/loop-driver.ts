@@ -951,6 +951,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
               finalPositionExcerpt: finalPosition.slice(0, 4000),
             };
           });
+          const debateBudgetStop = debateBudget?.stop();
           logLoopEvent(ctx, "council_summary", {
             phase: "research",
             topic: ctx.idea,
@@ -964,7 +965,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             ...(debateStats && debateCostBefore
               ? { cost: councilCostDelta(debateCostBefore, snapshotCouncilCost(debateStats)) }
               : {}),
-            ...(debateBudget?.stop() ? { budgetStop: debateBudget.stop() } : {}),
+            ...(debateBudgetStop ? { budgetStop: debateBudgetStop } : {}),
             summaryExcerpt: (debateState.runningSummary ?? "").slice(0, 4000),
             researchFindingsExcerpt: (debateState.researchFindings ?? "").slice(0, 4000),
             durationMs: Date.now() - researchPhaseStartMs,

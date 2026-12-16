@@ -56,6 +56,12 @@ export interface ReviewRound {
    * refused while it is the newest round.
    */
   degraded?: { phases: string[] };
+  /**
+   * FC3 — the review ran under a council budget stop: these optional steps (mid-debate
+   * research, grounding-verify, extension rounds, …) were not started. NOT degraded: the
+   * review counts as a round; admission and settlement can see it was bounded.
+   */
+  budgetStop?: { atUsd: number; budgetUsd: number; skipped: string[] };
 }
 
 export interface ReviewRoundLog {

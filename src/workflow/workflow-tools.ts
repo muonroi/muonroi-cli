@@ -35,6 +35,7 @@ import {
 import { MainReviewAssessmentSchema } from "./review-findings.js";
 import { runVerifyCouncil } from "./verify-council.js";
 import type { VerifyPerspective } from "./verify-council-prompts.js";
+import { readVerifyCouncilState, resetVerifyCouncilState, writeVerifyCouncilState } from "./verify-council-state.js";
 import {
   advancePhase,
   buildFlowStatusPayload,
@@ -279,7 +280,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
     });
   };
   const degradedRerunCap = () => reviewBudget.degradedRerunCap ?? resolvePlanReviewDegradedRerunCap(cwd);
-  const verifyCouncilCap = () => reviewBudget.verifyCouncilCap ?? resolveFlowVerifyCouncilCap(cwd);
+  const verifyCouncilCap = () => resolveFlowVerifyCouncilCap(cwd);
   const degradedCapReached = () => (reviewBudget.degradedReruns ?? 0) >= degradedRerunCap();
   /** F3 I2 — repeated degraded councils end in stop_and_report, never settlement. */
   const degradedCapResponse = () => {
@@ -426,6 +427,8 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           ?.trim(),
       });
       await host.onPlanWritten(ctx);
+      // FC4 — a new PLAN.md starts a new run: its verify-council attempts start from zero.
+      resetVerifyCouncilState(cwd);
       return json({ ok: true, path: planningArtifact(cwd, "PLAN.md") });
     },
   });
@@ -810,19 +813,39 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
       // cap no further verify council is bought: the verify fails and main is
       // told to stop and report.
       let verifyDegradedStop = false;
-      // FC4 — set when the total verify-council attempt cap is reached: no council is bought and
-      // the verification stands on the executed-check evidence alone.
+      // FC4 — set when the run's verify-council attempt cap is reached: no council is bought, and
+      // the newest council's unresolved concerns stay OPEN (the cap never turns a revise into a pass).
       let verifyCapReached = false;
+      let verifyCapCount = 0;
+      let verifyCapLastVerdict: string | undefined;
+      // FC3/I4 — what the verify council spent, and the optional work its budget skipped.
+      let verifyCostLine = "";
+      let verifyBudgetStop: import("../council/types.js").CouncilBudgetStop | undefined;
       if (effectivePassed && depth !== "quick" && (reviewBudget.degradedVerifyRuns ?? 0) >= degradedRerunCap()) {
         effectivePassed = false;
         verifyDegradedStop = true;
         councilConcerns = [
           `Verify council came back DEGRADED ${reviewBudget.degradedVerifyRuns} time(s) in this request (cap ${degradedRerunCap()}); no further verify council is bought. Stop and report the failing council leader steps.`,
         ];
-      } else if (effectivePassed && depth !== "quick" && (reviewBudget.verifyCouncilRuns ?? 0) >= verifyCouncilCap()) {
+      } else if (effectivePassed && depth !== "quick" && readVerifyCouncilState(cwd).runs >= verifyCouncilCap()) {
+        const state = readVerifyCouncilState(cwd);
         verifyCapReached = true;
+        verifyCapCount = state.runs;
+        verifyCapLastVerdict = state.last?.verdict;
+        // The cap stops BUYING councils; it never converts the newest council's verdict. A pass is
+        // carried only when that council passed AND the exhaustion policy lets the run proceed;
+        // otherwise its concerns (or the absence of any verdict) stay open and no pass is recorded.
+        if (state.last?.verdict !== "pass" || resolvePlanReviewExhaustionPolicy(cwd) === "stop") {
+          effectivePassed = false;
+          councilConcerns = state.last
+            ? state.last.concerns.length
+              ? state.last.concerns
+              : [`The last verify council returned ${state.last.verdict} without itemised concerns.`]
+            : ["No verify council verdict is on record for this run; the cap was reached without one."];
+        }
       } else if (effectivePassed && depth !== "quick") {
-        reviewBudget.verifyCouncilRuns = (reviewBudget.verifyCouncilRuns ?? 0) + 1;
+        const before = readVerifyCouncilState(cwd);
+        writeVerifyCouncilState(cwd, { ...before, runs: before.runs + 1 });
         try {
           const diff = readImplementationDiff(cwd);
           let workerEvidence = "";
@@ -849,7 +872,15 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             runDebate: opts.runDebate ? (topic, contract) => opts.runDebate!(topic, abortSignal, contract) : undefined,
           });
           // A council that was skipped bought nothing: it is not an attempt against the cap.
-          if (council.skipped) reviewBudget.verifyCouncilRuns = Math.max(0, (reviewBudget.verifyCouncilRuns ?? 1) - 1);
+          // Otherwise remember its verdict: at the cap its open concerns are carried, not replaced.
+          writeVerifyCouncilState(
+            cwd,
+            council.skipped
+              ? before
+              : { runs: before.runs + 1, last: { verdict: council.verdict, concerns: council.concerns } },
+          );
+          verifyCostLine = council.costLine ?? "";
+          verifyBudgetStop = council.budgetStop;
           if (!council.skipped && council.verdict !== "pass") {
             effectivePassed = false;
             councilConcerns = council.concerns;
@@ -871,18 +902,37 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
       // FC4 — mirrors the plan-review exhaustion policy: `proceed` carries on, `stop` ends and reports.
       const verifyCapPolicy = resolvePlanReviewExhaustionPolicy(cwd);
       const verifyCapMessage = verifyCapReached
-        ? `Verify-council cap reached (${reviewBudget.verifyCouncilRuns ?? 0}/${verifyCouncilCap()}): no further verify council is bought; this verification is recorded from the executed-check evidence alone, without council adjudication. ` +
+        ? `Verify-council cap reached (${verifyCapCount}/${verifyCouncilCap()}): no further verify council is bought for this run. ` +
+          (effectivePassed
+            ? "The newest council passed; that verdict stands. "
+            : `The newest council's verdict (${verifyCapLastVerdict ?? "none on record"}) is NOT converted into a pass: its concerns stay OPEN and are listed below. `) +
           (verifyCapPolicy === "stop"
-            ? "Stop and report this to the user (the unadjudicated verification is stated, not hidden)."
-            : "Proceed, and state in the report that the goal check was not council-adjudicated after the cap.")
+            ? "Stop and report this to the user, naming the open concerns."
+            : effectivePassed
+              ? "Proceed."
+              : "Proceed with the open concerns stated as open in the report; do not claim the goal verified.")
         : "";
+      const verifyCapNextAction = verifyCapReached
+        ? verifyCapPolicy === "stop"
+          ? "stop_and_report"
+          : effectivePassed
+            ? "proceed"
+            : "proceed_with_open_items"
+        : undefined;
+      const councilBudgetNote = [
+        verifyCostLine,
+        verifyBudgetStop
+          ? `Council budget stop: optional steps skipped (${verifyBudgetStop.skipped.join(", ")}); this review is bounded, not exhaustive.`
+          : "",
+      ].filter(Boolean);
       const concernBlock =
         (verifyCapReached ? `\n\n## Verify council\n${verifyCapMessage}` : "") +
+        (councilBudgetNote.length ? `\n\n## Verify council cost\n${councilBudgetNote.join("\n")}` : "") +
         (deliverableConcerns.length
           ? `\n\n## Host deliverable check (unmet; measured from git and the filesystem)\n${deliverableConcerns.map((c) => `- ${c}`).join("\n")}`
           : "") +
         (councilConcerns.length ? `\n\n## Council concerns\n${councilConcerns.map((c) => `- ${c}`).join("\n")}` : "");
-      if (input.evidence?.trim() || councilConcerns.length || deliverableConcerns.length) {
+      if (input.evidence?.trim() || councilConcerns.length || deliverableConcerns.length || verifyCapReached) {
         writeFileSync(
           planningArtifact(cwd, "VERIFY.md"),
           `${verdictLine}\n\n${input.evidence?.trim() ?? ""}${concernBlock}\n`,
@@ -915,11 +965,13 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           : {}),
         ...(verifyCapReached
           ? {
-              verifyCouncilCap: { count: reviewBudget.verifyCouncilRuns ?? 0, cap: verifyCouncilCap() },
-              nextAction: verifyCapPolicy === "stop" ? "stop_and_report" : "proceed",
+              verifyCouncilCap: { count: verifyCapCount, cap: verifyCouncilCap() },
+              nextAction: verifyCapNextAction,
               message: verifyCapMessage,
             }
           : {}),
+        ...(verifyCostLine ? { councilCost: verifyCostLine } : {}),
+        ...(verifyBudgetStop ? { councilBudgetStop: verifyBudgetStop } : {}),
         ...(deliverableConcerns.length
           ? {
               deliverableRefusals: deliverableConcerns,

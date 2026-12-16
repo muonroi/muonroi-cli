@@ -419,6 +419,9 @@ export function workerPromptSchemaIssues(
 export class StreamRunner {
   constructor(private deps: StreamRunnerDeps) {}
 
+  /** FC3 — usage this run recorded (see `run`); undefined until a stream finishes. */
+  private billedUsage?: { modelId: string; inputTokens: number; outputTokens: number; cachedInputTokens: number };
+
   /**
    * Phase 1 — resolve agent kind, prepare verify sandbox, spawn child Bash,
    * wrap tools, resolve runtime, build prompt + messages, merge MCP tools.
@@ -1676,6 +1679,12 @@ export class StreamRunner {
           0;
         const cacheCreationTokens =
           asNumber(details?.cacheWriteTokens) ?? asNumber(raw?.cache_creation_input_tokens) ?? 0;
+        this.billedUsage = {
+          modelId: childRuntime.modelId,
+          inputTokens: (this.billedUsage?.inputTokens ?? 0) + (asNumber(tu.inputTokens) ?? 0),
+          outputTokens: (this.billedUsage?.outputTokens ?? 0) + (asNumber(tu.outputTokens) ?? 0),
+          cachedInputTokens: (this.billedUsage?.cachedInputTokens ?? 0) + cacheReadTokens,
+        };
         this.deps.recordUsage(
           { ...totalUsage, cacheReadTokens, cacheCreationTokens },
           "task",
@@ -2182,6 +2191,18 @@ export class StreamRunner {
    * transient-error re-throw + G1 diagnostic dump + MCP teardown.
    */
   async run(request: TaskRequest, onActivity?: (detail: string) => void, signal?: AbortSignal): Promise<ToolResult> {
+    const result = await this.runUnbilled(request, onActivity, signal);
+    // FC3 — hand the run's own per-call usage (the same figures `recordUsage` just wrote to the
+    // session) to the caller, so a council that delegated work to this sub-agent can attribute
+    // its spend. Informational only: nothing re-records it.
+    return this.billedUsage ? { ...result, usage: { ...this.billedUsage } } : result;
+  }
+
+  private async runUnbilled(
+    request: TaskRequest,
+    onActivity?: (detail: string) => void,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
     const outcome = await this.setup(request, onActivity, signal);
     if (outcome.kind === "short-circuit") {
       // No try/finally needed — setup didn't open MCP if it short-circuited

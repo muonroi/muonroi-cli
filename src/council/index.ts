@@ -3383,6 +3383,7 @@ export async function* runCouncil(
   // (idle at the composer, no error). A sub-step must not emit them: skip both so
   // the generator returns cleanly and the sprint runner proceeds to implementation.
   if (!options?.sprintPlanningMode) {
+    const bannerCostLine = councilCostLine();
     yield {
       type: "content",
       content:
@@ -3390,7 +3391,7 @@ export async function* runCouncil(
         `> Council stats: ${stats.calls} API calls, ${(totalMs / 1000).toFixed(1)}s total, ` +
         `${active.length} participants, ${debateState.roundCount} rounds\n` +
         `> Phases: ${stats.phases.map((p) => `${p.name}=${(p.durationMs / 1000).toFixed(1)}s`).join(", ")}\n` +
-        (councilCostLine() ? `> ${councilCostLine()}\n` : ""),
+        (bannerCostLine ? `> ${bannerCostLine}\n` : ""),
     };
 
     yield { type: "done" };

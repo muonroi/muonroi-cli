@@ -1695,3 +1695,37 @@ describe("StreamRunner — DI surface", () => {
     });
   });
 });
+
+describe("sub-agent run reports its own usage (FC3: councils attribute isolated research / grounding-verify)", () => {
+  it("attaches the figures it recorded to the session as `usage`, with the model that ran", async () => {
+    const recorded: Array<{ inputTokens?: number; outputTokens?: number }> = [];
+    const handle = installMockModel({
+      fixture: { stream: [textOnlyStream("Findings.", { inputTokens: 1200, outputTokens: 80 })] },
+    });
+    try {
+      const result = await new StreamRunner(
+        makeDeps({ recordUsage: (usage) => recorded.push(usage as { inputTokens?: number; outputTokens?: number }) }),
+      ).run({ agent: "explore", description: "usage probe", prompt: "Say hi" });
+      expect(result.success).toBe(true);
+      expect(recorded).toHaveLength(1);
+      expect(result.usage).toMatchObject({
+        modelId: expect.any(String),
+        inputTokens: recorded[0]!.inputTokens,
+        outputTokens: recorded[0]!.outputTokens,
+      });
+      expect(result.usage?.inputTokens).toBe(1200);
+      expect(result.usage?.outputTokens).toBe(80);
+    } finally {
+      handle.uninstall();
+    }
+  });
+
+  it("a short-circuited run (nothing billed) has no usage", async () => {
+    const result = await new StreamRunner(makeDeps()).run({
+      agent: "no-such-agent" as never,
+      description: "x",
+      prompt: "x",
+    });
+    expect(result.usage).toBeUndefined();
+  });
+});

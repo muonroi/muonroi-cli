@@ -659,6 +659,136 @@ export function rewriteSafetyApprovedToolResults<T extends { role: string; conte
 }
 
 /**
+ * Run a workflow review council (plan review / verify review) inline and hand back what the
+ * host needs to judge it: the synthesis, the leader fallbacks it recorded (F3: degraded),
+ * and what it spent plus the optional work its budget skipped (FC3: NOT degraded).
+ * A plain string means "no record to report". Exported for testing.
+ */
+export async function runWorkflowReviewCouncil(
+  deps: Pick<MessageProcessorDeps, "runCouncilV2" | "councilManager">,
+  topic: string,
+  councilSignal: AbortSignal | undefined,
+  callSignal: AbortSignal | undefined,
+  synthesisOutputContract?: string,
+): Promise<
+  | string
+  | {
+      synthesis: string;
+      degraded?: import("../council/types.js").CouncilDegradedStep[];
+      cost?: import("../council/types.js").CouncilCost;
+      budgetStop?: import("../council/types.js").CouncilBudgetStop;
+    }
+> {
+  callSignal?.throwIfAborted();
+  // Reset before draining so a generator that throws BEFORE setting synthesis
+  // (orchestrator.setLastSynthesis) cannot return a STALE synthesis from a prior council run.
+  deps.councilManager.setLastSynthesis(null);
+  // F3 — the plan review must know when the council's leader steps fell back; the synthesis
+  // text alone cannot say so.
+  let councilDegraded: import("../council/types.js").CouncilDegradedStep[] = [];
+  // FC3 — what the review spent and the optional work its budget skipped (NOT degraded).
+  let councilCost: import("../council/types.js").CouncilCost | undefined;
+  let councilBudgetStop: import("../council/types.js").CouncilBudgetStop | undefined;
+  const gen = deps.runCouncilV2(topic, {
+    infrastructure: true,
+    abortSignal: councilSignal,
+    skipClarification: true,
+    skipPil: true,
+    synthesisOutputContract,
+    // R35 — workflow council (plan / verify review): fixed output language.
+    languagePolicy: "fixed",
+    userModelMessage: { role: "user", content: `/council ${topic}` },
+    // Model-callable debate: no human is at the composer mid-tool-call (suppressPreDebateCards)
+    // and the synthesis is returned to the model as the tool result so the model decides the
+    // follow-up (suppressPostDebate) — same as convene_council.
+    suppressPreDebateCards: true,
+    suppressPostDebate: true,
+    onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
+      councilDegraded = record.degraded ?? [];
+      councilCost = record.cost;
+      councilBudgetStop = record.budgetStop;
+    },
+  });
+  // Capture a tail of content chunks so an empty-synthesis failure (provider unreachable /
+  // sub-phase fail-open / abort — all of which yield a content hint then `return null`)
+  // surfaces a real reason in the log instead of a silent "".
+  let lastContentHint = "";
+  for await (const chunk of gen) {
+    callSignal?.throwIfAborted();
+    const text = (chunk as { type?: string; content?: string })?.content;
+    if ((chunk as { type?: string })?.type === "content" && typeof text === "string" && text.trim()) {
+      lastContentHint = text.trim().slice(-200);
+    }
+  }
+  callSignal?.throwIfAborted();
+  const synthesis = deps.councilManager.lastSynthesis ?? "";
+  if (!synthesis.trim()) {
+    // No-Silent-Catch: the debate produced no synthesis. plan-council will retry then fall back
+    // to the perspective path — log why here so the failure is diagnosable remotely.
+    console.error(
+      `[tool-engine] plan-review runDebate returned empty synthesis` +
+        `${lastContentHint ? ` (last council chunk: ${lastContentHint})` : ""}`,
+    );
+  }
+  return councilDegraded.length > 0 || councilCost || councilBudgetStop
+    ? {
+        synthesis,
+        ...(councilDegraded.length > 0 ? { degraded: councilDegraded } : {}),
+        ...(councilCost ? { cost: councilCost } : {}),
+        ...(councilBudgetStop ? { budgetStop: councilBudgetStop } : {}),
+      }
+    : synthesis;
+}
+
+/**
+ * Run the agent-convened council (convene_council) and return the text spliced back as the
+ * tool result: the synthesis plus the one-line council cost (FC3), or the "could not
+ * produce a conclusion" fallback. Exported so the splice value is testable without
+ * driving the whole turn loop.
+ *
+ * The terminal `done` runCouncilV2 emits is filtered: letting it through would finalize the
+ * UI turn BEFORE the caller restarts streamText, so the model's post-council continuation
+ * would be orphaned/invisible (live-caught: council ran, synthesis produced, no final
+ * answer rendered). The caller continues the SAME turn itself.
+ */
+export async function* runConveneCouncil(
+  deps: Pick<MessageProcessorDeps, "runCouncilV2" | "councilManager">,
+  userMessage: string,
+  args: {
+    observer?: ProcessMessageObserver;
+    userModelMessage: ModelMessage;
+    externalTopic: boolean;
+    reason?: string;
+  },
+): AsyncGenerator<StreamChunk, { synthesis: string | null; spliceValue: string }, unknown> {
+  let costLine = "";
+  for await (const chunk of deps.runCouncilV2(userMessage, {
+    // convene_council: the model called this mid-turn with no human waiting at the composer,
+    // and the synthesis is spliced back as the tool result for the model to reason about.
+    // Both suppressions stay on — behaviour unchanged by the C2 split.
+    suppressPreDebateCards: true,
+    suppressPostDebate: true,
+    skipClarification: true,
+    skipPil: true,
+    observer: args.observer,
+    userModelMessage: args.userModelMessage,
+    externalTopic: args.externalTopic,
+    onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
+      costLine = formatCouncilCostLine(record.cost, record.budgetStop);
+    },
+  })) {
+    if ((chunk as { type?: string }).type === "done") continue;
+    yield chunk;
+  }
+  const synthesis = deps.councilManager.lastSynthesis;
+  const spliceValue =
+    synthesis && synthesis.trim().length > 0
+      ? appendCouncilCostLine(synthesis, costLine)
+      : `[Council could not produce a conclusion${args.reason ? ` for: ${args.reason}` : ""}. Proceed using your own judgment.]`;
+  return { synthesis, spliceValue };
+}
+
+/**
  * Replace the `result` value of a single tool-result part (matched by
  * toolCallId) in an AI-SDK message history, in place, preserving the
  * tool-call/tool-result pairing. Used by the convene_council path to splice the
@@ -1248,60 +1378,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           askUser: deps.askUser,
           resolveAskUserJobTitle: deps.resolveAskUserJobTitle,
           enterIdeal: deps.enterIdeal,
-          runDebate: async (topic: string, abortSignal?: AbortSignal, synthesisOutputContract?: string) => {
-            abortSignal?.throwIfAborted();
-            // Reset before draining so a generator that throws BEFORE setting
-            // synthesis (orchestrator.setLastSynthesis) cannot return a STALE
-            // synthesis from a prior council run.
-            deps.councilManager.setLastSynthesis(null);
-            // F3 — the plan review must know when the council's leader steps
-            // fell back; the synthesis text alone cannot say so.
-            let councilDegraded: import("../council/types.js").CouncilDegradedStep[] = [];
-            const gen = deps.runCouncilV2(topic, {
-              infrastructure: true,
-              abortSignal: combineAbortSignals(signal, abortSignal),
-              skipClarification: true,
-              skipPil: true,
+          runDebate: (topic: string, abortSignal?: AbortSignal, synthesisOutputContract?: string) =>
+            runWorkflowReviewCouncil(
+              deps,
+              topic,
+              combineAbortSignals(signal, abortSignal),
+              abortSignal,
               synthesisOutputContract,
-              // R35 — workflow council (plan / verify review): fixed output language.
-              languagePolicy: "fixed",
-              userModelMessage: { role: "user", content: `/council ${topic}` },
-              // Model-callable debate: no human is at the composer mid-tool-call
-              // (suppressPreDebateCards) and the synthesis is returned to the
-              // model as the tool result so the model decides the follow-up
-              // (suppressPostDebate) — same as convene_council. Both stay on:
-              // this call site's behaviour is unchanged by the C2 flag split.
-              suppressPreDebateCards: true,
-              suppressPostDebate: true,
-              onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
-                councilDegraded = record.degraded ?? [];
-              },
-            });
-            // Capture a tail of content chunks so an empty-synthesis failure
-            // (provider unreachable / sub-phase fail-open / abort — all of which
-            // yield a content hint then `return null`) surfaces a real reason in
-            // the log instead of a silent "".
-            let lastContentHint = "";
-            for await (const chunk of gen) {
-              abortSignal?.throwIfAborted();
-              const text = (chunk as { type?: string; content?: string })?.content;
-              if ((chunk as { type?: string })?.type === "content" && typeof text === "string" && text.trim()) {
-                lastContentHint = text.trim().slice(-200);
-              }
-            }
-            abortSignal?.throwIfAborted();
-            const synthesis = deps.councilManager.lastSynthesis ?? "";
-            if (!synthesis.trim()) {
-              // No-Silent-Catch: the debate produced no synthesis. plan-council
-              // will retry then fall back to the perspective path — log why here
-              // so the failure is diagnosable remotely.
-              console.error(
-                `[tool-engine] plan-review runDebate returned empty synthesis` +
-                  `${lastContentHint ? ` (last council chunk: ${lastContentHint})` : ""}`,
-              );
-            }
-            return councilDegraded.length > 0 ? { synthesis, degraded: councilDegraded } : synthesis;
-          },
+            ),
         });
         // Top-level cumulative cap state. We accumulate the raw tool set
         // (base + MCP + PIL response tools) across the assembly below,
@@ -4413,8 +4497,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 continue; // re-enter with the suggestion as the tool result
               }
               conveneRunsThisTurn++;
-              // FC3 — the council's spend, appended to the synthesis the model reads.
-              let conveneCostLine = "";
               yield { type: "content", content: "\n[Convening the council…]\n" };
               // Filter the terminal `done` runCouncilV2 emits on its
               // non-continuation path (orchestrator.ts ~2274): letting it through
@@ -4423,32 +4505,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // (live-caught: council ran, synthesis produced, but no final answer
               // rendered). We continue the SAME turn ourselves via the splice +
               // `continue` restart, so the council's `done` must not propagate.
-              for await (const chunk of deps.runCouncilV2(userMessage, {
-                // convene_council: the model called this mid-turn with no human
-                // waiting at the composer, and the synthesis is spliced back as
-                // the tool result for the model to reason about. Both
-                // suppressions stay on — behaviour unchanged by the C2 split.
-                suppressPreDebateCards: true,
-                suppressPostDebate: true,
-                skipClarification: true,
-                skipPil: true,
+              const { synthesis, spliceValue } = yield* runConveneCouncil(deps, userMessage, {
                 observer,
                 userModelMessage,
                 // Gate A — thread the main turn's already-classified scope so
                 // runCouncil skips a redundant self-classify round-trip.
                 externalTopic: pilCtx.scopeKind === "external",
-                onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
-                  conveneCostLine = formatCouncilCostLine(record.cost, record.budgetStop);
-                },
-              })) {
-                if ((chunk as { type?: string }).type === "done") continue;
-                yield chunk;
-              }
-              const synthesis = deps.councilManager.lastSynthesis;
-              const spliceValue =
-                synthesis && synthesis.trim().length > 0
-                  ? appendCouncilCostLine(synthesis, conveneCostLine)
-                  : `[Council could not produce a conclusion${req?.reason ? ` for: ${req.reason}` : ""}. Proceed using your own judgment.]`;
+                reason: req?.reason ?? undefined,
+              });
               if (!synthesis || synthesis.trim().length === 0) {
                 logger.warn("orchestrator", "convene: council returned no synthesis", { reason: req?.reason ?? null });
               }

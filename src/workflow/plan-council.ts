@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { formatCouncilCostLine } from "../council/cost.js";
 import { degradedPhases, degradingSteps, hasDegradingStep } from "../council/degraded.js";
 import { resolvePlanCouncilLeader } from "../council/leader.js";
-import type { CouncilDegradedStep } from "../council/types.js";
+import type { CouncilBudgetStop, CouncilCost, CouncilDegradedStep } from "../council/types.js";
 import type { ToolResult } from "../types/index.js";
 import { buildCouncilContextBundle, type CouncilContextBundle } from "./council-context.js";
 import { getPlanReviewDebateRetries } from "./flags.js";
@@ -47,6 +48,10 @@ export interface PerspectiveResult {
 export interface PlanDebateResult {
   synthesis: string;
   degraded?: CouncilDegradedStep[];
+  /** FC3 — what the council spent. */
+  cost?: CouncilCost;
+  /** FC3 — optional steps its budget skipped (NOT degraded). */
+  budgetStop?: CouncilBudgetStop;
 }
 
 export interface PlanCouncilResult {
@@ -70,6 +75,10 @@ export interface PlanCouncilResult {
   verdictSource?: VerdictSource;
   /** True when no structured verdict could be extracted (debate path). */
   verdictParseFailed?: boolean;
+  /** FC3 — `Council cost: $X.XX (cache Y%)` (+ budget stop) for the debate that produced this review. */
+  councilCost?: string;
+  /** FC3 — the review ran under a council budget stop (optional work skipped). NOT degraded. */
+  budgetStop?: CouncilBudgetStop;
 }
 
 export type RunPerspectiveFn = (prompt: string, perspective: PlanPerspective) => Promise<string>;
@@ -238,6 +247,7 @@ function recordConvergenceRound(
   reviewId: string,
   verdict: PerspectiveVerdict | "pass",
   openBlocking: Array<{ id: string; claim: string }>,
+  budgetStop?: CouncilBudgetStop,
 ): void {
   try {
     recordReviewRound(cwd, {
@@ -245,6 +255,7 @@ function recordConvergenceRound(
       planDigest: currentPlanDigest(cwd),
       verdict: verdict === "approve" ? "pass" : verdict,
       openBlocking,
+      ...(budgetStop ? { budgetStop } : {}),
     });
   } catch (err) {
     console.error(`[flow] plan-review round ${reviewId} not recorded for convergence: ${(err as Error).message}`);
@@ -408,6 +419,8 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
     const maxRetries = getPlanReviewDebateRetries();
     let synthesis = "";
     let degradedSteps: CouncilDegradedStep[] = [];
+    let debateCost: CouncilCost | undefined;
+    let debateBudgetStop: CouncilBudgetStop | undefined;
     let lastDebateError: string | undefined;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       opts.abortSignal?.throwIfAborted();
@@ -415,6 +428,8 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
         const out = await opts.runDebate(topic, VERDICT_OUTPUT_CONTRACT);
         synthesis = (typeof out === "string" ? out : out?.synthesis) ?? "";
         degradedSteps = typeof out === "string" ? [] : (out?.degraded ?? []);
+        debateCost = typeof out === "string" ? undefined : out?.cost;
+        debateBudgetStop = typeof out === "string" ? undefined : out?.budgetStop;
       } catch (err) {
         lastDebateError = (err as Error).message;
         console.error(`[flow] plan-review debate threw (attempt ${attempt + 1}/${maxRetries + 1}): ${lastDebateError}`);
@@ -484,6 +499,13 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
 
       const planReviewPath = planningArtifact(cwd, "PLAN-REVIEW.md");
       const planVerifyPath = planningArtifact(cwd, "PLAN-VERIFY.md");
+      // FC3 — the review's spend, and (when its budget skipped optional work) which steps, so
+      // admission can see a bounded review. A budget stop is not degraded: the verdict stands.
+      const costLine = formatCouncilCostLine(debateCost, debateBudgetStop);
+      const budgetNote = debateBudgetStop
+        ? `Council budget stop: optional steps skipped (${debateBudgetStop.skipped.join(", ")}); this review is bounded, not exhaustive.`
+        : "";
+      const costLines = [costLine, budgetNote].filter(Boolean);
 
       const reviewContent = [
         "# PLAN-REVIEW",
@@ -492,6 +514,7 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
         `Revision cycle: ${revisionCycle}`,
         `reviewId: ${reviewId}`,
         `Verdict source: ${source}${parseFailed ? " (parse failed — forced revise)" : ""}`,
+        ...costLines,
         "",
         "## Council Debate Synthesis",
         "",
@@ -521,6 +544,13 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
         `verdictSource: ${source}`,
         `verdictParseFailed: ${parseFailed ? "yes" : "no"}`,
         `verdictOwner: ${opts.mainAssessment ? "main" : "council"}`,
+        ...(debateBudgetStop
+          ? [
+              `councilBudgetStop: ${debateBudgetStop.skipped.join(", ")}`,
+              `councilBudgetUsd: ${debateBudgetStop.budgetUsd}`,
+            ]
+          : []),
+        ...costLines,
         ...(opts.mainAssessment?.revalidation
           ? [
               "admissionMethod: independent-plan-revalidation",
@@ -580,6 +610,7 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
           ledger.entries
             .filter((e) => e.state === "open" && e.finding.severity === "blocking" && raisedOpen.has(e.finding.id))
             .map((e) => ({ id: e.finding.id, claim: e.finding.claim })),
+          debateBudgetStop,
         );
       }
 
@@ -599,6 +630,8 @@ export async function runPlanCouncil(opts: PlanCouncilOpts): Promise<PlanCouncil
         verdictParseFailed: parseFailed,
         reviewId,
         concerns,
+        ...(costLine ? { councilCost: costLine } : {}),
+        ...(debateBudgetStop ? { budgetStop: debateBudgetStop } : {}),
       };
     }
   }
