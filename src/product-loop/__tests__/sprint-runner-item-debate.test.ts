@@ -44,7 +44,7 @@ vi.mock("../plan-adherence-review.js", async (importOriginal) => {
   };
 });
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -379,5 +379,111 @@ describe("C5 — item-debate ruling calls are cost-attributable", () => {
     // this new one shadows an existing prompt's role.
     expect(detectRoleFromSystem("You are the leader of the council debate.")).toBe("leader");
     expect(detectRoleFromSystem("You judge whether a code change works against the goal.")).toBe("judge");
+  });
+});
+
+/**
+ * F3b — a degraded council (leader control steps fell back to defaults) must not
+ * steer an autonomous sprint. Planning: the sprint halts with a rerun-required
+ * error and the degraded plan is NOT persisted (a rerun would otherwise reuse it).
+ * Item debate: the record says "degraded", no ruling is requested or applied, and
+ * the next sprint's focus carries the rerun-required note. /ideal stays uncapped.
+ */
+describe("F3b — degraded councils on the /ideal sprint path", () => {
+  const DEGRADED = [
+    { phase: "panel_select", reason: "insufficient_quota", severity: "degraded" as const },
+    { phase: "plan_debate", reason: "502", severity: "degraded" as const },
+  ];
+
+  function mockCouncil(opts: { planDegraded?: typeof DEGRADED; itemDegraded?: typeof DEGRADED }) {
+    (runCouncil as any).mockImplementation(async function* (
+      _topic: string,
+      _sessionModelId: string,
+      _messages: unknown[],
+      _runId: string,
+      _llm: unknown,
+      _respondToQuestion: unknown,
+      _respondToPreflight: unknown,
+      _processMessageFn: unknown,
+      options: { perRoundFocus?: readonly ItemDebateFocus[]; councilStats?: { degraded?: unknown } } | undefined,
+    ) {
+      if (options?.perRoundFocus && options.perRoundFocus.length > 0) {
+        yield {
+          type: "council_round",
+          councilRound: {
+            round: 1,
+            state: "done",
+            itemId: options.perRoundFocus[0]!.id,
+            participants: ["Engineer"],
+            pairCount: 1,
+            emergent: false,
+          },
+        };
+        if (options.councilStats && opts.itemDegraded) options.councilStats.degraded = opts.itemDegraded;
+        return "item debate synthesis";
+      }
+      yield { type: "content", content: "council planning..." };
+      if (options?.councilStats && opts.planDegraded) options.councilStats.degraded = opts.planDegraded;
+      return PLAN_SYNTHESIS_TEXT;
+    });
+  }
+
+  it("a degraded planning council halts the sprint with a rerun-required error and persists no plan", async () => {
+    mockCouncil({ planDegraded: DEGRADED });
+    const ctx = makeCtx();
+
+    const { result, error, chunks } = await drain(
+      runSprint({ sprintN: 1, ctx, productSpec: makeSpec(), roleAssignments: NO_ROLES, history: [] }),
+    );
+
+    expect(result).toBeUndefined();
+    expect((error as Error).message).toContain("council degraded (panel_select, plan_debate) — rerun required");
+    // No implementation stage ran on the degraded plan.
+    expect(ctx.processMessageFn).not.toHaveBeenCalled();
+    const text = chunks.map((c: any) => c.content ?? "").join("");
+    expect(text).not.toContain("Implementation");
+    // The degraded plan was not persisted for reuse.
+    expect(existsSync(join(testFlowDir, "runs", ctx.runId, "sprint-1-plan.md"))).toBe(false);
+  });
+
+  it("a recovered-only planning council is healthy: the sprint proceeds", async () => {
+    mockCouncil({ planDegraded: [{ phase: "research_need", reason: "blip", severity: "recovered" }] as any });
+    const ctx = makeCtx();
+    const { result, error } = await drain(
+      runSprint({ sprintN: 1, ctx, productSpec: makeSpec(), roleAssignments: NO_ROLES, history: [] }),
+    );
+    expect(error).toBeUndefined();
+    expect(result).toBeDefined();
+  });
+
+  it("a degraded item-debate council: record says degraded, no ruling asked, plan untouched, nextFocus says rerun", async () => {
+    mockCouncil({ itemDegraded: DEGRADED });
+    const generate = vi.fn(async () =>
+      JSON.stringify({ ruling: "tighten", changeKind: "criterion", change: { criterionText: "curl returns 200" } }),
+    );
+    const ctx = makeCtx({ llm: { generate, research: vi.fn(async () => "research") } });
+    await writeSprintPlanArtifact(testFlowDir, ctx.runId, makeVagueTaskPlan(ctx.runId, 1));
+
+    const { result, error, chunks } = await drain(
+      runSprint({ sprintN: 1, ctx, productSpec: makeSpec(), roleAssignments: NO_ROLES, history: [] }),
+    );
+    expect(error).toBeUndefined();
+
+    const record = await readSprintItemDebate(testFlowDir, ctx.runId, 1);
+    expect(record!.stopReason).toBe("degraded");
+    expect(record!.items).toEqual([]);
+    expect(record!.errorMessage).toBe("council degraded (panel_select, plan_debate) — rerun required");
+    expect(record!.degraded?.map((s) => s.phase)).toEqual(["panel_select", "plan_debate"]);
+
+    const plan = await readSprintPlanArtifact(testFlowDir, ctx.runId, 1);
+    expect(plan!.tasks[0]!.doneCriterion).toBe("");
+
+    // The sprint verdict is untouched and the degraded debate is surfaced, not counted as progress.
+    expect(result!.scoreAfter).toBe(0.4);
+    expect(result!.nextFocus).toContain("council degraded (panel_select, plan_debate) — rerun required");
+    expect(result!.nextFocus ?? "").not.toContain("Item-debate rulings for next sprint");
+    const text = chunks.map((c: any) => c.content ?? "").join("");
+    expect(text).toContain("[item-debate]");
+    expect(text).toContain("rerun required");
   });
 });

@@ -3119,6 +3119,9 @@ export async function* runCouncil(
   );
   const recordCost = councilCostNow();
   const recordBudgetStop = budgetGuard.stop();
+  // F3b — hand the same steps to callers that pass `councilStats` but no `onCouncilRecord`
+  // (the /ideal sprint planning and item-debate councils), so they can refuse a degraded run.
+  stats.degraded = [...degraded];
   const councilRecord: import("./types.js").CouncilMemoryRecord = {
     topic,
     spec,

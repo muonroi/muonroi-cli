@@ -88,6 +88,39 @@ describe("convene_council result carries the council cost line", () => {
   });
 });
 
+describe("F3c — convene_council result shows the DEGRADED marker", () => {
+  const steps = [
+    { phase: "panel_select", reason: "insufficient_quota", severity: "degraded" as const },
+    { phase: "research_need", reason: "blip", severity: "recovered" as const },
+  ];
+
+  it("prefixes the spliced result with `DEGRADED: <steps>` (degrading phases only) when the record is degraded", async () => {
+    const { value } = await drain(
+      runConveneCouncil(fakeDeps({ degraded: steps, cost: COST }, "The synthesis."), "topic", {
+        userModelMessage,
+        externalTopic: false,
+      }),
+    );
+    expect(value.spliceValue.startsWith("DEGRADED: panel_select")).toBe(true);
+    expect(value.spliceValue).not.toContain("research_need");
+    expect(value.spliceValue).toContain("The synthesis.");
+    expect(value.spliceValue).toContain("Council cost: $0.97");
+  });
+
+  it("a healthy, recovered-only or budget-stopped council has no DEGRADED line", async () => {
+    for (const record of [
+      { cost: COST },
+      { degraded: [steps[1]!], cost: COST },
+      { cost: COST, budgetStop: { atUsd: 2.6, budgetUsd: 2.5, skipped: ["mid_research"] } },
+    ]) {
+      const { value } = await drain(
+        runConveneCouncil(fakeDeps(record, "The synthesis."), "topic", { userModelMessage, externalTopic: false }),
+      );
+      expect(value.spliceValue).not.toContain("DEGRADED");
+    }
+  });
+});
+
 describe("inline plan/verify review council hands cost + budgetStop to the review", () => {
   it("returns cost and budgetStop beside the synthesis, and does not invent a degraded marker", async () => {
     const budgetStop = { atUsd: 2.6, budgetUsd: 2.5, skipped: ["grounding_verify"] };

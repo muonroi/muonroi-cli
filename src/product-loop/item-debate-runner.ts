@@ -45,10 +45,17 @@
  * text from the transcript" rather than an invented stance.
  */
 
+import { degradedPhases, degradingSteps, hasDegradingStep } from "../council/degraded.js";
 import { runCouncil } from "../council/index.js";
 import { buildItemDebateFocus, buildItemDebateTopic } from "../council/item-debate-topic.js";
 import { resolveLeaderModel } from "../council/leader.js";
-import type { CouncilLLM, CouncilStats, PreflightResponder, QuestionResponder } from "../council/types.js";
+import type {
+  CouncilDegradedStep,
+  CouncilLLM,
+  CouncilStats,
+  PreflightResponder,
+  QuestionResponder,
+} from "../council/types.js";
 import type { CouncilRoundRecord, CouncilStanceMark, CouncilStanceRow, StreamChunk } from "../types/index.js";
 import { isContextRailEnabled } from "../workflow/flags.js";
 import { criterionIdFromText } from "./criteria-seed.js";
@@ -222,7 +229,7 @@ export interface RunItemDebateArgs {
   abortSignal?: AbortSignal;
 }
 
-export type ItemDebateStopReason = "no_items" | "disabled" | "completed" | "error";
+export type ItemDebateStopReason = "no_items" | "disabled" | "completed" | "error" | "degraded";
 
 export interface ItemDebateRunResult {
   enabled: boolean;
@@ -232,6 +239,8 @@ export interface ItemDebateRunResult {
   selected: DebatableItem[];
   leaderModelId?: string;
   errorMessage?: string;
+  /** F3b — set only with `stopReason: "degraded"`: the council's leader-fallback steps. */
+  degraded?: CouncilDegradedStep[];
   /** `runCouncil`'s own call count for the scoped debate (via `councilStats`,
    * the same shared-stats pattern the sprint-planning call site uses so
    * `stats.calls` is accurate — Phase 14 CQ-01). Does NOT include the
@@ -557,6 +566,28 @@ export async function* runItemDebate(
       }
       yield chunk;
       step = await gen.next();
+    }
+
+    // F3b — a council whose leader steps fell back to defaults ran on a default roster and
+    // generic stances; its rounds must not steer the sprint. Stop here: no ruling call is
+    // made (nothing spent on a verdict we would refuse) and the caller records the stop.
+    // No spend cap is involved — /ideal stays unlimited; the debate above already ran.
+    if (hasDegradingStep(itemDebateCouncilStats.degraded)) {
+      const steps = degradingSteps(itemDebateCouncilStats.degraded);
+      const message = `council degraded (${degradedPhases(itemDebateCouncilStats.degraded).join(", ")}) — rerun required`;
+      console.error(`[item-debate-runner] ${message} (run ${args.runId}); no ruling requested`);
+      return {
+        enabled: true,
+        triggered: true,
+        stopReason: "degraded",
+        items: [],
+        selected,
+        leaderModelId,
+        errorMessage: message,
+        degraded: steps,
+        debateCalls: itemDebateCouncilStats.calls,
+        escalation: itemDebateCouncilStats.escalation,
+      };
     }
 
     const items: SprintItemDebateItemRecord[] = [];

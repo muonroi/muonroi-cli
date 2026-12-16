@@ -8,7 +8,7 @@
  * confidence cap and the visible DEGRADED line.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CouncilMemoryRecord } from "../types.js";
+import type { CouncilMemoryRecord, CouncilStats } from "../types.js";
 
 vi.mock("../../storage/index", () => ({
   appendSystemMessage: vi.fn(),
@@ -125,7 +125,10 @@ type Chunk = {
   councilQuestion?: { phase?: string; options: Array<{ label: string; description: string }>; defaultIndex: number };
 };
 
-async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: boolean; answer?: string } = {}) {
+async function runOnce(
+  llm: ReturnType<typeof buildLLM>,
+  opts: { postDebate?: boolean; answer?: string; councilStats?: CouncilStats } = {},
+) {
   const { runCouncil } = await import("../index.js");
   const onCouncilRecord = vi.fn(async (_record: CouncilMemoryRecord) => {});
   const onPostDebateAction = vi.fn();
@@ -149,7 +152,13 @@ async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: bo
     },
     opts.postDebate
       ? { skipClarification: true, suppressPreDebateCards: true, onCouncilRecord, onPostDebateAction }
-      : { skipClarification: true, suppressPreDebateCards: true, suppressPostDebate: true, onCouncilRecord },
+      : {
+          skipClarification: true,
+          suppressPreDebateCards: true,
+          suppressPostDebate: true,
+          onCouncilRecord,
+          ...(opts.councilStats ? { councilStats: opts.councilStats } : {}),
+        },
   );
   let step = await gen.next();
   while (!step.done) {
@@ -207,6 +216,21 @@ describe("F3 — degraded council record", () => {
       .map((c) => c.content ?? "")
       .join("");
     expect(visible).not.toContain("DEGRADED:");
+  });
+
+  it("F3b: the caller's CouncilStats carries the same degraded steps as the record (no onCouncilRecord needed)", async () => {
+    const councilStats: CouncilStats = { calls: 0, startMs: Date.now(), phases: [] };
+    const { record } = await runOnce(buildLLM({ panelSelectError: new Error("insufficient_quota") }), {
+      councilStats,
+    });
+    expect(record.degraded?.length).toBe(1);
+    expect(councilStats.degraded).toEqual(record.degraded);
+  });
+
+  it("F3b: a healthy run leaves stats.degraded empty", async () => {
+    const councilStats: CouncilStats = { calls: 0, startMs: Date.now(), phases: [] };
+    await runOnce(buildLLM(), { councilStats });
+    expect(councilStats.degraded ?? []).toEqual([]);
   });
 
   it("an old record without `degraded` renders no DEGRADED line", async () => {

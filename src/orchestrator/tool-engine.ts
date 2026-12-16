@@ -54,6 +54,7 @@ import { safeParseJSON } from "@ai-sdk/provider-utils";
 import { type ModelMessage, type StopCondition, stepCountIs, streamText, type ToolSet } from "ai";
 import { appendCouncilCostLine, formatCouncilCostLine } from "../council/cost.js";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
+import { formatDegradedLine } from "../council/degraded.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
 import { recordArtifact } from "../ee/artifact-cache.js";
 import { getCachedAuthToken, getCachedServerBaseUrl } from "../ee/auth.js";
@@ -762,6 +763,8 @@ export async function* runConveneCouncil(
   },
 ): AsyncGenerator<StreamChunk, { synthesis: string | null; spliceValue: string }, unknown> {
   let costLine = "";
+  // F3c — the model reads this result as the council's verdict; a degraded run must say so.
+  let degradedLine = "";
   for await (const chunk of deps.runCouncilV2(userMessage, {
     // convene_council: the model called this mid-turn with no human waiting at the composer,
     // and the synthesis is spliced back as the tool result for the model to reason about.
@@ -775,6 +778,7 @@ export async function* runConveneCouncil(
     externalTopic: args.externalTopic,
     onCouncilRecord: (record: import("../council/types.js").CouncilMemoryRecord) => {
       costLine = formatCouncilCostLine(record.cost, record.budgetStop);
+      degradedLine = formatDegradedLine(record.degraded);
     },
   })) {
     if ((chunk as { type?: string }).type === "done") continue;
@@ -783,7 +787,7 @@ export async function* runConveneCouncil(
   const synthesis = deps.councilManager.lastSynthesis;
   const spliceValue =
     synthesis && synthesis.trim().length > 0
-      ? appendCouncilCostLine(synthesis, costLine)
+      ? appendCouncilCostLine(degradedLine ? `${degradedLine}\n\n${synthesis}` : synthesis, costLine)
       : `[Council could not produce a conclusion${args.reason ? ` for: ${args.reason}` : ""}. Proceed using your own judgment.]`;
   return { synthesis, spliceValue };
 }

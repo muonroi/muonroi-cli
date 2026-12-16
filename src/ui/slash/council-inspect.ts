@@ -6,6 +6,8 @@
  * CQ-21
  */
 
+import { formatDegradedLine } from "../../council/degraded.js";
+import type { CouncilDegradedStep } from "../../council/types.js";
 import { getDatabase } from "../../storage/db.js";
 import { COUNCIL_SIGILS } from "../components/role-palette.js";
 import type { SlashHandler } from "./registry.js";
@@ -66,6 +68,8 @@ interface CouncilMemoryRecord {
     outputShape?: { kind: string };
     stances?: Array<{ name: string; lens: string }>;
   };
+  /** F3 — leader fallbacks; absent on records written before F3. */
+  degraded?: CouncilDegradedStep[];
 }
 
 interface MessageRow {
@@ -173,6 +177,9 @@ export const handleCouncilInspectSlash: SlashHandler = async (args) => {
   lines.push(
     `**Stats:** ${memoryRecord.stats.calls} API calls · ${(memoryRecord.stats.durationMs / 1000).toFixed(1)}s`,
   );
+  // F3c — same marker the live summary and the follow-up digest show.
+  const degradedLine = formatDegradedLine(memoryRecord.degraded);
+  if (degradedLine) lines.push(`**${degradedLine}** — leader control steps fell back to defaults; rerun required.`);
   lines.push("");
 
   // Participants

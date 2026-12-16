@@ -701,3 +701,69 @@ describe("runItemDebate — D8-followup budget split (debate share vs. ruling re
     expect(elapsed).toBeLessThan(2_000);
   });
 });
+
+/**
+ * F3b — a degraded item-debate council (leader steps fell back to defaults) must not
+ * steer the sprint: no ruling is requested, nothing is applied, the stop reason says so.
+ * No spend cap is involved — the debate itself already ran.
+ */
+describe("F3b — degraded item-debate council", () => {
+  function mockCouncilWithStats(
+    degraded: Array<{ phase: string; reason: string; severity?: "degraded" | "recovered" }>,
+  ) {
+    (runCouncil as any).mockImplementation(async function* (
+      _topic: string,
+      _sessionModelId: string,
+      _messages: unknown[],
+      _runId: string,
+      _llm: unknown,
+      _respondToQuestion: unknown,
+      _respondToPreflight: unknown,
+      _processMessageFn: unknown,
+      options: { perRoundFocus?: readonly ItemDebateFocus[]; councilStats?: { degraded?: unknown } } | undefined,
+    ) {
+      yield {
+        type: "council_round",
+        councilRound: {
+          round: 1,
+          state: "done",
+          itemId: options?.perRoundFocus?.[0]?.id,
+          participants: ["Engineer"],
+          pairCount: 1,
+          emergent: false,
+        },
+      };
+      if (options?.councilStats) options.councilStats.degraded = degraded;
+      return "debate synthesis";
+    });
+  }
+
+  it("stops with stopReason degraded, names the steps, requests no ruling and returns no items", async () => {
+    const generate = vi.fn(async () => JSON.stringify({ ruling: "x", changeKind: "none" }));
+    const args = baseArgs({ llm: { generate, research: vi.fn(async () => "") } });
+    mockCouncilWithStats([
+      { phase: "panel_select", reason: "insufficient_quota", severity: "degraded" },
+      { phase: "plan_debate", reason: "502" },
+    ]);
+
+    const result = await drain(runItemDebate(args));
+
+    expect(result.stopReason).toBe("degraded");
+    expect(result.items).toEqual([]);
+    expect(result.errorMessage).toBe("council degraded (panel_select, plan_debate) — rerun required");
+    expect(result.degraded?.map((s) => s.phase)).toEqual(["panel_select", "plan_debate"]);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("a recovered-only council is healthy: rulings are requested as before", async () => {
+    const generate = vi.fn(async () => JSON.stringify({ ruling: "fine", changeKind: "none" }));
+    const args = baseArgs({ llm: { generate, research: vi.fn(async () => "") } });
+    mockCouncilWithStats([{ phase: "research_need", reason: "blip", severity: "recovered" }]);
+
+    const result = await drain(runItemDebate(args));
+
+    expect(result.stopReason).toBe("completed");
+    expect(result.degraded).toBeUndefined();
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+});

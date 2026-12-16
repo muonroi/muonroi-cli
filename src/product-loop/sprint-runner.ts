@@ -27,6 +27,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { splitCouncilSystem } from "../council/council-brief.js";
 import { prependDecisionsLock, readDecisionsLock } from "../council/decisions-lock.js";
+import { degradedPhases, hasDegradingStep } from "../council/degraded.js";
 import { runCouncil } from "../council/index.js";
 import { resolveLeaderModel } from "../council/leader.js";
 import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
@@ -2300,6 +2301,23 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       });
       throw new Error(reason);
     }
+    // F3b — a planning council whose leader control steps fell back to defaults (default
+    // roster, generic stances) must not steer an autonomous sprint. Halt before the plan is
+    // persisted, or a rerun would reuse it. The throw becomes a persisted `sprint_halt` and a
+    // manifest verdict naming the steps — a terminal state the autopilot surfaces, never
+    // progress. No spend cap: /ideal stays unlimited; this only refuses a degraded decision.
+    if (hasDegradingStep(planCouncilStats.degraded)) {
+      const reason = `Sprint ${sprintN} planning: council degraded (${degradedPhases(planCouncilStats.degraded).join(", ")}) — rerun required`;
+      console.error(`[sprint-runner] ${reason} (run ${ctx.runId}); the degraded plan was not persisted`);
+      yield phaseError({
+        phaseId: planPhaseId,
+        kind: "sprint_stage",
+        label: `Sprint ${sprintN} — Planning`,
+        startedAt: planStartedAt,
+        errorMessage: reason,
+      });
+      throw new Error(reason);
+    }
     // Persist so a resumed/retried sprint reuses this exact plan (and target folder).
     await persistSprintPlan(planPath, planSynthesis);
   }
@@ -4299,6 +4317,8 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         startedAt: itemDebateStartedAtIso,
         finishedAt: new Date().toISOString(),
         ...(itemDebateResult.errorMessage ? { errorMessage: itemDebateResult.errorMessage } : {}),
+        // F3b — the degraded steps, so the artifact alone explains why no ruling exists.
+        ...(itemDebateResult.degraded ? { degraded: itemDebateResult.degraded } : {}),
         // D6 — record the debate's own escalation outcome honestly: whenever
         // this fires for an item debate it is `auto: true` by construction
         // (sprintPlanningMode forces autoAcceptEscalation), so the artifact
@@ -4330,6 +4350,15 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
             `[sprint-runner] applying the item-debate ruling failed (sprint ${sprintN}, run ${ctx.runId}): ${err instanceof Error ? err.message : String(err)}`,
           );
         }
+      } else if (itemDebateResult.stopReason === "degraded") {
+        // F3b — surfaced, not applied: the rulings (none were requested) and the plan edits of a
+        // degraded council never reach the plan, and the next sprint's focus says a rerun is owed.
+        const note = itemDebateResult.errorMessage ?? "council degraded — rerun required";
+        yield {
+          type: "content",
+          content: `\n> [item-debate] Sprint ${sprintN}'s per-item debate stopped: ${note}. No ruling was applied.\n`,
+        };
+        iter.nextFocus = `${iter.nextFocus ?? ""}\n\nItem-debate for sprint ${sprintN}: ${note}. Its rulings were NOT applied.`;
       } else if (itemDebateResult.stopReason === "error") {
         yield {
           type: "content",

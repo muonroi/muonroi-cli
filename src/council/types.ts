@@ -960,6 +960,15 @@ export interface CouncilStats {
    * every pinned criterion was met or the debate had none pinned.
    */
   escalation?: { action: "extend" | "accept" | "rescope"; grantedRounds?: number; auto?: boolean };
+  /**
+   * F3b — the same leader-fallback steps as {@link CouncilMemoryRecord.degraded}, threaded
+   * back through this by-reference stats object (like `bailReason` / `escalation`) for
+   * callers that never see the record: the /ideal sprint-planning and item-debate councils
+   * call `runCouncil` without `onCouncilRecord`. Written once, when the record is built;
+   * absent when the council bailed before that. A budget stop (FC3) is NOT recorded here.
+   * Judge it with `hasDegradingStep` — recovered-only steps are healthy.
+   */
+  degraded?: CouncilDegradedStep[];
 }
 
 // ── LLM abstraction ──────────────────────────────────────────────────────────

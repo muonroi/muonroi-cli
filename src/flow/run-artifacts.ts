@@ -14,6 +14,7 @@
 
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
+import type { CouncilDegradedStep } from "../council/types.js";
 import type { SprintItemDebateItemRecord } from "../product-loop/item-debate-record.js";
 import type { AdherenceRoundRecord, AdherenceStopReason } from "../product-loop/plan-adherence-review.js";
 import type { ProjectRegistrationCheckResult } from "../product-loop/project-registration-check.js";
@@ -805,16 +806,20 @@ export interface SprintItemDebateRecord {
   /** Why the per-item debate loop stopped. `"no_items"` — C1 selected
    * nothing this sprint (the common, healthy case). `"disabled"` — the
    * feature was off. `"completed"` — every selected item got a round.
-   * `"error"` — the loop threw before finishing. */
-  stopReason: "no_items" | "disabled" | "completed" | "error";
+   * `"error"` — the loop threw before finishing. `"degraded"` (F3b) — the council's
+   * leader control steps fell back to defaults, so no ruling was requested or
+   * applied; `degraded` lists the steps and a rerun is required. */
+  stopReason: "no_items" | "disabled" | "completed" | "error" | "degraded";
   /** The leader model id as actually used for this run — never a hardcoded literal. */
   leaderModelId?: string;
   /** The panel model ids as actually used for this run — never hardcoded literals. */
   panelModelIds?: string[];
   startedAt: string;
   finishedAt: string;
-  /** Present only when `stopReason` is `"error"` — the caught exception's message. */
+  /** Present only when `stopReason` is `"error"` or `"degraded"` — the failure / rerun-required message. */
   errorMessage?: string;
+  /** F3b — present only when `stopReason` is `"degraded"`: the council's leader-fallback steps. */
+  degraded?: CouncilDegradedStep[];
   /**
    * D6 — present only when the scoped debate hit a stop-with-unmet boundary
    * (pinned criteria still open when the debate stopped or ran out of round
