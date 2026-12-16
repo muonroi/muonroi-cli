@@ -425,7 +425,9 @@ async function capCheck(
   const homeOverride = opts.homeOverride;
   let attempts = 0;
 
-  while (attempts++ < getDowngradeChain().length) {
+  // All reservations in this loop use the routed provider, even when the user default differs.
+  const chain = getDowngradeChain(current.provider);
+  while (attempts++ < chain.length) {
     // If midstream policy already refuses, halt immediately
     if (midstreamPolicy.refuseNext()) {
       return {
@@ -455,7 +457,7 @@ async function capCheck(
           cap_overridden: true,
         };
       }
-      const step = downgradeChain(current.model, midstreamPolicy.currentPct());
+      const step = downgradeChain(current.model, midstreamPolicy.currentPct(), chain);
       emitDowngrade({
         fromModel: current.model,
         toModel: step.next,

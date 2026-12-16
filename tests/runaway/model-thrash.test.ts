@@ -11,9 +11,9 @@ import { CapBreachError, type ReservationToken } from "../../src/usage/types.js"
 import { setupRunawayHome } from "./harness.js";
 
 const MODELS = [
-  { provider: "anthropic", model: "claude-sonnet-4-20250514" },
-  { provider: "anthropic", model: "claude-3-5-haiku-latest" },
-  { provider: "openai", model: "gpt-4o-mini" },
+  { provider: "anthropic", model: "claude-sonnet-5-5" },
+  { provider: "anthropic", model: "claude-haiku-4-5-20251001" },
+  { provider: "openai", model: "gpt-6.1-sol" },
 ];
 
 describe("USAGE-07: model thrash does not exceed cap", () => {
@@ -38,6 +38,7 @@ describe("USAGE-07: model thrash does not exceed cap", () => {
       }
 
       const token = tok as ReservationToken;
+      expect(token.projected_usd).toBeGreaterThan(0);
       totalCommitted += token.projected_usd;
       await commit(token, 50_000, 12_500, home);
     }

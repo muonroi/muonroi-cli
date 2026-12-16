@@ -11,24 +11,21 @@
 import { getRoutedModelByTier } from "../router/peak-hour.js";
 import { getDefaultProvider } from "../utils/settings.js";
 
-function buildDowngradeChain(): ReadonlyArray<string> {
-  const provider = getDefaultProvider() ?? undefined;
+export function getDowngradeChain(
+  provider: string | undefined = getDefaultProvider() ?? undefined,
+): ReadonlyArray<string> {
   const tiers: Array<"premium" | "balanced" | "fast"> = ["premium", "balanced", "fast"];
   const seen = new Set<string>();
   const chain: string[] = [];
   for (const tier of tiers) {
     const m = getRoutedModelByTier(tier, provider);
-    if (m && !seen.has(m.id)) {
+    if (m && (!provider || m.provider === provider) && !seen.has(m.id)) {
       chain.push(m.id);
       seen.add(m.id);
     }
   }
   chain.push("HALT");
   return chain;
-}
-
-export function getDowngradeChain(): ReadonlyArray<string> {
-  return buildDowngradeChain();
 }
 
 export interface DowngradeStep {
@@ -48,8 +45,7 @@ export interface DowngradeEvent {
  * Given the current model, return the next step down in the downgrade chain.
  * Unknown models are treated as top-of-chain (Opus position).
  */
-export function downgradeChain(currentModel: string, capPct = 0): DowngradeStep {
-  const chain = getDowngradeChain();
+export function downgradeChain(currentModel: string, capPct = 0, chain = getDowngradeChain()): DowngradeStep {
   const idx = chain.indexOf(currentModel);
   const i = idx === -1 ? 0 : idx; // unknown model treated as top
   const next = chain[i + 1] ?? "HALT";

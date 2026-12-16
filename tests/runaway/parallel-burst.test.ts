@@ -15,9 +15,9 @@ describe("USAGE-07: 10-parallel-tool-call burst — atomic-or-none", () => {
     const home = await setupRunawayHome({ capUsd: 1.0 });
     const args = {
       provider: "anthropic",
-      model: "claude-3-5-haiku-latest",
-      estInputTokens: 100_000,
-      estOutputTokens: 25_000,
+      model: "claude-haiku-4-5-20251001",
+      estInputTokens: 80_000,
+      estOutputTokens: 20_000,
       homeOverride: home,
     };
 
