@@ -8,16 +8,16 @@
  * export) and runs llm.debate with the same maxOutputTokens=6144 setting.
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { createCouncilLLM } from "../src/council/llm.js";
 import { buildFollowupPrompt, buildResponsePrompt } from "../src/council/prompts.js";
 import type { CouncilStats } from "../src/council/types.js";
+import { getLogContext } from "../src/utils/log-context.js";
+import { diagnosticPath, listDiagnosticDays, readDiagnosticEvents } from "../src/utils/logger.js";
 
-const LOG_PATH = path.resolve("council-debug-realprompt.jsonl");
-if (fs.existsSync(LOG_PATH)) fs.unlinkSync(LOG_PATH);
-process.env.MUONROI_COUNCIL_DEBUG_LOG = LOG_PATH;
-console.log(`Debug log → ${LOG_PATH}`);
+const firstDay = new Date().toISOString().slice(0, 10);
+const { traceId } = getLogContext();
+process.env.MUONROI_COUNCIL_DEBUG_LOG = "1";
+console.log("Debug log", diagnosticPath(), { traceId });
 
 const FLASH = "deepseek-v4-flash";
 const PRO = "deepseek-v4-pro";
@@ -129,7 +129,6 @@ async function probe(label: string, model: string, system: string, prompt: strin
   try {
     const res = await llm.debate(model, system, prompt);
     console.log(`${label}: textChars=${res.text.length}, toolCalls=${res.toolCalls.length}, ms=${Date.now() - t0}`);
-    console.log(`  head: ${res.text.slice(0, 200).replace(/\n/g, " ")}`);
   } catch (err) {
     console.log(`${label}: THREW: ${err instanceof Error ? err.message : err}`);
   }
@@ -143,30 +142,11 @@ async function main(): Promise<void> {
   await probe("pro-r1", PRO, r1.system, r1.prompt);
 
   console.log("\n== Log dump ==");
-  const lines = fs.readFileSync(LOG_PATH, "utf-8").trim().split("\n");
-  for (const line of lines) {
-    try {
-      const r = JSON.parse(line);
-      console.log(
-        JSON.stringify({
-          kind: r.kind,
-          model: r.modelId,
-          ok: r.ok,
-          sysCh: r.systemChars,
-          promptCh: r.promptChars,
-          textCh: r.textChars,
-          reasonCh: r.reasoningChars,
-          finish: r.finishReason,
-          ms: r.durationMs,
-          usage: (r.usage as any)?.outputTokenDetails,
-          error: r.error,
-          textHead: r.textHead?.slice(0, 100),
-        }),
-      );
-    } catch {
-      /* skip */
-    }
-  }
+  const calls = listDiagnosticDays()
+    .filter((day) => day >= firstDay)
+    .flatMap((day) => readDiagnosticEvents("council.llm", day))
+    .flatMap((row) => (row.traceId === traceId && row.context ? [row.context] : []));
+  for (const record of calls) console.log(JSON.stringify(record));
 }
 
 main()

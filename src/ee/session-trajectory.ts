@@ -24,6 +24,7 @@
 import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { appendDiagnostic, logger } from "../utils/logger.js";
 
 export interface BaseTrajectoryEvent {
   ts: string;
@@ -109,23 +110,44 @@ export async function appendTrajectoryEvent(event: TrajectoryEvent): Promise<voi
   if (!event.sessionId) return;
 
   try {
+    await fs.mkdir(_sessionsDir, { recursive: true });
     if (!_rotationDone) {
-      await rotateOldSessions().catch(() => {
-        /* rotation failures must never block writes */
-      });
+      await rotateOldSessions();
       _rotationDone = true;
     }
 
-    await fs.mkdir(_sessionsDir, { recursive: true });
     const file = sessionFilePath(event.sessionId);
     const line = `${JSON.stringify(event)}\n`;
     await fs.appendFile(file, line, "utf8");
+    // The interaction timeline already covers intercept and user_turn.
+    // Keep the replay payload (including tool output and hint IDs) in EE.
+    const { sessionId } = event;
+    switch (event.kind) {
+      case "posttool":
+        appendDiagnostic(event.success ? "info" : "warn", "ee", "posttool", {
+          sessionId,
+          success: event.success,
+          elapsedMs: event.durationMs,
+          buildExitCode: event.buildExitCode,
+        });
+        break;
+      case "warning_surfaced":
+        appendDiagnostic("info", "ee", "warning_surfaced", { sessionId, count: event.principleIds.length });
+        break;
+      case "verify":
+        appendDiagnostic(event.result === "fail" ? "warn" : "info", "ee", "verify", {
+          sessionId,
+          result: event.result,
+        });
+        break;
+    }
   } catch (err) {
     if (!_warnedOnce) {
       _warnedOnce = true;
-      console.warn(
-        `[muonroi-cli] trajectory log write failed (${(err as Error).message}); subsequent failures will be silent.`,
-      );
+      appendDiagnostic("warn", "ee", "Trajectory write failed (further errors suppressed)", {
+        sessionId: event.sessionId,
+        error: err,
+      });
     }
   }
 }
@@ -152,7 +174,8 @@ export async function rotateOldSessions(): Promise<{ removedAge: number; removed
   let entries: string[];
   try {
     entries = await fs.readdir(_sessionsDir);
-  } catch {
+  } catch (error) {
+    logger.file("debug", "ee", "Could not enumerate replay files", { error });
     return { removedAge, removedSize };
   }
 
@@ -165,8 +188,8 @@ export async function rotateOldSessions(): Promise<{ removedAge: number; removed
     try {
       const s = await fs.stat(full);
       stats.push({ name, full, mtimeMs: s.mtimeMs, size: s.size });
-    } catch {
-      /* unreadable entry — ignore */
+    } catch (error) {
+      logger.file("debug", "ee", "Could not stat replay entry", { error });
     }
   }
 
@@ -176,8 +199,8 @@ export async function rotateOldSessions(): Promise<{ removedAge: number; removed
       try {
         await fs.unlink(s.full);
         removedAge++;
-      } catch {
-        /* swallow */
+      } catch (error) {
+        logger.file("warn", "ee", "Could not expire replay entry", { error });
       }
     }
   }
@@ -193,11 +216,12 @@ export async function rotateOldSessions(): Promise<{ removedAge: number; removed
       try {
         const s = await fs.stat(full);
         surviving.push({ name, full, mtimeMs: s.mtimeMs, size: s.size });
-      } catch {
-        /* skip */
+      } catch (error) {
+        logger.file("debug", "ee", "Could not recheck replay entry", { error });
       }
     }
-  } catch {
+  } catch (error) {
+    logger.file("debug", "ee", "Could not enumerate replay files", { error });
     return { removedAge, removedSize };
   }
 
@@ -211,8 +235,8 @@ export async function rotateOldSessions(): Promise<{ removedAge: number; removed
       await fs.unlink(s.full);
       total -= s.size;
       removedSize++;
-    } catch {
-      /* skip */
+    } catch (error) {
+      logger.file("warn", "ee", "Could not evict replay entry", { error });
     }
   }
 

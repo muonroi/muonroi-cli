@@ -59,7 +59,7 @@ export async function fireWorkflowEvent(
   opts: FireWorkflowEventOpts = {},
 ): Promise<boolean> {
   const baseUrl = opts.baseUrl ?? getCachedServerBaseUrl() ?? DEFAULT_BASE;
-  const authToken = opts.authToken ?? getCachedAuthToken() ?? undefined;
+  const authToken = opts.authToken ?? getCachedAuthToken("full", baseUrl) ?? undefined;
   const f = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const doEnqueue = opts.enqueueImpl ?? enqueue;

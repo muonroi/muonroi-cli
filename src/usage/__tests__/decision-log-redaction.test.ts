@@ -1,5 +1,5 @@
 /**
- * Durable-sink redaction: `~/.muonroi-cli/usage/decision-log-<UTC>.jsonl`.
+ * Durable-sink redaction for permission audit diagnostics.
  *
  * `permission-mode.ts`'s `appendAudit` passes `meta: { context: event.context }`
  * verbatim, and `context.command` is the raw shell command the MODEL proposed. On
@@ -22,6 +22,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { diagnosticPath } from "../../utils/logger.js";
 import { appendAudit } from "../../utils/permission-mode.js";
 import { appendDecisionLog, readDecisionLog } from "../decision-log.js";
 
@@ -50,7 +51,7 @@ describe("appendDecisionLog — the audit trail never persists a credential verb
   });
 
   function logFile(): string {
-    return path.join(tmpHome, "usage", `decision-log-${todayUtc()}.jsonl`);
+    return diagnosticPath(tmpHome);
   }
 
   it("strips a key out of a model-proposed shell command in meta", async () => {
@@ -128,7 +129,7 @@ describe("appendDecisionLog — the audit trail never persists a credential verb
 
     const persisted = fs.readFileSync(logFile(), "utf8");
     expect(persisted).not.toContain(key);
-    expect(persisted).toContain("OPENAI_API_KEY=[REDACTED]");
+    expect(persisted).toContain("OPENAI_API_KEY=***REDACTED***");
     expect(persisted).toContain("yolo-override for bash under yolo");
   });
 });

@@ -9,14 +9,13 @@
  * for traffic that bypasses reserve/commit. Writes are best-effort — failures
  * never block the model call.
  *
- * Path: ~/.muonroi-cli/usage/cost-log.jsonl  (rotates daily by date suffix)
+ * Existing daily cost files are read-only history.
  */
 
-import { promises as fs } from "node:fs";
-import * as path from "node:path";
-import { muonroiHome } from "../utils/muonroi-home.js";
+import { appendReportEvent } from "../utils/logger.js";
 import { projectCostUSD, sanitizeInputTokens } from "./estimator.js";
 import type { CostMeta } from "./product-ledger.js";
+import { reportRows } from "./report-history.js";
 
 export interface CostLogEntry extends CostMeta {
   ts: number;
@@ -52,31 +51,8 @@ export function setCostLogAttribution(tag: { parentSessionId?: string; delegatio
   attribution = tag;
 }
 
-function resolveHome(homeOverride?: string): string {
-  return homeOverride ?? muonroiHome();
-}
-
-function todayUtc(): string {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
-
-function logPath(homeOverride?: string): string {
-  return path.join(resolveHome(homeOverride), "usage", `cost-log-${todayUtc()}.jsonl`);
-}
-
-/**
- * Append one entry. Best-effort: errors are swallowed so a logging fault
- * cannot break the calling LLM request.
- */
 export async function appendCostLog(entry: CostLogEntry, homeOverride?: string): Promise<void> {
-  try {
-    const fp = logPath(homeOverride);
-    await fs.mkdir(path.dirname(fp), { recursive: true });
-    await fs.appendFile(fp, `${JSON.stringify(attribution ? { ...attribution, ...entry } : entry)}\n`);
-  } catch {
-    // intentionally swallow — diagnostics must not break the hot path
-  }
+  appendReportEvent("usage", "cost", attribution ? { ...attribution, ...entry } : entry, homeOverride);
 }
 
 /**
@@ -244,17 +220,6 @@ export function costLogTwinView(e: CostLogEntry): CompactionTwinRow {
  * so `usage report --by callsite` counts each compaction once.
  */
 export async function readCostLog(date?: string, homeOverride?: string): Promise<CostLogEntry[]> {
-  const day = date ?? todayUtc();
-  const fp = path.join(resolveHome(homeOverride), "usage", `cost-log-${day}.jsonl`);
-  try {
-    const content = await fs.readFile(fp, "utf-8");
-    const entries = content
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .map((l) => JSON.parse(l) as CostLogEntry);
-    return collapseDoubleLoggedCompactions(entries, costLogTwinView);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw err;
-  }
+  const entries = reportRows<CostLogEntry>("cost", date, homeOverride);
+  return collapseDoubleLoggedCompactions(entries, costLogTwinView);
 }

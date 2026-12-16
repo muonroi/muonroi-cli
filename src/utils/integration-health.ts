@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { logger, redactSecrets } from "./logger.js";
-import { muonroiHome } from "./muonroi-home.js";
+import { reportDays, reportRows } from "../usage/report-history.js";
+import { appendReportEvent, logger, redactSecrets } from "./logger.js";
 
 export interface IntegrationObservation {
   component: string;
@@ -14,23 +12,16 @@ export interface IntegrationObservation {
   phase?: string | null;
   durationMs?: number;
 }
-const directory = () => path.join(muonroiHome(), "usage");
 
 /** Observations are facts about named checks, never an invented global readiness score. */
 export function recordIntegrationHealth(entry: IntegrationObservation): void {
-  try {
-    const ts = entry.ts ?? Date.now();
-    fs.mkdirSync(directory(), { recursive: true });
-    fs.appendFileSync(
-      path.join(directory(), `integration-health-${new Date(ts).toISOString().slice(0, 10)}.jsonl`),
-      redactSecrets(JSON.stringify({ ...entry, detail: entry.detail.slice(0, 1200), ts })) + "\n",
-    );
-  } catch (error) {
-    logger.file("warn", "integration", "Could not persist integration observation", {
-      error: String(error),
-      component: entry.component,
-    });
-  }
+  appendReportEvent(
+    "integration",
+    "health",
+    { ...entry, ts: entry.ts ?? Date.now(), detail: entry.detail.slice(0, 1200) },
+    undefined,
+    entry.status === "ready" ? "info" : "warn",
+  );
 }
 
 export function integrationHealth(hours = 24) {
@@ -38,50 +29,20 @@ export function integrationHealth(hours = 24) {
   const since = Date.now() - hours * 3600000;
   const latest = new Map<string, IntegrationObservation & { failures: number; observations: number }>();
   let observed = 0;
-  try {
-    const files = fs
-      .readdirSync(directory())
-      .filter(
-        (name) =>
-          /^integration-health-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) &&
-          name.slice(19, 29) >= new Date(since).toISOString().slice(0, 10),
-      )
-      .sort();
-    for (const file of files) {
-      const fd = fs.openSync(path.join(directory(), file), "r");
-      let text: string;
-      try {
-        const size = fs.fstatSync(fd).size,
-          start = Math.max(0, size - 1024 * 1024),
-          buffer = Buffer.alloc(size - start);
-        fs.readSync(fd, buffer, 0, buffer.length, start);
-        text = buffer.toString("utf8");
-        if (start) text = text.slice(text.indexOf("\n") + 1);
-      } finally {
-        fs.closeSync(fd);
-      }
-      for (const line of text.split("\n").filter(Boolean)) {
-        let row: IntegrationObservation;
-        try {
-          row = JSON.parse(line);
-        } catch (error) {
-          logger.file("warn", "integration", "Invalid integration journal row", { file, error: String(error) });
-          continue;
-        }
-        if (!row.ts || row.ts < since || !row.component || !row.check) continue;
-        const key = `${row.component}:${row.check}:${row.cwd ?? ""}`,
-          previous = latest.get(key);
-        latest.set(key, {
-          ...row,
-          failures: (previous?.failures ?? 0) + (row.status === "ready" ? 0 : 1),
-          observations: (previous?.observations ?? 0) + 1,
-        });
-        observed++;
-      }
+  const earliestDay = new Date(since).toISOString().slice(0, 10);
+  for (const day of reportDays("health")) {
+    if (day < earliestDay) continue;
+    for (const row of reportRows<IntegrationObservation>("health", day)) {
+      if (!row.ts || row.ts < since || !row.component || !row.check) continue;
+      const key = `${row.component}:${row.check}:${row.cwd ?? ""}`,
+        previous = latest.get(key);
+      latest.set(key, {
+        ...row,
+        failures: (previous?.failures ?? 0) + (row.status === "ready" ? 0 : 1),
+        observations: (previous?.observations ?? 0) + 1,
+      });
+      observed++;
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      logger.file("warn", "integration", "Could not read integration history", { error: String(error) });
   }
   const checks = [...latest.values()].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
   return {
@@ -119,6 +80,6 @@ export function observeShellReadiness(input: unknown, output: unknown, cwd: stri
     check: "shell-command",
     status: "unavailable",
     cwd,
-    detail: `${command}: ${text}`,
+    detail: "Shell command unavailable (exit 127 or executable not found)",
   });
 }

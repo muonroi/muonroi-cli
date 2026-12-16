@@ -1,3 +1,4 @@
+import { loadEnvFileIntoProcess } from "../providers/env-store.js";
 import type { ProviderId } from "../providers/types.js";
 import type { ModelInfo, ReasoningEffort } from "../types";
 import type { CatalogCouncilRouting, CatalogProviderPeakHour, CatalogVisionProxyRouting } from "./catalog-client.js";
@@ -5,38 +6,38 @@ import { catalogModelToModelInfo, fetchCatalogDocument } from "./catalog-client.
 
 const ALL_REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh"];
 
-const DEFAULT_SWITCH_PROVIDER_ORDER: readonly ProviderId[] = ["deepseek", "zai", "opencode-go", "xai"];
-
 // ---------------------------------------------------------------------------
 // Centralized model registry — populated by loadCatalog() at boot
 // ---------------------------------------------------------------------------
 
 export let MODELS: ModelInfo[] = [];
 export let isLoading = true;
-export let SWITCH_PROVIDER_ORDER: readonly ProviderId[] = DEFAULT_SWITCH_PROVIDER_ORDER;
+export let SWITCH_PROVIDER_ORDER: readonly ProviderId[] = [];
 const providerPeakHourRules = new Map<string, CatalogProviderPeakHour>();
 let catalogCouncilRouting: CatalogCouncilRouting | undefined;
 let catalogVisionProxyRouting: CatalogVisionProxyRouting | undefined;
 
 /**
- * Load models + routing policies from centralized catalog (API with static fallback).
+ * Load models + routing policies from the server or its validated offline cache.
  */
 export async function loadCatalog(): Promise<void> {
   isLoading = true;
+  MODELS = [];
+  SWITCH_PROVIDER_ORDER = [];
+  providerPeakHourRules.clear();
+  catalogCouncilRouting = undefined;
+  catalogVisionProxyRouting = undefined;
   try {
+    // All entry points (including models, MCP, config and self-verify) need catalog auth.
+    loadEnvFileIntoProcess();
     const doc = await fetchCatalogDocument();
     MODELS = doc.models.map(catalogModelToModelInfo);
-    SWITCH_PROVIDER_ORDER = (doc.routing?.switch_provider_order as ProviderId[] | undefined) ?? [
-      ...DEFAULT_SWITCH_PROVIDER_ORDER,
-    ];
-    providerPeakHourRules.clear();
+    SWITCH_PROVIDER_ORDER = (doc.routing?.switch_provider_order ?? getCatalogProviderIds()) as ProviderId[];
     for (const [providerId, policy] of Object.entries(doc.provider_policies ?? {})) {
       if (policy.peak_hour) providerPeakHourRules.set(providerId, policy.peak_hour);
     }
     catalogCouncilRouting = doc.routing?.council;
     catalogVisionProxyRouting = doc.routing?.vision_proxy;
-  } catch {
-    // On total failure, MODELS stays empty — callers must handle
   } finally {
     isLoading = false;
   }
@@ -225,7 +226,7 @@ export function getTextModelsForProvider(providerId: string): ModelInfo[] {
  *
  * Callers that need "which providers can this build route to" must derive it
  * from here rather than keeping a hand-maintained list — a curated list goes
- * stale the moment a provider is added to catalog.json (that is how the model
+ * stale the moment a provider is added to the catalog (that is how the model
  * picker ended up hiding openai, and with it the only way to sign in to it).
  */
 export function getCatalogProviderIds(): string[] {
@@ -272,7 +273,7 @@ export function getFirstCatalogModel(accept: (m: ModelInfo) => boolean = () => t
   if (!m)
     throw new Error(
       "No text-capable models in catalog, or every one is disabled in settings. " +
-        "Check src/models/catalog.json, the catalog endpoint, or enable a provider.",
+        "Check the catalog endpoint or enable a provider.",
     );
   return m;
 }

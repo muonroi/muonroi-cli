@@ -55,13 +55,13 @@ jobs:
       - name: Typecheck
         run: bunx tsc --noEmit
       - name: Zero Hardcode Rule (model/provider ID literals)
-        run: bun scripts/check-hardcoded-ids.ts --strict
+        run: bun tests/fixtures/with-catalog.ts scripts/check-hardcoded-ids.ts --strict
       - name: Test
         run: bunx vitest run
       - name: Boot smoke (headless)
         shell: bash
         run: |
-          bun run src/index.ts --smoke-boot-only
+          bun tests/fixtures/with-catalog.ts src/index.ts --smoke-boot-only
           echo "Boot smoke OK (exit 0)"
   build-smoke:
     strategy:

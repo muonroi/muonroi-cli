@@ -43,7 +43,7 @@ muonroi-cli is a multi-provider BYOK AI coding agent CLI built with Bun + React 
 
 **NEVER** hardcode model IDs (`"claude-sonnet-4-6"`, `"gpt-4o"`, `"deepseek-v4-flash"`) or provider IDs (`"anthropic"`, `"openai"`, `"deepseek"`) as string literals in production code. All model/provider references MUST derive from:
 
-- **`catalog.json`** (`src/models/catalog.json`) — single source of truth for available models
+- **Muonroi catalog API** (`src/models/catalog-client.ts`) — single source of truth for available models
 - **User settings** — `getCurrentModel()`, `getDefaultProvider()` from `src/utils/settings.ts`
 - **Runtime detection** — `detectProviderForModel(modelId)` from `src/providers/runtime.ts`
 - **Catalog lookup** — `getModelByTier()`, `getModelsForProvider()` from `src/models/registry.ts`
@@ -51,8 +51,7 @@ muonroi-cli is a multi-provider BYOK AI coding agent CLI built with Bun + React 
 If a model/provider cannot be resolved from these sources, **throw an error** — do NOT fall back to a hardcoded string like `?? "anthropic"`. The only acceptable string literals are in:
 - Type union definitions (`type ProviderId = "anthropic" | "openai" | ...`)
 - Test fixtures and test assertions
-- `catalog.json` itself
-- `pricing.ts` static reference pricing table (read-only data, not routing decisions)
+- Server-managed model data
 
 ## UI / harness changes — self-verify
 
@@ -97,7 +96,7 @@ known caveats, env knobs): **`docs/agent-harness/HARNESS-GUIDE.md`**.
   - EE compaction checkpoints (Context checkpoint summary with ✔ DONE progress) are persisted on B3/B4, retrievable via layer3 searchByText + the native `ee_query` tool, and injected into enriched for anti-mù recall. Layer 1 enriches raw for long sessions; layer3 emits `<!-- ee-checkpoint-injected:<sha> -->` dedup markers.
 - Council: `/council` triggers multi-model debate with dynamic prompts and convergence detection
 - Auto-compact: after every turn, context is silently compressed to keep token costs flat
-- Provider detection: prefix-based fallback for models not in static catalog (deepseek-* -> deepseek, gpt-* -> openai, etc.)
+- Provider detection: prefix-based fallback for models not in the server catalog (deepseek-* -> deepseek, gpt-* -> openai, etc.)
 
 ## Read on demand
 

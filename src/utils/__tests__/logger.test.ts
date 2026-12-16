@@ -1,7 +1,14 @@
 import fs from "fs";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { logger, redactObject, redactSecrets, serializeError, serializeErrorRedacted } from "../logger.js";
+import {
+  diagnosticPath,
+  logger,
+  redactObject,
+  redactSecrets,
+  serializeError,
+  serializeErrorRedacted,
+} from "../logger.js";
 
 function setTuiActive(active: boolean) {
   (globalThis as Record<string, unknown>).__muonroiTuiActive = active;
@@ -21,8 +28,6 @@ describe("logger utility", () => {
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(fs, "appendFileSync").mockImplementation(() => undefined);
-    vi.spyOn(fs, "existsSync").mockReturnValue(true);
-    vi.spyOn(fs, "mkdirSync").mockImplementation(() => undefined);
     clearTuiActive();
   });
 
@@ -42,8 +47,12 @@ describe("logger utility", () => {
     expect(warnSpy).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
     const [file, line] = vi.mocked(fs.appendFileSync).mock.calls[0];
-    expect(path.resolve(String(file))).toBe(path.resolve(process.env.MUONROI_CLI_HOME as string, "debug.log"));
-    expect(String(line)).toContain("[WARN] [MCP] HTTP 401");
+    expect(path.resolve(String(file))).toBe(path.resolve(diagnosticPath()));
+    expect(JSON.parse(String(line))).toMatchObject({
+      level: "warn",
+      namespace: "mcp",
+      message: expect.stringContaining("HTTP 401"),
+    });
     expect(String(line)).toContain("invalid_token");
     expect(String(line)).not.toContain(token);
   });
@@ -313,21 +322,22 @@ describe("logger utility", () => {
   });
 
   describe("logger functionality in TUI mode", () => {
-    it("does not log to console, but appends to debug.log", () => {
+    it("does not log to console, but appends to the daily stream", () => {
       setTuiActive(true);
       logger.info("ui", "render component", { id: "main" });
 
       expect(logSpy).not.toHaveBeenCalled();
       expect(fs.appendFileSync).toHaveBeenCalledTimes(1);
 
-      const filePath = (fs.appendFileSync as any).mock.calls[0][0] as string;
-      const logContent = (fs.appendFileSync as any).mock.calls[0][1] as string;
+      const [filePath, logContent] = vi.mocked(fs.appendFileSync).mock.calls[0];
 
-      expect(filePath).toContain("debug.log");
-      expect(logContent).toContain("[INFO]");
-      expect(logContent).toContain("[UI]");
-      expect(logContent).toContain("render component");
-      expect(logContent).toContain('{"id":"main"}');
+      expect(filePath).toBe(diagnosticPath());
+      expect(JSON.parse(String(logContent))).toMatchObject({
+        level: "info",
+        namespace: "ui",
+        message: "render component",
+        context: { id: "main" },
+      });
     });
   });
 });

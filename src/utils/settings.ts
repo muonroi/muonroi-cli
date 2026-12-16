@@ -222,7 +222,7 @@ export interface UserSettings {
    * Provider limits depend on the account's tier (StepFun V0 allows 10 RPM, a
    * higher tier 100), so the catalog can only hold one tier's numbers. Keyed by
    * model id or provider id — a model-id entry wins; each field overrides only
-   * itself. Same snake_case shape as catalog.json, e.g.
+   * itself. Same snake_case shape as the model catalog API, e.g.
    * `{"stepfun": {"requests_per_minute": 10}}`.
    */
   rateLimitOverrides?: Record<string, RateLimitOverride>;
@@ -739,7 +739,7 @@ export function getBaseURL(provider?: string): string {
   const id = (provider ?? getDefaultProvider() ?? detectProviderFromCatalog()) as ProviderId;
   const endpoint = PROVIDER_ENDPOINTS[id]?.apiBase;
   if (!endpoint)
-    throw new Error(`No API base URL for provider "${id}". Configure a provider in settings or catalog.json.`);
+    throw new Error(`No API base URL for provider "${id}". Configure a provider in settings or the model catalog API.`);
   return endpoint;
 }
 
@@ -825,6 +825,20 @@ export function getProviderConfigs(
 }
 
 const warnedDisabledConfiguredModels = new Set<string>();
+
+/** Explicit preference only: retain provenance and let orchestrator validation reject stale pins. */
+export function getExplicitModelPreference(
+  mode?: AgentMode,
+): { modelId: string; source: "env" | "project" | "mode" | "user" } | undefined {
+  const pick = (id: string | undefined, source: "env" | "project" | "mode" | "user") =>
+    id?.trim() ? { modelId: normalizeModelId(id.trim()), source } : undefined;
+  const env = pick(process.env.MUONROI_MODEL, "env");
+  if (env) return env;
+  const project = pick(loadProjectSettings().model, "project");
+  if (project) return project;
+  const user = loadUserSettings();
+  return (mode ? pick(user.modeModels?.[mode], "mode") : undefined) ?? pick(user.defaultModel, "user");
+}
 
 export function getCurrentModel(mode?: AgentMode): string {
   // Only honor a configured model if it resolves to a known catalog entry.

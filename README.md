@@ -154,6 +154,7 @@ Full documentation at **[docs.muonroi.com/docs/cli](https://docs.muonroi.com/doc
 | Topic | Link |
 |---|---|
 | Overview & architecture | [CLI Overview](https://docs.muonroi.com/docs/cli/overview) |
+| CLI diagnostics | [Logging and tracing](docs/architecture/LOGGING.md) |
 | Multi-Model Council | [Council Debate Guide](https://docs.muonroi.com/docs/cli/guides/council-debate) |
 | Prompt Intelligence Layer | [PIL Pipeline Guide](https://docs.muonroi.com/docs/cli/guides/pil-pipeline) |
 | Experience Engine | [Experience Engine Guide](https://docs.muonroi.com/docs/cli/guides/experience-engine) |

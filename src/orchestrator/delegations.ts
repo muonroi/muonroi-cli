@@ -9,6 +9,7 @@ import {
   isRateLimitFailureText,
   isRateLimitRetryExhausted,
 } from "../providers/rate-limit-backoff.js";
+import type { ProviderId } from "../providers/types.js";
 import { retryBackoffMs } from "../storage/atomic-io.js";
 import { STALE_FILE_WRITE_PREFIX } from "../tools/file-tracker.js";
 import { resolveGateCatalog } from "../tools/run-gate.js";
@@ -18,6 +19,7 @@ import type { DelegationAcceptanceInput, ReviewToolEvidence, ReviewVerdict } fro
 import { BACKGROUND_WAIT_GUIDANCE, formatDelegationStarted } from "../utils/background-jobs.js";
 import { withFileLock } from "../utils/file-lock.js";
 import { isLinkFreeBelow } from "../utils/link-free-path.js";
+import { workerLogEnvironment } from "../utils/log-context.js";
 import { logger, redactSecrets } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import type { SandboxMode, SandboxSettings } from "../utils/settings";
@@ -54,7 +56,7 @@ import {
 } from "./delegation-mailbox.js";
 import { beginBoundedWorkerWait, endBoundedWorkerWait } from "./interactive-pause.js";
 import { DELEGATION_ID_WORDS } from "./internal-ids.js";
-import { hostWorkerModel, workerMcpGrantError } from "./orchestration-policy.js";
+import { hostWorkerModel, validateWorkerSelection, workerMcpGrantError } from "./orchestration-policy.js";
 import {
   assertPlanRevalidationEvidence,
   parsePlanRevalidationVerdict,
@@ -85,6 +87,7 @@ import {
 } from "./worker-dispatch-guard.js";
 import {
   attemptedWritePaths,
+  authFanoutRefusal,
   failureRecoveryGuidance,
   isMutationTool,
   isWorkerCommandTool,
@@ -565,6 +568,28 @@ export class DelegationManager {
       );
     const targetPath = await this.jobPath(input.jobId);
     const { source, synthesis } = readRevalidationSource(targetPath, this.getOwnerId(), cwd, input);
+    // Validate before amending the plan. The verifier inherits main's credentials.
+    let modelId: string;
+    if (input.modelId === undefined) {
+      modelId = await hostWorkerModel(options.model);
+    } else {
+      const provider = getModelInfo(options.model)?.provider as ProviderId | undefined;
+      if (
+        !provider ||
+        (options.workerProviderId && options.workerProviderId !== provider) ||
+        typeof input.modelId !== "string" ||
+        getModelInfo(input.modelId)?.provider !== provider
+      )
+        throw new Error("plan_revalidation_refused: Choose an eligible worker model on main's provider.");
+      const validated = await validateWorkerSelection(
+        { agent: "verify", description: "Independent current-plan revalidation", prompt: "", modelId: input.modelId },
+        provider,
+        options.model,
+      );
+      modelId = validated.modelId!;
+      const refusal = authFanoutRefusal(await this.list(), provider);
+      if (refusal) throw new Error(refusal);
+    }
     const dispatch = { depth: source.planReview!.depth, revisionCycle: source.planReview!.revisionCycle };
     if (
       planReviewBinding(cwd, dispatch).inputsDigest === source.planReview!.inputsDigest &&
@@ -612,17 +637,21 @@ export class DelegationManager {
     advancePhase(cwd, "plan");
     const binding = planReviewBinding(cwd, dispatch);
     // Reserve exact planning + source inputs, not the council's entire lifetime.
-    // A failed unchanged snapshot cannot be retried, but an actual correction
-    // needs its own independent evidence without spending another council.
+    // Malformed reports and pre-work provider rejections share one retry.
     const matching = previous.filter((job) => job.planReview?.inputsDigest === binding.inputsDigest);
-    // Verifiers for these exact inputs that finished WITHOUT any host-parseable verdict.
     let noVerdictAttempts = 0;
+    let rejectedModel: string | undefined;
     if (matching.length) {
       const fingerprint = await sourceFingerprint(cwd);
       for (const job of matching) {
         if (!job.hostReview?.sourceFingerprint)
           throw new Error("plan_revalidation_refused: Previous verification has no host source snapshot.");
         if (job.hostReview.sourceFingerprint !== fingerprint) continue;
+        if (unsupportedReviewerBeforeWork(job, source)) {
+          rejectedModel = job.modelId;
+          noVerdictAttempts++;
+          continue;
+        }
         if (job.status === "complete") {
           // A report with no parseable verdict is not an answer: it can be neither
           // completed nor approved, and returning it again would wedge the plan gate
@@ -645,6 +674,10 @@ export class DelegationManager {
       if (noVerdictAttempts >= 2)
         throw new Error(
           "plan_revalidation_exhausted: Two independent verifiers for these exact planning and source inputs returned no parseable verdict. Change the actual plan inputs, or settle the review loop; do not retry unchanged.",
+        );
+      if (rejectedModel === modelId)
+        throw new Error(
+          "plan_revalidation_refused: Provider rejected this model before work. Retry once with a different supported modelId from worker_models on main's provider.",
         );
     }
     const plan = await fs.readFile(path.join(binding.planningRoot, "PLAN.md"), "utf8");
@@ -679,7 +712,7 @@ export class DelegationManager {
         description: "Independent current-plan revalidation",
         prompt,
         cwd,
-        modelId: await hostWorkerModel(options.model),
+        modelId,
         reviewOf: { jobId: source.id, resultVersion: input.resultVersion },
       },
       options,
@@ -988,6 +1021,7 @@ export class DelegationManager {
         stdio: "ignore",
         env: {
           ...process.env,
+          ...workerLogEnvironment(),
           MUONROI_BACKGROUND_CHILD: "1",
           MUONROI_MAX_TOKENS: String(options.maxTokens),
           MUONROI_BACKGROUND_API_KEY: options.workerApiKey ?? "",
@@ -2367,6 +2401,36 @@ function createSummary(text: string): string {
   const sentenceMatch = spaced.match(/^.+?[.!?](?=\s|$)/);
   const candidate = (sentenceMatch ? sentenceMatch[0] : spaced).trim();
   return candidate.length <= 120 ? candidate : `${candidate.slice(0, 117).trimEnd()}...`;
+}
+
+/** Legacy jobs store the provider rejection as text. Only an intact, error-only result qualifies. */
+function unsupportedReviewerBeforeWork(job: StoredDelegation, source: StoredDelegation): boolean {
+  if (job.status !== "error" || !job.error || !job.modelId) return false;
+  const rejection = /^Task failed: HTTP 400: The '([^']+)' model is not supported when using [\w .-]+$/.exec(job.error);
+  if (rejection?.[1] !== job.modelId) return false;
+  if (
+    job.agent !== "verify" ||
+    !job.resultVersion ||
+    job.reviewOf?.jobId !== source.id ||
+    job.reviewOf.resultVersion !== source.resultVersion ||
+    path.resolve(job.cwd) !== path.resolve(source.cwd) ||
+    job.planReview?.planningRoot !== source.planReview?.planningRoot ||
+    !job.hostReview?.contextId ||
+    job.hostReview.verdict ||
+    job.hostReview.sourceUnchanged !== undefined ||
+    job.hostReview.toolEvidence?.length ||
+    job.toolArtifacts?.length ||
+    job.artifactError ||
+    job.approvals?.length ||
+    job.failureKind ||
+    job.councilReport ||
+    job.writtenPaths?.length ||
+    job.writeConflictPaths?.length
+  )
+    return false;
+  const output = readFileSync(job.outputPath, "utf8");
+  verifyResultVersion(job, output);
+  return output === renderOutput(job, job.error);
 }
 
 function hostVerificationFailure(record: StoredDelegation): string | undefined {

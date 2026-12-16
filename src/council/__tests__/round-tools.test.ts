@@ -16,6 +16,9 @@
  *    codex/oauth endpoint 400s on non-stream requests. These tests mock
  *    streamText's fullStream and assert the same call shape + { text, toolCalls }.
  */
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A minimal streamText mock: records the call args and replays `parts`. */
@@ -72,7 +75,21 @@ describe("debate() call shape — tools off by default, on with explicit opt-in"
     const stats = { calls: 0, startMs: Date.now(), phases: [] };
     const llm = createCouncilLLM(FORKABLE_BASH as any, "agent" as any, undefined, stats);
 
-    await llm.debate("gpt-4o", "system prompt", "user prompt", undefined);
+    const home = mkdtempSync(join(tmpdir(), "council-debug-"));
+    const legacy = join(home, "old.log");
+    vi.stubEnv("MUONROI_CLI_HOME", home);
+    vi.stubEnv("MUONROI_COUNCIL_DEBUG_LOG", legacy);
+    try {
+      const { listDiagnosticDays, readDiagnosticEvents } = await import("../../utils/logger.js");
+      await llm.debate("gpt-4o", "system prompt", "user prompt", undefined);
+      const events = readDiagnosticEvents("council.llm", listDiagnosticDays()[0]);
+      expect(events[0]?.context).toMatchObject({ kind: "debate", textChars: 15, ok: true });
+      expect(JSON.stringify(events)).not.toMatch(/system prompt|user prompt|debate response/);
+      expect(existsSync(legacy)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
 
     expect(capturedArgs).toHaveLength(1);
     const args = capturedArgs[0] as { tools?: unknown; stopWhen?: unknown };

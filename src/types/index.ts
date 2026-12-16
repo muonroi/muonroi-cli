@@ -945,7 +945,7 @@ export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
 export type ModelTier = "fast" | "balanced" | "premium";
 
 /**
- * Provider account limits for a model, as DECLARED by `catalog.json`'s
+ * Provider account limits for a model, as DECLARED by `the model catalog API`'s
  * `rate_limits` block. Runtime-facing (camelCase) mirror of `CatalogRateLimits`.
  *
  * `undefined` on any field means the catalog publishes no value for it — see
@@ -985,7 +985,7 @@ export interface ModelInfo {
   supportsClientTools?: boolean;
   supportsMaxOutputTokens?: boolean;
   /**
-   * The model's declared maximum output tokens, from `catalog.json`'s
+   * The model's declared maximum output tokens, from `the model catalog API`'s
    * `max_output_tokens`. This budget is SHARED with the model's thinking block
    * on every reasoning model measured so far (StepFun, OpenAI Responses,
    * Anthropic, DeepSeek all bill reasoning inside the output cap), which is why
@@ -1009,7 +1009,8 @@ export interface ModelInfo {
   fixedTemperature?: number;
   defaultReasoningEffort?: ReasoningEffort;
   supportsReasoningEffort?: boolean;
-  thinkingType?: "enabled" | "adaptive";
+  /** Forced thinking cannot be disabled, including on format-only calls and retries. */
+  thinkingType?: "enabled" | "adaptive" | "forced";
   supportsVision?: boolean;
   /** When false, excluded from getModelByTier / automatic compaction routing. Default: routable. */
   tierRouting?: boolean;
@@ -1025,7 +1026,7 @@ export interface ModelInfo {
   /** Part E — model has native online web research (its own web_search/browsing). */
   nativeWebResearch?: boolean;
   /**
-   * Provider account limits declared by `catalog.json`'s `rate_limits`, mapped
+   * Provider account limits declared by `the model catalog API`'s `rate_limits`, mapped
    * through `catalogModelToModelInfo`. Consumed by the request pacer in
    * src/providers/rate-limiter.ts via the metered gate.
    *

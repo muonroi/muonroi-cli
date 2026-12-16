@@ -11,6 +11,7 @@
 import { readFile } from "fs/promises";
 import os from "os";
 import path from "path";
+import { listDiagnosticDays, logger, readDiagnosticEvents, redactSecrets } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { redactor } from "../utils/redactor.js";
 import { type CheckResult, runDoctor } from "./doctor.js";
@@ -42,16 +43,23 @@ async function loadConfigRedacted(): Promise<Record<string, unknown>> {
 }
 
 async function loadErrorLogTail(): Promise<string[]> {
-  const logPath = path.join(muonroiHome(), "errors.log");
-  try {
-    const content = await readFile(logPath, "utf-8");
-    const lines = content.split("\n").filter(Boolean);
-    const tail = lines.slice(-20);
-    // Run each line through redactor to scrub any secrets that leaked into logs
-    return tail.map((line) => redactor.redact(line));
-  } catch {
-    return [];
+  // Keep raw command payloads, provider responses and nested metadata out of the bundle.
+  const tail: string[] = [];
+  for (const day of listDiagnosticDays().reverse()) {
+    const errors = readDiagnosticEvents({ level: "error" }, day).slice(tail.length - 20);
+    tail.unshift(...errors.map(({ timestamp, namespace, message }) => `${timestamp} [${namespace}] ${message}`));
+    if (tail.length === 20) break;
   }
+  if (!tail.length) {
+    try {
+      const legacy = await readFile(path.join(muonroiHome(), "errors.log"), "utf-8");
+      tail.push(...legacy.split("\n").filter(Boolean).slice(-20));
+    } catch (err) {
+      // A clean installation has no legacy error file.
+      logger.file("debug", "cli", "Bug report could not read legacy errors.log", { error: err });
+    }
+  }
+  return tail.map((line) => redactSecrets(redactor.redact(line)));
 }
 
 export async function buildBugReport(): Promise<BugReportBundle> {

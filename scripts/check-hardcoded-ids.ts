@@ -3,21 +3,19 @@
  *
  * Zero Hardcode Rule (AGENTS.md / CLAUDE.md) for THIS repository: production
  * code must not spell a model ID or a provider ID as a string literal — they
- * come from src/models/catalog.json, user settings and runtime detection.
+ * come from the catalog API, user settings and runtime detection.
  *
  * This used to be prose in the product prompt sent to every user of the CLI,
  * which is project knowledge of muonroi-cli leaking into other people's
  * sessions. The rule belongs to this repo, so it is enforced here instead.
  *
  * The forbidden set is DERIVED, never typed in: every `models[].id` and
- * `models[].provider` in catalog.json, plus the members of the `ProviderId`
+ * `models[].provider` in the server response, plus the members of the `ProviderId`
  * union in src/providers/types.ts.
  *
  * Allowed by the rule (skipped):
- *   - catalog.json itself (not scanned: only .ts/.tsx are)
  *   - type definitions (`type X = "a" | "b"` and `| "b"` continuation lines)
  *   - tests and fixtures (*.test.*, *.spec.*, __tests__/, __test-utils__/)
- *   - src/providers/pricing.ts (static reference pricing table)
  *   - comments
  *
  * Existing literals are a ratchet baseline in scripts/.hardcoded-ids-allow.json
@@ -34,6 +32,8 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type CatalogDocument, fetchCatalogDocument } from "../src/models/catalog-client.js";
+import { loadEnvFileIntoProcess } from "../src/providers/env-store.js";
 
 export interface Hit {
   file: string;
@@ -43,22 +43,16 @@ export interface Hit {
 
 export type Baseline = Record<string, Record<string, number>>;
 
-const ALLOWED_FILES = new Set(["src/providers/pricing.ts"]);
-
 export function isExemptPath(rel: string): boolean {
   const p = rel.replace(/\\/g, "/");
-  if (ALLOWED_FILES.has(p)) return true;
   if (/\.(test|spec)\.[cm]?tsx?$/.test(p)) return true;
   if (/(^|\/)(__tests__|__test-utils__|__fixtures__|fixtures)\//.test(p)) return true;
   return !/\.[cm]?tsx?$/.test(p) || p.endsWith(".d.ts");
 }
 
 /** Forbidden literals, derived from the catalog and the ProviderId union. */
-export function loadForbiddenIds(repoRoot: string): Set<string> {
+export function loadForbiddenIds(repoRoot: string, catalog: CatalogDocument): Set<string> {
   const ids = new Set<string>();
-  const catalog = JSON.parse(readFileSync(join(repoRoot, "src/models/catalog.json"), "utf8")) as {
-    models?: Array<{ id?: unknown; provider?: unknown }>;
-  };
   for (const row of catalog.models ?? []) {
     if (typeof row.id === "string" && row.id) ids.add(row.id);
     if (typeof row.provider === "string" && row.provider) ids.add(row.provider);
@@ -183,8 +177,8 @@ export function compareToBaseline(hits: readonly Hit[], baseline: Baseline): { v
   return { violations, improved };
 }
 
-export function scanRepo(repoRoot: string): Hit[] {
-  const forbidden = loadForbiddenIds(repoRoot);
+export function scanRepo(repoRoot: string, catalog: CatalogDocument): Hit[] {
+  const forbidden = loadForbiddenIds(repoRoot, catalog);
   const hits: Hit[] = [];
   for (const full of walk(join(repoRoot, "src"))) {
     const rel = relative(repoRoot, full).replace(/\\/g, "/");
@@ -194,12 +188,13 @@ export function scanRepo(repoRoot: string): Hit[] {
   return hits;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
   const allowFile = join(repoRoot, "scripts", ".hardcoded-ids-allow.json");
   const strict = process.argv.includes("--strict");
   const update = process.argv.includes("--update");
-  const hits = scanRepo(repoRoot);
+  loadEnvFileIntoProcess();
+  const hits = scanRepo(repoRoot, await fetchCatalogDocument());
   if (update) {
     const sorted = Object.fromEntries(Object.entries(countByFile(hits)).sort(([a], [b]) => a.localeCompare(b)));
     writeFileSync(allowFile, `${JSON.stringify(sorted, null, 2)}\n`);
@@ -217,10 +212,10 @@ function main(): void {
     return;
   }
   console.error(
-    `[check-hardcoded-ids] ${violations.length} new hardcoded model/provider ID literal(s). Resolve from catalog.json, settings (getCurrentModel/getDefaultProvider) or runtime detection (detectProviderForModel) and throw when unresolvable:`,
+    `[check-hardcoded-ids] ${violations.length} new hardcoded model/provider ID literal(s). Resolve from the catalog API, settings (getCurrentModel/getDefaultProvider) or runtime detection (detectProviderForModel) and throw when unresolvable:`,
   );
   for (const v of violations) console.error(`  ${v.file}:${v.line}  "${v.literal}"`);
   if (strict) process.exit(1);
 }
 
-if (import.meta.main) main();
+if (import.meta.main) await main();

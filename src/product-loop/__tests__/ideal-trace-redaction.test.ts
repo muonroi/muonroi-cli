@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diagnosticPath } from "../../utils/logger.js";
 import { idealTrace, isIdealTraceEnabled } from "../ideal-trace.js";
 
 function fakeProviderKey(): string {
@@ -25,18 +26,16 @@ describe("idealTrace — the trace file never persists a credential verbatim", (
   let tmpDir: string;
   let traceFile: string;
   const savedFlag = process.env.MUONROI_IDEAL_TRACE;
-  /** idealTrace also mirrors each line to stderr; keep it out of the runner output. */
-  let stderrSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-idealtrace-redact-"));
-    traceFile = path.join(tmpDir, "ideal-trace.jsonl");
-    process.env.MUONROI_IDEAL_TRACE = traceFile;
-    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    vi.stubEnv("MUONROI_CLI_HOME", tmpDir);
+    traceFile = diagnosticPath();
+    process.env.MUONROI_IDEAL_TRACE = "true";
   });
 
   afterEach(() => {
-    stderrSpy.mockRestore();
+    vi.unstubAllEnvs();
     if (savedFlag === undefined) delete process.env.MUONROI_IDEAL_TRACE;
     else process.env.MUONROI_IDEAL_TRACE = savedFlag;
     try {
@@ -59,11 +58,11 @@ describe("idealTrace — the trace file never persists a credential verbatim", (
     expect(persisted).not.toContain(key);
 
     // The marker IS the diagnostic — the trailing marker names the hang.
-    const rec = JSON.parse(persisted.trim()) as { marker: string; sessionId: string; err: string };
-    expect(rec.marker).toBe("council.postDebate.threw");
+    const rec = JSON.parse(persisted.trim()) as { message: string; sessionId: string; context: { err: string } };
+    expect(rec.message).toBe("council.postDebate.threw");
     expect(rec.sessionId).toBe("sess-trace-1");
-    expect(rec.err).toContain("401 Unauthorized: invalid api key");
-    expect(rec.err).toContain("[REDACTED_API_KEY]");
+    expect(rec.context.err).toContain("401 Unauthorized: invalid api key");
+    expect(rec.context.err).toContain("[REDACTED_API_KEY]");
   });
 
   it("keeps every appended line valid JSON", () => {

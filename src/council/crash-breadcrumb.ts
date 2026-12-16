@@ -62,38 +62,21 @@
  *   that session has OPEN (a `<stem>.start` with no closer yet).
  *
  * BOUNDING
- *   Single-rollover size cap: when the active file would exceed
- *   {@link MAX_FILE_BYTES} (4 MiB) it is renamed to `council-breadcrumbs.1.jsonl`
- *   (replacing any previous rollover) and a fresh file is started. Worst case on
- *   disk is therefore ~8 MiB, forever, across every session. Chosen over
- *   per-session files because a crash investigation wants the PREVIOUS session's
- *   tail too, and a per-session scheme leaves an unbounded pile of small files
- *   nobody prunes.
+ *   All breadcrumbs follow shared application log rotation and retention.
  *
  * ENVIRONMENT
  *   MUONROI_COUNCIL_BREADCRUMBS=0|off|false|no
  *       Kill switch. Defaults to ON — the entire point is that the trail is
  *       armed the next time the crash happens.
- *   MUONROI_COUNCIL_BREADCRUMB_FILE=<path>
- *       Override the output path (used by the unit tests; also handy for
- *       pointing a long unattended run at its own file).
  *   MUONROI_COUNCIL_BREADCRUMB_HEARTBEAT_MS=<250..600000>
  *       Heartbeat period while a council call is in flight. Default 5000.
  */
 
-import fs from "node:fs";
-import path from "node:path";
-import { logger, serializeErrorRedacted } from "../utils/logger.js";
-import { muonroiHome } from "../utils/muonroi-home.js";
+import { getLogContext } from "../utils/log-context.js";
+import { appendDiagnostic, diagnosticPath, logger } from "../utils/logger.js";
 
 /** Wall-clock at module load — the origin for every `tMs` field. */
 const PROCESS_START_MS = Date.now();
-
-const FILE_BASENAME = "council-breadcrumbs.jsonl";
-const ROTATED_BASENAME = "council-breadcrumbs.1.jsonl";
-
-/** Active-file size cap before a single rollover. */
-export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
 /**
  * Heartbeat period while at least one council call is in flight.
@@ -194,7 +177,6 @@ export interface BreadcrumbRecord {
 let sessionId: string | undefined;
 let consecutiveFailures = 0;
 let disabledAfterFailure = false;
-let cachedBytes: number | null = null;
 let lastRecord: BreadcrumbRecord | null = null;
 
 /**
@@ -208,41 +190,17 @@ let writeSeq = 0;
 /**
  * Returns true unless the kill switch is set.
  *
- * Under vitest the trail is OFF unless `MUONROI_COUNCIL_BREADCRUMB_FILE` names
- * an explicit path: a unit-test suite must never append to (or rotate) the
- * operator's real crash trail, and 6500+ tests doing synchronous appends would
- * be a measurable tax for zero diagnostic value. Tests that exercise the writer
- * set the override and get the full behaviour.
+ * Under Vitest, tests that exercise this writer opt in with the switch set to 1.
  */
 export function isBreadcrumbEnabled(): boolean {
   if (disabledAfterFailure) return false;
   const raw = process.env.MUONROI_COUNCIL_BREADCRUMBS?.trim().toLowerCase();
   if (raw === "0" || raw === "off" || raw === "false" || raw === "no") return false;
-  if (process.env.VITEST && !process.env.MUONROI_COUNCIL_BREADCRUMB_FILE?.trim()) return false;
-  return true;
+  return !process.env.VITEST || raw === "1";
 }
 
-/**
- * Absolute path of the active breadcrumb file.
- *
- * `MUONROI_COUNCIL_BREADCRUMB_FILE` names an exact file and stays the most
- * specific override — it wins outright, and `isBreadcrumbEnabled()` requires it
- * before the writer runs at all under vitest. The general home pin applies below
- * it so the resolved PATH is also harmless for the callers that only read it.
- */
 export function breadcrumbFilePath(): string {
-  const override = process.env.MUONROI_COUNCIL_BREADCRUMB_FILE?.trim();
-  if (override) return override;
-  return path.join(muonroiHome(), FILE_BASENAME);
-}
-
-function rotatedPathFor(active: string): string {
-  const dir = path.dirname(active);
-  const base = path.basename(active);
-  // Keep the override case predictable: `foo.jsonl` → `foo.1.jsonl`.
-  if (base === FILE_BASENAME) return path.join(dir, ROTATED_BASENAME);
-  const ext = path.extname(base);
-  return path.join(dir, `${base.slice(0, base.length - ext.length)}.1${ext || ".jsonl"}`);
+  return diagnosticPath();
 }
 
 /** Attach the session id to every subsequent breadcrumb. */
@@ -390,72 +348,28 @@ function readMemory(): BreadcrumbMemory {
   }
 }
 
-function rotateIfNeeded(target: string, incomingBytes: number): void {
-  if (cachedBytes === null) {
-    try {
-      cachedBytes = fs.statSync(target).size;
-    } catch {
-      // ENOENT on first write of a fresh HOME is the normal path, not an error.
-      cachedBytes = 0;
-    }
-  }
-  if (cachedBytes + incomingBytes <= MAX_FILE_BYTES) return;
-  try {
-    fs.rmSync(rotatedPathFor(target), { force: true });
-    fs.renameSync(target, rotatedPathFor(target));
-    cachedBytes = 0;
-  } catch (err) {
-    // Rotation failure is not fatal: keep appending to the active file rather
-    // than losing the trail. Report it once per occurrence (No Silent Catch).
-    logger.error("orchestrator", "[crash-breadcrumb] rotation failed — continuing on the active file", {
-      target,
-      message: err instanceof Error ? err.message : String(err),
-    });
-    cachedBytes = 0;
-  }
-}
-
 /**
  * Append one breadcrumb line. Never throws, never blocks on anything but the
  * synchronous append (which is the point).
  */
 export function breadcrumb(marker: string, extra?: Record<string, unknown>): void {
   if (!isBreadcrumbEnabled()) return;
-  let line: string;
-  let record: BreadcrumbRecord;
+  const target = breadcrumbFilePath();
   try {
-    record = {
+    // A previous council can leave its process-level fallback set during a later turn.
+    const activeSessionId = getLogContext().sessionId ?? sessionId;
+    const record: BreadcrumbRecord = {
       ts: new Date().toISOString(),
       tMs: Date.now() - PROCESS_START_MS,
       marker,
       pid: process.pid,
-      ...(sessionId ? { sessionId } : {}),
+      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
       mem: readMemory(),
       ...(extra ?? {}),
     };
-    // Same defect class as src/utils/logger.ts: an Error placed in `extra`
-    // would serialize to "{}" (message/stack are non-enumerable). No current
-    // caller does that, but this writer bypasses the logger entirely, so
-    // guard it with the same shared serializer rather than trusting callers.
-    // MUST be the REDACTED form: an Error's message or own property can carry
-    // a real secret, and this line is appended verbatim to a plaintext file
-    // on disk (~/.muonroi-cli/council-breadcrumbs.jsonl).
-    line = `${JSON.stringify(record, (_key, value) => (value instanceof Error ? serializeErrorRedacted(value) : value))}\n`;
-  } catch (err) {
-    logger.error("orchestrator", "[crash-breadcrumb] failed to serialize breadcrumb", {
-      marker,
-      message: err instanceof Error ? err.message : String(err),
-    });
-    return;
-  }
-
-  const target = breadcrumbFilePath();
-  try {
-    const dir = path.dirname(target);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    rotateIfNeeded(target, Buffer.byteLength(line, "utf8"));
-    fs.appendFileSync(target, line, "utf8");
-    cachedBytes = (cachedBytes ?? 0) + Buffer.byteLength(line, "utf8");
+    if (!appendDiagnostic("info", "breadcrumb", marker, record)) {
+      throw new Error("application log unavailable");
+    }
     consecutiveFailures = 0;
     lastRecord = record;
     noteSessionTrail(record);
@@ -463,7 +377,7 @@ export function breadcrumb(marker: string, extra?: Record<string, unknown>): voi
     consecutiveFailures++;
     // No Silent Catch: name module + operation + message. Report every failure
     // up to the self-disable point, then say so once and stop.
-    logger.error("orchestrator", "[crash-breadcrumb] appendFileSync failed", {
+    logger.error("orchestrator", "[crash-breadcrumb] appendDiagnostic failed", {
       target,
       marker,
       consecutiveFailures,
@@ -577,7 +491,6 @@ export function __resetBreadcrumbStateForTests(): void {
   sessionId = undefined;
   consecutiveFailures = 0;
   disabledAfterFailure = false;
-  cachedBytes = null;
   lastRecord = null;
   trails.clear();
   writeSeq = 0;

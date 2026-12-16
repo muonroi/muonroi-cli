@@ -241,7 +241,7 @@ export async function resolvePlanCouncilLeader(sessionModelId: string): Promise<
  * provider tags several: the tag stops identifying anyone and catalog line order
  * silently decides who leads.
  *
- * Measured 2026-09-09 on catalog.json: stepfun tags all three of step-3.5-flash,
+ * Measured 2026-09-09 on the model catalog API: stepfun tags all three of step-3.5-flash,
  * step-3.5-flash-2603 and step-3.7-flash as leader, so a live session ran with
  * leader step-3.5-flash (balanced) while step-3.7-flash (premium) sat unused. zai
  * has the same shape (glm-4.7 balanced picked over glm-5.2 premium). opencode-go

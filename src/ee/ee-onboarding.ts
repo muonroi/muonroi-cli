@@ -50,7 +50,7 @@ export async function firstRunEESetup(): Promise<boolean> {
     );
     return true;
   } catch (err) {
-    process.stderr.write(`\nEE setup failed: ${(err as Error)?.message ?? String(err)} — skipped.\n`);
+    console.error(`\nEE setup failed: ${(err as Error)?.message ?? String(err)} — skipped.`);
     return false;
   } finally {
     rl.close();

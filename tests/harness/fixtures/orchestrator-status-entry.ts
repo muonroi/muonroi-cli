@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MODELS } from "../../../src/models/registry.js";
+import { getTextModelsForProvider } from "../../../src/models/registry.js";
 import { Agent } from "../../../src/orchestrator/orchestrator.js";
 import { routerStore } from "../../../src/router/store.js";
 import { statusBarStore } from "../../../src/state/status-bar-store.js";
@@ -33,8 +33,10 @@ setInterval(() => {
   if (command === last) return;
   last = command;
   try {
-    const helper = MODELS.find((m) => m.provider === owner!.getProviderId() && m.tier === "fast");
-    if (!helper) throw new Error("No fast fixture helper in the owner's provider catalog");
+    // An explicit root selection can itself be the provider's fast model.
+    const rootModel = owner.getModel();
+    const helper = getTextModelsForProvider(owner.getProviderId()).find((m) => m.id !== rootModel);
+    if (!helper) throw new Error("No distinct text helper in the owner's provider catalog");
     if (command === "footer") {
       statusBarStore.setState({
         in_tokens: 5_200_000,

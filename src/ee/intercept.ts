@@ -77,12 +77,7 @@ export function setDefaultEEClient(c: ReturnType<typeof createEEClient>): void {
 }
 
 export function getDefaultEEClient(): ReturnType<typeof createEEClient> {
-  if (!_defaultClient)
-    _defaultClient = createEEClient({
-      baseUrl: getCachedServerBaseUrl() ?? undefined,
-      authToken: getCachedAuthToken() ?? undefined,
-    });
-  return _defaultClient;
+  return (_defaultClient ??= configuredClient());
 }
 
 /**
@@ -100,11 +95,7 @@ export async function intercept(req: InterceptRequest, opts?: CreateEEClientOpts
   // 401 refresh path: client surfaces 401 as { decision: 'allow', reason: 'auth-required' }
   if ((resp as any).reason === "auth-required") {
     await refreshAuthToken();
-    _defaultClient = createEEClient({
-      baseUrl: getCachedServerBaseUrl() ?? undefined,
-      authToken: getCachedAuthToken() ?? undefined,
-      timeoutMs: getCachedServerTimeoutMs() ?? undefined,
-    });
+    _defaultClient = configuredClient();
     resp = await getDefaultEEClient().intercept(req);
   }
 
@@ -160,9 +151,14 @@ export async function interceptWithDefaults(
  */
 export async function bootstrapEEClient(home?: string): Promise<void> {
   await loadEEAuthToken({ home });
-  _defaultClient = createEEClient({
+  _defaultClient = configuredClient();
+}
+
+function configuredClient(): ReturnType<typeof createEEClient> {
+  return createEEClient({
     baseUrl: getCachedServerBaseUrl() ?? undefined,
     authToken: getCachedAuthToken() ?? undefined,
+    readAuthToken: getCachedAuthToken("read") ?? undefined,
     timeoutMs: getCachedServerTimeoutMs() ?? undefined,
   });
 }

@@ -1,5 +1,5 @@
 /**
- * Durable-sink redaction: `~/.muonroi-cli/crash.log`.
+ * Durable crash diagnostics in the shared application log.
  *
  * `appendCrashLog` is fed a raw `err.stack || err.message` from the process-level
  * `uncaughtException` / `unhandledRejection` handlers (src/index.ts). A provider
@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendCrashLog } from "../crash-log.js";
+import { diagnosticPath } from "../logger.js";
 
 // The suite pin (vitest-setup.ts); user files live under MUONROI_CLI_HOME, not under HOME.
 const PINNED_CLI_HOME = process.env.MUONROI_CLI_HOME;
@@ -28,7 +29,7 @@ function fakeProviderKey(): string {
   return ["sk", "proj"].join("-") + "-" + "cr4shl0g" + "Z".repeat(26);
 }
 
-describe("appendCrashLog — crash.log never persists a credential verbatim", () => {
+describe("appendCrashLog redaction", () => {
   let tmpDir: string;
   let originalHome: string | undefined;
   let originalUserProfile: string | undefined;
@@ -57,12 +58,20 @@ describe("appendCrashLog — crash.log never persists a credential verbatim", ()
   });
 
   function readCrashLog(): string {
-    const p = path.join(process.env.MUONROI_CLI_HOME as string, "crash.log");
+    const p = diagnosticPath();
     // Guard the redirect itself: if the muonroi home did not follow the env override we
     // would be asserting against the USER's real crash.log.
     expect(p.startsWith(tmpDir)).toBe(true);
     return fs.readFileSync(p, "utf8");
   }
+
+  it("keeps the crash handler safe without writing a second file if the application log fails", () => {
+    const home = process.env.MUONROI_CLI_HOME as string;
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, "logs"), "blocker");
+    expect(() => appendCrashLog("UNCAUGHT", fakeProviderKey())).not.toThrow();
+    expect(fs.readdirSync(home)).toEqual(["logs"]);
+  });
 
   it("strips a key out of an UNCAUGHT stack while keeping the frames", () => {
     const key = fakeProviderKey();
@@ -74,7 +83,8 @@ describe("appendCrashLog — crash.log never persists a credential verbatim", ()
     const persisted = readCrashLog();
     expect(persisted).not.toContain(key);
     expect(persisted).toContain("[REDACTED_API_KEY]");
-    // The whole point of crash.log is the cause + the frames.
+    expect(JSON.parse(persisted)).toMatchObject({ namespace: "crash", level: "error", context: { label: "UNCAUGHT" } });
+    expect(fs.existsSync(path.join(process.env.MUONROI_CLI_HOME as string, "crash.log"))).toBe(false);
     expect(persisted).toContain("401 Unauthorized: invalid api key");
     expect(persisted).toContain("src/providers/openai-compatible.ts:60:24");
     expect(persisted).toContain("src/orchestrator/message-processor.ts:977:11");

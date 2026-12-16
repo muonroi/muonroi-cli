@@ -6,6 +6,7 @@
 import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { logger } from "../utils/logger.js";
 import { redactor } from "../utils/redactor.js";
 
 export interface ExperienceConfig {
@@ -13,8 +14,9 @@ export interface ExperienceConfig {
   embeddingModelVersion?: string;
   serverBaseUrl?: string;
   serverAuthToken?: string;
+  serverReadAuthToken?: string;
   serverTimeoutMs?: number;
-  server?: { port?: number; authToken?: string };
+  server?: { port?: number; authToken?: string; readAuthToken?: string };
 }
 
 function configPath(homeOverride?: string): string {
@@ -34,31 +36,36 @@ export function relativizePath(p: string): string {
   return normalized;
 }
 
+let _readToken: string | null = null;
 let _token: string | null = null;
 let _embeddingModelVersion: string | null = null;
 let _serverBaseUrl: string | null = null;
 let _serverTimeoutMs: number | null = null;
 
-export async function loadEEAuthToken(opts: { home?: string } = {}): Promise<string | null> {
+type EEAccess = "full" | "read";
+
+export async function loadEEAuthToken(opts: { home?: string; access?: EEAccess } = {}): Promise<string | null> {
+  let cfg: ExperienceConfig = {};
   try {
     const txt = await fs.readFile(configPath(opts.home), "utf8");
-    const cfg = JSON.parse(txt) as ExperienceConfig;
-    const token = cfg.serverAuthToken ?? cfg.server?.authToken ?? cfg.authToken;
-    if (token) {
-      redactor.enrollSecret(token);
-      _token = token;
-    }
-    if (cfg.embeddingModelVersion) _embeddingModelVersion = cfg.embeddingModelVersion;
-    if (cfg.serverBaseUrl) _serverBaseUrl = cfg.serverBaseUrl;
-    if (cfg.serverTimeoutMs && cfg.serverTimeoutMs > 0) _serverTimeoutMs = cfg.serverTimeoutMs;
-    return _token;
-  } catch {
-    return null;
+    cfg = JSON.parse(txt) ?? {};
+  } catch (err) {
+    // JSON parse errors can quote plaintext secrets from the config.
+    logger.file("debug", "ee", "EE config unavailable, clearing cached credentials", {
+      error: err instanceof SyntaxError ? "Invalid JSON" : (err as Error).message,
+    });
   }
+  _token = cfg.serverAuthToken?.trim() || cfg.server?.authToken?.trim() || cfg.authToken?.trim() || null;
+  _readToken = cfg.serverReadAuthToken?.trim() || cfg.server?.readAuthToken?.trim() || null;
+  if (_token) redactor.enrollSecret(_token);
+  if (_readToken) redactor.enrollSecret(_readToken);
+  _embeddingModelVersion = cfg.embeddingModelVersion ?? null;
+  _serverBaseUrl = cfg.serverBaseUrl || null;
+  _serverTimeoutMs = cfg.serverTimeoutMs && cfg.serverTimeoutMs > 0 ? cfg.serverTimeoutMs : null;
+  return getCachedAuthToken(opts.access);
 }
 
 export async function refreshAuthToken(opts: { home?: string } = {}): Promise<string | null> {
-  _token = null;
   return await loadEEAuthToken(opts);
 }
 
@@ -76,8 +83,26 @@ export async function writeExperienceConfig(
   let existing: ExperienceConfig = {};
   try {
     existing = JSON.parse(await fs.readFile(p, "utf8")) as ExperienceConfig;
-  } catch {
-    // No existing config (or unreadable) — start fresh.
+  } catch (err) {
+    const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+    logger.file(missing ? "debug" : "error", "ee", "Reading EE settings before update", {
+      error: err instanceof SyntaxError ? "Invalid JSON" : (err as Error).message,
+    });
+    if (!missing) throw new Error("Cannot read existing EE settings. Refusing to overwrite credentials.");
+  }
+  if (patch.serverBaseUrl !== undefined) {
+    const oldBase = existing.serverBaseUrl || "http://localhost:8082";
+    const newBase = patch.serverBaseUrl || "http://localhost:8082";
+    if (!URL.canParse(oldBase) || new URL(oldBase).origin !== new URL(newBase).origin) {
+      // Only credentials provided explicitly for the new server may follow this update.
+      delete existing.authToken;
+      delete existing.serverAuthToken;
+      delete existing.serverReadAuthToken;
+      if (existing.server) {
+        delete existing.server.authToken;
+        delete existing.server.readAuthToken;
+      }
+    }
   }
   const merged = { ...existing, ...patch };
   await fs.mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
@@ -151,8 +176,14 @@ export async function probeEEHealth(
   }
 }
 
-export function getCachedAuthToken(): string | null {
-  return _token;
+// An endpoint override selects a destination, never credentials for another origin.
+export function getCachedAuthToken(access: EEAccess = "full", baseUrl = getCachedServerBaseUrl()): string | null {
+  const configured = _serverBaseUrl ?? "http://localhost:8082";
+  const target = baseUrl ?? "http://localhost:8082";
+  if (!URL.canParse(configured) || !URL.canParse(target)) return null;
+  const url = new URL(target);
+  if (!["http:", "https:"].includes(url.protocol) || url.origin !== new URL(configured).origin) return null;
+  return access === "read" ? (_readToken ?? _token) : _token;
 }
 
 export function getEmbeddingModelVersion(): string {

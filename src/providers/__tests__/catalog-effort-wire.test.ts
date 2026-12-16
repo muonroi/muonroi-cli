@@ -53,7 +53,7 @@ async function send(model: ModelInfo, effort: ReasoningEffort | undefined, minim
   const result = streamText({
     model: runtime.model,
     prompt: "Capture only",
-    providerOptions: options as any,
+    providerOptions: options as Parameters<typeof streamText>[0]["providerOptions"],
     maxRetries: 0,
   });
   for await (const _part of result.fullStream) {
@@ -64,6 +64,55 @@ async function send(model: ModelInfo, effort: ReasoningEffort | undefined, minim
 }
 
 describe("catalog-supported effort reaches real SDK request bodies (local fetch only)", () => {
+  it.each([
+    "zai",
+    "opencode-go",
+  ] as const)("%s: forced thinking survives minimization and retry degradation", async (provider) => {
+    const base = MODELS.find((row) => row.provider === provider && row.supportsReasoningEffort)!;
+    const forced: ModelInfo = {
+      ...base,
+      id: provider === "zai" ? "glm-fixture" : "opencode/glm-fixture",
+      thinkingType: "forced",
+      defaultReasoningEffort: "high",
+    };
+    MODELS.push(forced);
+    vi.stubEnv("MUONROI_ZAI_DISABLE_THINKING", "1");
+    try {
+      const minimal = await send(forced, "high", true);
+      expect(minimal.thinking).toEqual({ type: "enabled" });
+      expect(minimal.reasoning_effort).toBe("low");
+      bodies.length = 0;
+      const normal = await send(forced, "medium");
+      expect(normal.thinking).toEqual({ type: "enabled" });
+      expect(normal.reasoning_effort).toBe("high");
+    } finally {
+      MODELS.splice(MODELS.indexOf(forced), 1);
+    }
+  });
+  it("GPT-6.3 Astra serializes high effort into an actual OpenAI Responses request", async () => {
+    const model = MODELS.find((entry) => entry.id === "gpt-6.3-astra")!;
+    expect(model).toBeDefined();
+    expect(model.supportsReasoningEffort).toBe(true);
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        urls.push(String(url));
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(
+          'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_fixture","object":"response","created_at":0,"model":"gpt-6.3-astra","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1}}}\n\n',
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }),
+    );
+    const effort = orchestrationEffort(model.id);
+    expect(effort).toBe("high");
+    const body = await send(model, effort);
+    expect(urls).toEqual(["http://127.0.0.1:1/v1/responses"]);
+    expect(body.model).toBe("gpt-6.3-astra");
+    expect(body.reasoning).toMatchObject({ effort: "high" });
+    expect(body).not.toHaveProperty("reasoning_effort");
+  });
   for (const provider of providers) {
     it(`${provider}: default flagship high reaches reasoning_effort`, async () => {
       const model = selectOrchestratorModel(provider);
@@ -153,7 +202,8 @@ describe("catalog-supported effort reaches real SDK request bodies (local fetch 
       )!;
       const body = await send(model, "high", true);
       expect(body.reasoning_effort).toBe("low");
-      if (provider === "zai") expect(body.thinking).toEqual({ type: "disabled" });
+      if (provider === "zai")
+        expect(body.thinking).toEqual({ type: model.thinkingType === "forced" ? "enabled" : "disabled" });
     });
   }
 });

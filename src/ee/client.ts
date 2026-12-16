@@ -245,6 +245,7 @@ function normalizeInterceptResponse(raw: Record<string, unknown>): InterceptResp
 export interface CreateEEClientOpts {
   baseUrl?: string;
   authToken?: string;
+  readAuthToken?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
@@ -267,9 +268,9 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
   const postToolTimeoutMs = defaultTimeoutForBase(baseUrl);
   const f = opts.fetchImpl ?? fetch;
 
-  function headers(): Record<string, string> {
+  function headers(token = authToken): Record<string, string> {
     const h: Record<string, string> = { "Content-Type": "application/json" };
-    if (authToken) h.Authorization = `Bearer ${authToken}`;
+    if (token) h.Authorization = `Bearer ${token}`;
     return h;
   }
 
@@ -514,7 +515,7 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
       try {
         const qs = since ? `?since=${encodeURIComponent(since)}` : "";
         const resp = await f(`${baseUrl}/api/stats${qs}`, {
-          headers: headers(),
+          headers: headers(opts.readAuthToken),
           signal: AbortSignal.timeout(5000),
         });
         if (!resp.ok) return null;
@@ -553,7 +554,7 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
     async gates(): Promise<EEGatesResponse | null> {
       try {
         const resp = await f(`${baseUrl}/api/gates`, {
-          headers: headers(),
+          headers: headers(opts.readAuthToken),
           signal: AbortSignal.timeout(3000),
         });
         if (!resp.ok) return null;

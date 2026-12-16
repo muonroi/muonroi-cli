@@ -19,12 +19,22 @@ import { spawnHarness } from "./helpers.js";
 describe("scroll-lock E2E", () => {
   let ctx: Awaited<ReturnType<typeof spawnHarness>>;
 
+  // An idle frame can arrive before the mock reply. Submitting the next turn
+  // then queues work that can force-scroll to the tail after PageUp. The fixture
+  // produces one user item and one assistant item per turn.
+  async function submitTurn(text: string, timeoutMs: number) {
+    const nextReply = ctx.driver.queryAll("role=listitem").length + 1;
+    ctx.driver.type(text);
+    ctx.driver.press("Enter");
+    await ctx.driver.wait_for({ selector: `id=msg-${nextReply} name~="assistant:"`, timeoutMs });
+  }
+
   beforeAll(async () => {
     // MUONROI_HARNESS_SCROLL_GEOM exposes props.viewportH / scrollHeight /
     // overflows / manualScroll on `id=log` — the only way to distinguish "the
     // lock did not engage" from "there was nothing to scroll".
     ctx = await spawnHarness({ env: { MUONROI_SCROLL_LOCK: "1", MUONROI_HARNESS_SCROLL_GEOM: "1" } });
-    await ctx.driver.wait_for({ idle: true, timeoutMs: 30_000 });
+    await ctx.driver.wait_for({ event: "input-ready", timeoutMs: 30_000 });
     // Mount guard: idle can fire before React mounts (seq=0 empty frame race);
     // typing then drops the keys and `id=log` never appears. Same guard as
     // cost-leak-tui-smoke / error-states.
@@ -37,17 +47,14 @@ describe("scroll-lock E2E", () => {
     // classifier never fires — pure spawn/import latency, not routing). Paying
     // it here in setup with a generous budget keeps every test-body turn warm
     // and deterministic; a genuine hang still fails the boot/test timeout.
-    ctx.driver.type("warmup");
-    ctx.driver.press("Enter");
-    await ctx.driver.wait_for({ idle: true, timeoutMs: 150_000 });
+    await submitTurn("warmup", 150_000);
   }, 210_000);
 
   afterAll(() => ctx?.cleanup());
 
   it("exposes an unlocked log once content exists", async () => {
     // The log Semantic only mounts once the transcript has content.
-    ctx.driver.type("hello world");
-    ctx.driver.press("Enter");
+    await submitTurn("hello world", 10_000);
     await ctx.driver.wait_for({ selector: "id=log", timeoutMs: 10_000 });
     const log = ctx.driver.query("id=log");
     expect(log).not.toBeNull();
@@ -61,17 +68,10 @@ describe("scroll-lock E2E", () => {
     // these turns runs warm (<1s in isolation); 30s is pure headroom for
     // ordinary full-suite serial contention.
     for (let i = 0; i < 8; i++) {
-      ctx.driver.type(`fill message ${i} line one line two line three line four`);
-      ctx.driver.press("Enter");
-      await ctx.driver.wait_for({ idle: true, timeoutMs: 30_000 });
+      await submitTurn(`fill message ${i} line one line two line three line four`, 30_000);
     }
 
-    // `idle` means the agent turn finished — NOT that the transcript has been
-    // laid out. Measured at the instant idle fired: scrollHeight 27 == viewportH
-    // 27, i.e. props.overflows false, so PageUp had nothing to scroll and the
-    // lock could never engage; the layout only caught up (scrollHeight 91 → 175)
-    // hundreds of ms later, long after the keys were gone. That is what made
-    // this spec fail. Wait for real overflow before scrolling.
+    // Semantic messages mount before layout has measured real overflow.
     await ctx.driver.wait_for({ selector: "id=log props.overflows=true", timeoutMs: 15_000 });
 
     // Scroll up: composer is empty, so PageUp drives the transcript. The
@@ -84,7 +84,7 @@ describe("scroll-lock E2E", () => {
 
     // End re-pins and retires the pill.
     ctx.driver.press("End");
-    await ctx.driver.wait_for({ idle: true, timeoutMs: 5_000 });
+    await ctx.driver.wait_for({ selector: "id=log props.locked=false", timeoutMs: 5_000 });
     expect(ctx.driver.query("id=jump-to-latest")).toBeNull();
     expect(ctx.driver.query("id=log")?.props?.locked).toBe(false);
   }, 300_000);

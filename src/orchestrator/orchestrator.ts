@@ -101,6 +101,7 @@ import {
   providerCapacityNote,
 } from "../utils/background-jobs.js";
 import { scopeGeneratorToIdealRun } from "../utils/ideal-run-scope.js";
+import { getLogContext, updateLogContext } from "../utils/log-context.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
 import {
@@ -111,6 +112,7 @@ import {
   getCouncilRounds,
   getCurrentModel,
   getCurrentShellSettings,
+  getExplicitModelPreference,
   getModeSpecificModel,
   getProjectSubAgentModel,
   getRoleModel,
@@ -276,6 +278,7 @@ import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
 import { combineAbortSignals, firstLine, formatSubagentActivity, toToolResult } from "./tool-utils";
+import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
 import { authFanoutRefusal } from "./worker-failure-recovery.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
@@ -820,7 +823,10 @@ export class Agent {
     const initialMode: AgentMode = "agent";
     this.executionRole = options.executionRole ?? "orchestrator";
     this.requestedReasoningEffort = options.reasoningEffort;
-    const requestedModel = normalizeModelId(model || getCurrentModel(initialMode));
+    const preferredModel =
+      model?.trim() ||
+      (this.executionRole === "orchestrator" ? getExplicitModelPreference(initialMode)?.modelId : undefined);
+    const requestedModel = normalizeModelId(preferredModel || getCurrentModel(initialMode));
     if (this.executionRole === "orchestrator" && !getModelInfo(requestedModel)) {
       throw new Error(
         `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.`,
@@ -828,7 +834,7 @@ export class Agent {
     }
     this.modelId =
       this.executionRole === "orchestrator"
-        ? selectOrchestratorModel(detectProviderForModel(requestedModel)).id
+        ? selectOrchestratorModel(detectProviderForModel(requestedModel), undefined, undefined, preferredModel).id
         : requestedModel;
     this.providerId = detectProviderForModel(this.modelId);
     setProviderHint(this.providerId);
@@ -1004,7 +1010,7 @@ export class Agent {
     }
     this.modelId =
       this.executionRole === "orchestrator"
-        ? selectOrchestratorModel(detectProviderForModel(requestedModel)).id
+        ? selectOrchestratorModel(detectProviderForModel(requestedModel), undefined, undefined, requestedModel).id
         : requestedModel;
     const newProviderId = detectProviderForModel(this.modelId);
     if (newProviderId !== this.providerId) {
@@ -1076,8 +1082,9 @@ export class Agent {
   setMode(mode: AgentMode): void {
     if (mode !== this.mode) {
       this.mode = mode;
-      const modeModel = getModeSpecificModel(mode);
-      if (modeModel && this.executionRole !== "orchestrator") {
+      const modeModel =
+        this.executionRole === "orchestrator" ? getExplicitModelPreference(mode)?.modelId : getModeSpecificModel(mode);
+      if (modeModel) {
         // Via _applyModelId, NOT a bare `this.modelId = ...`: a mode-specific
         // model can belong to a different provider than the session's, and
         // assigning the id alone would leave provider/baseURL/apiKey pointing at
@@ -3851,6 +3858,12 @@ export class Agent {
       abortSignal?: AbortSignal;
     },
   ): AsyncGenerator<StreamChunk, void, unknown> {
+    yield* withTurnLogging(this, "runCouncilV2", this.runCouncilV2Core(topic, options));
+  }
+
+  private async *runCouncilV2Core(
+    ...[topic, options]: Parameters<Agent["runCouncilV2"]>
+  ): AsyncGenerator<StreamChunk, void, unknown> {
     if (this.executionRole === "orchestrator" && !options?.infrastructure) {
       const receipt = await this.startCouncil({
         topic,
@@ -4163,6 +4176,12 @@ export class Agent {
       observer?: ProcessMessageObserver;
       userModelMessage?: ModelMessage;
     },
+  ): AsyncGenerator<StreamChunk, void, unknown> {
+    yield* withTurnLogging(this, "runProductLoopV1", this.runProductLoopV1Core(payload, options));
+  }
+
+  private async *runProductLoopV1Core(
+    ...[payload, options]: Parameters<Agent["runProductLoopV1"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
     if (this.executionRole === "orchestrator") {
       // status/abort read or stop state the host already holds — answered here,
@@ -4559,6 +4578,16 @@ export class Agent {
     _observer?: ProcessMessageObserver,
     rounds?: number,
     userModelMessage?: ModelMessage,
+  ): AsyncGenerator<StreamChunk, void, unknown> {
+    yield* withTurnLogging(
+      this,
+      "runCouncilRound",
+      this.runCouncilRoundCore(topic, _observer, rounds, userModelMessage),
+    );
+  }
+
+  private async *runCouncilRoundCore(
+    ...[topic, _observer, rounds, userModelMessage]: Parameters<Agent["runCouncilRound"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
     const maxRounds = rounds ?? getCouncilRounds();
     const ALL_ROLES: ModelRole[] = ["implement", "verify", "research"];
@@ -5208,6 +5237,12 @@ export class Agent {
       idealAutopilotOwner?: boolean;
     },
   ): AsyncGenerator<StreamChunk, void, unknown> {
+    yield* withTurnLogging(this, "processMessage", this.processMessageCore(userMessage, observer, images, turnOptions));
+  }
+
+  private async *processMessageCore(
+    ...[userMessage, observer, images, turnOptions]: Parameters<Agent["processMessage"]>
+  ): AsyncGenerator<StreamChunk, void, unknown> {
     // The user always wins: a message they typed stops the /ideal autopilot. Host
     // turns (background wake, autopilot continuation) are not the user, and
     // `/ideal start|resume` own the autopilot they just armed.
@@ -5377,6 +5412,7 @@ export class Agent {
         appendCompaction(newSession.id, nextSeq, cr.summary, cr.tokensBeforeCompress);
 
         this.session = this.sessionStore.getRequiredSession(newSession.id);
+        updateLogContext({ sessionId: newSession.id, parentSessionId });
         this.messages = [summaryMessage];
         this.messageSeqs = [null];
 
@@ -5411,6 +5447,7 @@ export class Agent {
     // "isolate per session" without the cost of a second BashTool.
     const parentCwdAtFork = this.bash.getCwd();
     const previousHelperOwner = this._helperParentSessionId;
+    const previousLogParent = getLogContext().parentSessionId;
     const previousHelperCwd = this._helperParentCwd;
     const parentDelegationCwdAtFork = previousHelperCwd ?? this.session?.cwdAtStart ?? parentCwdAtFork;
 
@@ -5531,6 +5568,7 @@ export class Agent {
           // SAME value as the parent), but subAgentModel can genuinely
           // differ.
           this.modelId = this.session.model;
+          updateLogContext({ sessionId: subSessionId, parentSessionId, model: this.modelId });
           const childState = loadSessionChainTranscriptState(subSessionId);
           this.messages = refreshSubSessionToolContract(childState.messages);
           this.messageSeqs = childState.seqs;
@@ -5615,6 +5653,7 @@ export class Agent {
           // `sessions.model` row — this is the field MessageProcessorDeps
           // actually reads (see `_buildMessageProcessorDeps`), not the row.
           if (subAgentModelOverride) this.modelId = subAgentModelOverride;
+          updateLogContext({ sessionId: subSessionId, parentSessionId, model: this.modelId });
 
           isSubSessionForked = true;
           this._helperParentSessionId = previousHelperOwner ?? parentSessionId;
@@ -5634,6 +5673,7 @@ export class Agent {
         // themselves in that case).
         this.session = sessionBeforeFork;
         this.modelId = modelIdBeforeFork;
+        updateLogContext({ sessionId: this.session.id, parentSessionId: previousLogParent, model: this.modelId });
         this.messages = messagesBeforeFork;
         this.messageSeqs = messageSeqsBeforeFork;
       }
@@ -5876,6 +5916,7 @@ export class Agent {
             // session's NEXT turn keeps running on `model`, never leaking the
             // sub-agent override past the sub-session's lifetime.
             this.modelId = this.session.model;
+            updateLogContext({ sessionId: parentSessionId, parentSessionId: previousLogParent, model: this.modelId });
             // Round 9 (G13): restore the cwd the PARENT actually had before
             // the fork — undoes whatever `cd` the child ran, so the child's
             // tool-cwd changes never leak into the parent's next turn (see

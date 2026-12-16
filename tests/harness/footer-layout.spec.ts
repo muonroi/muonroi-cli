@@ -47,7 +47,13 @@ it.each([
     expect(lines[main + 1]).toContain("Context 13%");
     expect(visual.match(/\$2\.89/g)).toHaveLength(1);
     expect(visual).not.toContain("consider /clear");
-    expect(ctx.driver.query("id=status")?.value).toContain("current run input=5200000 cached=2700000");
+    // The frame and the semantic mirror are separate channels: <Semantic> publishes `value` in a
+    // post-commit effect (packages/agent-harness-opentui/src/semantic.tsx), so the frame can show
+    // the new state first. Harness run 43364695940 (180 cols): the frame read "DEGRADED … Run ↑5.2M"
+    // while id=status still held "OK; current run input=0 cached=0". Wait for the mirror itself.
+    await expect
+      .poll(() => ctx.driver.query("id=status")?.value ?? "", { timeout: 10_000 })
+      .toContain("current run input=5200000 cached=2700000");
     const evidence = resolve(".quick-codex-flow/sessions/01a19a34-2b32-7d10-b985-5f867afcc7e5/footer-previews");
     mkdirSync(evidence, { recursive: true });
     writeFileSync(join(evidence, `${cols}-columns.txt`), visual);

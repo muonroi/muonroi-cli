@@ -7358,7 +7358,7 @@ export function useAppLogic(props: AppLogicProps) {
               }
               return;
             }
-            console.log("halt recovery: unknown option id:", chosen.id);
+            logger.warn("ui", "Halt recovery received an unknown option", { optionId: chosen.id });
           }
           setActiveHaltCard(null);
           setHaltSelectedIndex(0);

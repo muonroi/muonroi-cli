@@ -1,15 +1,4 @@
-/**
- * src/providers/pricing.ts
- *
- * Pricing lookup: catalog-first, then static fallback for providers not in catalog
- * (anthropic, openai — they're not in catalog.json).
- * Phase 1 ships static; Phase 4 (WEB-02) adds remote fetch.
- * PROV-06 requirement.
- *
- * Prices verified 2026-04-29 from official provider pricing pages.
- * Freshness policy: re-verify every 60 days.
- */
-
+/** Model prices come exclusively from the loaded server catalog. */
 import { MODELS } from "../models/registry.js";
 
 export interface PricePerMillion {
@@ -31,78 +20,9 @@ export interface PricePerMillion {
   cache_write_per_million_usd?: number;
 }
 
-// Static fallback for providers not in catalog (anthropic, openai).
-// verified 2026-04-29 from official provider pricing pages; cache prices
-// re-verified 2026-05-08 against deepseek-platform / openai / anthropic docs
-export const STATIC_PRICING_FALLBACK: Record<string, Record<string, PricePerMillion>> = {
-  anthropic: {
-    "claude-3-5-haiku-latest": {
-      input_per_million_usd: 0.8,
-      output_per_million_usd: 4.0,
-      cached_input_per_million_usd: 0.08, // 0.1× input (cache-read)
-      cache_write_per_million_usd: 1.0, // 1.25× input
-    },
-    "claude-3-5-sonnet-latest": {
-      input_per_million_usd: 3.0,
-      output_per_million_usd: 15.0,
-      cached_input_per_million_usd: 0.3,
-      cache_write_per_million_usd: 3.75,
-    },
-    "claude-3-opus-latest": {
-      input_per_million_usd: 15.0,
-      output_per_million_usd: 75.0,
-      cached_input_per_million_usd: 1.5,
-      cache_write_per_million_usd: 18.75,
-    },
-  },
-  openai: {
-    "gpt-4o": {
-      input_per_million_usd: 2.5,
-      output_per_million_usd: 10.0,
-      cached_input_per_million_usd: 1.25, // 0.5× input
-    },
-    "gpt-4o-mini": {
-      input_per_million_usd: 0.15,
-      output_per_million_usd: 0.6,
-      cached_input_per_million_usd: 0.075,
-    },
-    o1: {
-      input_per_million_usd: 15.0,
-      output_per_million_usd: 60.0,
-      cached_input_per_million_usd: 7.5,
-    },
-  },
-  deepseek: {
-    // DeepSeek V4 chat: $0.27/M input miss, $0.027/M input hit, $1.10/M output
-    // (api-docs.deepseek.com/quick_start/pricing). Flash/Pro split below mirrors
-    // their public chat / reasoner tiers; refresh quarterly.
-    "deepseek-v4-flash": {
-      input_per_million_usd: 0.27,
-      cached_input_per_million_usd: 0.027,
-      output_per_million_usd: 1.1,
-    },
-    "deepseek-v4-pro": {
-      input_per_million_usd: 0.55,
-      cached_input_per_million_usd: 0.055,
-      output_per_million_usd: 2.19,
-    },
-  },
-  ollama: {
-    // local-only — zero variable cost
-    "*": { input_per_million_usd: 0, output_per_million_usd: 0 },
-  },
-};
-
-/**
- * Look up pricing for a (provider, model) pair.
- * Checks catalog first (preferred — single source of truth).
- * Falls back to static table for models not in catalog (anthropic, openai, legacy providers).
- * Returns undefined if provider or model is not found in either source.
- * Ollama uses a '*' wildcard in the static table that matches any model.
- */
+/** Missing models have unknown rates. Stored historical costs are never re-priced here. */
 export function lookupPricing(provider: string, model: string, inputTokens = 0): PricePerMillion | undefined {
-  // 1. Try catalog first
-  const catalogModel = MODELS.find((m) => m.id === model && m.provider === provider);
+  const catalogModel = MODELS.find((m) => m.provider === provider && (m.id === model || m.aliases?.includes(model)));
   if (catalogModel && catalogModel.inputPrice != null) {
     const longContext = catalogModel.longContextPricing;
     const premium = longContext && inputTokens > longContext.inputTokenThreshold;
@@ -119,8 +39,5 @@ export function lookupPricing(provider: string, model: string, inputTokens = 0):
         : {}),
     };
   }
-  // 2. Fallback to static table for models not in catalog (legacy providers)
-  const byProvider = STATIC_PRICING_FALLBACK[provider];
-  if (!byProvider) return undefined;
-  return byProvider[model] ?? byProvider["*"];
+  return undefined;
 }

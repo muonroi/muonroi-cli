@@ -1,11 +1,4 @@
-# Muonroi model catalog API.
-#
-# Build context MUST be the muonroi-cli repo root so the canonical
-# src/models/catalog.json can be copied in (single source-of-truth — no
-# duplicated catalog file lives in this service directory).
-#
-#   docker build -f services/catalog-api/Dockerfile -t muonroi-catalog .
-#
+# Build from the checkout root. Mount the server data directory read-only at /data.
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -17,9 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # App code.
 COPY services/catalog-api/main.py .
 
-# Canonical catalog (source-of-truth from the CLI repo).
-COPY src/models/catalog.json /app/catalog.json
-ENV CATALOG_JSON_PATH=/app/catalog.json
+ENV CATALOG_JSON_PATH=/data/models.json
 
 EXPOSE 8083
 

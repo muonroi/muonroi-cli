@@ -21,17 +21,19 @@ def test_model_contract_retains_modalities_and_context_pricing(client):
     catalog = json.loads(catalog_main.catalog_path().read_text())
     catalog["models"][0] = payload
     catalog_main.catalog_path().write_text(json.dumps(catalog))
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
     served = client.get("/api/v1/models").json()["models"][0]
     assert served["modalities"] == payload["modalities"]
     assert served["long_context_pricing"] == payload["long_context_pricing"]
 
 
 @pytest.fixture(autouse=True)
-def _reset_cache():
-    catalog_main.load_catalog.cache_clear()
+def _reset_cache(monkeypatch):
+    monkeypatch.delenv("CATALOG_API_KEY", raising=False)
+    monkeypatch.delenv("CATALOG_READ_KEY", raising=False)
+    catalog_main._active = None
     yield
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
 
 
 @pytest.fixture
@@ -134,7 +136,7 @@ def test_filter_by_provider_and_tier(client: TestClient):
 
 def test_missing_catalog_returns_503(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("CATALOG_JSON_PATH", str(tmp_path / "does-not-exist.json"))
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
     c = TestClient(catalog_main.app, raise_server_exceptions=False)
     r = c.get("/api/v1/models")
     assert r.status_code == 503
@@ -145,7 +147,7 @@ def test_malformed_catalog_rejected(monkeypatch, tmp_path: Path):
     # missing required fields (provider, tier, prices ...)
     bad.write_text(json.dumps({"version": "1", "updated_at": "x", "models": [{"id": "x"}]}), encoding="utf-8")
     monkeypatch.setenv("CATALOG_JSON_PATH", str(bad))
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
     c = TestClient(catalog_main.app, raise_server_exceptions=False)
     r = c.get("/api/v1/models")
     assert r.status_code == 500
@@ -188,33 +190,67 @@ def test_health_open_even_with_key(client: TestClient, monkeypatch):
     assert r.status_code == 200  # health must not require the key
 
 
-def test_real_catalog_validates():
-    """The actual shipped catalog.json must satisfy the pydantic schema."""
-    real = Path(__file__).resolve().parents[2] / "src" / "models" / "catalog.json"
-    catalog_main.load_catalog.cache_clear()
+def test_cli_read_key_never_authorizes_refresh(client, monkeypatch):
+    monkeypatch.setenv("CATALOG_API_KEY", "admin-test")
+    monkeypatch.setenv("CATALOG_READ_KEY", "cli-test")
+    headers = {"X-API-Key": "cli-test"}
+    assert client.get("/api/v1/models", headers=headers).status_code == 200
+    assert client.post("/api/v1/pricing/refresh", headers=headers).status_code == 401
+    assert client.get("/api/v1/models").status_code == 401
+    assert client.post("/api/v1/pricing/refresh", headers={"X-API-Key": "admin-test"}).status_code == 200
+
+
+def test_operator_reload_validates_before_replacing_prices(client):
+    initial = client.get("/api/v1/models")
+    path = catalog_main.catalog_path()
+    doc = json.loads(path.read_text())
+    doc["models"][0]["input_price_per_million"] = 123
+    path.write_text(json.dumps(doc))
+    assert client.post("/api/v1/pricing/refresh").status_code == 200
+    current = client.get("/api/v1/models")
+    assert current.headers["etag"] != initial.headers["etag"]
+    assert current.json()["models"][0]["input_price_per_million"] == 123
+    doc["models"].append(doc["models"][0])
+    path.write_text(json.dumps(doc))
+    assert client.post("/api/v1/pricing/refresh").status_code == 422
+    assert client.get("/api/v1/models").json() == current.json()
+
+
+@pytest.fixture
+def server_data():
+    data = catalog_main.catalog_path()
+    if not data.is_file():
+        pytest.skip("Set CATALOG_JSON_PATH to run the deployment contract against staged data")
+    return data
+
+
+def test_real_catalog_validates(server_data):
+    """The server release must satisfy the pydantic schema."""
+    real = server_data
+    catalog_main._active = None
     cat = catalog_main.load_catalog(str(real))
     assert len(cat.models) > 0
     assert cat.version
 
 
-def test_real_catalog_provider_policies_peak_hour():
+def test_real_catalog_provider_policies_peak_hour(server_data):
     """Shipped catalog must expose vendor-sourced peak-hour rules for CLI routing."""
-    real = Path(__file__).resolve().parents[2] / "src" / "models" / "catalog.json"
-    catalog_main.load_catalog.cache_clear()
+    real = server_data
+    catalog_main._active = None
     cat = catalog_main.load_catalog(str(real))
     assert cat.provider_policies is not None
     zai = cat.provider_policies.get("zai")
     assert zai is not None and zai.peak_hour is not None
     ph = zai.peak_hour
-    assert ph.timezone == "Asia/Shanghai"
+    assert ph.timezone == "Asia/Singapore"
     assert ph.start_hour == 14
     assert ph.end_hour == 18
-    assert "glm-5.2" in ph.sensitive_model_ids
-    assert ph.fallback_model_id == "glm-4.7"
+    assert "glm-5.4" in ph.sensitive_model_ids
+    assert ph.fallback_model_id == "glm-5.3-flash"
     assert ph.policy_basis is None or ph.policy_basis == "official"
     ds = cat.provider_policies.get("deepseek")
     assert ds is not None and ds.peak_hour is not None
-    assert ds.peak_hour.fallback_model_id == "deepseek-v4-flash"
+    assert ds.peak_hour.fallback_model_id == "deepseek-flash"
     assert ds.peak_hour.policy_basis == "official"
     assert ds.peak_hour.windows is not None
     assert len(ds.peak_hour.windows) == 2
@@ -237,9 +273,9 @@ def test_real_catalog_provider_policies_peak_hour():
     assert cat.routing.vision_proxy is not None
     assert cat.routing.vision_proxy.default is not None
     assert cat.routing.vision_proxy.default.provider == "zai"
-    assert cat.routing.vision_proxy.default.model_id == "glm-4.6v-flash"
+    assert cat.routing.vision_proxy.default.model_id == "glm-5.3-flash"
     assert cat.routing.vision_proxy.design is not None
-    assert cat.routing.vision_proxy.design.model_id == "glm-5.2"
+    assert cat.routing.vision_proxy.design.model_id == "glm-5.4"
     assert cat.routing.vision_proxy.fallback_chain is not None
     assert len(cat.routing.vision_proxy.fallback_chain) >= 1
 
@@ -282,7 +318,7 @@ def test_list_models_includes_provider_policies(client: TestClient, monkeypatch,
     p = tmp_path / "catalog.json"
     p.write_text(json.dumps(catalog), encoding="utf-8")
     monkeypatch.setenv("CATALOG_JSON_PATH", str(p))
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
     c = TestClient(catalog_main.app)
     r = c.get("/api/v1/models")
     assert r.status_code == 200
@@ -294,29 +330,23 @@ def test_list_models_includes_provider_policies(client: TestClient, monkeypatch,
     assert body["models"][0]["web_research_kind"] == "web-search"
 
 
-def test_real_catalog_zai_flash_excluded_from_tier_routing(monkeypatch):
-    """glm-4.7-flash must carry tier_routing=false so CLI compaction skips the free pool."""
-    real = Path(__file__).resolve().parents[2] / "src" / "models" / "catalog.json"
-    monkeypatch.setenv("CATALOG_JSON_PATH", str(real))
-    catalog_main.load_catalog.cache_clear()
-    cat = catalog_main.load_catalog(str(real))
-    flash = next(m for m in cat.models if m.id == "glm-4.7-flash")
-    assert flash.tier_routing is False
-    g47 = next(m for m in cat.models if m.id == "glm-4.7")
-    assert g47.tier == "balanced"
-    assert g47.routing_tiers == ["fast"]
-    g52 = next(m for m in cat.models if m.id == "glm-5.2")
-    g51 = next(m for m in cat.models if m.id == "glm-5.1")
-    assert cat.models.index(g52) < cat.models.index(g51)
-    assert g51.tier_routing is False
-    v5 = next(m for m in cat.models if m.id == "glm-5v-turbo")
-    assert v5.tier_routing is False
+def test_server_routes_only_declared_models(server_data):
+    cat = catalog_main.load_catalog(str(server_data))
+    rows = {row.id: row for row in cat.models}
+    for slot in cat.routing.council.participants:
+        assert rows[slot.model_id].provider == slot.provider
+    vision = cat.routing.vision_proxy
+    for slot in [vision.default, vision.design, vision.ocr, *vision.fallback_chain]:
+        if not slot.api_base:
+            assert rows[slot.model_id].supports_vision
+    assert rows["glm-4.7-flash"].tier_routing is False
+    assert rows["glm-5.4"].thinking_type == "forced"
 
 
-def test_real_catalog_serves_every_stepfun_model_with_billing_and_limits(monkeypatch):
-    real = Path(__file__).resolve().parents[2] / "src" / "models" / "catalog.json"
+def test_real_catalog_serves_every_stepfun_model_with_billing_and_limits(monkeypatch, server_data):
+    real = server_data
     monkeypatch.setenv("CATALOG_JSON_PATH", str(real))
-    catalog_main.load_catalog.cache_clear()
+    catalog_main._active = None
     c = TestClient(catalog_main.app)
 
     response = c.get("/api/v1/models", params={"provider": "stepfun"})
@@ -325,13 +355,13 @@ def test_real_catalog_serves_every_stepfun_model_with_billing_and_limits(monkeyp
     models = response.json()["models"]
     assert [model["id"] for model in models] == [
         "step-3.7-flash",
+        "step-5",
         "step-5-preview",
         "stepaudio-2.5-chat",
         "stepaudio-2.5-realtime",
         "stepaudio-2.5-tts",
         "stepaudio-2.5-asr",
         "stepaudio-2.5-asr-stream",
-        "step-image-edit-2",
     ]
     flash = next(model for model in models if model["id"] == "step-3.7-flash")
     assert flash["tier"] == "balanced"

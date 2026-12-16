@@ -16,6 +16,7 @@ vi.mock("../../workflow/workflow-engine.js", () => ({ readState: () => ({ depth:
 vi.mock("../../council/crash-breadcrumb.js", () => ({ breadcrumb: mocks.breadcrumb }));
 vi.mock("../turn-progress.js", () => ({ pingTurnProgress: mocks.progress }));
 vi.mock("../../utils/logger.js", () => ({
+  appendReportEvent: vi.fn(() => true),
   logger: { error: mocks.logger, debug: mocks.logger, file: mocks.logger },
   redactSecrets: (text: string) => text,
 }));

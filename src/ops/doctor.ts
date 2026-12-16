@@ -18,6 +18,7 @@ import { healthDetailed } from "../ee/health.js";
 import { listStoredProviders } from "../providers/keychain.js";
 import { getDatabase } from "../storage/db.js";
 import { integrationHealth } from "../utils/integration-health.js";
+import { logger, readDiagnosticEvents } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { loadMcpServers, loadUserSettings } from "../utils/settings.js";
 
@@ -272,27 +273,31 @@ async function checkQdrant(): Promise<CheckResult> {
   }
 }
 
-async function checkRecentErrorRate(): Promise<CheckResult> {
-  const errorLogPath = path.join(muonroiHome(), "errors.log");
-  try {
-    const content = await readFile(errorLogPath, "utf-8");
-    const lines = content.split("\n").filter(Boolean);
-    const oneDayAgo = Date.now() - 86400000;
-    // Count lines with ISO timestamps in last 24h (best-effort)
-    const recentCount = lines.filter((l) => {
-      const match = l.match(/^(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)/);
-      return match && new Date(match[1]).getTime() > oneDayAgo;
-    }).length;
-    if (recentCount > 50) {
-      return { name: "error_rate", status: "fail", detail: `${recentCount} errors in last 24h` };
-    }
-    if (recentCount > 10) {
-      return { name: "error_rate", status: "warn", detail: `${recentCount} errors in last 24h` };
-    }
-    return { name: "error_rate", status: "pass", detail: `${recentCount} errors in last 24h` };
-  } catch {
-    return { name: "error_rate", status: "pass", detail: "No error log found (clean)" };
+export async function checkRecentErrorRate(): Promise<CheckResult> {
+  const now = Date.now();
+  const cutoff = now - 86_400_000;
+  const recent = (timestamp: string) => {
+    const time = Date.parse(timestamp);
+    return time > cutoff && time <= now;
+  };
+  let count = 0;
+  // A rolling 24-hour window spans two UTC dates, including their sealed parts.
+  for (const time of [cutoff, now]) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    count += readDiagnosticEvents({ level: "error" }, day).filter((row) => recent(row.timestamp)).length;
   }
+  try {
+    const legacy = await readFile(path.join(muonroiHome(), "errors.log"), "utf-8");
+    count += legacy.split("\n").filter((line) => recent(line.match(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z?/)?.[0] ?? "")).length;
+  } catch (err) {
+    // A clean installation has no legacy error file.
+    logger.file("debug", "cli", "Doctor could not read legacy errors.log", { error: err });
+  }
+  return {
+    name: "error_rate",
+    status: count > 50 ? "fail" : count > 10 ? "warn" : "pass",
+    detail: `${count} errors in last 24h`,
+  };
 }
 
 // CQ-23: threshold for qualifying council sessions to trigger MCP nudge

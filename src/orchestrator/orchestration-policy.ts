@@ -36,7 +36,20 @@ export function selectOrchestratorModel(
   provider: string,
   catalog: readonly ModelInfo[] = MODELS,
   disabled: (id: string) => boolean = isModelDisabled,
+  preferredModelId?: string,
 ): ModelInfo {
+  if (preferredModelId !== undefined) {
+    const preferred = catalog.find((row) => row.id === preferredModelId);
+    if (!preferred) throw new Error(`Unknown orchestrator model "${preferredModelId}".`);
+    if (preferred.provider !== provider)
+      throw new Error(`Preferred orchestrator model "${preferredModelId}" does not belong to provider "${provider}".`);
+    if (disabled(preferred.id)) throw new Error(`Preferred orchestrator model "${preferredModelId}" is disabled.`);
+    if (!isWorkerModelEligible(preferred))
+      throw new Error(
+        `Preferred orchestrator model "${preferredModelId}" is not eligible for text/client-tool requests.`,
+      );
+    return preferred;
+  }
   const eligible = catalog.filter(
     (row) => row.provider === provider && !disabled(row.id) && isWorkerModelEligible(row),
   );
@@ -112,7 +125,8 @@ async function eligibleWorkerModels(currentProvider?: ProviderId, orchestratorMo
 
 /**
  * The worker model when the HOST dispatches on main's behalf and no orchestrator chose one:
- * the highest-tier model under workerCostCeiling on main's own provider, cheapest on a tie.
+ * prefer auto-routable models under workerCostCeiling on main's own provider,
+ * then rank by highest tier and lowest price. Keep legacy-only setups usable.
  * The plan revalidation verifier had no modelId and inherited main's model: all 23 such jobs
  * in the 2026-11 delegation records ran step-5-preview (premium). Main's provider only, because
  * the host hands main's credential to the worker (StartDelegationOptions.workerApiKey).
@@ -123,6 +137,7 @@ export async function hostWorkerModel(orchestratorModelId: string): Promise<stri
   const allowed = (await eligibleWorkerModels(provider, orchestratorModelId)).filter((m) => m.provider === provider);
   allowed.sort(
     (a, b) =>
+      Number(a.tierRouting === false) - Number(b.tierRouting === false) ||
       tierRank[b.tier ?? "fast"] - tierRank[a.tier ?? "fast"] ||
       a.outputPrice - b.outputPrice ||
       a.inputPrice - b.inputPrice,

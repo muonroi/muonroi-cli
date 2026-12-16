@@ -1,29 +1,16 @@
-import * as fs from "node:fs";
-import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { atomicWriteJSON } from "../storage/atomic-io.js";
 import type { ModelInfo, ModelTier, ReasoningEffort } from "../types/index.js";
+import { logger } from "../utils/logger.js";
+import { muonroiHome } from "../utils/muonroi-home.js";
+import { getCatalogUrl } from "./catalog-endpoint.js";
 
-// Shared catalog API (services/catalog-api, deployed at catalog.muonroi.com).
-// Overridable for self-hosting / local dev via MUONROI_CATALOG_URL.
-// NOTE: the old default (cp.muonroi.com/api/v1/models) never existed server-side
-// — the control-plane only serves a *rule* catalog — so the remote fetch always
-// 404'd and the CLI silently used the bundled static catalog. This points at the
-// real catalog service.
-const DEFAULT_CATALOG_URL = "https://catalog.muonroi.com/api/v1/models";
+export { getCatalogUrl };
 
-export function getCatalogUrl(): string {
-  const override = process.env.MUONROI_CATALOG_URL?.trim();
-  return override && override.length > 0 ? override : DEFAULT_CATALOG_URL;
-}
-
-/**
- * Build request headers for the catalog fetch. Attaches the shared API key
- * (anti-spam) from MUONROI_CATALOG_API_KEY when present. When absent, the
- * request goes out keyless — fine for a self-hosted catalog with no key set,
- * and a 401 from a key-protected catalog simply triggers the static fallback.
- */
+/** Self-hosted catalogs can allow keyless requests. */
 export function getCatalogHeaders(): Record<string, string> {
   const key = process.env.MUONROI_CATALOG_API_KEY?.trim();
   return key && key.length > 0 ? { "X-API-Key": key } : {};
@@ -168,8 +155,7 @@ export interface CatalogModel {
    *
    * Absent → text-in/text-out, so a catalog that predates this field (or a
    * third-party one that never adopts it) keeps every model selectable.
-   * `validateCatalogModalityCoverage` is what stops the BUNDLED catalog from
-   * relying on that default.
+   * `validateCatalogModalityCoverage` checks that first-party models declare modalities.
    */
   modalities?: CatalogModalities;
   /**
@@ -341,26 +327,7 @@ const CatalogResponseSchema = z
   })
   .loose();
 
-/**
- * Best-effort validation for the REMOTE catalog: a transient bad response must
- * never break the CLI, so an invalid payload returns null and the caller falls
- * through to the trusted bundled catalog.
- */
-/**
- * Recursively drop keys whose value is `null`.
- *
- * A JSON serializer that writes unset optionals as explicit `null` is common
- * (FastAPI/Pydantic does it by default) — and every `.optional()` in the schema
- * below REJECTS null while happily accepting a missing key. The live catalog API
- * was serving `cached_input_price_per_million: null`, `routing_tiers: null`,
- * `peak_hour.windows: null` …, so the whole document failed validation and every
- * CLI silently fell back to its BUNDLED static catalog. The remote catalog was
- * correct and consumed by nobody. The server now omits nulls; this makes the
- * client robust to any deployment (or third-party catalog) that does not.
- *
- * Only applied to the REMOTE path — a bundled catalog with stray nulls is a
- * build defect and should still fail loudly.
- */
+/** Server serializers may emit explicit null for unset optional fields. */
 function stripNulls(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripNulls);
   if (value === null || typeof value !== "object") return value;
@@ -383,12 +350,7 @@ export function safeValidateCatalog(raw: unknown): CatalogModel[] | null {
   return safeValidateCatalogDocument(raw)?.models ?? null;
 }
 
-/**
- * Strict validation for a STATIC (bundled) catalog that is present on disk: a
- * malformed bundled file is a build defect, not a runtime condition, so we
- * throw loudly with the validation issues rather than silently skipping it
- * (which would mask the defect as a confusing "cannot find catalog" later).
- */
+/** Validate persisted documents strictly, without normalizing optional fields. */
 export function validateStaticCatalogDocument(raw: unknown, source: string): CatalogDocument {
   const parsed = CatalogResponseSchema.safeParse(raw);
   if (!parsed.success) {
@@ -405,83 +367,70 @@ export function validateStaticCatalog(raw: unknown, source: string): CatalogMode
   return validateStaticCatalogDocument(raw, source).models;
 }
 
-let cachedDocument: CatalogDocument | null = null;
-let cacheTimestamp = 0;
-
-/**
- * Try to load catalog.json from a given directory using createRequire.
- */
-function tryLoadCatalogViaRequire(dirUrl: string): unknown | null {
-  try {
-    const req = createRequire(dirUrl);
-    return req("./catalog.json");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Try to load catalog.json by reading the file directly (fs).
- */
-function tryLoadCatalogViaFS(filePath: string): unknown | null {
-  try {
-    if (fs.existsSync(filePath)) {
-      const raw = fs.readFileSync(filePath, "utf-8");
-      return JSON.parse(raw) as unknown;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
+// Each CLI process tries the server first. Only a live, validated response
+// earns a memory TTL. Disk recovery must not delay a later online refresh.
+let cached: { file: string; document: CatalogDocument; expires: number } | undefined;
 
 export async function fetchCatalogDocument(): Promise<CatalogDocument> {
-  if (cachedDocument && Date.now() - cacheTimestamp < CACHE_TTL_MS) {
-    return cachedDocument;
+  const url = getCatalogUrl();
+  const headers = getCatalogHeaders();
+  const identity = createHash("sha256")
+    .update(JSON.stringify([url, headers["X-API-Key"] ?? null]))
+    .digest("hex");
+  const file = path.join(muonroiHome(), "catalog", `${identity}.json`);
+  if (cached?.file === file && Date.now() < cached.expires) return cached.document;
+  cached = undefined;
+
+  let document: CatalogDocument | null = null;
+  let failure = "invalid catalog response";
+  let status: number | undefined;
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(3000), redirect: "error" });
+    status = response.status;
+    if (response.ok) {
+      document = safeValidateCatalogDocument(await response.json());
+    } else {
+      failure = `HTTP ${status}`;
+    }
+  } catch (error) {
+    // Fetch errors may include a URL with credentials and parser errors may
+    // include response contents. Only expose the operation and error class.
+    const operation = status === undefined ? "request failed" : "invalid catalog response";
+    failure = `${operation} (${error instanceof Error ? error.name : "unknown error"})`;
+  }
+
+  if (document) {
+    try {
+      await atomicWriteJSON(file, document);
+    } catch (error) {
+      logger.file("warn", "cli", "Could not save the model catalog for offline use", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    cached = { file, document, expires: Date.now() + CACHE_TTL_MS };
+    return document;
+  }
+
+  const hint = "Check MUONROI_CATALOG_URL and MUONROI_CATALOG_API_KEY.";
+  if (status === 401 || status === 403) {
+    logger.file("error", "cli", "Model catalog access denied", { status });
+    throw new Error(`Model catalog access denied (${failure}). ${hint}`);
   }
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch(getCatalogUrl(), { signal: controller.signal, headers: getCatalogHeaders() });
-    clearTimeout(timeout);
-    if (res.ok) {
-      const data = await res.json();
-      const doc = safeValidateCatalogDocument(data);
-      if (doc) {
-        cachedDocument = doc;
-        cacheTimestamp = Date.now();
-        return cachedDocument;
-      }
-    }
-  } catch {
-    // remote unreachable — fall through to static
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    const recovered = validateStaticCatalogDocument(stored, "offline cache");
+    logger.file("warn", "cli", "Using the last validated model catalog", { failure, status });
+    return recovered;
+  } catch (error) {
+    const cacheError =
+      error instanceof SyntaxError ? "invalid JSON" : error instanceof Error ? error.message : String(error);
+    logger.file("error", "cli", "Model catalog unavailable", { failure, status, cacheError });
+    throw new Error(
+      `Model catalog unavailable (${failure}). No valid offline cache for this endpoint and credential. ` +
+        `Reconnect and run "muonroi-cli models" to populate it. ${hint}`,
+    );
   }
-
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  const searchPaths = [moduleDir, path.resolve(moduleDir, "../src/models")];
-
-  for (const dir of searchPaths) {
-    const viaRequire = tryLoadCatalogViaRequire(dir);
-    if (viaRequire) {
-      cachedDocument = validateStaticCatalogDocument(viaRequire, path.join(dir, "catalog.json"));
-      cacheTimestamp = Date.now();
-      return cachedDocument;
-    }
-
-    const filePath = path.join(dir, "catalog.json");
-    const viaFS = tryLoadCatalogViaFS(filePath);
-    if (viaFS) {
-      cachedDocument = validateStaticCatalogDocument(viaFS, filePath);
-      cacheTimestamp = Date.now();
-      return cachedDocument;
-    }
-  }
-
-  throw new Error(
-    "Cannot find catalog.json. The package may be installed incorrectly. " +
-      "Try reinstalling or setting MUONROI_API_KEY if you haven't already.",
-  );
 }
 
 export async function fetchCatalog(): Promise<CatalogModel[]> {
@@ -543,28 +492,7 @@ export function catalogModelToModelInfo(m: CatalogModel): ModelInfo {
   };
 }
 
-/**
- * @testonly
- *
- * Rows in the BUNDLED catalog that do not declare `modalities`.
- *
- * A deliberate test seam, not a runtime path: nothing in the CLI needs to ask
- * this at boot, because `canServeTextRequests` already treats an undeclared row
- * as text and so degrades safely. Its only job is to fail a test when THIS
- * repo's catalog stops declaring the field. Kept beside the schema — which is
- * what makes the field optional — so the next person to add a row reads the
- * reason where the looseness is defined.
- *
- * The field is optional in the schema on purpose (a remote or third-party
- * catalog must keep working without it, and absent means text so nothing is
- * silently disqualified). That default is a compatibility shim, not a licence
- * for this repo's own catalog to skip the declaration: an audio row added
- * without it would inherit "text" and land in a council seat again, discovered
- * as a provider 404 in a user's run. Surfacing the omission as a failing test
- * moves that discovery to the commit that introduces it.
- *
- * Returns `provider/id` for each undeclared row; empty means full coverage.
- */
+/** @testonly List missing modality declarations in a first-party catalog. */
 export function validateCatalogModalityCoverage(doc: CatalogDocument): string[] {
   return doc.models.filter((m) => !m.modalities).map((m) => `${m.provider}/${m.id}`);
 }

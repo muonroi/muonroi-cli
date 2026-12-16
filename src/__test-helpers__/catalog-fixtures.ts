@@ -1,5 +1,5 @@
 /**
- * Test fixtures derived from catalog.json — zero hardcoded model/provider strings.
+ * Test fixtures derived from the model catalog API — zero hardcoded model/provider strings.
  *
  * Usage in tests:
  *   import { TEST_MODELS, TEST_PROVIDERS } from "../../__test-helpers__/catalog-fixtures.js";

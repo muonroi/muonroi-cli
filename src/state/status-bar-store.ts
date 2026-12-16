@@ -141,9 +141,8 @@ export function wireStatusBar(orchestratorIdentity?: () => Pick<StatusBarState, 
   // the EE connect card / `/ee config` flips the dot without a restart.
   let eeTimer: ReturnType<typeof setInterval> | null = null;
 
-  function readEEConnection(): { baseUrl: string; authToken: string; configured: boolean } {
+  function readEEConnection(): { baseUrl: string; configured: boolean } {
     let baseUrl = "http://127.0.0.1:8082";
-    let authToken = "";
     let configured = false;
     try {
       const fs = require("node:fs");
@@ -155,7 +154,6 @@ export function wireStatusBar(orchestratorIdentity?: () => Pick<StatusBarState, 
         baseUrl = cfg.serverBaseUrl;
         configured = true;
       }
-      authToken = cfg.serverReadAuthToken || cfg.serverAuthToken || "";
     } catch {
       /* config unreadable — try localhost */
     }
@@ -165,11 +163,11 @@ export function wireStatusBar(orchestratorIdentity?: () => Pick<StatusBarState, 
       baseUrl = envOverride;
       configured = true;
     }
-    return { baseUrl, authToken, configured };
+    return { baseUrl, configured };
   }
 
   async function checkEEHealth() {
-    const { baseUrl: eeBaseUrl, authToken: eeAuthToken, configured } = readEEConnection();
+    const { baseUrl: eeBaseUrl, configured } = readEEConnection();
     try {
       const circuit = getCircuitState();
       // Circuit open → EE integration is effectively down in CLI.
@@ -181,9 +179,8 @@ export function wireStatusBar(orchestratorIdentity?: () => Pick<StatusBarState, 
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
-      const headers: Record<string, string> = {};
-      if (eeAuthToken) headers.Authorization = `Bearer ${eeAuthToken}`;
-      const res = await fetch(`${eeBaseUrl}/health`, { signal: controller.signal, headers });
+      // /health is public. In particular, never forward config credentials to a test override.
+      const res = await fetch(`${eeBaseUrl}/health`, { signal: controller.signal });
       clearTimeout(timeout);
       if (res.ok) {
         // EE /health returns { ok: boolean } — treat undefined as ok on 200

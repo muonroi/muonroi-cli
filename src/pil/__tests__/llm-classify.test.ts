@@ -1,6 +1,10 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { installMockModel, textOnlyStream } from "../../agent-harness/mock-model.js";
 import { loadCatalog } from "../../models/registry.js";
+import { listDiagnosticDays, readDiagnosticEvents } from "../../utils/logger.js";
 import {
   classifierBudget,
   classifySubSessionAction,
@@ -17,6 +21,26 @@ describe("createLlmClassifier (PIL Layer 1 Pass 4)", () => {
   afterEach(() => {
     cleanup?.();
     cleanup = null;
+  });
+
+  it("writes an opted-in classifier probe without prompt or response text to the shared log", async () => {
+    const home = mkdtempSync(join(tmpdir(), "classify-log-"));
+    const legacy = join(home, "old.log");
+    vi.stubEnv("MUONROI_CLI_HOME", home);
+    vi.stubEnv("MUONROI_CLASSIFY_LATENCY_LOG", legacy);
+    vi.stubEnv("MUONROI_DEBUG_PIL_CLASSIFY", "1");
+    try {
+      const handle = installMockModel({ fixture: { stream: textOnlyStream("debug,concise") } });
+      cleanup = handle.uninstall;
+      await createLlmClassifier("deepseek-v4-flash")("private prompt");
+      const events = readDiagnosticEvents("pil.classify", listDiagnosticDays()[0]);
+      expect(events[0]?.context).toMatchObject({ parsed: true, textLen: 13, partCounts: expect.any(Object) });
+      expect(JSON.stringify(events)).not.toMatch(/private prompt|debug,concise/);
+      expect(existsSync(legacy)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("parses a clean two-word reply into TaskType + style", async () => {

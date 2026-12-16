@@ -3,7 +3,7 @@
  *
  * The in-process council (verify / debate) shows no UI change and no detached worker for
  * minutes while a model call is in flight, yet the CLI is alive and working. Its only external
- * trace is the heartbeat in `<muonroi home>/council-breadcrumbs.jsonl`
+ * trace is the heartbeat in the daily application log (or the legacy breadcrumb file)
  * (src/council/crash-breadcrumb.ts): one `council.heartbeat` record per
  * DEFAULT_HEARTBEAT_MS (5 s) while `inFlightCount > 0`, stamped with the writer's pid and
  * session id. No heartbeat is written once the last call settles, so "recent heartbeat with
@@ -17,7 +17,7 @@
  * pure decision lives here where a unit test can load it.
  */
 
-import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 export const BREADCRUMB_BASENAME = "council-breadcrumbs.jsonl";
@@ -70,7 +70,8 @@ export function councilLiveness(
     if (!line.includes("council.heartbeat")) continue;
     let rec: HeartbeatRecord;
     try {
-      rec = JSON.parse(line) as HeartbeatRecord;
+      const entry = JSON.parse(line) as HeartbeatRecord & { namespace?: string; context?: HeartbeatRecord };
+      rec = entry.namespace === "breadcrumb" && entry.context ? entry.context : entry;
     } catch (err) {
       opts.onParseError?.(err, line);
       continue;
@@ -118,22 +119,39 @@ export function readCouncilLiveness(
   hooks: { debug: (msg: string) => void; warn: (msg: string) => void },
   nowMs: number = Date.now(),
 ): CouncilLiveness {
-  const file = process.env.MUONROI_COUNCIL_BREADCRUMB_FILE?.trim() || join(home, BREADCRUMB_BASENAME);
-  if (!existsSync(file)) {
-    hooks.debug(`[council-liveness] no breadcrumb file at ${file} (no council activity yet)`);
-    return { alive: false, markers: [] };
-  }
+  const files: string[] = [];
+  const directory = join(home, "logs");
+  // Read the active file first, then the most recently sealed partition.
+  const utcDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  let names: string[] = [];
   try {
-    return councilLiveness(readTailLines(file), run, nowMs, {
-      onParseError: (err) =>
-        hooks.warn(
-          `[council-liveness] parse heartbeat line in ${file} failed: ${err instanceof Error ? err.message : String(err)}`,
-        ),
-    });
+    if (existsSync(directory)) names = readdirSync(directory);
   } catch (err) {
-    hooks.warn(
-      `[council-liveness] read ${file} failed: ${err instanceof Error ? err.message : String(err)}; using the normal settle rule`,
-    );
-    return { alive: false, markers: [] };
+    hooks.warn(`[council-liveness] list log partitions failed: ${String(err)}`);
   }
+  for (const day of new Set([utcDate(nowMs), utcDate(nowMs - HEARTBEAT_INTERVAL_MS * STALE_AFTER_INTERVALS)])) {
+    const base = `application-${day}.jsonl`;
+    files.push(join(directory, base));
+    const latest = names.reduce((max, name) => {
+      const suffix = name.startsWith(`${base}.`) ? name.slice(base.length + 1) : "";
+      return /^\d+$/.test(suffix) ? Math.max(max, Number(suffix)) : max;
+    }, 0);
+    if (latest) files.push(join(directory, `${base}.${latest}`));
+  }
+  files.push(join(home, BREADCRUMB_BASENAME));
+  let found = false;
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    found = true;
+    try {
+      const result = councilLiveness(readTailLines(file), run, nowMs, {
+        onParseError: (err) => hooks.warn(`[council-liveness] parse heartbeat in ${file} failed: ${String(err)}`),
+      });
+      if (result.ageMs !== undefined) return result;
+    } catch (err) {
+      hooks.warn(`[council-liveness] read ${file} failed: ${String(err)}`);
+    }
+  }
+  if (!found) hooks.debug(`[council-liveness] no breadcrumb file at ${files[0]} (no council activity yet)`);
+  return { alive: false, markers: [] };
 }

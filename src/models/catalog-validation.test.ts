@@ -1,8 +1,13 @@
-import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { safeValidateCatalog, safeValidateCatalogDocument, validateStaticCatalog } from "./catalog-client.js";
+import {
+  fetchCatalogDocument,
+  getCatalogUrl,
+  safeValidateCatalog,
+  safeValidateCatalogDocument,
+  validateStaticCatalog,
+} from "./catalog-client.js";
 
-const realCatalog = createRequire(import.meta.url)("./catalog.json") as unknown;
+const fixtureCatalog = await fetchCatalogDocument();
 
 // A minimal valid catalog payload for the happy-path assertions.
 const VALID = {
@@ -25,8 +30,10 @@ const VALID = {
 };
 
 describe("catalog schema validation", () => {
-  it("accepts the real bundled catalog.json", () => {
-    const models = safeValidateCatalog(realCatalog);
+  it("accepts the test API response via an isolated endpoint", () => {
+    expect(new URL(getCatalogUrl()).hostname).toBe("127.0.0.1");
+    expect(fixtureCatalog.version).toBe("1.0");
+    const models = safeValidateCatalog(fixtureCatalog);
     expect(models).not.toBeNull();
     expect(models!.length).toBeGreaterThan(0);
     // every entry must carry the routing-critical fields
@@ -37,8 +44,31 @@ describe("catalog schema validation", () => {
     }
   });
 
+  it("keeps both Astra generations and documented GPT-6.3 billing and capabilities", () => {
+    const models = safeValidateCatalog(fixtureCatalog)!;
+    expect(models.find((model) => model.id === "gpt-6-astra")).toBeDefined();
+    expect(models.find((model) => model.id === "gpt-6.3-astra")).toMatchObject({
+      provider: "openai",
+      tier: "premium",
+      context_window: 1050000,
+      max_output_tokens: 128000,
+      input_price_per_million: 8,
+      output_price_per_million: 40,
+      cached_input_price_per_million: 0.4,
+      cache_write_price_per_million: 10,
+      long_context_pricing: { input_token_threshold: 272000, input_multiplier: 2, output_multiplier: 1.5 },
+      reasoning: true,
+      supports_effort: true,
+      tier_routing: true,
+      roles: ["leader", "implement", "verify", "research"],
+      native_web_research: true,
+      web_research_kind: "web-tool",
+      modalities: { input: ["text", "image", "audio"], output: ["text"] },
+    });
+  });
+
   it("includes supported StepFun models with their specialized billing metadata", () => {
-    const models = safeValidateCatalog(realCatalog);
+    const models = safeValidateCatalog(fixtureCatalog);
     const stepfun = models?.filter((model) => model.provider === "stepfun") ?? [];
 
     expect(stepfun.map((model) => model.id)).toEqual([
@@ -57,12 +87,12 @@ describe("catalog schema validation", () => {
     expect(tts?.rate_limits).toEqual({ concurrency: 5, requests_per_minute: 100, tokens_per_minute: 500_000 });
   });
 
-  // Part E — drift guard: every bundled model MUST declare native_web_research
+  // Part E — drift guard: every fixture model MUST declare native_web_research
   // explicitly (true/false, never absent). A new model added without a decision
   // fails here, forcing the author to audit its real web-research capability
   // instead of silently defaulting (Kill #6: never infer from provider).
-  it("every bundled catalog model declares native_web_research explicitly", () => {
-    const raw = realCatalog as { models: Array<Record<string, unknown>> };
+  it("every fixture API model declares native_web_research explicitly", () => {
+    const raw = fixtureCatalog;
     const missing = raw.models.filter((m) => typeof m.native_web_research !== "boolean").map((m) => m.id);
     expect(missing).toEqual([]);
   });
@@ -92,13 +122,13 @@ describe("catalog schema validation", () => {
     expect(safeValidateCatalog(withExtra)).not.toBeNull();
   });
 
-  it("validateStaticCatalog throws loudly on a malformed bundled file", () => {
+  it("validateStaticCatalog throws loudly on a malformed payload", () => {
     expect(() => validateStaticCatalog({ version: "1", updated_at: "x", models: [{ id: "x" }] }, "test.json")).toThrow(
       /Malformed catalog at test\.json/,
     );
   });
 
-  it("validateStaticCatalog returns models for a valid bundled file", () => {
+  it("validateStaticCatalog returns models for a valid payload", () => {
     expect(validateStaticCatalog(VALID, "test.json")[0]?.id).toBe("m-fast");
   });
 });

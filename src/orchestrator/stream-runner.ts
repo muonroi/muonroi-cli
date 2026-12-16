@@ -28,7 +28,7 @@
 //   - reasoning-strip (provider quirk)       — taskCaps.sanitizeHistory
 
 import { createHash } from "node:crypto";
-import { appendFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { InvalidPromptError } from "@ai-sdk/provider";
 import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
@@ -79,7 +79,7 @@ import { filterScopedWorkerTools, WorkerWriteScope } from "../tools/worker-write
 import type { AgentMode, TaskRequest, ToolResult, VerifyRecipe } from "../types/index";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { observeShellReadiness } from "../utils/integration-health.js";
-import { logger, redactSecrets } from "../utils/logger.js";
+import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
 import { openUrl } from "../utils/open-url.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
 import {
@@ -338,34 +338,9 @@ export interface SetupShortCircuit {
 
 export type SetupOutcome = { kind: "prepared"; prepared: PreparedSubAgentCall } | SetupShortCircuit;
 
-/**
- * Emit one sub-agent diagnostic line (MUONROI_DEBUG_SUBAGENT=1).
- *
- * Writes to the file named by MUONROI_SUBAGENT_DEBUG_LOG when set, else stderr.
- * The file sink exists because stderr is a dead end for the case this
- * diagnostic was written for: under the MCP harness the TUI runs as a child
- * whose stderr nobody reads (opentui-spawn.ts consumes only the fd3/named-pipe
- * stream), so every line went into a pipe no one drains. G1 — "Task failed: No
- * output generated" — was named, given this flag, and never diagnosed, because
- * the diagnostic could not reach whoever turned it on. Mirrors the working
- * MUONROI_COUNCIL_DEBUG_LOG sink in council/llm.ts.
- */
-export function writeSubagentDebug(enabled: boolean, line: string): void {
-  if (!enabled) return;
-  const text = `[subagent] ${line}\n`;
-  const path = process.env.MUONROI_SUBAGENT_DEBUG_LOG?.trim();
-  if (!path) {
-    process.stderr.write(text);
-    return;
-  }
-  try {
-    appendFileSync(path, text);
-  } catch (err) {
-    // Never let diagnostics become the failure. Fall back to stderr and say why.
-    process.stderr.write(
-      `[subagent] debug-log append failed (path=${path}): ${err instanceof Error ? err.message : String(err)}\n${text}`,
-    );
-  }
+/** MUONROI_DEBUG_SUBAGENT=1 enables metrics in the shared CLI log. */
+export function writeSubagentDebug(enabled: boolean, message: string, context?: Record<string, unknown>): void {
+  if (enabled) appendDiagnostic("debug", "orchestrator.subagent", message, context);
 }
 
 /**
@@ -1167,15 +1142,17 @@ export class StreamRunner {
     const debugLog = writeSubagentDebug.bind(null, debugSubagent);
     if (debugSubagent) {
       const mi = childRuntime.modelInfo;
-      debugLog(
-        `start: model=${childRuntime.modelId} provider=${mi?.provider} reasoning=${mi?.reasoning} thinkingType=${mi?.thinkingType} supportsClientTools=${mi?.supportsClientTools} supportsMaxOutputTokens=${mi?.supportsMaxOutputTokens} agent=${prepared.request.agent}`,
-      );
-      try {
-        debugLog(`providerOptions=${JSON.stringify(childProviderOptions ?? {})}`);
-      } catch {
-        /* providerOptions may contain non-serializable refs */
-      }
-      debugLog(`toolCount=${Object.keys(childTools).length} stopWhen=stepCountIs(${maxSteps})`);
+      debugLog("Sub-agent started", {
+        model: childRuntime.modelId,
+        provider: mi?.provider,
+        reasoning: mi?.reasoning,
+        thinkingType: mi?.thinkingType,
+        supportsClientTools: mi?.supportsClientTools,
+        supportsMaxOutputTokens: mi?.supportsMaxOutputTokens,
+        agent: prepared.request.agent,
+        toolCount: Object.keys(childTools).length,
+        maxSteps,
+      });
     }
 
     // Honor `unsupportedParams` from OAuth registry (ChatGPT Codex backend
@@ -1839,19 +1816,12 @@ export class StreamRunner {
         if (debugSubagent) {
           // Capture finish reasons + error parts that we'd otherwise swallow.
           if ((part as { type: string }).type === "error") {
-            const errPart = (part as { error?: unknown }).error ?? part;
-            const errStr = (() => {
-              try {
-                return JSON.stringify(errPart, Object.getOwnPropertyNames(errPart as object));
-              } catch {
-                return String(errPart);
-              }
-            })();
-            debugLog(`stream-error-part: ${errStr.slice(0, 500)}`);
+            const errPart = (part as { error?: unknown }).error;
+            debugLog("Sub-agent stream error", { errorName: errPart instanceof Error ? errPart.name : typeof errPart });
           }
           if ((part as { type: string }).type === "finish") {
             const reason = (part as { finishReason?: string }).finishReason ?? null;
-            debugLog(`stream-finish: reason=${reason}`);
+            debugLog("Sub-agent stream finished", { reason });
           }
         }
       }
@@ -1873,9 +1843,12 @@ export class StreamRunner {
       }
 
       if (debugSubagent) {
-        debugLog(
-          `stream-end: textDeltas=${textDeltaCount} toolCalls=${toolCallCount} assistantTextLen=${assistantText.length} parts=${JSON.stringify(partCounts)}`,
-        );
+        debugLog("Sub-agent stream ended", {
+          textDeltaCount,
+          toolCallCount,
+          assistantTextLen: assistantText.length,
+          partCounts,
+        });
       }
 
       // A stall abort normally ENDS the stream (an `abort` part) instead of
@@ -2142,7 +2115,7 @@ export class StreamRunner {
             checkChildContext(synthesisMessages);
           }
         }
-        debugLog(`forced-synthesis: textLen=${synthesizedText.length}`);
+        debugLog("Sub-agent forced synthesis", { textLen: synthesizedText.length });
       } catch (err) {
         logger.file("error", "orchestrator", "[stream-runner] final synthesis failed", {
           model: childRuntime.modelId,
@@ -2337,54 +2310,13 @@ export class StreamRunner {
           throw err;
         }
       }
-      // G1 diagnostic: surface the full error shape under
-      // MUONROI_DEBUG_SUBAGENT=1 so we can see whether `msg` is "No output
-      // generated" (AI SDK validation failure on empty assistant response)
-      // or a deeper provider error.
-      const debugCatch = process.env.MUONROI_DEBUG_SUBAGENT === "1";
-      if (debugCatch) {
-        const e = (err ?? {}) as {
-          name?: string;
-          message?: string;
-          cause?: unknown;
-          stack?: string;
-          statusCode?: number;
-          data?: unknown;
-          responseBody?: unknown;
-        };
-        writeSubagentDebug(
-          true,
-          `catch: name=${e.name ?? "?"} statusCode=${e.statusCode ?? "?"} message=${msg.slice(0, 400)}`,
-        );
-        if (e.cause !== undefined) {
-          try {
-            writeSubagentDebug(
-              true,
-              `catch.cause=${JSON.stringify(e.cause, Object.getOwnPropertyNames(e.cause as object)).slice(0, 600)}`,
-            );
-          } catch (jsonErr) {
-            writeSubagentDebug(
-              true,
-              `catch.cause(string)=${String(e.cause).slice(0, 400)} [stringify failed: ${
-                jsonErr instanceof Error ? jsonErr.message : String(jsonErr)
-              }]`,
-            );
-          }
-        }
-        if (e.responseBody !== undefined) {
-          writeSubagentDebug(true, `catch.responseBody=${String(e.responseBody).slice(0, 600)}`);
-        }
-        if (e.data !== undefined) {
-          try {
-            writeSubagentDebug(true, `catch.data=${JSON.stringify(e.data).slice(0, 400)}`);
-          } catch (jsonErr) {
-            writeSubagentDebug(
-              true,
-              `catch.data(unserializable): ${jsonErr instanceof Error ? jsonErr.message : String(jsonErr)}`,
-            );
-          }
-        }
-        if (e.stack) writeSubagentDebug(true, `stack: ${e.stack.split("\n").slice(0, 6).join(" | ")}`);
+      // The provider error can contain prompts, response bodies or credentials.
+      if (process.env.MUONROI_DEBUG_SUBAGENT === "1") {
+        writeSubagentDebug(true, "Sub-agent failed", {
+          errorName: err instanceof Error ? err.name : typeof err,
+          statusCode: providerError?.statusCode,
+          causeName: err instanceof Error && err.cause instanceof Error ? err.cause.name : undefined,
+        });
       }
       const status = typeof providerError?.statusCode === "number" ? `HTTP ${providerError.statusCode}: ` : "";
       const detail = metadata.map(([key, value]) => `${key}=${redactSecrets(String(value)).slice(0, 160)}`).join(", ");

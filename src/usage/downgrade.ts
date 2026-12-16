@@ -3,7 +3,7 @@
  *
  * Auto-downgrade chain for USAGE-04.
  * premium -> balanced -> fast -> HALT with status-bar transition events.
- * Chain is derived from catalog.json tiers, not hardcoded model IDs.
+ * Chain is derived from the model catalog API tiers, not hardcoded model IDs.
  *
  * Plan 06 (status bar) subscribes to DowngradeEvent for UI updates.
  */

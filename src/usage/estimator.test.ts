@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadCatalog } from "../models/registry.js";
 import { estimateTokensFromChars, projectCostUSD } from "./estimator.js";
+
+beforeAll(loadCatalog);
 
 describe("estimator", () => {
   describe("projectCostUSD", () => {
     it("computes cost for known anthropic model", () => {
-      // claude-3-5-sonnet-latest: $3/M input, $15/M output
-      // 1M input + 1M output = $3 + $15 = $18
-      const cost = projectCostUSD("anthropic", "claude-3-5-sonnet-latest", 1_000_000, 1_000_000);
-      expect(cost).toBeCloseTo(18.0, 4);
+      const cost = projectCostUSD("anthropic", "claude-sonnet-5-5", 1_000_000, 1_000_000);
+      expect(cost).toBeCloseTo(12.0, 4);
     });
 
     it("returns 0 for unknown model", () => {
@@ -20,16 +21,14 @@ describe("estimator", () => {
       expect(cost).toBe(0);
     });
 
-    it("ollama wildcard returns 0 cost", () => {
+    it("unpriced local inference still projects zero cost", () => {
       const cost = projectCostUSD("ollama", "llama3.2", 1_000_000, 1_000_000);
       expect(cost).toBe(0);
     });
 
     it("computes haiku cost correctly", () => {
-      // claude-3-5-haiku-latest: $0.80/M input, $4.00/M output
-      // 100k input + 25k output = 0.08 + 0.10 = 0.18
-      const cost = projectCostUSD("anthropic", "claude-3-5-haiku-latest", 100_000, 25_000);
-      expect(cost).toBeCloseTo(0.18, 4);
+      const cost = projectCostUSD("anthropic", "claude-haiku-5-5", 100_000, 25_000);
+      expect(cost).toBeCloseTo(0.0225, 4);
     });
   });
 

@@ -7,7 +7,7 @@
  * WHY THIS EXISTS (measured, 2026-09-06)
  * --------------------------------------
  * A `/ideal` run on StepFun models died mid-implementation. Trace:
- *   - `catalog.json` declares `rate_limits.requests_per_minute: 10` on all nine
+ *   - `the model catalog API` declares `rate_limits.requests_per_minute: 10` on all nine
  *     stepfun models. That value was validated by zod, asserted by a unit test,
  *     and read by NOTHING: `catalogModelToModelInfo` dropped it, so it never
  *     reached runtime. (Same shape as the earlier `max_output_tokens` defect.)
@@ -59,7 +59,7 @@
  * ZERO HARDCODE
  * -------------
  * Nothing here names a provider or a number. Limits arrive from
- * `ModelInfo.rateLimits`, which comes from `catalog.json` via
+ * `ModelInfo.rateLimits`, which comes from `the model catalog API` via
  * `catalogModelToModelInfo`. A model whose catalog entry declares no
  * `rate_limits` is governed by `UNDECLARED_RATE_LIMITS` below — an explicit,
  * exported, documented policy, not a silent default.
@@ -90,7 +90,7 @@ export const RATE_LIMIT_WINDOW_MS = 60_000;
  *    module existed for all of them. The pacer can only ever slow a model whose
  *    catalog entry asked for it.
  *
- * To pace a provider, publish its real numbers in `catalog.json`. That is the
+ * To pace a provider, publish its real numbers in `the model catalog API`. That is the
  * single place limits are declared.
  */
 export const UNDECLARED_RATE_LIMITS: ModelRateLimits = Object.freeze({

@@ -26,10 +26,11 @@
  * model call and shows its answer.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { diagnosticPath, listDiagnosticDays, readReportEvents } from "../../src/utils/logger.js";
 import { type CostLeakHarness, exitTuiAndWaitForDump, spawnCostLeakHarness } from "./cost-leak-tui-helpers.js";
 import { type InspectedCall, isMainAgentCall, loadDumpedRecordings } from "./recording.js";
 
@@ -134,13 +135,13 @@ async function waitStable(handle: CostLeakHarness): Promise<void> {
 /** The child's MUONROI_CLI_HOME, pinned so its decision log is readable for diagnostics. */
 const cliHome = mkdtempSync(join(tmpdir(), "muonroi-collapse-home-"));
 
-/** Compaction lines from the child's debug.log (its logger writes under MUONROI_CLI_HOME). */
+/** Compaction lines from the child's diagnostic stream (its logger writes under MUONROI_CLI_HOME). */
 function childCompactionLog(handle: CostLeakHarness): string {
-  const file = [join(cliHome, "debug.log"), join(handle.workDir, "project", ".muonroi-cli", "debug.log")].find((f) =>
+  const file = [diagnosticPath(cliHome), diagnosticPath(join(handle.workDir, "project", ".muonroi-cli"))].find((f) =>
     existsSync(f),
   );
   try {
-    if (!file) return "(no debug.log)";
+    if (!file) return "(no application log)";
     return readFileSync(file, "utf8")
       .split("\n")
       .filter((l) => /compact|summar/i.test(l))
@@ -154,17 +155,13 @@ function childCompactionLog(handle: CostLeakHarness): string {
 
 /** The child's own record of why post-turn compaction did or did not run. */
 function postTurnDecisions(): string {
-  const dir = join(cliHome, "usage");
   try {
-    if (!existsSync(dir)) return "(no usage dir)";
-    return readdirSync(dir)
-      .filter((f) => f.startsWith("decision-log"))
-      .flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n"))
-      .filter((l) => l.includes("post-turn-compact"))
-      .map((l) => {
-        const d = JSON.parse(l) as { taken?: boolean; reason?: string };
-        return `${d.taken}:${d.reason}`;
-      })
+    return listDiagnosticDays(cliHome)
+      .flatMap((day) =>
+        readReportEvents<{ kind: string; taken: boolean; reason?: string }>("usage", "decision", day, cliHome),
+      )
+      .filter((d) => d.kind === "post-turn-compact")
+      .map((d) => `${d.taken}:${d.reason}`)
       .join(" | ");
   } catch (err) {
     return `(unreadable: ${(err as Error).message})`;

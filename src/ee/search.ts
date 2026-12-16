@@ -13,7 +13,7 @@
  */
 
 import os from "node:os";
-import { logger } from "../utils/logger.js";
+import { appendDiagnostic, logger } from "../utils/logger.js";
 import { isConcreteEEProject } from "./native-context.js";
 import type { EERecallEntry, EERecallHttpFailure, EERecallResponse, EESearchResponse } from "./types.js";
 
@@ -104,6 +104,7 @@ export async function mirrorRecallLocally(
     const target =
       logPath ?? process.env.EXPERIENCE_ACTIVITY_LOG ?? path.join(os.homedir(), ".experience", "activity.jsonl");
     await fs.promises.appendFile(target, `${JSON.stringify(row)}\n`);
+    appendDiagnostic("info", "ee", "recall", { sessionId: meta.sourceSession ?? undefined, count: row.count });
   } catch (err) {
     const { logEeFailure, classifyEeError } = await import("../utils/ee-logger.js");
     logEeFailure("search.mirrorRecallLocally", classifyEeError(err), err as Error);
@@ -224,7 +225,7 @@ export async function listEEProjects(offset = 0): Promise<Record<string, unknown
   if (!Number.isSafeInteger(offset) || offset < 0)
     return { error: "invalid_args", message: "offset must be a non-negative integer" };
   const { loadEEAuthToken, getCachedServerBaseUrl } = await import("./auth.js");
-  const token = await loadEEAuthToken();
+  const token = await loadEEAuthToken({ access: "read" });
   const baseUrl = (getCachedServerBaseUrl() ?? "http://localhost:8082").replace(/\/+$/, "");
   try {
     const response = await fetch(`${baseUrl}/api/projects`, {
@@ -335,8 +336,8 @@ export async function feedbackEE(
     let json: { error?: string; resolvedId?: string; verdict?: string; reason?: string } | null = null;
     try {
       json = JSON.parse(text);
-    } catch {
-      /* non-JSON error body — fall through to status-based handling */
+    } catch (error) {
+      appendDiagnostic("warn", "ee", "Unexpected response format", { status: res.status, error });
     }
     if (!res.ok) {
       // Transient server-side failures (5xx / rate limit / timeout) must not lose
@@ -370,7 +371,8 @@ async function tryEnqueueFeedback(body: Record<string, unknown>): Promise<boolea
     const { enqueue } = await import("./offline-queue.js");
     await enqueue({ endpoint: "/api/feedback", body, enqueuedAt: Date.now() });
     return true;
-  } catch {
+  } catch (error) {
+    appendDiagnostic("warn", "ee", "Could not queue feedback", { error });
     return false;
   }
 }
@@ -402,6 +404,9 @@ export async function mirrorFeedbackLocally(
     const target =
       logPath ?? process.env.EXPERIENCE_ACTIVITY_LOG ?? path.join(os.homedir(), ".experience", "activity.jsonl");
     await fs.promises.appendFile(target, `${JSON.stringify(row)}\n`);
+    appendDiagnostic("info", "ee", "feedback", {
+      verdict: Object.values(VERDICT_WIRE).find((value) => value === verdict),
+    });
   } catch (err) {
     const { logEeFailure, classifyEeError } = await import("../utils/ee-logger.js");
     logEeFailure("search.mirrorFeedbackLocally", classifyEeError(err), err as Error);
@@ -475,8 +480,8 @@ export async function writeExperienceEE(
     } | null = null;
     try {
       parsed = JSON.parse(respText);
-    } catch {
-      /* non-JSON error body — fall through to status handling */
+    } catch (error) {
+      appendDiagnostic("warn", "ee", "Unexpected response format", { status: res.status, error });
     }
     if (!res.ok) {
       return { ok: false, error: parsed?.error || respText || `HTTP ${res.status}` };

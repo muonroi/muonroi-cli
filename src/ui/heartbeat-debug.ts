@@ -8,7 +8,7 @@
  * the timer fires but React does not re-render/commit, or (P) React commits but
  * OpenTUI does not repaint.
  *
- * When `MUONROI_HEARTBEAT_DEBUG` is set to a file path, we append one JSONL line
+ * When MUONROI_HEARTBEAT_DEBUG is set, the shared log contains one record
  * per event so a single instrumented council run answers T/R/P:
  *   - kind:"timer"  → a setInterval callback actually fired  (rules in/out T)
  *   - kind:"render" → a component's render body ran           (rules in/out R)
@@ -20,27 +20,15 @@
  * Unset → a single boolean check per call, zero file I/O, zero behaviour change.
  */
 
-import { appendFileSync } from "node:fs";
+import { appendDiagnostic } from "../utils/logger.js";
 
-const SINK = process.env.MUONROI_HEARTBEAT_DEBUG?.trim() || null;
+const enabled = !!process.env.MUONROI_HEARTBEAT_DEBUG?.trim();
 
 export function heartbeatDebugEnabled(): boolean {
-  return SINK !== null;
+  return enabled;
 }
 
-/**
- * Append one instrumentation record. No-op unless MUONROI_HEARTBEAT_DEBUG points
- * at a file. `kind` is "timer" (a setInterval callback fired) or "render" (a
- * component render body executed). `extra` carries component-specific detail
- * (frame index, computed elapsedMs, phase label).
- */
 export function heartbeatDebug(component: string, kind: "timer" | "render", extra?: Record<string, unknown>): void {
-  if (SINK === null) return;
-  try {
-    const rec = { ts: Date.now(), component, kind, ...(extra ?? {}) };
-    appendFileSync(SINK, `${JSON.stringify(rec)}\n`);
-  } catch (err) {
-    // Instrumentation must never break the UI; surface once at debug level.
-    console.error(`[heartbeat-debug] append failed: ${(err as Error)?.message}`);
-  }
+  if (!enabled) return;
+  appendDiagnostic("debug", "ui.heartbeat", "UI heartbeat", { ts: Date.now(), component, kind, ...extra });
 }

@@ -22,10 +22,13 @@ describe("flow workflow tools registry", () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "flow-tools-"));
+    // A temp directory inside the checkout must never anchor this fixture to the real plan.
+    vi.stubEnv("MUONROI_FLOW_RUN_ANCHOR", "0");
     process.env.MUONROI_FLOW_NATIVE = "1";
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     process.env.MUONROI_FLOW_NATIVE = prev;
     if (tmp) rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });

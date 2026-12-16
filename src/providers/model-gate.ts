@@ -78,7 +78,7 @@ export interface GateContext {
    */
   providerId?: string;
   /**
-   * Declared provider limits for this model, from `catalog.json` via
+   * Declared provider limits for this model, from `the model catalog API` via
    * `ModelInfo.rateLimits`. Enforced — unlike `ceiling`, which is recorded only.
    */
   rateLimits?: ModelRateLimits;

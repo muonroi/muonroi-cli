@@ -1,11 +1,14 @@
 import fs from "fs";
 import * as path from "path";
+import { getLogContext, type LogScope } from "./log-context.js";
 import { muonroiHome } from "./muonroi-home.js";
+import { redactor } from "./redactor.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export type LogNamespace =
   | "cli"
+  | "schedule"
   | "ui"
   | "orchestrator"
   | "storage"
@@ -229,7 +232,7 @@ export function redactObject(obj: unknown, _ancestors: Set<object> = new Set()):
         if (
           lowerK.includes("key") ||
           lowerK.includes("secret") ||
-          lowerK.includes("token") ||
+          (lowerK.includes("token") && !(typeof v === "number" && /tokens(?:count)?$/i.test(k))) ||
           lowerK.includes("password") ||
           lowerK.includes("auth")
         ) {
@@ -267,30 +270,189 @@ export function serializeErrorRedacted(err: Error): SerializedError {
  * Returns true if the interactive TUI is active, preventing console writes.
  */
 export function isTuiActive(): boolean {
+  return (globalThis as Record<string, unknown>).__muonroiTuiActive === true;
+}
+
+/** All standard diagnostics use the same UTC partition, including terminal-free commands. */
+export function diagnosticPath(home = muonroiHome(), date = new Date()): string {
+  return path.join(home, "logs", `application-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+/** Domain readers share the stream and opt in to typed report records only. */
+export function appendReportEvent(
+  namespace: string,
+  message: string,
+  entry: object,
+  home?: string,
+  level: LogLevel = "info",
+): boolean {
+  return appendDiagnostic(level, namespace, message, entry as LogContext, home, "report");
+}
+
+const DAILY_FILE = /^application-(\d{4}-\d{2}-\d{2})\.jsonl(?:\.(\d+))?$/;
+
+function partitions(home: string) {
+  const dir = path.join(home, "logs");
   try {
-    return (globalThis as Record<string, unknown>).__muonroiTuiActive === true;
-  } catch {
-    return false;
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).flatMap((name) => {
+      const match = DAILY_FILE.exec(name);
+      return match ? [{ day: match[1], archive: Number(match[2] ?? 0), file: path.join(dir, name) }] : [];
+    });
+  } catch (err) {
+    reportFailure("list diagnostic files", err);
+    return [];
   }
 }
 
-/**
- * Writes logs safely to ~/.muonroi-cli/debug.log.
- */
-function appendToFile(level: LogLevel, ns: LogNamespace, msg: string, ctx?: LogContext): void {
-  try {
-    const dir = muonroiHome();
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+export function listDiagnosticDays(home = muonroiHome()): string[] {
+  return Array.from(new Set(partitions(home).map(({ day }) => day))).sort();
+}
+
+export function readReportEvents<T>(namespace: string, message: string, day: string, home = muonroiHome()): T[] {
+  return readDiagnosticEvents(namespace, day, home, message).flatMap((row) =>
+    row.kind === "report" && row.context ? [row.context as T] : [],
+  );
+}
+
+export interface DiagnosticRecord extends LogScope {
+  traceId: string;
+  timestamp: string;
+  kind?: "report";
+  level: LogLevel;
+  namespace: string;
+  message: string;
+  context?: LogContext;
+}
+
+export function readDiagnosticEvents(
+  filter: string | { level: LogLevel },
+  day: string,
+  home = muonroiHome(),
+  message?: string,
+): DiagnosticRecord[] {
+  const rows: DiagnosticRecord[] = [];
+  // Avoid decoding every payload when doctor and bug-report only need errors.
+  const level = typeof filter === "string" ? null : new RegExp(`"level"\\s*:\\s*"${filter.level}"`);
+  const files = partitions(home).filter((p) => p.day === day);
+  // Numbered parts are sealed in ascending order. The unsuffixed file is current.
+  files.sort((a, b) => (a.archive || Infinity) - (b.archive || Infinity));
+  for (const { file } of files) {
+    try {
+      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+        if (!line || (level && !level.test(line)) || (message && !line.includes('"kind":"report"'))) continue;
+        try {
+          const row = JSON.parse(line);
+          const matches = typeof filter === "string" ? row.namespace === filter : row.level === filter.level;
+          if (matches && (!message || row.message === message)) {
+            rows.push(row);
+          }
+        } catch (err) {
+          // Invalid JSON can include sensitive text in the syntax error. Log only its location.
+          reportFailure("parse report", new Error(`${file}: ${err instanceof Error ? err.name : "invalid record"}`));
+        }
+      }
+    } catch (err) {
+      reportFailure("read report file", err);
     }
-    const logPath = path.join(dir, "debug.log");
-    const ts = new Date().toISOString();
-    const redactedCtx = ctx ? redactObject(ctx) : null;
-    const ctxStr = redactedCtx ? ` ${JSON.stringify(redactedCtx)}` : "";
-    const logLine = `[${ts}] [${level.toUpperCase()}] [${ns.toUpperCase()}] ${redactSecrets(msg)}${ctxStr}\n`;
-    fs.appendFileSync(logPath, logLine, "utf8");
-  } catch {
-    /* fail-open */
+  }
+  return rows;
+}
+
+const MAX_BYTES = 25 * 1024 * 1024;
+const retention = Number(process.env.MUONROI_LOG_RETENTION_DAYS);
+const RETAIN_DAYS = Number.isInteger(retention) && retention > 0 && retention <= 36500 ? retention : 14;
+let preparedFile: string | undefined;
+let reportedFailure = false;
+
+// Never report through the console or a mirrored stream: both feed this sink.
+function reportFailure(operation: string, err: unknown): void {
+  if (reportedFailure) return;
+  reportedFailure = true;
+  const reason = err instanceof Error ? err.message : String(err);
+  const warning = `[logger] ${operation} failed: ${redactor.redact(redactSecrets(reason))}\n`;
+  try {
+    if (isTuiActive()) {
+      lastLogFailure = warning;
+      return;
+    }
+    fs.writeSync(2, warning);
+  } catch (fallbackError) {
+    // Detached workers can have no stderr. Retain a diagnostic for a debugger.
+    lastLogFailure = warning + redactor.redact(redactSecrets(String(fallbackError)));
+  }
+}
+
+export let lastLogFailure: string | undefined;
+
+function prepareDirectory(file: string, now: Date): void {
+  if (preparedFile === file) return;
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  preparedFile = file;
+  const cutoff = new Date(now.getTime() - (RETAIN_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      const match = DAILY_FILE.exec(name);
+      if (match && match[1] < cutoff) fs.rmSync(path.join(dir, name), { force: true });
+    }
+  } catch (err) {
+    reportFailure("prune diagnostic files", err);
+  }
+}
+
+/** Synchronous so crash markers survive process.exit. The caller controls event filtering. */
+export function appendDiagnostic(
+  level: LogLevel,
+  namespace: string,
+  message: string,
+  context?: LogContext,
+  home?: string,
+  kind?: "report",
+): boolean {
+  try {
+    const now = new Date();
+    const file = diagnosticPath(home, now);
+    const scope = getLogContext();
+    const record = {
+      ...scope,
+      kind,
+      timestamp: now.toISOString(),
+      pid: process.pid,
+      level,
+      namespace,
+      message,
+      context,
+    };
+    // Explicit attribution wins for events written on behalf of a different session.
+    for (const key of ["sessionId", "turnId", "parentSessionId", "delegationId"] as const) {
+      if (typeof context?.[key] === "string") record[key] = context[key];
+    }
+    const line =
+      JSON.stringify(redactObject(record), (_key, value) =>
+        typeof value === "bigint" ? value.toString() : typeof value === "string" ? redactor.redact(value) : value,
+      ) + "\n";
+    prepareDirectory(file, now);
+    const bytes = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    if (bytes > 0 && bytes + Buffer.byteLength(line) > MAX_BYTES) {
+      try {
+        const day = now.toISOString().slice(0, 10);
+        const last = partitions(home ?? muonroiHome()).reduce(
+          (max, part) => (part.day === day ? Math.max(max, part.archive) : max),
+          0,
+        );
+        fs.renameSync(file, file + "." + (last + 1));
+      } catch (err) {
+        // Another process may have rotated first. Still append this event.
+        reportFailure("rotate diagnostic file", err);
+      }
+    }
+    fs.appendFileSync(file, line, { encoding: "utf8", mode: 0o600 });
+    return true;
+  } catch (err) {
+    preparedFile = undefined;
+    reportFailure("append diagnostic", err);
+    return false;
   }
 }
 
@@ -315,53 +477,44 @@ function formatConsole(level: LogLevel, ns: LogNamespace, msg: string, ctx?: Log
   return `${color}[${ts}] [${levelStr}] [${nsStr}] ${cleanMsg}${ctxStr}\x1b[0m`;
 }
 
-/**
- * Structured unified logging system.
- */
+// Prevent the CLI console bridge from copying a logger event a second time.
+let forwarding = false;
+export function isForwardingLog(): boolean {
+  return forwarding;
+}
+
+export function forwardToTerminal(fn: () => void): void {
+  const previous = forwarding;
+  forwarding = true;
+  try {
+    fn();
+  } finally {
+    forwarding = previous;
+  }
+}
+
+function log(level: LogLevel, ns: LogNamespace, msg: string, ctx?: LogContext): void {
+  if (!isLogLevelEnabled(level)) return;
+  appendDiagnostic(level, ns, msg, ctx);
+  if (isTuiActive()) return;
+  try {
+    const line = formatConsole(level, ns, msg, ctx);
+    forwardToTerminal(() => {
+      if (level === "warn") console.warn(line);
+      else if (level === "error") console.error(line);
+      else console.log(line);
+    });
+  } catch (err) {
+    reportFailure("format terminal diagnostic", err);
+  }
+}
+
 export const logger = {
-  /** Persist diagnostics without writing to the terminal, including before TUI startup. */
   file(level: LogLevel, ns: LogNamespace, msg: string, ctx?: LogContext): void {
-    if (!isLogLevelEnabled(level)) return;
-    appendToFile(level, ns, msg, ctx);
+    if (isLogLevelEnabled(level)) appendDiagnostic(level, ns, msg, ctx);
   },
-
-  debug(ns: LogNamespace, msg: string, ctx?: LogContext): void {
-    if (!isLogLevelEnabled("debug")) return;
-    if (isTuiActive()) {
-      appendToFile("debug", ns, msg, ctx);
-    } else {
-      // eslint-disable-next-line no-console
-      console.log(formatConsole("debug", ns, msg, ctx));
-    }
-  },
-
-  info(ns: LogNamespace, msg: string, ctx?: LogContext): void {
-    if (!isLogLevelEnabled("info")) return;
-    if (isTuiActive()) {
-      appendToFile("info", ns, msg, ctx);
-    } else {
-      // eslint-disable-next-line no-console
-      console.log(formatConsole("info", ns, msg, ctx));
-    }
-  },
-
-  warn(ns: LogNamespace, msg: string, ctx?: LogContext): void {
-    if (!isLogLevelEnabled("warn")) return;
-    if (isTuiActive()) {
-      appendToFile("warn", ns, msg, ctx);
-    } else {
-      // eslint-disable-next-line no-console
-      console.warn(formatConsole("warn", ns, msg, ctx));
-    }
-  },
-
-  error(ns: LogNamespace, msg: string, ctx?: LogContext): void {
-    if (!isLogLevelEnabled("error")) return;
-    if (isTuiActive()) {
-      appendToFile("error", ns, msg, ctx);
-    } else {
-      // eslint-disable-next-line no-console
-      console.error(formatConsole("error", ns, msg, ctx));
-    }
-  },
+  debug: log.bind(null, "debug"),
+  info: log.bind(null, "info"),
+  warn: log.bind(null, "warn"),
+  error: log.bind(null, "error"),
 };

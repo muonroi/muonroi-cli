@@ -5,7 +5,7 @@
  * All calls are fail-open — logging never breaks the main flow.
  */
 
-import { redactSecrets, serializeErrorRedacted } from "../utils/logger.js";
+import { appendDiagnostic, redactSecrets, serializeErrorRedacted } from "../utils/logger.js";
 import { getDatabase } from "./db.js";
 
 export type InteractionEventType =
@@ -59,12 +59,14 @@ let _pruneInflight = false;
 // Log the FIRST failure with context, then stay silent so a persistently-broken
 // DB can't spam the hot path (logInteraction fires ~3-5x/turn).
 let _dbFailureLogged = false;
-function logInteractionDbFailureOnce(op: string, err: unknown): void {
+function logInteractionDbFailureOnce(op: string, err: unknown, sessionId?: string): void {
   if (_dbFailureLogged) return;
   _dbFailureLogged = true;
-  console.error(
-    `[interaction-log] ${op} failed — interaction logging degraded (further errors suppressed this process): ${(err as Error)?.message}`,
-  );
+  appendDiagnostic("warn", "interaction", "Interaction database write failed (further errors suppressed)", {
+    sessionId,
+    operation: op,
+    error: err,
+  });
 }
 
 function maybePruneOld(): void {
@@ -129,11 +131,23 @@ export function logInteraction(
     data?: Record<string, unknown>;
   },
 ): void {
+  // Keep the timeline available when SQLite is down. Raw prompts, tool
+  // arguments, responses and previews in data belong to the domain store.
+  appendDiagnostic(eventType === "error" ? "error" : "info", "interaction", eventType, {
+    sessionId,
+    eventSubtype: metadata?.eventSubtype,
+    model: metadata?.model,
+    elapsedMs: metadata?.durationMs,
+    usage:
+      metadata?.inputTokens != null || metadata?.outputTokens != null
+        ? { input: metadata.inputTokens, output: metadata.outputTokens }
+        : undefined,
+  });
   try {
     const db = getDatabase();
     // Same defect class as src/utils/logger.ts: an Error nested in `data`
     // serializes to "{}" via a bare JSON.stringify (message/stack are
-    // non-enumerable). This sink bypasses the logger entirely, so it needs
+    // non-enumerable). The metadata stays in SQLite, so it needs
     // its own guard — reuse the shared serializer rather than re-deriving it.
     // MUST be the REDACTED form: an Error's message or an SDK error's own
     // property (e.g. `apiKey`) can carry a real secret, and this row is
@@ -175,6 +189,6 @@ export function logInteraction(
     maybePruneOld();
   } catch (err) {
     // Fail-open: logging must never break the main flow.
-    logInteractionDbFailureOnce("insert", err);
+    logInteractionDbFailureOnce("insert", err, sessionId);
   }
 }

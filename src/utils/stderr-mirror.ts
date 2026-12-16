@@ -1,8 +1,8 @@
 /**
  * src/utils/stderr-mirror.ts
  *
- * Mirror JS-level `process.stderr` writes to `~/.muonroi-cli/tui-stderr.log`
- * while the interactive TUI owns the terminal.
+ * Mirror JS-level `process.stderr` writes to the shared application log
+ * while the TUI owns the terminal. In headless mode only tagged diagnostics are eligible.
  *
  * WHY (G4, 2026-09-09): a `/ideal` council run killed the process with no crash
  * record. One candidate explanation is a fatal error whose only output is
@@ -39,15 +39,9 @@
  *
  * ENVIRONMENT
  *   MUONROI_TUI_STDERR_MIRROR=0   disable (defaults to ON)
- *   MUONROI_TUI_STDERR_MIRROR_FILE=<path>   override the output path
  */
 
-import fs from "node:fs";
-import path from "node:path";
-import { redactSecrets } from "./logger.js";
-import { muonroiHome } from "./muonroi-home.js";
-
-const BASENAME = "tui-stderr.log";
+import { appendDiagnostic, diagnosticPath, isForwardingLog } from "./logger.js";
 
 /** Hard cap per process; past this the mirror mutes itself (writes still pass through). */
 export const MAX_MIRROR_BYTES = 1024 * 1024;
@@ -73,18 +67,8 @@ export function setStderrMirrorFailureSink(sink: FailureSink | null): void {
   failureSink = sink;
 }
 
-/**
- * Where the mirror appends.
- *
- * `MUONROI_TUI_STDERR_MIRROR_FILE` names an exact file and stays the most
- * specific override — it wins outright. Below it the general home pin applies,
- * so a test that sets neither still cannot append to the operator's real
- * `~/.muonroi-cli/tui-stderr.log`.
- */
 export function stderrMirrorPath(): string {
-  const override = process.env.MUONROI_TUI_STDERR_MIRROR_FILE?.trim();
-  if (override) return override;
-  return path.join(muonroiHome(), BASENAME);
+  return diagnosticPath();
 }
 
 export function isStderrMirrorEnabled(): boolean {
@@ -108,36 +92,20 @@ function report(message: string): void {
   // is dropped deliberately rather than risking recursion inside a crash path.
   try {
     failureSink?.(message);
-  } catch {
-    // The sink itself is best-effort diagnostics (appendCrashLog already logs
-    // its own failures). Nothing further is safe to attempt from inside a
-    // stderr write.
+  } catch (err) {
+    appendDiagnostic("error", "stderr", "Mirror failure callback failed", { error: err });
   }
 }
 
 function appendMirror(text: string): void {
-  if (muted || reentrant) return;
+  if (muted || reentrant || isForwardingLog()) return;
   reentrant = true;
   try {
-    const target = stderrMirrorPath();
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    // Redact the DURABLE copy only. The tee forwards `chunk` untouched further
-    // down (see installStderrMirror), so the terminal still receives
-    // byte-identical output — the safety property this whole module rests on.
-    //
-    // `console.*` output arrives here already scrubbed, because
-    // `redactor.installGlobalPatches()` (src/index.ts:7) wraps the console
-    // methods. But this tee sits on `process.stderr.write`, and everything that
-    // reaches that function WITHOUT going through console bypasses that patch
-    // entirely — `withVisibleRetry`'s fallback line, a dependency writing to
-    // stderr directly, a formatted rejection. Those are the writes that were
-    // landing in a 1 MB durable file unfiltered.
-    const line = `[${new Date().toISOString()}] ${redactSecrets(text)}`;
-    fs.appendFileSync(target, line, "utf8");
-    bytesWritten += Buffer.byteLength(line, "utf8");
+    if (!appendDiagnostic("warn", "stderr", text)) throw new Error("application log unavailable");
+    bytesWritten += Buffer.byteLength(text);
     if (bytesWritten >= MAX_MIRROR_BYTES) {
       muted = true;
-      fs.appendFileSync(target, `[${new Date().toISOString()}] [stderr-mirror] size cap reached — muted\n`, "utf8");
+      appendDiagnostic("warn", "stderr", "[stderr-mirror] size cap reached - muted");
     }
   } catch (err) {
     muted = true;
@@ -148,7 +116,7 @@ function appendMirror(text: string): void {
 }
 
 /** Install the tee. Idempotent; a no-op when disabled by env. */
-export function installStderrMirror(): void {
+export function installStderrMirror(mode: "headless" | "tui" = "tui"): void {
   if (originalWrite || !isStderrMirrorEnabled()) return;
   const orig = process.stderr.write.bind(process.stderr) as WriteFn;
   originalWrite = orig;
@@ -158,7 +126,8 @@ export function installStderrMirror(): void {
   (process.stderr as any).write = (chunk: any, encoding?: any, cb?: any): boolean => {
     try {
       const text = typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
-      appendMirror(text);
+      // Headless stderr also carries user-facing text and raw tool output.
+      if (mode === "tui" || /^\[[\w.:/-]+\] /.test(text)) appendMirror(text);
     } catch (err) {
       muted = true;
       report(`[stderr-mirror] could not decode chunk, mirror muted: ${(err as Error)?.message ?? String(err)}`);

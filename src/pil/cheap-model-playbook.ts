@@ -74,7 +74,7 @@ export const CHEAP_MODEL_PLAYBOOK = `[CRITICAL TOOL-USE RULES — read before in
  * Predicate gating playbook injection.
  *
  * Returns true iff:
- *   - `modelInfo.tier === "fast"` (budget tier from catalog.json)
+ *   - `modelInfo.tier === "fast"` (budget tier from the model catalog API)
  *   - env `MUONROI_DISABLE_CHEAP_MODEL_PLAYBOOK` is unset / not "1"
  */
 export function shouldInjectCheapModelPlaybook(modelInfo: ModelInfo | undefined): boolean {

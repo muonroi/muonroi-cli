@@ -25,6 +25,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { ModelMessage } from "ai";
+import { appendDiagnostic } from "../utils/logger.js";
 
 function experienceRoot(): string {
   if (process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE) return process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE;
@@ -45,11 +46,7 @@ const MAX_BLOCK_CHARS = 8000;
  */
 function isEnabled(): boolean {
   if (process.env.MUONROI_DISABLE_TRANSCRIPT_EMIT === "1") return false;
-  try {
-    return fs.existsSync(path.join(experienceRoot(), "config.json"));
-  } catch {
-    return false;
-  }
+  return fs.existsSync(path.join(experienceRoot(), "config.json"));
 }
 
 type ClaudeBlock =
@@ -74,14 +71,6 @@ type SessionMetaLine = {
   runtime: "muonroi-cli";
   ts: string;
 };
-
-function ensureDir(dir: string): void {
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-  } catch {
-    /* fail-open */
-  }
-}
 
 function clip(s: string): string {
   if (s.length <= MAX_BLOCK_CHARS) return s;
@@ -135,7 +124,7 @@ function toJsonlEntry(msg: ModelMessage, reason: ClaudeJsonlEntry["reason"]): Cl
  * Emit the session transcript to disk for later EE backfill.
  *
  * Returns the path written to, or null if no eligible content / sessionId.
- * All errors swallowed — this is best-effort, never blocks shutdown.
+ * Failures produce a diagnostic and never block shutdown.
  */
 export function emitTranscriptToDisk(
   messages: ModelMessage[],
@@ -151,7 +140,7 @@ export function emitTranscriptToDisk(
     const entries = messages.map((m) => toJsonlEntry(m, reason)).filter((e): e is ClaudeJsonlEntry => e !== null);
     if (entries.length === 0) return null;
 
-    ensureDir(emitRoot());
+    fs.mkdirSync(emitRoot(), { recursive: true });
     const reasonSuffix = reason === "cli-exit" ? "" : `.${reason}`;
     const filename = `${sessionId}${reasonSuffix}.jsonl`;
     const target = path.join(emitRoot(), filename);
@@ -164,8 +153,10 @@ export function emitTranscriptToDisk(
     };
     const lines = [JSON.stringify(meta), ...entries.map((e) => JSON.stringify(e))];
     fs.writeFileSync(target, `${lines.join("\n")}\n`, "utf8");
+    appendDiagnostic("info", "ee", "transcript", { sessionId, reason, count: entries.length });
     return target;
-  } catch {
+  } catch (error) {
+    appendDiagnostic("warn", "ee", "Transcript emit failed", { sessionId, reason, error });
     return null;
   }
 }

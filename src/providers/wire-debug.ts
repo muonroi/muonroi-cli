@@ -9,78 +9,14 @@
  * models, where we need to see the exact assistant-message shape the SDK
  * round-tripped.
  *
- * Log format: one JSON object per line, written to
- *   $MUONROI_DEBUG_LLM_WIRE_PATH or ~/.muonroi-cli/llm-wire.log
- *
- * Fail-open: any logging error is swallowed so we never break the main flow.
+ * Enabled traffic joins the shared application log under the llm-wire namespace.
  */
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { redactSecrets } from "../utils/logger.js";
-import { muonroiHome } from "../utils/muonroi-home.js";
+import { appendDiagnostic } from "../utils/logger.js";
 
 const ENABLED = process.env.MUONROI_DEBUG_LLM_WIRE === "1";
 
-/** Resolved per call: the wire log follows `MUONROI_CLI_HOME` like every other store. */
-function logFile(): string {
-  return process.env.MUONROI_DEBUG_LLM_WIRE_PATH ?? join(muonroiHome(), "llm-wire.log");
-}
-
-// Cap individual log files at ~25 MB. When exceeded we rotate to .1 and start
-// fresh. A single noisy /ideal session produces ~2 MB; the cap leaves room for
-// ~10 sessions before older evidence is dropped.
-const MAX_LOG_BYTES = 25 * 1024 * 1024;
-let _dirEnsured = false;
-let _rotateChecked = false;
-
-function ensureDirAndRotate(): void {
-  if (_dirEnsured && _rotateChecked) return;
-  try {
-    if (!_dirEnsured) {
-      mkdirSync(dirname(logFile()), { recursive: true });
-      _dirEnsured = true;
-    }
-    if (!_rotateChecked && existsSync(logFile())) {
-      const size = statSync(logFile()).size;
-      if (size > MAX_LOG_BYTES) {
-        const rotated = `${logFile()}.1`;
-        if (existsSync(rotated)) {
-          try {
-            unlinkSync(rotated);
-          } catch {
-            /* fail-open */
-          }
-        }
-        renameSync(logFile(), rotated);
-      }
-    }
-    _rotateChecked = true;
-  } catch {
-    /* fail-open */
-  }
-}
-
 function append(label: string, data: unknown): void {
-  if (!ENABLED) return;
-  try {
-    ensureDirAndRotate();
-    // Redact the SERIALIZED line — one pass, at the single choke point every
-    // logRequest/logChunk/logError write funnels through, so no future `log*`
-    // helper can be added that forgets to scrub.
-    //
-    // `logError` is the reason this is required: it persists `err.message`,
-    // `err.url` and the first 4000 chars of the provider's raw `responseBody`
-    // verbatim. An auth rejection is exactly the error this flag gets turned on
-    // for, and several OpenAI-compatible gateways echo the submitted key back in
-    // the 401 body; a Gemini-style URL carries the key as a query parameter.
-    // `redactSecrets` keeps the status code, the provider id and the request
-    // body SHAPE — everything the flag exists to capture — and replaces only
-    // the credential-shaped span.
-    const line = redactSecrets(JSON.stringify({ t: new Date().toISOString(), label, data }));
-    appendFileSync(logFile(), `${line}\n`, "utf8");
-  } catch {
-    /* fail-open */
-  }
+  if (ENABLED) appendDiagnostic(label === "error" ? "error" : "debug", "llm-wire", label, { data });
 }
 
 interface MessageShape {

@@ -68,6 +68,8 @@ import { createLineSplitter } from "@muonroi/agent-harness-core/transports/sidec
 import { spawnAgentTui } from "../../src/agent-harness/test-spawn.js";
 import { computeFlowMetrics, formatFlowMetrics, openReadOnlyDatabase } from "../../src/cli/flow-metrics.js";
 import { compareFlowMetrics, formatComparison } from "../../src/cli/flow-metrics-compare.js";
+import type { CostLogEntry } from "../../src/usage/cost-log.js";
+import { reportRows } from "../../src/usage/report-history.js";
 import { readCouncilLiveness } from "./council-liveness.js";
 
 /**
@@ -237,24 +239,13 @@ function sumStored(dbPath: string, ids: string[]): { usd: number; assistantMessa
 
 /** Worker spend: cost-log rows the worker processes tagged with a parent session of ours. */
 function workerSpend(home: string, ids: Set<string>): number {
-  const dir = join(home, "usage");
-  if (!existsSync(dir)) return 0;
   const days = new Set<string>();
   for (let t = startedAt - 86_400_000; t <= Date.now() + 86_400_000; t += 86_400_000)
     days.add(new Date(t).toISOString().slice(0, 10));
   let usd = 0;
   for (const day of days) {
-    const file = join(dir, `cost-log-${day}.jsonl`);
-    if (!existsSync(file)) continue;
-    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-      if (!line.includes("parentSessionId")) continue;
-      try {
-        const row = JSON.parse(line) as { parentSessionId?: string; estimatedUsd?: number; ts?: number };
-        if (row.parentSessionId && ids.has(row.parentSessionId) && (row.ts ?? 0) >= startedAt)
-          usd += row.estimatedUsd ?? 0;
-      } catch (err) {
-        log(`skipping malformed cost-log line in ${file}: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    for (const row of reportRows<CostLogEntry>("cost", day, home)) {
+      if (row.parentSessionId && ids.has(row.parentSessionId) && row.ts >= startedAt) usd += row.estimatedUsd ?? 0;
     }
   }
   return usd;

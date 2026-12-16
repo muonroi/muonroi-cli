@@ -8,7 +8,7 @@ export interface PlanReviewDispatch {
   depth: string;
   revisionCycle: number;
   expectedCwd?: string;
-  revalidation?: PlanReviewRead & { reason: string; planBody?: string };
+  revalidation?: PlanReviewRead & { reason: string; planBody?: string; modelId?: string };
 }
 
 /** Host-owned binding, never accepted from the model's council brief. */

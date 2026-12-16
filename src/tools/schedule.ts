@@ -1,6 +1,7 @@
 import { spawn } from "child_process";
 import { closeSync, promises as fs, openSync } from "fs";
 import path from "path";
+import { logger } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { getCurrentModel } from "../utils/settings";
 
@@ -215,13 +216,18 @@ export class ScheduleManager {
     const logPath = getScheduleRunLogPath(schedule.id);
 
     try {
-      const content = await fs.readFile(logPath, "utf8");
+      const content = await fs.readFile(logPath, "utf8").catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err;
+        logger.file("debug", "schedule", "Checking historical run output", { id, error: err.message });
+        return fs.readFile(path.join(getScheduleLogDir(schedule.id), "run.log"), "utf8");
+      });
       const lines = content.split("\n").filter((line, index, all) => line.length > 0 || index < all.length - 1);
       if (lines.length === 0) {
         return `No log output yet for "${schedule.name}".`;
       }
       return lines.slice(-Math.max(1, tail)).join("\n");
-    } catch {
+    } catch (err) {
+      logger.file("debug", "schedule", "Could not read scheduled output", { id, error: err });
       return `No log output yet for "${schedule.name}".`;
     }
   }
@@ -287,7 +293,7 @@ function assertInsideSchedulesDir(resolved: string): void {
 }
 
 export function getScheduleRunLogPath(id: string): string {
-  return path.join(getScheduleLogDir(id), "run.log");
+  return path.join(getScheduleLogDir(id), "output.txt");
 }
 
 export function getScheduleDaemonPidPath(): string {
@@ -416,7 +422,8 @@ export async function startDetachedHeadlessRun(options: HeadlessRunOptions): Pro
     const child = spawn(process.execPath, [...resolveCliArgs(), ...buildHeadlessCliArgs(options)], {
       cwd: options.directory,
       detached: true,
-      stdio: ["ignore", logFd, logFd],
+      // The child logging host persists diagnostics. Keep only its answer for schedule readLog.
+      stdio: ["ignore", logFd, "ignore"],
       env: { ...process.env, FORCE_COLOR: "0", ...options.env },
     });
     child.unref();

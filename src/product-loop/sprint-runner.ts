@@ -2281,7 +2281,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       const bail = planCouncilStats.bailReason;
       const baseMsg = `Sprint ${sprintN} planning council produced no plan`;
       const reason = !bail
-        ? `${baseMsg} (no bail detail was recorded — check debug.log for this run).`
+        ? `${baseMsg} (no bail detail was recorded — check logs/application-YYYY-MM-DD.jsonl for this run).`
         : bail.kind === "no-reachable-participants"
           ? `${baseMsg} — no reachable provider: ${bail.detail}`
           : bail.kind === "no-openings"

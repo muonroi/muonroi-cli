@@ -6,7 +6,6 @@
  * diagnose *why* turns return empty (vs. retry-helper guesses).
  *
  * Usage (PowerShell):
- *   $env:MUONROI_COUNCIL_DEBUG_LOG = "D:\sources\Core\muonroi-cli\council-debug.jsonl"
  *   npx tsx scripts/e2e-council-debug.ts
  *
  * The script:
@@ -18,16 +17,15 @@
  *      reasons, reasoningText sizes).
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { createCouncilLLM } from "../src/council/llm.js";
 import type { CouncilStats } from "../src/council/types.js";
+import { getLogContext } from "../src/utils/log-context.js";
+import { diagnosticPath, listDiagnosticDays, readDiagnosticEvents } from "../src/utils/logger.js";
 
-const LOG_PATH = process.env.MUONROI_COUNCIL_DEBUG_LOG ?? path.resolve("council-debug.jsonl");
-
-if (fs.existsSync(LOG_PATH)) fs.unlinkSync(LOG_PATH);
-process.env.MUONROI_COUNCIL_DEBUG_LOG = LOG_PATH;
-console.log(`Debug log → ${LOG_PATH}`);
+const firstDay = new Date().toISOString().slice(0, 10);
+const { traceId } = getLogContext();
+process.env.MUONROI_COUNCIL_DEBUG_LOG = "1";
+console.log("Debug log", diagnosticPath(), { traceId });
 
 const FLASH = "deepseek-v4-flash";
 const PRO = "deepseek-v4-pro";
@@ -48,7 +46,6 @@ interface ProbeResult {
   label: string;
   model: string;
   textLen: number;
-  textHead: string;
   durationMs: number;
   ok: boolean;
   errMsg?: string;
@@ -64,13 +61,12 @@ async function probeGenerate(
   const t0 = Date.now();
   try {
     const text = await llm.generate(model, system, prompt, maxTokens);
-    return { label, model, textLen: text.length, textHead: text.slice(0, 120), durationMs: Date.now() - t0, ok: true };
+    return { label, model, textLen: text.length, durationMs: Date.now() - t0, ok: true };
   } catch (err) {
     return {
       label,
       model,
       textLen: 0,
-      textHead: "",
       durationMs: Date.now() - t0,
       ok: false,
       errMsg: err instanceof Error ? err.message : String(err),
@@ -91,7 +87,6 @@ async function probeDebate(
       label,
       model,
       textLen: res.text.length,
-      textHead: res.text.slice(0, 120),
       durationMs: Date.now() - t0,
       ok: true,
       toolCount: res.toolCalls.length,
@@ -101,7 +96,6 @@ async function probeDebate(
       label,
       model,
       textLen: 0,
-      textHead: "",
       durationMs: Date.now() - t0,
       ok: false,
       errMsg: err instanceof Error ? err.message : String(err),
@@ -157,56 +151,28 @@ async function main(): Promise<void> {
   console.log(r3b);
 
   console.log("\n== Log summary ==\n");
-  const lines = fs.existsSync(LOG_PATH) ? fs.readFileSync(LOG_PATH, "utf-8").trim().split("\n") : [];
+  const calls = listDiagnosticDays()
+    .filter((day) => day >= firstDay)
+    .flatMap((day) => readDiagnosticEvents("council.llm", day))
+    .flatMap((row) => (row.traceId === traceId && row.context ? [row.context] : []));
   const byKey: Record<string, number> = {};
   const finishReasons: Record<string, number> = {};
   let totalEmpty = 0;
   let totalReasoning = 0;
-  for (const line of lines) {
-    if (!line) continue;
-    try {
-      const r = JSON.parse(line);
-      const key = `${r.kind}/${r.modelId}/ok=${r.ok}/empty=${(r.textChars ?? 0) === 0}`;
-      byKey[key] = (byKey[key] ?? 0) + 1;
-      if (r.finishReason) finishReasons[r.finishReason] = (finishReasons[r.finishReason] ?? 0) + 1;
-      if ((r.textChars ?? 0) === 0) totalEmpty++;
-      if ((r.reasoningChars ?? 0) > 0) totalReasoning++;
-    } catch {
-      /* skip */
-    }
+  for (const r of calls) {
+    const key = String(r.kind) + "/" + r.modelId + "/ok=" + r.ok + "/empty=" + (r.textChars === 0);
+    byKey[key] = (byKey[key] ?? 0) + 1;
+    if (typeof r.finishReason === "string") finishReasons[r.finishReason] = (finishReasons[r.finishReason] ?? 0) + 1;
+    if (r.textChars === 0) totalEmpty++;
+    if (Number(r.reasoningChars) > 0) totalReasoning++;
   }
   console.log("Per-call kinds:", byKey);
   console.log("Finish reasons:", finishReasons);
   console.log(`Total empty completions: ${totalEmpty}`);
   console.log(`Total calls with non-empty reasoningText: ${totalReasoning}`);
-  console.log(`Total records: ${lines.length}`);
+  console.log(`Total records: ${calls.length}`);
 
-  console.log("\n== First 5 raw records (head only) ==\n");
-  for (const line of lines.slice(0, 5)) {
-    try {
-      const r = JSON.parse(line);
-      console.log(
-        JSON.stringify(
-          {
-            kind: r.kind,
-            model: r.modelId,
-            ok: r.ok,
-            textChars: r.textChars,
-            reasoningChars: r.reasoningChars,
-            finishReason: r.finishReason,
-            textHead: r.textHead?.slice(0, 80),
-            reasoningHead: r.reasoningHead?.slice(0, 80),
-            usage: r.usage,
-            error: r.error,
-          },
-          null,
-          2,
-        ),
-      );
-    } catch {
-      /* skip */
-    }
-  }
+  console.log("\n== First 5 calls ==\n", calls.slice(0, 5));
 }
 
 main()

@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DEFAULT_CATALOG_URL, getCatalogUrl } from "../models/catalog-endpoint.js";
 import { logger } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { redactor } from "../utils/redactor.js";
@@ -203,9 +204,14 @@ export function loadEnvFileIntoProcess(): void {
     console.error(`${err instanceof Error ? err.message : String(err)} — continuing without the stored keys.`);
     return;
   }
-  for (const line of lines) {
-    const parsed = parseLine(line);
-    if (!parsed) continue;
+  // Keep a catalog key paired with its endpoint. In particular a loopback
+  // URL override must never inherit the hosted service's stored credential.
+  const entries = lines.map(parseLine).filter((entry) => entry !== null);
+  const storedUrl = entries.find(({ key }) => key === "MUONROI_CATALOG_URL")?.value.trim() || DEFAULT_CATALOG_URL;
+  const ambientCatalog = process.env.MUONROI_CATALOG_URL !== undefined || !!process.env.MUONROI_CATALOG_API_KEY;
+  const otherEndpoint = ambientCatalog && getCatalogUrl() !== storedUrl;
+  for (const parsed of entries) {
+    if (otherEndpoint && (parsed.key === "MUONROI_CATALOG_API_KEY" || parsed.key === "MUONROI_CATALOG_URL")) continue;
     const ambient = process.env[parsed.key];
 
     if (ambient === undefined) {

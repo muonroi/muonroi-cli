@@ -81,17 +81,17 @@ const snapshot = () =>
       return null;
     }
   });
-function tools(depth: "quick" | "standard" | "heavy" = "heavy", budget = { used: 0, max: 3 }) {
+function tools(depth: "quick" | "standard" | "heavy" = "heavy", budget = { used: 0, max: 3 }, model = options.model) {
   const inline = vi.fn(async () => {
     throw new Error("ROOT_MUST_NOT_AWAIT_INLINE_COUNCIL");
   });
   const native = createBuiltinTools(bash, "agent", {
-    modelId: "fixture-model",
+    modelId: model,
     executionRole: "orchestrator",
     depthTier: depth,
     planReviewBudget: budget,
     runDebate: inline,
-    startPlanReview: (request, signal) => manager.startPlanReview(request, options, signal),
+    startPlanReview: (request, signal) => manager.startPlanReview(request, { ...options, model }, signal),
     readPlanReview: (input) => manager.readPlanReview(input),
   });
   return { root: filterExecutionTools(native, native, "orchestrator"), inline };
@@ -132,9 +132,9 @@ afterEach(async () => {
 });
 
 describe("durable nonblocking root Flow plan review", () => {
-  async function staleCouncil() {
+  async function staleCouncil(model = options.model) {
     const budget = { used: 2, max: 3, stopRequested: false };
-    const { root, inline } = tools("heavy", budget);
+    const { root, inline } = tools("heavy", budget, model);
     await root.flow_plan_review!.execute!({}, context);
     await completeDelegation(jobPath(), verdict("revise"));
     const source = await loadDelegation(jobPath());
@@ -739,6 +739,101 @@ describe("durable nonblocking root Flow plan review", () => {
     expect(exhausted.ok).toBe(false);
     expect(exhausted.message).toContain("plan_revalidation_exhausted");
     expect(vi.mocked(spawn)).toHaveBeenCalledTimes(3);
+    expect(canExecute(cwd, "heavy").allowed).toBe(false);
+  });
+
+  const unsupported =
+    "Task failed: HTTP 400: The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account.";
+
+  it("rejects invalid, foreign and above-ceiling model selections before applying an amendment", async () => {
+    const { root, input } = await staleCouncil("gpt-6-astra");
+    const before = snapshot();
+    for (const modelId of ["", "unknown-fixture", "deepseek-v4-flash", "gpt-6-astra"]) {
+      const result = JSON.parse(
+        (await root.flow_plan_review!.execute!(
+          { ...input, modelId, planBody: "Must not be written" },
+          context,
+        )) as string,
+      );
+      expect(result).toMatchObject({ ok: false, code: "plan_revalidation_refused" });
+      expect(snapshot()).toEqual(before);
+    }
+    expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "cancelled",
+    "tool",
+    "verdict",
+    "tampered",
+    "permission",
+    "unrelated",
+  ])("never treats %s as a pre-work model rejection", async (failure) => {
+    const { root, input } = await staleCouncil("gpt-6-astra");
+    await root.flow_plan_review!.execute!({ ...input, modelId: "gpt-5.4" }, context);
+    if (failure === "tool")
+      await saveDelegationToolResult(jobPath(1), "ran", "verification_run", {}, { success: false });
+    const reason =
+      failure === "permission"
+        ? "Permission denied"
+        : failure === "unrelated"
+          ? "HTTP 400: invalid request"
+          : unsupported;
+    await failDelegation(jobPath(1), reason, failure === "verdict" ? verdict("block") : reason, {
+      cancelled: failure === "cancelled",
+    });
+    if (failure === "tampered") writeFileSync((await loadDelegation(jobPath(1))).outputPath, "edited");
+    const refused = JSON.parse(
+      (await root.flow_plan_review!.execute!({ ...input, modelId: "gpt-6.1-sol" }, context)) as string,
+    );
+    expect(refused).toMatchObject({ ok: false, code: "plan_revalidation_refused" });
+    expect(vi.mocked(spawn)).toHaveBeenCalledTimes(2);
+    expect(canExecute(cwd, "heavy").allowed).toBe(false);
+  });
+
+  it("shares one failed attempt budget with the malformed-verdict path", async () => {
+    const { root, input } = await staleCouncil("gpt-6-astra");
+    await root.flow_plan_review!.execute!({ ...input, modelId: "gpt-5.4" }, context);
+    await failDelegation(jobPath(1), unsupported, unsupported);
+    await root.flow_plan_review!.execute!({ ...input, modelId: "gpt-6.1-sol" }, context);
+    await finishVerification("pass", true, false, 2, "No structured verdict.");
+    const refused = JSON.parse(
+      (await root.flow_plan_review!.execute!({ ...input, modelId: "gpt-6-luna" }, context)) as string,
+    );
+    expect(refused.message).toContain("plan_revalidation_exhausted");
+    expect(vi.mocked(spawn)).toHaveBeenCalledTimes(3);
+    expect(canExecute(cwd, "heavy").allowed).toBe(false);
+  });
+
+  it("retries a provider-rejected reviewer once on a different eligible model without approving the plan", async () => {
+    const { root, input, budget } = await staleCouncil("gpt-6-astra");
+    const verify = async (modelId?: string) =>
+      JSON.parse((await root.flow_plan_review!.execute!({ ...input, modelId }, context)) as string);
+    expect((await verify("gpt-5.4")).ok).toBe(true);
+    const first = await loadDelegation(jobPath(1));
+    expect(first.modelId).toBe("gpt-5.4");
+    await failDelegation(jobPath(1), unsupported, unsupported);
+    const failedVersion = (await loadDelegation(jobPath(1))).resultVersion;
+    expect((await verify("gpt-5.4")).ok).toBe(false);
+    const retried = await verify("gpt-6.1-sol");
+    expect(retried).toMatchObject({ ok: true, pending: true });
+    const second = await loadDelegation(jobPath(2));
+    expect(second.modelId).toBe("gpt-6.1-sol");
+    expect(second.planReview).toEqual(first.planReview);
+    expect(second.reviewOf).toEqual(first.reviewOf);
+    expect(second.hostReview?.sourceFingerprint).toBe(first.hostReview?.sourceFingerprint);
+    expect(second.hostReview?.contextId).not.toBe(first.hostReview?.contextId);
+    expect((await verify("gpt-6-luna")).receipt.delegation.id).toBe(second.id);
+    const rejectedAgain = unsupported.replace("gpt-5.4", second.modelId!);
+    await failDelegation(jobPath(2), rejectedAgain, rejectedAgain);
+    manager = new DelegationManager(
+      () => cwd,
+      () => "owner",
+    );
+    expect((await verify("gpt-6-luna")).message).toContain("plan_revalidation_exhausted");
+    expect((await loadDelegation(jobPath(1))).resultVersion).toBe(failedVersion);
+    expect(vi.mocked(spawn)).toHaveBeenCalledTimes(3);
+    expect(budget.used).toBe(3);
     expect(canExecute(cwd, "heavy").allowed).toBe(false);
   });
 

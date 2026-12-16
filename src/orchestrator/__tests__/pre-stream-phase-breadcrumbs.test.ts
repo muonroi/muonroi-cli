@@ -23,13 +23,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetBreadcrumbStateForTests,
   type BreadcrumbRecord,
   getLastBreadcrumb,
   getLastOpenPhase,
 } from "../../council/crash-breadcrumb.js";
+import { diagnosticPath } from "../../utils/logger.js";
 import { preStreamPhase } from "../message-processor.js";
 
 let tmpDir: string;
@@ -41,7 +42,9 @@ function readLines(p = filePath): BreadcrumbRecord[] {
     .readFileSync(p, "utf8")
     .split("\n")
     .filter((l) => l.trim().length > 0)
-    .map((l) => JSON.parse(l) as BreadcrumbRecord);
+    .map((l) => JSON.parse(l))
+    .filter((row) => row.namespace === "breadcrumb")
+    .map((row) => row.context as BreadcrumbRecord);
 }
 
 // The ORIGINAL, flat derivation: "is the trail's last record a `.start`".
@@ -62,14 +65,14 @@ function lastOpenPhaseFrom(record: BreadcrumbRecord | null): string | null {
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-prestream-breadcrumb-"));
-  filePath = path.join(tmpDir, "council-breadcrumbs.jsonl");
-  process.env.MUONROI_COUNCIL_BREADCRUMB_FILE = filePath;
-  delete process.env.MUONROI_COUNCIL_BREADCRUMBS;
+  vi.stubEnv("MUONROI_CLI_HOME", tmpDir);
+  vi.stubEnv("MUONROI_COUNCIL_BREADCRUMBS", "1");
+  filePath = diagnosticPath();
   __resetBreadcrumbStateForTests();
 });
 
 afterEach(() => {
-  delete process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
+  vi.unstubAllEnvs();
   fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 

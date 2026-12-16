@@ -1,8 +1,6 @@
 /**
- * Durable-sink redaction: `~/.muonroi-cli/tui-stderr.log`.
- *
- * This mirror is ON BY DEFAULT and tees every `process.stderr.write` to a 1 MB
- * file. `redactor.installGlobalPatches()` (src/index.ts) scrubs `console.*`, but
+ * Shared log redaction for stderr writes.
+ * `redactor.installGlobalPatches()` (src/index.ts) scrubs `console.*`, but
  * this tee sits BELOW that patch on `process.stderr.write` itself — anything
  * reaching stderr without going through console was landing in the file
  * unfiltered.
@@ -18,7 +16,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetStderrMirrorForTests,
   installStderrMirror,
@@ -34,7 +32,6 @@ function fakeProviderKey(): string {
 describe("stderr-mirror — durable copy is redacted, terminal copy is not", () => {
   let tmpDir: string;
   let logFile: string;
-  let originalEnvFile: string | undefined;
   /** What the real `process.stderr.write` received, captured beneath the tee. */
   let terminalBytes: string[];
   let realWrite: typeof process.stderr.write;
@@ -42,9 +39,8 @@ describe("stderr-mirror — durable copy is redacted, terminal copy is not", () 
   beforeEach(() => {
     __resetStderrMirrorForTests();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-stderr-mirror-redact-"));
-    logFile = path.join(tmpDir, "tui-stderr.log");
-    originalEnvFile = process.env.MUONROI_TUI_STDERR_MIRROR_FILE;
-    process.env.MUONROI_TUI_STDERR_MIRROR_FILE = logFile;
+    vi.stubEnv("MUONROI_CLI_HOME", tmpDir);
+    logFile = stderrMirrorPath();
 
     // Swap in a capture sink FIRST, so installStderrMirror() wraps this one and
     // we can prove the pass-through chunk is untouched without spamming the
@@ -63,8 +59,7 @@ describe("stderr-mirror — durable copy is redacted, terminal copy is not", () 
     // biome-ignore lint/suspicious/noExplicitAny: restoring the captured original
     (process.stderr as any).write = realWrite;
     __resetStderrMirrorForTests();
-    if (originalEnvFile === undefined) delete process.env.MUONROI_TUI_STDERR_MIRROR_FILE;
-    else process.env.MUONROI_TUI_STDERR_MIRROR_FILE = originalEnvFile;
+    vi.unstubAllEnvs();
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     } catch (err) {

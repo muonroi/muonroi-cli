@@ -112,7 +112,7 @@ export function registerSelfVerifyTools(server: McpServer, jm: JobManager): void
         }
         const { getModelInfo } = await import("../models/registry.js");
         if (!getModelInfo(args.llm)) {
-          return fail("unknown_model", `llm '${args.llm}' is not in catalog.json`);
+          return fail("unknown_model", `llm '${args.llm}' is not in the model catalog API`);
         }
         const runId = jm.start({
           kind: "agentic",

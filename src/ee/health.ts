@@ -29,7 +29,7 @@ export async function health(): Promise<{ ok: boolean; status: number }> {
  */
 export async function healthDetailed(): Promise<EEHealthResult> {
   const serverBaseUrl = getCachedServerBaseUrl();
-  const authToken = getCachedAuthToken();
+  const authToken = getCachedAuthToken("read");
   const circuit = getCircuitState();
   const mode = serverBaseUrl ? "thin-client" : "local";
 

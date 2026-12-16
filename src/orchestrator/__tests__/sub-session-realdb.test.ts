@@ -24,6 +24,7 @@ import { SessionStore } from "../../storage/sessions.js";
 import { appendMessages, buildChatEntries, loadRawTranscript } from "../../storage/transcript.js";
 import type { ChatEntry } from "../../types/index.js";
 import { collectAgentActivities, partitionForRail } from "../../ui/utils/agent-activities.js";
+import { getLogContext, type LogScope } from "../../utils/log-context.js";
 import { Agent } from "../orchestrator.js";
 import type { ModelTaskKind } from "../sub-agent-model-tier.js";
 
@@ -90,6 +91,7 @@ let reportedLoad = 0;
 // test can assert a project model pin propagates into the CHILD session's
 // own turn, not just its `sessions` table row. Reset per test in beforeEach.
 const capturedTurnModelIds: Array<{ sessionId: string | undefined; modelId: string | undefined }> = [];
+const capturedLogScopes: LogScope[] = [];
 const capturedHelperPrompts: string[][] = [];
 
 // Round 9 (G13): when set, the mocked turn simulates the child's own
@@ -129,6 +131,7 @@ vi.mock("../message-processor.js", () => ({
     }) {
       this.deps = deps;
       capturedTurnModelIds.push({ sessionId: deps.session?.id, modelId: deps.modelId });
+      capturedLogScopes.push({ ...getLogContext() });
       capturedHelperPrompts.push(
         deps.messages
           .filter(
@@ -243,6 +246,7 @@ beforeEach(() => {
   helperDelegationFixture = null;
   helperReadObservation = {};
   capturedTurnModelIds.length = 0;
+  capturedLogScopes.length = 0;
   capturedHelperPrompts.length = 0;
   capturedResolveModelForTaskCalls.length = 0;
   closeDatabase();
@@ -263,6 +267,31 @@ afterEach(() => {
 });
 
 describe("sub-session SPAWN on real SQLite — labeling + absorption + parent leanness", () => {
+  it("correlates the helper and its parent across the session swap without leaking into the caller", async () => {
+    mockClassify.mockResolvedValue({ action: "SPAWN_SUB_SESSION", confidence: 0.98, reason: "log scope check" });
+    const agent = new Agent("sk-dummy", undefined, "deepseek-v4-flash", undefined, {
+      persistSession: true,
+      executionRole: "infrastructure",
+    });
+    const sessionId = agent.getSessionId();
+    const caller = getLogContext();
+    for await (const _ of agent.processMessage("Collect runtime evidence for main")) {
+      expect(getLogContext()).toBe(caller);
+    }
+    const [helper, parent] = capturedLogScopes;
+    expect(helper).toMatchObject({
+      operation: "processMessage",
+      traceId: caller.traceId,
+      turnId: expect.any(String),
+      parentSessionId: sessionId,
+      sessionId: capturedTurnModelIds[0].sessionId,
+    });
+    expect(helper.sessionId).not.toBe(sessionId);
+    expect(parent).toMatchObject({ turnId: helper.turnId, sessionId });
+    expect(parent.parentSessionId).toBeUndefined();
+    expect(getLogContext()).toBe(caller);
+  });
+
   it("hands off in assistant text without requiring an unavailable response tool", async () => {
     mockClassify.mockResolvedValue({ action: "SPAWN_SUB_SESSION", confidence: 0.98, reason: "contract regression" });
     const agent = new Agent("sk-dummy", undefined, "deepseek-v4-flash", undefined, {

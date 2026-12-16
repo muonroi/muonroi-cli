@@ -398,7 +398,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
     const flowPlanReview = dynamicTool({
       description:
         opts.executionRole === "orchestrator"
-          ? "Start a durable background plan council and return immediately. Read the result and dossier with delegation_read, verify material claims, then complete with exact jobId/resultVersion, assessment and per-finding decisions. Exhaustion permits unchanged bound completion. Changed plan: action=revalidate with original council jobId/resultVersion, reason and optional amended planBody launches one independent verify worker per exact planning/source snapshot without another council/reset. Read its fresh result/dossier, then complete that verification job with main decisions. Stale/failed verification never unlocks the gate. End the turn when only background work remains; no polling."
+          ? "Start a background plan council; returns immediately. Read result and dossier via delegation_read, verify claims, then complete with jobId/resultVersion, assessment and per-finding decisions. Changed plan: action=revalidate (original jobId/resultVersion, reason, optional planBody) runs one independent verify worker; complete it the same way."
           : "Run multi-perspective plan council (research + skeptic at standard; full council at heavy). Mandatory before flow_execute at standard/heavy depth.",
       inputSchema: jsonSchema({
         type: "object",
@@ -408,31 +408,22 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
                 action: {
                   type: "string",
                   enum: ["start", "revalidate", "complete"],
-                  description:
-                    "start=council; revalidate=one fresh independent verify worker for changed inputs, including at exhausted council allowance; complete=main evidence decisions after reading the exact result and dossier.",
+                  description: "start=council; revalidate=verify changed inputs; complete=main decisions.",
                 },
                 cwd: { type: "string", description: "Expected active workspace containing the plan." },
                 jobId: { type: "string" },
                 resultVersion: { type: "string" },
-                reason: {
+                reason: { type: "string" },
+                planBody: { type: "string" },
+                modelId: {
                   type: "string",
-                  description:
-                    "For revalidate: concrete finding amendment/verification reason. jobId/resultVersion identify the original owned council.",
+                  minLength: 1,
+                  description: "Revalidate only. Same-provider worker_models ID. Switch once on unsupported model.",
                 },
-                planBody: {
-                  type: "string",
-                  description:
-                    "For revalidate only: optional complete amended plan, bound to the single independent verification attempt. Does not reset council allowance.",
-                },
-                assessment: {
-                  type: "string",
-                  description:
-                    "Main's independent evidence assessment and limits; reviewer verdict alone is not proof.",
-                },
+                assessment: { type: "string" },
                 decisions: {
                   type: "array",
-                  description:
-                    "Required for dossier reviews: one decision for each current/prior open finding. accept=confirmed and still open; reject=unsupported with counter-evidence; resolved=closure verified; defer=unknown. Only open blocking findings gate execution.",
+                  description: "One per open finding.",
                   items: {
                     type: "object",
                     properties: {
@@ -456,6 +447,12 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         abortSignal?.throwIfAborted();
         let completed: CompletedPlanReview | undefined;
         if (opts.executionRole === "orchestrator") {
+          if (input.modelId !== undefined && input.action !== "revalidate")
+            return json({
+              ok: false,
+              code: "plan_revalidation_refused",
+              message: "modelId requires action=revalidate.",
+            });
           if (!opts.startPlanReview || !opts.readPlanReview)
             return json({
               ok: false,
@@ -481,6 +478,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
                     resultVersion: input.resultVersion,
                     reason: input.reason,
                     planBody: input.planBody,
+                    modelId: input.modelId,
                   },
                 },
                 abortSignal,

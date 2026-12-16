@@ -1,81 +1,49 @@
-# Muonroi Model Catalog API
+# Muonroi model catalog
 
-A tiny FastAPI service that serves the **single source-of-truth** model catalog
-(`src/models/catalog.json`) over HTTP so that both consumers stay in sync:
+The only maintained model dataset is the server file
+`/opt/muonroi/catalog-data/models.json`. Mount its directory read-only as
+`/data` in the catalog container. The image and the CLI contain no model
+inventory. The server exposes the same prices and routing settings to all clients.
 
-- **muonroi-cli** — `src/models/catalog-client.ts` fetches `GET /api/v1/models`
-  (with a 24h local cache + bundled static fallback).
-- **experience-engine** — the offline seed (`scripts/seed-catalog.js`) fetches
-  the catalog at install/update and writes `modelTiers` into
-  `~/.experience/config.json`, replacing hardcoded model ladders.
+## Read access
 
-The catalog file is **not duplicated** here — the Docker image copies the
-canonical `src/models/catalog.json` from the repo at build time.
+- `GET /health` exposes version, timestamp and count.
+- `GET /api/v1/models` accepts optional provider and tier filters.
+  The CLI sends its read-only key automatically as `X-API-Key`.
+- Provision `MUONROI_CATALOG_API_KEY` once in the user's protected
+  `~/.muonroi-cli/.env` using the server's `CATALOG_READ_KEY`.
+  A custom `MUONROI_CATALOG_URL` needs its own credential.
+- Keep the existing operator key `CATALOG_API_KEY` on the server.
+  Only the operator can reload data with `POST /api/v1/pricing/refresh`.
+  Keyless use is for unconfigured local development only.
 
-## Endpoints
+## Update model data
 
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/health` | `{status, version, updated_at, model_count}`; 503 if catalog missing |
-| `GET` | `/api/v1/models` | `{version, updated_at, description, models[]}`; `ETag` + `Cache-Control: max-age=3600` |
-| `GET` | `/api/v1/models?provider=openai` | filter by provider id |
-| `GET` | `/api/v1/models?tier=fast` | filter by tier (`fast`\|`balanced`\|`premium`) |
+Back up the current server file outside the served directory. Edit a staged
+copy, update version and date, verify provider sources, preserve valid aliases
+and check every council, vision and peak-hour target. Validate with the CLI's
+`safeValidateCatalogDocument` and run the service tests against that staged file.
 
-The response shape mirrors what `catalog-client.ts` already parses, so the CLI
-needs only a URL change (`MUONROI_CATALOG_URL` or the `catalog.muonroi.com`
-default).
-
-## Auth (anti-spam)
-
-Set `CATALOG_API_KEY` on the service to require a shared key on
-`/api/v1/models` (sent as `X-API-Key: <key>` or `Authorization: Bearer
-<key>`, constant-time compared). `/health` stays open for probes. When the
-env var is unset, the endpoint is open (local dev / fresh box).
-
-Consumers send the key from their own env:
-
-- CLI: `MUONROI_CATALOG_API_KEY` (see `getCatalogHeaders()` in
-  `src/models/catalog-client.ts`) — a 401 just falls back to the bundled
-  static catalog.
-- EE seed: `MUONROI_CATALOG_API_KEY` (see `scripts/seed-catalog.js`).
-
-The key is a runtime secret — inject via `docker run -e CATALOG_API_KEY=…`
-or the VPS `.env`; never commit it.
-
-## Run locally
-
-```bash
-cd services/catalog-api
-python -m venv .venv && . .venv/Scripts/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8083
-# -> http://localhost:8083/api/v1/models
+```sh
+pip install -r services/catalog-api/requirements.txt pytest
+CATALOG_JSON_PATH=/path/to/staged-models.json python -m pytest services/catalog-api -q
 ```
 
-By default the service resolves `../../src/models/catalog.json`. Override with
-`CATALOG_JSON_PATH=/abs/path/catalog.json`.
+Atomically replace the file on the same filesystem. Request an authenticated
+refresh and verify the version, model count and client-visible prices. Failed
+validation leaves the old in-memory snapshot active. Restore the backup on disk
+before restarting. No image rebuild is needed for data changes.
 
-## Test
+## Service deployment
 
-```bash
-pip install -r requirements.txt pytest httpx
-pytest services/catalog-api/ -q
-```
-
-## Deploy
-
-The image reads the canonical catalog; its schema preserves modalities and
-per-request `long_context_pricing` metadata. OpenAI/Anthropic pricing comes
-from the verified catalog rows, without a duplicate provider price table.
-
-The live deployment inspected on 2026-10-08 uses `/opt/muonroi/docker-compose.yml`
-plus `docker-compose.override.yml`, service `catalog`, image port8083 published
-at `127.0.0.1:8086`, reverse-proxied at `catalog.muonroi.com`. Verify container
-labels and Compose configuration before deploying; older deployment docs and
-local compose files use a different port.
-
-Build from the repository root with `services/catalog-api/Dockerfile`, then
-recreate only `catalog` with `docker compose up -d --no-deps --no-build catalog`.
-Keep the previous image for rollback. Verify `/health` and the authenticated
-public `/api/v1/models` response after deployment. Avoid running a whole-stack
-update script for a catalog-only change.
+The owner-confirmed host is `root@157.66.24.235` (hostname `muonroi`).
+On 2026-12-16 the migrated container served version 2.21 with 49 models.
+Its inherited Compose labels pointed to missing files under `/opt/muonroi`.
+Preserve that container for rollback because its cold image lacks runtime config.
+Use a dedicated Compose project for `catalog` with the external network
+`muonroi_default`, alias `catalog`, and port `127.0.0.1:8086:8083`.
+Build from the repository root with `-f services/catalog-api/Dockerfile`.
+Run a private candidate first. Confirm the actual image and volume, then
+run `docker compose up -d --no-deps --no-build catalog` from the verified release
+directory. Check internal and public health and authenticated model reads.
+Keep the rollback image, previous data and protected environment file.

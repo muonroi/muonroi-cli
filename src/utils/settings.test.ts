@@ -1,6 +1,36 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadCatalog } from "../models/registry.js";
 
+// Hoisted ESM mock: settings reads never reach the developer's real files.
+const fixture = vi.hoisted(() => ({
+  project: {} as Record<string, unknown>,
+  user: {} as Record<string, unknown>,
+}));
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const settingsKind = (file: unknown) => {
+    const name = String(file).replace(/\\/g, "/");
+    if (name.endsWith("/user-settings.json")) return "user";
+    if (name.endsWith("/.muonroi-cli/settings.json")) return "project";
+    return undefined;
+  };
+  return {
+    ...actual,
+    existsSync: (file: Parameters<typeof actual.existsSync>[0]) =>
+      settingsKind(file) ? true : actual.existsSync(file),
+    readFileSync: (file: Parameters<typeof actual.readFileSync>[0], ...args: unknown[]) => {
+      const kind = settingsKind(file);
+      if (kind) return JSON.stringify(fixture[kind]);
+      return Reflect.apply(actual.readFileSync, actual, [file, ...args]);
+    },
+    writeFileSync: () => {
+      throw new Error("Settings tests must not write files");
+    },
+  };
+});
+
+import * as settings from "./settings.js";
+
 beforeAll(async () => {
   await loadCatalog();
 });
@@ -8,10 +38,32 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  fixture.project = {};
+  fixture.user = {};
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  fixture.project = {};
+  fixture.user = {};
+});
+
+describe("explicit orchestrator model preference", () => {
+  it("preserves env > project > mode > user provenance without inventing fallback", () => {
+    vi.stubEnv("MUONROI_MODEL", "env-fixture");
+    fixture.project = { model: "project-fixture" };
+    fixture.user = { defaultModel: "user-fixture", modeModels: { ask: "mode-fixture" } };
+    expect(settings.getExplicitModelPreference("ask")).toEqual({ modelId: "env-fixture", source: "env" });
+    vi.stubEnv("MUONROI_MODEL", "");
+    expect(settings.getExplicitModelPreference("ask")).toEqual({ modelId: "project-fixture", source: "project" });
+    fixture.project = {};
+    expect(settings.getExplicitModelPreference("ask")).toEqual({ modelId: "mode-fixture", source: "mode" });
+    expect(settings.getExplicitModelPreference()).toEqual({ modelId: "user-fixture", source: "user" });
+    fixture.user = {};
+    expect(settings.getExplicitModelPreference("ask")).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
 });
 
 describe("normalizeSandboxMode", () => {

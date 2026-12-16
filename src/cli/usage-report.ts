@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { type CostLogEntry, readCostLog } from "../usage/cost-log.js";
 import { listDecisionLogDates, readDecisionLog } from "../usage/decision-log.js";
 import { readProductLedger } from "../usage/product-ledger.js";
+import { reportDays } from "../usage/report-history.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 
 type GroupBy = "callsite" | "role" | "phase" | "model" | "provider";
@@ -31,17 +32,15 @@ function resolveHome(homeOverride?: string): string {
   return homeOverride ?? muonroiHome();
 }
 
-async function listCostLogDates(homeOverride?: string): Promise<string[]> {
-  const dir = path.join(resolveHome(homeOverride), "usage");
-  try {
-    const files = await fs.readdir(dir);
-    return files
-      .filter((f) => f.startsWith("cost-log-") && f.endsWith(".jsonl"))
-      .map((f) => f.replace(/^cost-log-/, "").replace(/\.jsonl$/, ""))
-      .sort();
-  } catch {
-    return [];
+// A day with diagnostics alone must not displace the most recent cost/decision day.
+async function recentReports<T>(days: string[], limit: number, read: (day: string) => Promise<T[]>): Promise<T[]> {
+  const result: T[][] = [];
+  for (const day of days.slice().reverse()) {
+    const entries = await read(day);
+    if (entries.length > 0) result.unshift(entries);
+    if (result.length === limit) break;
   }
+  return result.flat();
 }
 
 async function listProductRunIds(homeOverride?: string): Promise<string[]> {
@@ -226,7 +225,7 @@ export async function runUsageReport(opts: UsageReportOpts = {}): Promise<void> 
     if (opts.date) {
       entries.push(...(await readCostLog(opts.date)));
     } else {
-      const dates = await listCostLogDates();
+      const dates = reportDays("cost");
       for (const d of dates) entries.push(...(await readCostLog(d)));
     }
   }
@@ -309,30 +308,13 @@ export async function runSecurityAudit(
 ) {
   const home = resolveHome();
   const cutoff = parseRelativeSince(opts.since);
-  let dates = await listDecisionLogDates(home);
-  if (opts.since && /^\d{4}-\d{2}-\d{2}$/.test(opts.since)) {
-    dates = [opts.since];
-  } else if (cutoff) {
-    dates = dates.slice(-10);
-  } else {
-    dates = dates.slice(-3);
-  }
-  let decisions: any[] = [];
-  for (const d of dates) {
-    try {
-      decisions = decisions.concat(await readDecisionLog(d, home));
-    } catch {}
-  }
+  const dates = opts.since && /^\d{4}-\d{2}-\d{2}$/.test(opts.since) ? [opts.since] : await listDecisionLogDates(home);
+  let decisions = await recentReports(dates, cutoff ? 10 : 3, (day) => readDecisionLog(day, home));
   if (cutoff) {
     decisions = decisions.filter((d: any) => (d.ts || 0) >= cutoff);
   }
-  const costDates = cutoff || !opts.since ? (await listCostLogDates(home)).slice(-1) : [opts.since!];
-  let costEntries: CostLogEntry[] = [];
-  for (const d of costDates) {
-    try {
-      costEntries = costEntries.concat(await readCostLog(d, home));
-    } catch {}
-  }
+  const costDates = cutoff || !opts.since ? reportDays("cost", home) : [opts.since];
+  const costEntries = await recentReports(costDates, 1, (day) => readCostLog(day, home));
   const costRows = aggregate(costEntries, "callsite").slice(0, 8);
   const taken = decisions.filter((d: any) => d.taken);
   const overrides = decisions.filter((d: any) => d.kind === "yolo-override" || d.kind === "permission-override");
@@ -405,13 +387,7 @@ export async function runSecurityAudit(
  */
 export async function runPerfRegression(opts: { compare?: string; json?: boolean; format?: "table" | "json" } = {}) {
   const home = resolveHome();
-  const dates = (await listCostLogDates(home)).slice(-2);
-  let entries: CostLogEntry[] = [];
-  for (const d of dates) {
-    try {
-      entries = entries.concat(await readCostLog(d, home));
-    } catch {}
-  }
+  const entries = await recentReports(reportDays("cost", home), 2, (day) => readCostLog(day, home));
   const rows = aggregate(entries, "callsite");
   if (opts.json) {
     process.stdout.write(JSON.stringify({ entries: entries.length, top: rows.slice(0, 5) }, null, 2) + "\n");

@@ -1,10 +1,6 @@
 #!/usr/bin/env bun
-// SECURITY: Redactor must be the FIRST import. installGlobalPatches() wraps
-// console.* before any subsequent import side-effect or log can emit an API key.
-// See: PROV-07, Pitfall 2 (HIGH severity API key leakage).
-import { redactor } from "./utils/redactor.js";
-
-redactor.installGlobalPatches();
+// Install diagnostics before loading any CLI feature.
+import "./utils/logging-bootstrap.js";
 
 import { readFileSync } from "node:fs";
 import { InvalidArgumentError, program } from "commander";
@@ -18,7 +14,7 @@ import { createInterface } from "readline";
 import { PACKAGE_DESCRIPTION, PACKAGE_VERSION } from "./generated/version.js";
 import { appendCrashLog } from "./utils/crash-log.js";
 import { formatRejection } from "./utils/format-rejection.js";
-import { installStderrMirror, restoreStderrMirror, setStderrMirrorFailureSink } from "./utils/stderr-mirror.js";
+import { installStderrMirror, restoreStderrMirror } from "./utils/stderr-mirror.js";
 
 const packageJson = { version: PACKAGE_VERSION, description: PACKAGE_DESCRIPTION };
 
@@ -63,7 +59,9 @@ import type { StreamChunk } from "./types/index.js";
 import { setCostLogAttribution } from "./usage/cost-log.js";
 import { processAtMentions } from "./utils/at-mentions.js";
 import { runScriptManagedUninstall } from "./utils/install-manager";
-import { logger } from "./utils/logger.js";
+import { setLogHostContext } from "./utils/log-context.js";
+import { forwardToTerminal, logger } from "./utils/logger.js";
+import { installConsoleLogging } from "./utils/logging-host.js";
 import { type PermissionMode, parsePermissionMode } from "./utils/permission-mode.js";
 import { getApiKey, getBaseURL, getCurrentModel, loadUserSettings } from "./utils/settings";
 import { runUpdate } from "./utils/update-checker";
@@ -84,21 +82,21 @@ process.on("SIGTERM", exitCleanlyOnSigterm);
 // framebuffer and a process.exit(1) tears the whole UI down — surfacing to the
 // user as "kicked out of the TUI". A single stray unhandledRejection (e.g. a
 // slash handler whose DB read throws and rejects with no .catch) must not be
-// allowed to do that; while _tuiActive is set we log to crash.log and keep the
+// allowed to do that; while _tuiActive is set we record a crash event and keep the
 // process alive. Headless / CLI paths keep the original fail-fast behaviour.
 let _tuiActive = false;
 
 // ── B5 (G4) — capture stderr while the TUI owns the terminal ────────────────
 // Implementation + the precise limits of what a JS-level tee can and cannot see
 // (it does NOT see a native V8/JSC fatal) live in src/utils/stderr-mirror.ts.
-setStderrMirrorFailureSink((message) => appendCrashLog("STDERR_MIRROR", message));
-
 export function setTuiActive(active: boolean): void {
   _tuiActive = active;
   (globalThis as Record<string, unknown>).__muonroiTuiActive = active;
   try {
-    if (active) installStderrMirror();
-    else restoreStderrMirror();
+    installConsoleLogging();
+    restoreStderrMirror();
+    installStderrMirror(active ? "tui" : "headless");
+    logger.file("info", "cli", active ? "tui.start" : "tui.end");
   } catch (err) {
     // Diagnostics must never take the TUI down.
     appendCrashLog(
@@ -195,7 +193,7 @@ async function startFreezeDiagnostics(): Promise<void> {
 
 process.on("uncaughtException", (err) => {
   appendCrashLog("UNCAUGHT", err.stack || err.message);
-  console.error("Fatal:", err.message);
+  forwardToTerminal(() => console.error("Fatal:", err.message));
   process.exit(1);
 });
 
@@ -209,12 +207,12 @@ process.on("unhandledRejection", (reason) => {
   if (_tuiActive) {
     return;
   }
-  console.error("Unhandled rejection:", msg);
+  forwardToTerminal(() => console.error("Unhandled rejection:", msg));
   process.exit(1);
 });
 
 // ── B4 (G3) — record that the process ENDED ─────────────────────────────────
-// The measured crash left no exit record of any kind: `~/.muonroi-cli/crash.log`
+// The measured crash left no exit record of any kind: the old crash log
 // has no entry for the day, consistent with neither `uncaughtException` nor
 // `unhandledRejection` having fired. Only sync work is legal in an `exit`
 // handler, which is exactly what a breadcrumb append is.
@@ -397,7 +395,7 @@ async function startInteractive(
         }
       }
     } catch (err) {
-      process.stderr.write(`\nWarning: research migration prompt failed: ${(err as Error).message}\n`);
+      console.warn(`\nWarning: research migration prompt failed: ${(err as Error).message}`);
     }
   }
 
@@ -494,7 +492,7 @@ async function startInteractive(
   setTuiActive(true);
 
   // Armed only once the TUI owns the terminal: this hunts a freeze of the
-  // interactive session, and the logger only routes to debug.log (instead of
+  // interactive session, and the logger only routes to the application log (instead of
   // stdout, which would corrupt the framebuffer) once the TUI is active.
   await startFreezeDiagnostics();
 
@@ -844,6 +842,22 @@ function collect(value: string, prev: string[]): string[] {
   return [...prev, value];
 }
 
+function exitBootError(error: unknown): never {
+  console.error(`[muonroi-cli] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+
+// The catalog loads the env-store and resolves aliases before provider selection.
+async function loadMainCatalog(): Promise<void> {
+  await loadCatalog();
+  try {
+    const { migrateLegacyKeysToEnv } = await import("./providers/keychain.js");
+    await migrateLegacyKeysToEnv();
+  } catch (err) {
+    console.error(`[muonroi-cli] env-store migration failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
   let output = "";
   let agent: Agent | undefined;
@@ -867,7 +881,10 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
     const delegation = await loadDelegation(jobPath);
     // Worker spend reaches only the cost log (persistSession=false); tag it so
     // `usage flow-metrics` attributes it exactly instead of by time window.
+    setLogHostContext({ parentSessionId: delegation.parentSessionId, delegationId: delegation.id });
     setCostLogAttribution({ parentSessionId: delegation.parentSessionId, delegationId: delegation.id });
+    // Record catalog failures on the job because detached workers have no stderr.
+    await loadMainCatalog();
     if (delegation.kind === "task") {
       nativeTask = delegation;
       await executeEventHooks(
@@ -1319,38 +1336,12 @@ program
 
     changeDirectoryOrExit(options.directory);
 
-    // Load the env-store (~/.muonroi-cli/.env) into process.env and migrate any
-    // legacy keychain/settings keys BEFORE any key resolution. Best-effort.
-    //
-    // This MUST precede loadCatalog(): the remote catalog is authenticated with
-    // MUONROI_CATALOG_API_KEY, which lives in the env-store. Loading the store
-    // afterwards meant the fetch always went out keyless, took a 401, and fell
-    // back to the bundled static catalog — the remote catalog could not be
-    // reached no matter how the key was configured.
-    try {
-      const { loadEnvFileIntoProcess } = await import("./providers/env-store.js");
-      loadEnvFileIntoProcess();
-      const { migrateLegacyKeysToEnv } = await import("./providers/keychain.js");
-      await migrateLegacyKeysToEnv();
-    } catch (err) {
-      console.error(`[muonroi-cli] env-store init failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-
-    // Boot model registry BEFORE any key resolution path runs —
-    // detectProviderForModel consults the catalog's alias map to route model
-    // ids to the correct provider. With an empty registry it falls back to a
-    // prefix match and the CLI may load the wrong provider's key. Affects both
-    // runBackgroundDelegation and the main interactive/headless path below.
-    let catalogLoadFailed = false;
-    await loadCatalog().catch(() => {
-      catalogLoadFailed = true;
-    });
-
     if (options.backgroundTaskFile) {
       await runBackgroundDelegation(options.backgroundTaskFile, options);
       return;
     }
 
+    await loadMainCatalog().catch(exitBootError);
     const config = resolveConfig(options);
 
     // One auth mode per provider (OAuth XOR API key): if the resolved model's
@@ -1442,43 +1433,8 @@ program
     const { patchZodToJsonSchema } = await import("./providers/patch-zod-schema.js");
     patchZodToJsonSchema();
 
-    // Catalog already loaded above (before key resolution). Read the
-    // populated registry now to surface any load failure to the user.
+    // Validate the configured model against the populated registry.
     const { MODELS: loadedModels, getModelInfo: lookupModel } = await import("./models/registry.js");
-
-    // No models loaded — check root cause
-    if (loadedModels.length === 0) {
-      if (catalogLoadFailed) {
-        console.error(
-          "\x1b[31mCould not load the model catalog. The installation may be corrupted.\x1b[0m\n" +
-            "  The file \x1b[33mdist/models/catalog.json\x1b[0m was not found.\n" +
-            "\nTry reinstalling:\n" +
-            "  \x1b[33mnpm install -g muonroi-cli\x1b[0m\n" +
-            "  # or: \x1b[33mbun install -g muonroi-cli\x1b[0m\n" +
-            "\nIf building from source:\n" +
-            "  \x1b[33mbun run build\x1b[0m\n",
-        );
-      } else if (config.apiKey) {
-        console.error(
-          "\x1b[31mAPI key is invalid or expired. No models could be loaded.\x1b[0m\n" +
-            "Update your key:\n" +
-            "  muonroi-cli -k YOUR_NEW_KEY\n" +
-            "  # or: export MUONROI_API_KEY=YOUR_NEW_KEY\n" +
-            `\nGet a key at: https://docs.muonroi.com/docs/cli/providers`,
-        );
-      } else {
-        console.error(
-          "\x1b[31mNo API key configured and no models could be loaded.\x1b[0m\n" +
-            "Set your key:\n" +
-            "  muonroi-cli -k YOUR_API_KEY\n" +
-            "  # or: export MUONROI_API_KEY=YOUR_API_KEY\n" +
-            `\nGet a key at: https://docs.muonroi.com/docs/cli/providers`,
-        );
-      }
-      process.exit(1);
-    }
-
-    // Validate configured model exists in loaded registry — fallback to first available
     if (loadedModels.length > 0) {
       const { getCurrentModel } = await import("./utils/settings.js");
       const effectiveModel = config.model || getCurrentModel();
@@ -1580,8 +1536,7 @@ program
   .command("models")
   .description("List available models")
   .action(async () => {
-    console.log("\nLoading model catalog...\n");
-    await loadCatalog();
+    await loadCatalog().catch(exitBootError);
     const { MODELS } = await import("./models/registry.js");
     for (const m of MODELS) {
       const tags = [
@@ -1829,25 +1784,25 @@ usage
   .action(async (sessionPrefix: string, opts: { json?: boolean }) => {
     const { runCostForensics } = await import("./cli/cost-forensics.js");
     await runCostForensics({ prefix: sessionPrefix, json: opts.json });
-    const costForensicsCmd = program
-      .command("cost-forensics")
-      .description("Cost forensics over recorded CLI telemetry")
-      .action(() => {
-        costForensicsCmd.outputHelp();
-      });
+  });
+const costForensicsCmd = program
+  .command("cost-forensics")
+  .description("Cost forensics over recorded CLI telemetry")
+  .action(() => {
+    costForensicsCmd.outputHelp();
+  });
 
-    costForensicsCmd
-      .command("prompt-breakdown")
-      .description("Per prepared-request row: exposed tools, per-tool schema chars, top-10 tools, system block chars")
-      .option("--session <id>", "Session id or unique prefix")
-      .option("--latest", "Use the most recent session")
-      .option("--json", "Emit as JSON")
-      .action(async (opts: { session?: string; latest?: boolean; json?: boolean }) => {
-        const { runPromptBreakdown } = await import("./cli/cost-forensics.js");
-        // Root `-s, --session` shares the flag name and consumes it before this subcommand sees it.
-        const rootSession = (program.opts() as { session?: string }).session;
-        await runPromptBreakdown({ ...opts, session: opts.session ?? rootSession });
-      });
+costForensicsCmd
+  .command("prompt-breakdown")
+  .description("Per prepared-request row: exposed tools, per-tool schema chars, top-10 tools, system block chars")
+  .option("--session <id>", "Session id or unique prefix")
+  .option("--latest", "Use the most recent session")
+  .option("--json", "Emit as JSON")
+  .action(async (opts: { session?: string; latest?: boolean; json?: boolean }) => {
+    const { runPromptBreakdown } = await import("./cli/cost-forensics.js");
+    // Root `-s, --session` shares the flag name and consumes it before this subcommand sees it.
+    const rootSession = (program.opts() as { session?: string }).session;
+    await runPromptBreakdown({ ...opts, session: opts.session ?? rootSession });
   });
 
 usage
@@ -1984,7 +1939,7 @@ program
   .description("Run the muonroi native-tools MCP server over stdio (self-verify; more tools later)")
   .action(async () => {
     const { runToolsMcpServer } = await import("./mcp/tools-server.js");
-    await runToolsMcpServer();
+    await runToolsMcpServer().catch(exitBootError);
   });
 
 program
@@ -2024,7 +1979,7 @@ program
           process.exit(2);
         }
         const { runAgenticLoop, createLLMBrain } = await import("./self-qa/agentic-loop.js");
-        const brain = await createLLMBrain({ modelId: opts.llm });
+        const brain = await createLLMBrain({ modelId: opts.llm }).catch(exitBootError);
         const report = await runAgenticLoop({
           goal: opts.goal,
           brain,

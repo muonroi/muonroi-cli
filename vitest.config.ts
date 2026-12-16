@@ -32,6 +32,7 @@ export default defineConfig({
   optimizeDeps: { include: ["zod"] },
   ssr: { noExternal: ["zod"] },
   test: {
+    globalSetup: ["tests/fixtures/catalog-server.ts"],
     fileParallelism: false,
     include: ["**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}", "tests/perf/**/*.bench.ts"],
     exclude: [

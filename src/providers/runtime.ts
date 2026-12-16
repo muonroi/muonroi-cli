@@ -576,7 +576,7 @@ export function detectProviderForModel(modelId: string): ProviderId {
   if (id.startsWith("llama") || id.startsWith("mistral") || id.startsWith("phi-")) return "ollama";
   if (id.startsWith("claude")) return "anthropic";
   throw new Error(
-    `Cannot detect provider for model "${modelId}" — not in catalog and no prefix match. Add it to catalog.json.`,
+    `Cannot detect provider for model "${modelId}" — not in catalog and no prefix match. Add it to the model catalog API.`,
   );
 }
 

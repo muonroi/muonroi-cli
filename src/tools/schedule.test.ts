@@ -50,6 +50,28 @@ afterEach(() => {
 });
 
 describe("schedule helpers", () => {
+  it("preserves only task stdout in the scheduled output file", async () => {
+    const home = makeTempDir("schedule-output-");
+    const spawnMock = vi.fn(() => ({ pid: 21, unref: vi.fn() }));
+    const mod = await importScheduleModule({ home, spawnMock });
+    const logPath = mod.getScheduleRunLogPath("example");
+    expect(path.basename(logPath)).toBe("output.txt");
+    await mod.startDetachedHeadlessRun({
+      instruction: "test",
+      model: "fixture",
+      maxToolRounds: 1,
+      directory: home,
+      logPath,
+    });
+    expect(spawnMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        stdio: ["ignore", expect.any(Number), "ignore"],
+      }),
+    );
+  });
+
   it("validates cron expressions and matches dates", async () => {
     const mod = await importScheduleModule();
 

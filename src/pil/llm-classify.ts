@@ -12,7 +12,6 @@
  * Cost target: <200 input tokens, <10 output tokens per call (~$0.0001 on
  * DeepSeek Flash). Timeout 2500ms — bails fast if the model stalls.
  */
-import { appendFileSync } from "node:fs";
 import { streamText } from "ai";
 import { getModelInfo, SWITCH_PROVIDER_ORDER } from "../models/registry.js";
 import { getProviderCapabilities, mergeProviderOptions } from "../providers/capabilities.js";
@@ -21,6 +20,7 @@ import type { ProviderFactory } from "../providers/runtime.js";
 import { createProviderFactoryAsync, resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import { getRoutedModelByTier } from "../router/peak-hour.js";
+import { appendDiagnostic } from "../utils/logger.js";
 import { isProviderDisabled } from "../utils/settings.js";
 import type { OutputStyle, TaskType } from "./types.js";
 
@@ -602,41 +602,26 @@ export function createLlmClassifier(modelId: string, classifyOpts?: CreateClassi
           }
         }
         const elapsedMs = Date.now() - t0;
-        if (debug) {
-          console.error(
-            `[pil.llm-classify] raw(${cmId}${cmId !== modelId ? `←${modelId}` : ""}) ` +
-              `maxOut=${dropMaxTokens ? "dropped" : maxOut} streamError=${JSON.stringify(streamError)} ` +
-              `parts=${JSON.stringify(partCounts)} text<<<${text}>>> reasoning<<<${reasoningText.slice(0, 200)}>>>`,
-          );
-        }
         // Reasoning models occasionally route the entire answer into reasoning
         // parts (no committed text). Fall back to the reasoning channel.
         let parsed = parseResponse(text) ?? (reasoningText ? parseResponse(reasoningText) : null);
 
-        // Metrics-only probe sink (env-gated): latency + parsed depth + any
-        // stream error. NO prompt/response content — safe to leave wired.
-        const probeLog = process.env.MUONROI_CLASSIFY_LATENCY_LOG;
-        if (probeLog) {
-          try {
-            appendFileSync(
-              probeLog,
-              `${JSON.stringify({
-                model: cmId,
-                from: modelId === cmId ? undefined : modelId,
-                tier: runtime.modelInfo?.tier,
-                reasoning: isReasoning,
-                timeoutMs,
-                elapsedMs,
-                textLen: text.length,
-                reasoningLen: reasoningText.length,
-                parsed: parsed != null,
-                depth: parsed?.depthTier ?? null,
-                streamError: streamError || undefined,
-              })}\n`,
-            );
-          } catch (e) {
-            console.error(`[pil.llm-classify] probe-log write failed: ${(e as Error)?.message}`);
-          }
+        // Both legacy flags select the shared sink. Keep raw output and error bodies out.
+        if (debug || process.env.MUONROI_CLASSIFY_LATENCY_LOG) {
+          appendDiagnostic("debug", "pil.classify", "Classifier attempt", {
+            model: cmId,
+            from: modelId === cmId ? undefined : modelId,
+            tier: runtime.modelInfo?.tier,
+            reasoning: isReasoning,
+            timeoutMs,
+            elapsedMs,
+            textLen: text.length,
+            reasoningLen: reasoningText.length,
+            parsed: parsed != null,
+            depth: parsed?.depthTier ?? null,
+            streamError: !!streamError,
+            ...(debug && { maxOut: dropMaxTokens ? "dropped" : maxOut, partCounts }),
+          });
         }
 
         if (parsed) return parsed;

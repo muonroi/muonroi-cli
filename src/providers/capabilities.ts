@@ -151,7 +151,7 @@ export interface ProviderCapabilities {
    * call site ever compares a provider id itself (Zero Hardcode Rule).
    *
    * Default reads the catalog flag `ModelInfo.emitsNativeToolCallMarkup`, so a
-   * newly-observed model on any provider opts in from `catalog.json` alone.
+   * newly-observed model on any provider opts in from `the model catalog API` alone.
    */
   emitsNativeToolCallMarkup(model: ModelInfo | undefined): boolean;
 }
@@ -210,7 +210,10 @@ class CompatibleEffortProviderCapabilities extends ReliableProviderCapabilities 
     const reasoningEffort = ctx.minimizeReasoning
       ? "low"
       : (ctx.reasoningEffort ?? model.defaultReasoningEffort ?? "medium");
-    return { [model.provider]: { reasoningEffort } };
+    // Forced-thinking GLM endpoints accept low/high/max. The CLI's fixed
+    // effort choices intersect that set at low and high.
+    const effort = model.thinkingType === "forced" && reasoningEffort !== "low" ? "high" : reasoningEffort;
+    return { [model.provider]: { reasoningEffort: effort } };
   }
 }
 
@@ -281,6 +284,9 @@ class OpenAIProviderCapabilities extends ReliableProviderCapabilities {
   override buildProviderOptions(ctx: BuildProviderOptionsCtx): Record<string, unknown> | undefined {
     const m = ctx.model;
     const openai: Record<string, unknown> = {};
+    // The SDK's model-name heuristics can lag the catalog. Its Responses
+    // serializer needs this override to retain effort for newer reasoning models.
+    if (m?.reasoning) openai.forceReasoning = true;
     if (m?.supportsReasoningEffort) {
       openai.reasoningEffort = ctx.reasoningEffort ?? m.defaultReasoningEffort ?? "medium";
     }
@@ -400,7 +406,9 @@ class ZaiProviderCapabilities extends CompatibleEffortProviderCapabilities {
 
   override buildProviderOptions(ctx: BuildProviderOptionsCtx): Record<string, unknown> | undefined {
     const effort = super.buildProviderOptions(ctx);
-    if (ctx.minimizeReasoning) return mergeProviderOptions(effort, { zai: { thinking: { type: "disabled" } } });
+    if (ctx.minimizeReasoning && ctx.model?.thinkingType !== "forced") {
+      return mergeProviderOptions(effort, { zai: { thinking: { type: "disabled" } } });
+    }
     return effort;
   }
 }
@@ -426,7 +434,7 @@ class OpenCodeGoProviderCapabilities extends CompatibleEffortProviderCapabilitie
  * `src/providers/tool-markup-guard.ts`, armed by the flag below.
  *
  * Provider-wide by default because every StepFun model measured so far leaks;
- * `catalog.json` can set `emits_native_tool_call_markup: false` per model to
+ * `the model catalog API` can set `emits_native_tool_call_markup: false` per model to
  * disarm it once StepFun ships a fix, without touching this file.
  *
  * Reasoning control: StepFun documents `reasoning_effort` low/medium/high for
@@ -531,7 +539,7 @@ export function minimalReasoningProviderOptions(runtime: {
  *      ignore (OpenAI Responses) or reject temperature. We omit it.
  *   2. Fixed-temperature models — some upstreams (e.g. Moonshot/Kimi via
  *      opencode-go) reject any value other than a single allowed one with
- *      "invalid temperature: only 1 is allowed for this model". `catalog.json`
+ *      "invalid temperature: only 1 is allowed for this model". `the model catalog API`
  *      pins `fixed_temperature` for those; we send exactly that value instead
  *      of the caller's desired temperature.
  *
@@ -560,7 +568,7 @@ export function resolveTemperature(
  * here is visibly using a documented fallback rather than inheriting a caller's
  * visible-output number that thinking would eat. The real fix for any model
  * that reaches this constant is to publish the vendor's ceiling in
- * `catalog.json`, after which nothing consults this value for that model.
+ * `the model catalog API`, after which nothing consults this value for that model.
  *
  * Set to the ceiling StepFun publishes for its other two reasoning text models
  * (`step-3.5-flash`, `step-3.5-flash-2603` — both 8192), i.e. the most

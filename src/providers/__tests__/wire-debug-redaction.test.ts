@@ -1,6 +1,5 @@
 /**
- * Durable-sink redaction: `~/.muonroi-cli/llm-wire.log` (or
- * `$MUONROI_DEBUG_LLM_WIRE_PATH`).
+ * Redaction of wire diagnostics in the shared application log.
  *
  * `wireDebug.logError` persists `err.message`, `err.url` and the first 4000 chars
  * of the provider's raw `responseBody` verbatim. An auth rejection is exactly the
@@ -8,7 +7,7 @@
  * submitted key back in the 401 body, and a Gemini-style URL carries the key as a
  * query parameter.
  *
- * `ENABLED` and `LOG_FILE` are module-level consts read at import time, so the env
+ * Wire tracing reads the enable flag at import time, so the environment
  * is set BEFORE a dynamic import and the module registry is reset per test.
  *
  * Credentials are assembled AT RUNTIME so check-secrets.mjs stays honest.
@@ -18,34 +17,33 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diagnosticPath } from "../../utils/logger.js";
 
 function fakeProviderKey(): string {
   return ["sk", "proj"].join("-") + "-" + "w1red3bug" + "Q".repeat(26);
 }
 
-async function loadWireDebug(logFile: string) {
+async function loadWireDebug() {
   process.env.MUONROI_DEBUG_LLM_WIRE = "1";
-  process.env.MUONROI_DEBUG_LLM_WIRE_PATH = logFile;
   vi.resetModules();
   return (await import("../wire-debug.js")).wireDebug;
 }
 
-describe("wireDebug — llm-wire.log never persists a credential verbatim", () => {
+describe("wireDebug redaction", () => {
   let tmpDir: string;
   let logFile: string;
   const savedEnabled = process.env.MUONROI_DEBUG_LLM_WIRE;
-  const savedPath = process.env.MUONROI_DEBUG_LLM_WIRE_PATH;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-wiredebug-redact-"));
-    logFile = path.join(tmpDir, "llm-wire.log");
+    vi.stubEnv("MUONROI_CLI_HOME", tmpDir);
+    logFile = diagnosticPath();
   });
 
   afterEach(() => {
     if (savedEnabled === undefined) delete process.env.MUONROI_DEBUG_LLM_WIRE;
     else process.env.MUONROI_DEBUG_LLM_WIRE = savedEnabled;
-    if (savedPath === undefined) delete process.env.MUONROI_DEBUG_LLM_WIRE_PATH;
-    else process.env.MUONROI_DEBUG_LLM_WIRE_PATH = savedPath;
+    vi.unstubAllEnvs();
     vi.resetModules();
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -54,9 +52,21 @@ describe("wireDebug — llm-wire.log never persists a credential verbatim", () =
     }
   });
 
+  it("routes enabled wire diagnostics to the shared log even with a legacy path", async () => {
+    const legacy = path.join(tmpDir, "llm-wire.log");
+    vi.stubEnv("MUONROI_DEBUG_LLM_WIRE_PATH", legacy);
+    const wireDebug = await loadWireDebug();
+    const key = fakeProviderKey();
+    wireDebug.logError("fixture", new Error("Unauthorized: " + key));
+    const line = fs.readFileSync(logFile, "utf8");
+    expect(line).not.toContain(key);
+    expect(JSON.parse(line)).toMatchObject({ namespace: "llm-wire", message: "error" });
+    expect(fs.existsSync(legacy)).toBe(false);
+  });
+
   it("strips the key from a 401 responseBody that echoes it back", async () => {
     const key = fakeProviderKey();
-    const wireDebug = await loadWireDebug(logFile);
+    const wireDebug = await loadWireDebug();
 
     const err = Object.assign(new Error(`Unauthorized: invalid api key ${key}`), {
       statusCode: 401,
@@ -70,11 +80,13 @@ describe("wireDebug — llm-wire.log never persists a credential verbatim", () =
     expect(persisted).not.toContain(key);
     expect(persisted).toContain("[REDACTED_API_KEY]");
     // Everything this flag exists to capture must survive.
-    const rec = JSON.parse(persisted.trim()) as {
-      label: string;
-      data: { providerId: string; statusCode: number; url: string; message: string; responseBody: string };
+    const { message, context: rec } = JSON.parse(persisted.trim()) as {
+      message: string;
+      context: {
+        data: { providerId: string; statusCode: number; url: string; message: string; responseBody: string };
+      };
     };
-    expect(rec.label).toBe("error");
+    expect(message).toBe("error");
     expect(rec.data.providerId).toBe("deepseek");
     expect(rec.data.statusCode).toBe(401);
     expect(rec.data.url).toBe("https://api.deepseek.com/v1/chat/completions");
@@ -84,7 +96,7 @@ describe("wireDebug — llm-wire.log never persists a credential verbatim", () =
 
   it("strips a key carried as a URL query parameter", async () => {
     const gkey = "AIzaSy" + "n0tAreal" + "G".repeat(30);
-    const wireDebug = await loadWireDebug(logFile);
+    const wireDebug = await loadWireDebug();
 
     wireDebug.logError(
       "google",
@@ -102,7 +114,7 @@ describe("wireDebug — llm-wire.log never persists a credential verbatim", () =
 
   it("keeps every line valid JSON after redaction", async () => {
     const key = fakeProviderKey();
-    const wireDebug = await loadWireDebug(logFile);
+    const wireDebug = await loadWireDebug();
 
     wireDebug.logError("deepseek", Object.assign(new Error(`rejected ${key}`), { statusCode: 401 }));
     wireDebug.logChunk("deepseek", "text-delta", { textChars: 12 });
@@ -117,7 +129,6 @@ describe("wireDebug — llm-wire.log never persists a credential verbatim", () =
 
   it("writes nothing at all when the flag is off", async () => {
     delete process.env.MUONROI_DEBUG_LLM_WIRE;
-    process.env.MUONROI_DEBUG_LLM_WIRE_PATH = logFile;
     vi.resetModules();
     const { wireDebug } = await import("../wire-debug.js");
 

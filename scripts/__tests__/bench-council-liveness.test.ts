@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { councilLiveness, readCouncilLiveness } from "../bench/council-liveness";
 
 const NOW = Date.parse("2026-11-11T10:24:05.000Z");
@@ -81,13 +81,7 @@ describe("councilLiveness (bench settle rule)", () => {
 
 describe("readCouncilLiveness (file IO)", () => {
   let dir: string | undefined;
-  const savedOverride = process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
-  beforeEach(() => {
-    delete process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
-  });
   afterEach(() => {
-    if (savedOverride === undefined) delete process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
-    else process.env.MUONROI_COUNCIL_BREADCRUMB_FILE = savedOverride;
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = undefined;
   });
@@ -100,6 +94,21 @@ describe("readCouncilLiveness (file IO)", () => {
     expect(r.alive).toBe(false);
     expect(debug).toHaveLength(1);
     expect(warn).toHaveLength(0);
+  });
+
+  it.each([
+    ["application-2026-11-11.jsonl", NOW],
+    ["application-2026-11-11.jsonl.1", NOW],
+    ["application-2026-11-11.jsonl.10", NOW],
+    ["application-2026-11-11.jsonl", Date.parse("2026-11-12T00:00:01.000Z")],
+  ] as const)("reads a centralized heartbeat in %s at %s", (name, now) => {
+    dir = mkdtempSync(join(tmpdir(), "council-liveness-"));
+    mkdirSync(join(dir, "logs"));
+    if (name.endsWith(".10")) writeFileSync(join(dir, "logs", "application-2026-11-11.jsonl.9"), beat({}, 60_000));
+    const context = JSON.parse(beat({ ts: new Date(now - 3000).toISOString() }));
+    writeFileSync(join(dir, "logs", name), `${JSON.stringify({ namespace: "breadcrumb", context })}\n`);
+    const result = readCouncilLiveness(dir, run, { debug: () => {}, warn: () => {} }, now);
+    expect(result.alive).toBe(true);
   });
 
   it("reads the run's heartbeat from <home>/council-breadcrumbs.jsonl", () => {

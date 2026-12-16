@@ -1,5 +1,4 @@
-import { createRequire } from "node:module";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { resolveModelForTask, type TierLookup } from "../../orchestrator/sub-agent-model-tier.js";
 import {
   getCatalogCouncilRouting,
@@ -19,11 +18,6 @@ import {
   normalizeModelId,
   SWITCH_PROVIDER_ORDER,
 } from "../registry";
-
-vi.mock("../catalog-client.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../catalog-client.js")>()),
-  fetchCatalogDocument: async () => createRequire(import.meta.url)("../catalog.json"),
-}));
 
 beforeAll(async () => {
   await loadCatalog();
@@ -193,7 +187,9 @@ describe("tier_routing catalog flag", () => {
   test("routes current OpenAI and Claude tiers while retaining older explicit IDs", () => {
     expect(getModelByTier("fast", "openai")?.id).toBe("gpt-6-luna");
     expect(getModelByTier("balanced", "openai")?.id).toBe("gpt-6.1-sol");
-    expect(getModelByTier("premium", "openai")?.id).toBe("gpt-6-astra");
+    expect(getModelByTier("premium", "openai")?.id).toBe("gpt-6.3-astra");
+    expect(getModelInfo("gpt-6-astra")?.id).toBe("gpt-6-astra");
+    expect(getModelInfo("gpt-6-astra")?.tierRouting).toBe(true);
     expect(getModelByTier("fast", "anthropic")?.id).toBe("claude-haiku-5-5");
     expect(getModelByTier("balanced", "anthropic")?.id).toBe("claude-sonnet-5-5");
     expect(getModelByTier("premium", "anthropic")?.id).toBe("claude-opus-5-5");

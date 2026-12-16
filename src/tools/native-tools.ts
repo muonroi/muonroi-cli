@@ -472,7 +472,8 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
       if (input?.mode === "agentic") {
         if (!input?.goal || !input?.llm) return errLine("invalid_args", "agentic mode requires both goal and llm");
         const { getModelInfo } = await import("../models/registry.js");
-        if (!getModelInfo(input.llm)) return errLine("unknown_model", `llm '${input.llm}' is not in catalog.json`);
+        if (!getModelInfo(input.llm))
+          return errLine("unknown_model", `llm '${input.llm}' is not in the model catalog API`);
         return json({
           runId: jm.start({
             kind: "agentic",

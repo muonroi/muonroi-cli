@@ -20,6 +20,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import type { CostLogEntry } from "../usage/cost-log.js";
+import { reportRows } from "../usage/report-history.js";
 import { logger } from "../utils/logger.js";
 import { muonroiHome } from "../utils/muonroi-home.js";
 import { extractStructuredVerdict } from "../workflow/verdict-schema.js";
@@ -255,32 +256,6 @@ function toDelegation(file: string, record: RawDelegation): FmDelegation {
   };
 }
 
-/**
- * Read one day of the cost log, skipping (and counting) malformed lines — a
- * line torn by a concurrent append must not abort the whole report.
- */
-function readCostLogDay(home: string, day: string): CostLogEntry[] {
-  const file = path.join(home, "usage", `cost-log-${day}.jsonl`);
-  if (!existsSync(file)) return [];
-  const out: CostLogEntry[] = [];
-  let bad = 0;
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      out.push(JSON.parse(line) as CostLogEntry);
-    } catch (err) {
-      bad += 1;
-      if (bad === 1)
-        logger.warn("cli", "flow-metrics: malformed cost-log line skipped", {
-          file,
-          error: err instanceof Error ? err.message : String(err),
-        });
-    }
-  }
-  if (bad > 1) logger.warn("cli", "flow-metrics: malformed cost-log lines skipped", { file, count: bad });
-  return out;
-}
-
 function utcDays(fromMs: number, toMs: number): string[] {
   const days: string[] = [];
   const d = new Date(
@@ -414,7 +389,7 @@ export async function collectFlowMetricsInput(
 
   const costRows: FmCostRow[] = [];
   for (const day of utcDays(fromMs, toMs)) {
-    for (const e of readCostLogDay(home, day)) {
+    for (const e of reportRows<CostLogEntry>("cost", day, home)) {
       if (e.ts < fromMs || e.ts > toMs) continue;
       const tagged = e as typeof e & { parentSessionId?: string; delegationId?: string };
       costRows.push({
@@ -594,7 +569,7 @@ export async function runFlowMetrics(
       if (opts.baseline && baseline === undefined) baseline = report;
       else reports.push(report);
     } catch (err) {
-      process.stderr.write(`flow-metrics: ${err instanceof Error ? err.message : String(err)}\n`);
+      console.error(`flow-metrics: ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;
       return;
     }

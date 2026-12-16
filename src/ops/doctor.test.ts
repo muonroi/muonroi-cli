@@ -1,7 +1,40 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // RED phase: import module under test (will fail until doctor.ts is created)
-import { type CheckResult, formatDoctorReport, runDoctor } from "./doctor.js";
+import { diagnosticPath } from "../utils/logger.js";
+import { type CheckResult, checkRecentErrorRate, formatDoctorReport, runDoctor } from "./doctor.js";
+
+describe("doctor error diagnostics", () => {
+  it("counts only errors within the last 24 hours across UTC partitions, archives and legacy history", async () => {
+    const home = mkdtempSync(join(tmpdir(), "doctor-errors-"));
+    vi.stubEnv("MUONROI_CLI_HOME", home);
+    const now = new Date("2026-12-16T03:00:00Z");
+    vi.setSystemTime(now);
+    try {
+      expect((await checkRecentErrorRate()).status).toBe("pass");
+      const file = diagnosticPath(home, now);
+      mkdirSync(dirname(file), { recursive: true });
+      const prev = diagnosticPath(home, new Date("2026-12-15T22:00:00Z"));
+      const error = (timestamp: string) =>
+        JSON.stringify({ timestamp, namespace: "test", level: "error", message: "failure" });
+      writeFileSync(prev, [error("2026-12-15T00:00:00Z"), error("2026-12-15T23:00:00Z")].join("\n"));
+      writeFileSync(file + ".1", Array(9).fill(error("2026-12-16T00:10:00Z")).join("\n"));
+      writeFileSync(file, JSON.stringify({ timestamp: now.toISOString(), namespace: "cli", level: "warn" }));
+      expect(await checkRecentErrorRate()).toMatchObject({ status: "pass", detail: "10 errors in last 24h" });
+      writeFileSync(join(home, "errors.log"), "2026-12-16T00:00:00Z legacy error");
+      expect(await checkRecentErrorRate()).toMatchObject({ status: "warn", detail: "11 errors in last 24h" });
+      writeFileSync(file, Array(40).fill(error("2026-12-16T02:00:00Z")).join("\n"));
+      expect(await checkRecentErrorRate()).toMatchObject({ status: "fail", detail: "51 errors in last 24h" });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("doctor — environment and recorded runtime checks", () => {
   beforeEach(() => {

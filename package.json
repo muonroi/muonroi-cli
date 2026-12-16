@@ -27,7 +27,7 @@
   },
   "scripts": {
     "dev": "node scripts/sync-version.cjs && bun run src/index.ts",
-    "build": "bun run build:core && node scripts/sync-version.cjs && tsc && node scripts/fix-extensions.cjs && node scripts/workflow-assets.cjs && node -e \"const fs=require('fs'); fs.cpSync('src/models/catalog.json', 'dist/src/models/catalog.json'); fs.cpSync('src/self-qa/fixtures', 'dist/src/self-qa/fixtures', { recursive: true })\"",
+    "build": "bun run build:core && node scripts/sync-version.cjs && tsc && node scripts/fix-extensions.cjs && node scripts/workflow-assets.cjs && node -e \"const fs=require('fs'); fs.rmSync('dist/src/models/catalog.json', { force: true }); fs.cpSync('src/self-qa/fixtures', 'dist/src/self-qa/fixtures', { recursive: true })\"",
     "build:binary": "bun build --compile --outfile ./dist/muonroi-cli-standalone ./src/index.ts",
     "start": "bun run dist/index.js",
     "typecheck": "tsc --noEmit",

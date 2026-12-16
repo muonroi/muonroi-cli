@@ -10,13 +10,13 @@
  * utility call in the SAME session picked the same model again and burned
  * the identical failure.
  *
- * This is deliberately NOT a model-capability fact: `catalog.json` must never
+ * This is deliberately NOT a model-capability fact: `the model catalog API` must never
  * encode it. A static catalog cannot know which workspace has opted into a
  * regional variant, and any value it recorded would be wrong for other users
  * and stale the instant the user clicks the opt-in link. This module records
  * a RUNTIME OBSERVATION, in memory only:
  *   - never persisted to disk (dies with the process),
- *   - never touches catalog.json or any model-capability table,
+ *   - never touches the model catalog API or any model-capability table,
  *   - scoped per chat session (the `sessionId` threaded through
  *     `createCouncilLLM`), so a failure observed early in a session (e.g.
  *     clarify) is remembered for every later utility call in that SAME

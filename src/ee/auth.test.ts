@@ -3,7 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bestEffortRemove } from "../__test-stubs__/cleanup";
-import { relativizePath, writeExperienceConfig } from "./auth.js";
+import { getCachedAuthToken, loadEEAuthToken, relativizePath, writeExperienceConfig } from "./auth.js";
+import { healthDetailed } from "./health.js";
+import { bootstrapEEClient, getDefaultEEClient } from "./intercept.js";
 
 describe("auth path utilities", () => {
   let tmpDir: string;
@@ -13,7 +15,84 @@ describe("auth path utilities", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     await bestEffortRemove(tmpDir, "src/ee/auth.test.ts");
+  });
+
+  it("sends read credentials only to observability endpoints on the configured host", async () => {
+    vi.stubEnv("MUONROI_EE_BASE_URL", "");
+    const seen: [string, string | null][] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push([new URL(url).pathname, new Headers(init.headers).get("authorization")]);
+      return Response.json({});
+    });
+    await writeExperienceConfig(
+      { serverBaseUrl: "https://ee.example.com", serverAuthToken: "full-fixture", serverReadAuthToken: "read-fixture" },
+      { home: tmpDir },
+    );
+    await bootstrapEEClient(tmpDir);
+    const client = getDefaultEEClient();
+    await client.stats();
+    await client.gates();
+    await client.graph("example");
+    client.noiseFeedback({ pointId: "test", collection: "test", reason: "wrong_repo" });
+    await healthDetailed();
+    expect(seen).toEqual([
+      ["/api/stats", "Bearer read-fixture"],
+      ["/api/gates", "Bearer read-fixture"],
+      ["/api/graph", "Bearer full-fixture"],
+      ["/api/feedback", "Bearer full-fixture"],
+      ["/health", null],
+      ["/api/gates", "Bearer read-fixture"],
+    ]);
+  });
+
+  it("withholds stored credentials on cross-origin overrides and clears stale credentials on reload", async () => {
+    await writeExperienceConfig(
+      { serverBaseUrl: "https://ee.example.com", serverAuthToken: "full-fixture", serverReadAuthToken: "read-fixture" },
+      { home: tmpDir },
+    );
+    vi.stubEnv("MUONROI_EE_BASE_URL", "https://ee.example.com.bad.invalid");
+    expect(await loadEEAuthToken({ home: tmpDir })).toBeNull();
+    expect(getCachedAuthToken("read")).toBeNull();
+    vi.stubEnv("MUONROI_EE_BASE_URL", "https://ee.example.com:443");
+    expect(getCachedAuthToken("read")).toBe("read-fixture");
+    expect(getCachedAuthToken()).toBe("full-fixture");
+    await loadEEAuthToken({ home: path.join(tmpDir, "empty") });
+    expect(getCachedAuthToken("read")).toBeNull();
+    expect(getCachedAuthToken()).toBeNull();
+  });
+
+  it("supports nested read-only and legacy full-token configurations", async () => {
+    vi.stubEnv("MUONROI_EE_BASE_URL", "");
+    await writeExperienceConfig({ server: { readAuthToken: "read-fixture" } }, { home: tmpDir });
+    expect(await loadEEAuthToken({ home: tmpDir })).toBeNull();
+    expect(getCachedAuthToken("read")).toBe("read-fixture");
+    await writeExperienceConfig({ server: { authToken: "legacy-fixture" } }, { home: tmpDir });
+    expect(await loadEEAuthToken({ home: tmpDir, access: "read" })).toBe("legacy-fixture");
+  });
+
+  it("never transfers stored credentials to a newly configured origin", async () => {
+    vi.stubEnv("MUONROI_EE_BASE_URL", "");
+    const opts = { home: tmpDir };
+    await writeExperienceConfig(
+      {
+        serverBaseUrl: "https://first.example",
+        serverReadAuthToken: "old-read",
+        serverAuthToken: "old-full",
+        authToken: "legacy",
+        server: { authToken: "old", readAuthToken: "older", port: 8082 },
+      },
+      opts,
+    );
+    await writeExperienceConfig({ serverBaseUrl: "https://first.example/path" }, opts);
+    expect(await loadEEAuthToken(opts)).toBe("old-full");
+    await writeExperienceConfig({ serverBaseUrl: "https://second.example" }, opts);
+    expect(await loadEEAuthToken(opts)).toBeNull();
+    expect(getCachedAuthToken("read")).toBeNull();
+    await writeExperienceConfig({ serverBaseUrl: "https://third.example", serverAuthToken: "fresh" }, opts);
+    expect(await loadEEAuthToken(opts)).toBe("fresh");
   });
 
   it("relativizes home path structures and replaces slashes safely", () => {

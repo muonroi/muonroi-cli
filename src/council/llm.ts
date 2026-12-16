@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import type { LanguageModel, ToolSet } from "ai";
 import { stepCountIs, streamText } from "ai";
 import { getDefaultEEClient } from "../ee/intercept.js";
@@ -34,7 +33,7 @@ import { appendCostLog } from "../usage/cost-log.js";
 import { projectCostUSD } from "../usage/estimator.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
-import { logger } from "../utils/logger.js";
+import { appendDiagnostic, logger } from "../utils/logger.js";
 import { getFirstTokenTimeoutMs, getProviderStallTimeoutMs, loadMcpServers } from "../utils/settings.js";
 import { withVisibleRetry } from "../utils/visible-retry.js";
 import { beginCouncilCall, breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
@@ -142,15 +141,8 @@ async function ensureCouncilFactory(providerId: ProviderId): Promise<void> {
   }
 }
 
-// ── Debug logging (off unless MUONROI_COUNCIL_DEBUG_LOG points at a writable file) ──
-//
-// Writes a JSONL record per llm.{generate,debate,research} call with full input
-// sizes, output text, reasoning text, finish reason, usage tokens, and errors.
-// Used by scripts/e2e-council-debug.ts to confirm WHY a turn returned empty —
-// e.g. reasoning model exhausting maxTokens on thinking-only output.
-
+// The legacy environment variable only enables metadata capture. Never persist model output.
 interface DebugCallRecord {
-  ts: string;
   kind: "generate" | "debate" | "research";
   modelId: string;
   resolvedModelId?: string;
@@ -161,9 +153,7 @@ interface DebugCallRecord {
   durationMs: number;
   ok: boolean;
   textChars: number;
-  textHead: string;
   reasoningChars?: number;
-  reasoningHead?: string;
   finishReason?: string;
   toolCallCount?: number;
   toolNames?: string[];
@@ -171,24 +161,9 @@ interface DebugCallRecord {
   error?: string;
 }
 
-function getDebugLogPath(): string | null {
-  const p = process.env.MUONROI_COUNCIL_DEBUG_LOG;
-  return p && p.length > 0 ? p : null;
-}
-
-function writeDebugRecord(rec: DebugCallRecord): void {
-  const path = getDebugLogPath();
-  if (!path) return;
-  try {
-    fs.appendFileSync(path, `${JSON.stringify(rec)}\n`, "utf-8");
-  } catch {
-    // Logging must never break the council run.
-  }
-}
-
-function head(s: unknown, n = 300): string {
-  const str = typeof s === "string" ? s : s == null ? "" : String(s);
-  return str.length > n ? `${str.slice(0, n)}…` : str;
+function writeDebugRecord({ usage, ...rec }: DebugCallRecord): void {
+  if (!process.env.MUONROI_COUNCIL_DEBUG_LOG) return;
+  appendDiagnostic("debug", "council.llm", "Council call", { ...rec, usage: usage && extractUsage(usage) });
 }
 
 // ── Tool trace helpers (CQ-22) ────────────────────────────────────────────────
@@ -951,7 +926,6 @@ export function createCouncilLLM(
         onUsage?.(callUsage);
         recordCouncilUsage(sessionId, modelId, callUsage);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "generate",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -962,9 +936,7 @@ export function createCouncilLLM(
           durationMs: durMs,
           ok: true,
           textChars: (result.text ?? "").length,
-          textHead: head(result.text),
           reasoningChars: (result as { reasoningText?: string }).reasoningText?.length,
-          reasoningHead: head((result as { reasoningText?: string }).reasoningText ?? ""),
           finishReason: (result as { finishReason?: string }).finishReason,
           usage: (result as { usage?: unknown }).usage,
         });
@@ -986,7 +958,6 @@ export function createCouncilLLM(
         // no-op unless MUONROI_DEBUG_LLM_WIRE=1. (No-Silent-Catch.)
         wireDebug.logError(providerId, err);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "generate",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -997,8 +968,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           ok: false,
           textChars: 0,
-          textHead: "",
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         });
         // Always-on (writeDebugRecord above is opt-in): a council call that dies
         // must name its model + provider + elapsed in debug.log. The bare
@@ -1188,7 +1158,6 @@ export function createCouncilLLM(
         onUsage?.(debateUsage);
         recordCouncilUsage(sessionId, modelId, debateUsage);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "debate",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -1199,9 +1168,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           ok: true,
           textChars: (result.text ?? "").length,
-          textHead: head(result.text),
           reasoningChars: (result as { reasoningText?: string }).reasoningText?.length,
-          reasoningHead: head((result as { reasoningText?: string }).reasoningText ?? ""),
           finishReason: (result as { finishReason?: string }).finishReason,
           toolCallCount: toolCalls.length,
           toolNames: toolCalls.map((t) => t.toolName),
@@ -1215,7 +1182,6 @@ export function createCouncilLLM(
         cleanupTimeout();
         const errMsg = err instanceof Error ? err.message : String(err);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "debate",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -1226,8 +1192,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           ok: false,
           textChars: 0,
-          textHead: "",
-          error: errMsg,
+          error: err instanceof Error ? err.name : "unknown",
         });
         logger.error("orchestrator", "[council.debate] call failed — panelist turn degraded", {
           modelId,
@@ -1401,7 +1366,6 @@ export function createCouncilLLM(
         onUsage?.(researchUsage);
         recordCouncilUsage(sessionId, modelId, researchUsage);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "research",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -1412,9 +1376,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           ok: true,
           textChars: (result.text ?? "").length,
-          textHead: head(result.text),
           reasoningChars: (result as { reasoningText?: string }).reasoningText?.length,
-          reasoningHead: head((result as { reasoningText?: string }).reasoningText ?? ""),
           finishReason: (result as { finishReason?: string }).finishReason,
           toolCallCount: (result.toolCalls ?? []).length,
           toolNames: (result.toolCalls ?? []).map((t) => (t as { toolName: string }).toolName),
@@ -1455,7 +1417,6 @@ export function createCouncilLLM(
         cleanupTimeout();
         const errMsg = err instanceof Error ? err.message : String(err);
         writeDebugRecord({
-          ts: new Date().toISOString(),
           kind: "research",
           modelId,
           resolvedModelId: runtime.modelInfo?.id,
@@ -1466,8 +1427,7 @@ export function createCouncilLLM(
           durationMs: Date.now() - t0,
           ok: false,
           textChars: 0,
-          textHead: "",
-          error: errMsg,
+          error: err instanceof Error ? err.name : "unknown",
         });
         // Unlike generate/debate above, this catch previously had NO
         // unconditional logger call (writeDebugRecord above is opt-in,

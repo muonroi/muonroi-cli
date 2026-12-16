@@ -29,6 +29,37 @@ beforeAll(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("orchestrator runtime integration", () => {
+  it("constructor defaults rank only without a preference and reject disabled explicit pins from every source", async () => {
+    vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
+    const disabled = vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
+    const seed = MODELS.find((row) => row.provider && isWorkerModelEligible(row))!;
+    vi.spyOn(settings, "getCurrentModel").mockReturnValue(seed.id);
+    const preference = vi.spyOn(settings, "getExplicitModelPreference").mockReturnValue(undefined);
+    const expected = selectOrchestratorModel(seed.provider!).id;
+    const root = new Agent("fixture-key", undefined, undefined, 1, { persistSession: false });
+    try {
+      expect(root.getModel()).toBe(expected);
+      expect(preference).toHaveBeenCalledWith("agent");
+    } finally {
+      await root.cleanup();
+    }
+    for (const source of ["env", "project", "mode", "user"] as const) {
+      preference.mockReturnValue({ modelId: seed.id, source });
+      disabled.mockImplementation((id) => id === seed.id);
+      expect(() => new Agent("fixture-key", undefined, undefined, 1, { persistSession: false })).toThrow(
+        `Preferred orchestrator model "${seed.id}" is disabled`,
+      );
+    }
+    // Explicit constructor selection overrides ambient preferences, without changing worker rules.
+    disabled.mockReturnValue(false);
+    preference.mockReturnValue({ modelId: "unknown-ambient-fixture", source: "env" });
+    const explicit = new Agent("fixture-key", undefined, seed.id, 1, { persistSession: false });
+    try {
+      expect(explicit.getModel()).toBe(seed.id);
+    } finally {
+      await explicit.cleanup();
+    }
+  });
   it("explicit ideal forceCouncil deterministically launches durable advice while main only coordinates", async () => {
     vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
@@ -127,14 +158,15 @@ describe("orchestrator runtime integration", () => {
     }
   });
 
-  it("defaults root to provider flagship on constructor, model/mode/provider change while workers keep exact selection", async () => {
+  it("honors explicit root models on constructor/model changes and ranks provider-only switches while workers keep exact selection", async () => {
     vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
     const low = MODELS.find((row) => row.provider && row.tier === "fast" && row.supportsClientTools !== false)!;
+    const preference = vi.spyOn(settings, "getExplicitModelPreference").mockReturnValue(undefined);
     const root = new Agent("fixture-key", undefined, low.id, 1, { persistSession: false });
     const worker = new Agent("fixture-key", undefined, low.id, 1, { persistSession: false, executionRole: "worker" });
     try {
-      const expected = selectOrchestratorModel(low.provider!).id;
+      const expected = low.id;
       expect(root.getModel()).toBe(expected);
       expect(root.getExecutionRole()).toBe("orchestrator");
       expect(worker.getModel()).toBe(low.id);
@@ -200,6 +232,26 @@ describe("orchestrator runtime integration", () => {
     await expect(
       validateWorkerSelection({ ...request, modelId: chosen.id }, chosen.provider as ProviderId),
     ).rejects.toThrow("worker_model_unavailable");
+  });
+
+  it("prefers auto-routable host workers while retaining explicit selection under the cost ceiling", async () => {
+    const disabled = vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
+    vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
+    vi.spyOn(keychain, "getConfiguredProviders").mockResolvedValue([]);
+    const parent = "gpt-6.3-astra";
+    const legacy = "gpt-5.4";
+    expect(getModelInfo(legacy)?.tierRouting).toBe(false);
+    expect(await hostWorkerModel(parent)).toBe("gpt-6.1-sol");
+    disabled.mockImplementation((id) => id === "gpt-6.1-sol");
+    expect(await hostWorkerModel(parent)).toBe("gpt-6-luna");
+    const explicit = await validateWorkerSelection(
+      { agent: "verify", description: "Review", prompt: "Inspect", modelId: legacy },
+      "openai",
+      parent,
+    );
+    expect(explicit.modelId).toBe(legacy);
+    disabled.mockImplementation((id) => id !== legacy && id !== parent);
+    expect(await hostWorkerModel(parent)).toBe(legacy);
   });
 
   it("workers cost less than the orchestrator: lower tier, no higher price, else only main's own model", async () => {

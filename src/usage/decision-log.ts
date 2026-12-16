@@ -13,13 +13,11 @@
  *
  * Best-effort append; failures never break the orchestrator.
  *
- * Path: ~/.muonroi-cli/usage/decision-log-<UTC-date>.jsonl
+ * Existing daily decision files are read-only history.
  */
 
-import { promises as fs } from "node:fs";
-import * as path from "node:path";
-import { redactSecrets } from "../utils/logger.js";
-import { muonroiHome } from "../utils/muonroi-home.js";
+import { appendReportEvent } from "../utils/logger.js";
+import { reportDays, reportRows } from "./report-history.js";
 
 export type DecisionKind =
   | "auth-fallback"
@@ -43,66 +41,15 @@ export interface DecisionLogEntry {
   meta?: Record<string, unknown>;
 }
 
-function resolveHome(homeOverride?: string): string {
-  return homeOverride ?? muonroiHome();
-}
-
-function todayUtc(): string {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
-
-function logPath(homeOverride?: string): string {
-  return path.join(resolveHome(homeOverride), "usage", `decision-log-${todayUtc()}.jsonl`);
-}
-
 export async function appendDecisionLog(entry: DecisionLogEntry, homeOverride?: string): Promise<void> {
-  try {
-    const fp = logPath(homeOverride);
-    await fs.mkdir(path.dirname(fp), { recursive: true });
-    // Redact the SERIALIZED line, at the one choke point every caller shares,
-    // rather than per-caller: `meta` is typed `Record<string, unknown>` so no
-    // call site is structurally prevented from putting a credential in it, and
-    // one already does. `permission-mode.ts`'s `appendAudit` passes
-    // `meta: { context: event.context }` verbatim, and `context.command` is the
-    // raw shell command the MODEL proposed — `export DEEPSEEK_API_KEY=…` or a
-    // `curl -H "x-api-key: …"` landed here in plain text on every yolo /
-    // permission override.
-    //
-    // `redactSecrets` is span-level, so `reason`, `kind` and `taken` stay fully
-    // readable and the command still shows WHICH credential it touched. It is
-    // also JSON-safe by contract (see its doc comment), which matters here
-    // because `readDecisionLog` JSON.parses these lines back.
-    await fs.appendFile(fp, `${redactSecrets(JSON.stringify(entry))}\n`);
-  } catch {
-    // intentionally swallow — diagnostics must not break the turn
-  }
+  // Permission audits require the redacted command for the security report.
+  appendReportEvent("usage", "decision", entry, homeOverride);
 }
 
 export async function readDecisionLog(date?: string, homeOverride?: string): Promise<DecisionLogEntry[]> {
-  const day = date ?? todayUtc();
-  const fp = path.join(resolveHome(homeOverride), "usage", `decision-log-${day}.jsonl`);
-  try {
-    const content = await fs.readFile(fp, "utf-8");
-    return content
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .map((l) => JSON.parse(l) as DecisionLogEntry);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw err;
-  }
+  return reportRows<DecisionLogEntry>("decision", date, homeOverride);
 }
 
 export async function listDecisionLogDates(homeOverride?: string): Promise<string[]> {
-  const dir = path.join(resolveHome(homeOverride), "usage");
-  try {
-    const files = await fs.readdir(dir);
-    return files
-      .filter((f) => f.startsWith("decision-log-") && f.endsWith(".jsonl"))
-      .map((f) => f.replace(/^decision-log-/, "").replace(/\.jsonl$/, ""))
-      .sort();
-  } catch {
-    return [];
-  }
+  return reportDays("decision", homeOverride);
 }

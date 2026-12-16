@@ -1,16 +1,30 @@
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // RED phase: import module under test (will fail until bug-report.ts is created)
+import { appendDiagnostic } from "../utils/logger.js";
 import { type BugReportBundle, buildBugReport, formatBugReport } from "./bug-report.js";
 
 const mockFiles = new Map<string, string | Error>();
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "bug-report-errors-"));
+  vi.stubEnv("MUONROI_CLI_HOME", home);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
 
 // Mock fs/promises for controlled test environment
 vi.mock("fs/promises", () => {
   const actual = require("fs/promises");
   return {
     ...actual,
-    readFile: vi.fn(async (filePath: any, options?: any) => {
+    readFile: vi.fn(async (filePath: unknown, options?: unknown) => {
       const pathStr = String(filePath).replace(/\\/g, "/");
       // Only intercept our mocked config and log paths to prevent leaking to other tests
       if (pathStr.endsWith("config.json") && mockFiles.has("config.json")) {
@@ -125,6 +139,20 @@ describe("buildBugReport — error_log_tail scrubs API keys", () => {
 
   afterEach(() => {
     mockFiles.clear();
+  });
+
+  it("returns the last 20 application errors without including contexts, warnings or legacy duplicates", async () => {
+    mockFiles.set("errors.log", "legacy error");
+    for (let i = 0; i < 22; i++) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 15, 23, 49 + i)));
+      appendDiagnostic("error", "worker", `failure ${i} token=sensitive-value`, { detail: "private-payload" });
+    }
+    appendDiagnostic("warn", "worker", "skip warning");
+    const tail = (await buildBugReport()).error_log_tail;
+    expect(tail).toHaveLength(20);
+    expect(tail[0]).toContain("[worker] failure 2 ");
+    expect(tail[19]).toContain("[worker] failure 21 ");
+    expect(tail.join(" ")).not.toMatch(/private-payload|sensitive-value|legacy error|skip warning/);
   });
 
   it("scrubs sk-ant-* keys from error log lines", async () => {

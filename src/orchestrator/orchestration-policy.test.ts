@@ -40,6 +40,22 @@ describe("orchestrator execution policy", () => {
     expect(selectOrchestratorModel("fixture-provider", [model("free")], () => false).id).toBe("free");
   });
 
+  it("honors a cheaper explicit model, rejecting unavailable or ineligible preferences", () => {
+    const rows = [
+      model("expensive", { tier: "premium", outputPrice: 50 }),
+      model("preferred", { tier: "premium", outputPrice: 40 }),
+      model("wrong-provider", { provider: "other-provider" }),
+      model("disabled"),
+      model("audio", { modalities: { input: ["audio"], output: ["text"] } }),
+      model("no-tools", { supportsClientTools: false }),
+    ];
+    const disabled = (id: string) => id === "disabled";
+    expect(selectOrchestratorModel("fixture-provider", rows, disabled, "preferred").id).toBe("preferred");
+    expect(selectOrchestratorModel("fixture-provider", rows, disabled).id).toBe("expensive");
+    for (const id of ["missing", "wrong-provider", "disabled", "audio", "no-tools"])
+      expect(() => selectOrchestratorModel("fixture-provider", rows, disabled, id)).toThrow(/orchestrator model/);
+  });
+
   it("admits only exact trusted native orchestration objects after all merges", () => {
     const native = {
       task: {},

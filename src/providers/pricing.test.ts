@@ -1,11 +1,6 @@
-/**
- * Tests for src/providers/pricing.ts
- * Verifies lookupPricing returns correct USD/M for known (provider, model) pairs
- * and undefined for unknown models (except ollama wildcard).
- */
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadCatalog } from "../models/registry.js";
-import { lookupPricing, STATIC_PRICING_FALLBACK } from "./pricing.js";
+import { lookupPricing } from "./pricing.js";
 
 describe("lookupPricing", () => {
   beforeAll(async () => {
@@ -37,35 +32,15 @@ describe("lookupPricing", () => {
     expect(p!.output_per_million_usd).toBe(2.2);
   });
 
-  // --- Static fallback path (providers not in catalog) ---
-
-  it("static fallback: anthropic claude-3-5-sonnet-latest returns pricing", () => {
-    const p = lookupPricing("anthropic", "claude-3-5-sonnet-latest");
-    expect(p).toBeDefined();
-    expect(p!.input_per_million_usd).toBe(3.0);
-    expect(p!.output_per_million_usd).toBe(15.0);
+  it("never infers a retired or missing price from a local table", () => {
+    expect(lookupPricing("anthropic", "claude-3-5-sonnet-latest")).toBeUndefined();
+    expect(lookupPricing("openai", "gpt-4o")).toBeUndefined();
   });
 
-  it("static fallback: openai gpt-4o returns pricing", () => {
-    const p = lookupPricing("openai", "gpt-4o");
-    expect(p).toBeDefined();
-    expect(p!.input_per_million_usd).toBe(2.5);
-    expect(p!.output_per_million_usd).toBe(10.0);
-  });
-
-  it("static fallback: deepseek deepseek-v4-flash with cached_input rate", () => {
-    const p = lookupPricing("deepseek", "deepseek-v4-flash");
-    expect(p).toBeDefined();
-    expect(p!.input_per_million_usd).toBe(0.27);
-    expect(p!.output_per_million_usd).toBe(1.1);
-    expect(p!.cached_input_per_million_usd).toBe(0.027);
-  });
-
-  it("anthropic models surface cache_write surcharge via static fallback", () => {
-    const p = lookupPricing("anthropic", "claude-3-5-sonnet-latest");
-    expect(p?.cached_input_per_million_usd).toBeDefined();
-    expect(p?.cache_write_per_million_usd).toBeDefined();
-    expect(p!.cache_write_per_million_usd!).toBeGreaterThan(p!.input_per_million_usd);
+  it("bills the catalog alias only for the matching provider", () => {
+    expect(lookupPricing("anthropic", "sonnet")).toEqual(lookupPricing("anthropic", "claude-sonnet-5-5"));
+    expect(lookupPricing("anthropic", "sonnet")?.cache_write_per_million_usd).toBe(2.5);
+    expect(lookupPricing("openai", "sonnet")).toBeUndefined();
   });
 
   it("returns undefined for unknown provider", () => {
@@ -76,16 +51,11 @@ describe("lookupPricing", () => {
     expect(lookupPricing("anthropic", "nonexistent-model")).toBeUndefined();
   });
 
-  it("returns zero pricing for any ollama model via wildcard", () => {
-    const p = lookupPricing("ollama", "any-model-here");
-    expect(p).toBeDefined();
-    expect(p!.input_per_million_usd).toBe(0);
-    expect(p!.output_per_million_usd).toBe(0);
-  });
-
-  it("STATIC_PRICING_FALLBACK map has entries for all providers", () => {
-    expect(Object.keys(STATIC_PRICING_FALLBACK)).toEqual(
-      expect.arrayContaining(["anthropic", "openai", "deepseek", "ollama"]),
-    );
+  it("distinguishes a free catalog row from an unpriced local model", () => {
+    expect(lookupPricing("opencode-go", "opencode/glm-5.2")).toMatchObject({
+      input_per_million_usd: 0,
+      output_per_million_usd: 0,
+    });
+    expect(lookupPricing("ollama", "any-model-here")).toBeUndefined();
   });
 });

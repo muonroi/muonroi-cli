@@ -10,13 +10,14 @@
  * Only the provider transport (`generateTextStreamed`) is mocked, so the real
  * `summarizeConversation` -> `compactForContext` chain is exercised.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerTestProviderFactories } from "../../__test-helpers__/catalog-fixtures.js";
 import { loadCatalog } from "../../models/registry.js";
 import { closeDatabase, getDatabase } from "../../storage/db.js";
+import { reportDays, reportRows } from "../../usage/report-history.js";
 
 type Reply = { text: string; finishReason?: string; reasoningText?: string; outputTokens?: number };
 const replies = new Map<string, Reply>();
@@ -216,17 +217,11 @@ describe("compactForContext writes exactly one cost-log row per billed summary c
     vi.stubEnv("MUONROI_CLI_HOME", home);
     try {
       await compactAndReadSummaryWithAgent();
-      const dir = join(home, "usage");
-      // appendCostLog is fire-and-forget; wait until the writes settle.
       let rows: Array<Record<string, unknown>> = [];
       for (let i = 0; i < 50; i++) {
-        rows = existsSync(dir)
-          ? readdirSync(dir)
-              .filter((f) => f.startsWith("cost-log-"))
-              .flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean))
-              .map((l) => JSON.parse(l) as Record<string, unknown>)
-              .filter((r) => r.phase === "compaction")
-          : [];
+        rows = reportDays("cost", home)
+          .flatMap((day) => reportRows<Record<string, unknown>>("cost", day, home))
+          .filter((r) => r.phase === "compaction");
         if (rows.length >= expected && i >= 5) break;
         await new Promise((r) => setTimeout(r, 20));
       }

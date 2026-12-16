@@ -9,8 +9,7 @@
  *     way this process can confirm or exclude an OOM after the fact);
  *   - the writer FAILS OPEN — a breadcrumb that cannot be written must never
  *     throw into the council path, and must still be reported (No Silent Catch);
- *   - the file is BOUNDED by a single rollover, so the trail cannot grow without
- *     limit across sessions;
+ *   - the shared log rolls over at its configured byte limit;
  *   - the heartbeat only runs while a call is in flight, and stops on cleanup.
  */
 import fs from "node:fs";
@@ -27,7 +26,8 @@ vi.mock("../../utils/logger.js", async () => {
 });
 
 import { bestEffortRemoveSync } from "../../__test-stubs__/cleanup";
-import { logger } from "../../utils/logger.js";
+import { withLogContext } from "../../utils/log-context.js";
+import { diagnosticPath, logger } from "../../utils/logger.js";
 import {
   __resetBreadcrumbStateForTests,
   type BreadcrumbRecord,
@@ -38,7 +38,6 @@ import {
   getLastOpenPhase,
   isBreadcrumbEnabled,
   isHeartbeatArmed,
-  MAX_FILE_BYTES,
   MAX_OPEN_PHASES_PER_SESSION,
   MAX_TRACKED_SESSIONS,
   setBreadcrumbSession,
@@ -55,22 +54,23 @@ function readLines(p = filePath): BreadcrumbRecord[] {
     .readFileSync(p, "utf8")
     .split("\n")
     .filter((l) => l.trim().length > 0)
-    .map((l) => JSON.parse(l) as BreadcrumbRecord);
+    .map((l) => JSON.parse(l))
+    .filter((row) => row.namespace === "breadcrumb")
+    .map((row) => row.context as BreadcrumbRecord);
 }
 
 beforeEach(() => {
   mockLoggerError.mockReset();
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-breadcrumb-"));
-  filePath = path.join(tmpDir, "council-breadcrumbs.jsonl");
-  process.env.MUONROI_COUNCIL_BREADCRUMB_FILE = filePath;
-  delete process.env.MUONROI_COUNCIL_BREADCRUMBS;
+  vi.stubEnv("MUONROI_CLI_HOME", tmpDir);
+  vi.stubEnv("MUONROI_COUNCIL_BREADCRUMBS", "1");
+  filePath = diagnosticPath();
   __resetBreadcrumbStateForTests();
 });
 
 afterEach(() => {
   __resetBreadcrumbStateForTests();
-  delete process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
-  delete process.env.MUONROI_COUNCIL_BREADCRUMBS;
+  vi.unstubAllEnvs();
   delete process.env.MUONROI_COUNCIL_BREADCRUMB_HEARTBEAT_MS;
   bestEffortRemoveSync(tmpDir, "src/council/__tests__/crash-breadcrumb.test.ts");
 });
@@ -97,10 +97,7 @@ describe("breadcrumb()", () => {
     expect(rec.attempt).toBe(1);
   });
 
-  // Same defect class as src/utils/logger.ts: a bare JSON.stringify would
-  // collapse an Error placed in `extra` to "{}" (message/stack are
-  // non-enumerable). No current caller does this, but the writer bypasses
-  // the logger entirely, so it needs its own guard.
+  // A bare JSON.stringify loses the message and stack of an Error.
   it("serializes an Error placed in extra instead of collapsing it to '{}'", () => {
     breadcrumb("council.candidate.failed", { error: new Error("candidate boom") });
     const rec = readLines()[0] as unknown as { error: { message: string; stack?: string[] } };
@@ -108,10 +105,7 @@ describe("breadcrumb()", () => {
     expect(Array.isArray(rec.error.stack)).toBe(true);
   });
 
-  // Security follow-up (post-review): serializeError alone is UNREDACTED — a
-  // secret embedded in an Error's message/stack/own-properties would persist
-  // verbatim to the plaintext council-breadcrumbs.jsonl file on disk.
-  // breadcrumb() must go through serializeErrorRedacted, not serializeError.
+  // The shared logger must also scrub Error properties on nested breadcrumb fields.
   describe("secret redaction", () => {
     it("redacts an sk- key, a bearer token, and an Authorization header embedded in message/stack", () => {
       const fakeKey = `sk-proj${"ABCDEF1234567890abcdef1234567890"}`;
@@ -156,6 +150,15 @@ describe("breadcrumb()", () => {
     expect(readLines()[0].sessionId).toBe("sess-abc123");
   });
 
+  it("prefers the active turn over a previous council session and respects explicit attribution", () => {
+    setBreadcrumbSession("previous");
+    withLogContext({ sessionId: "active" }, () => {
+      breadcrumb("phase.start");
+      breadcrumb("child.start", { sessionId: "child" });
+    });
+    expect(readLines().map((record) => record.sessionId)).toEqual(["active", "child"]);
+  });
+
   it("appends rather than truncating, so the trail survives across calls", () => {
     breadcrumb("a");
     breadcrumb("b");
@@ -178,6 +181,7 @@ describe("breadcrumb()", () => {
   });
 
   it("is armed by DEFAULT — the whole point is that it is on when the crash recurs", () => {
+    vi.stubEnv("VITEST", undefined);
     delete process.env.MUONROI_COUNCIL_BREADCRUMBS;
     expect(isBreadcrumbEnabled()).toBe(true);
   });
@@ -306,7 +310,7 @@ describe("fail-open", () => {
     // appendFileSync both fail with ENOTDIR/EEXIST.
     const blocker = path.join(tmpDir, "blocker");
     fs.writeFileSync(blocker, "not a directory");
-    process.env.MUONROI_COUNCIL_BREADCRUMB_FILE = path.join(blocker, "nested", "bc.jsonl");
+    vi.stubEnv("MUONROI_CLI_HOME", blocker);
     __resetBreadcrumbStateForTests();
 
     expect(() => breadcrumb("should-not-throw")).not.toThrow();
@@ -322,7 +326,7 @@ describe("fail-open", () => {
   it("self-disables after repeated write failures instead of thrashing", () => {
     const blocker = path.join(tmpDir, "blocker2");
     fs.writeFileSync(blocker, "not a directory");
-    process.env.MUONROI_COUNCIL_BREADCRUMB_FILE = path.join(blocker, "nested", "bc.jsonl");
+    vi.stubEnv("MUONROI_CLI_HOME", blocker);
     __resetBreadcrumbStateForTests();
 
     for (let i = 0; i < 5; i++) breadcrumb(`attempt-${i}`);
@@ -334,17 +338,20 @@ describe("fail-open", () => {
 });
 
 describe("bounding", () => {
-  it("rolls over to a single .1 file once the active file exceeds the cap", () => {
+  it("rolls over to .1 once the first active file exceeds the cap", () => {
     // Seed the active file just under the cap so one more line trips rotation.
-    fs.writeFileSync(filePath, "x".repeat(MAX_FILE_BYTES));
+    const maxBytes = 25 * 1024 * 1024;
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, "");
+    fs.truncateSync(filePath, maxBytes);
     __resetBreadcrumbStateForTests();
 
     breadcrumb("after-rotation");
 
-    const rotated = path.join(tmpDir, "council-breadcrumbs.1.jsonl");
+    const rotated = `${filePath}.1`;
     expect(fs.existsSync(rotated)).toBe(true);
-    expect(fs.statSync(rotated).size).toBe(MAX_FILE_BYTES);
-    // The active file restarts with just the new line — bounded at ~2x the cap.
+    expect(fs.statSync(rotated).size).toBe(maxBytes);
+    // The active file restarts with just the new line.
     const lines = readLines();
     expect(lines).toHaveLength(1);
     expect(lines[0].marker).toBe("after-rotation");
@@ -406,8 +413,21 @@ describe("heartbeat", () => {
 });
 
 describe("breadcrumbFilePath()", () => {
+  it("writes only to the shared log even with a legacy path", () => {
+    const legacy = path.join(tmpDir, "council-breadcrumbs.jsonl");
+    vi.stubEnv("MUONROI_COUNCIL_BREADCRUMB_FILE", legacy);
+    setBreadcrumbSession("session-1");
+    breadcrumb("council.heartbeat", { inFlightCount: 2 });
+    const entry = JSON.parse(fs.readFileSync(diagnosticPath(), "utf8"));
+    expect(entry).toMatchObject({
+      namespace: "breadcrumb",
+      sessionId: "session-1",
+      context: { marker: "council.heartbeat", inFlightCount: 2 },
+    });
+    expect(fs.existsSync(legacy)).toBe(false);
+  });
+
   it("defaults under the muonroi home, honouring MUONROI_CLI_HOME", () => {
-    delete process.env.MUONROI_COUNCIL_BREADCRUMB_FILE;
     // The resolver follows the repo-wide `MUONROI_CLI_HOME ?? homedir() +
     // "/.muonroi-cli"` convention. This test used to assert the raw
     // `os.homedir()` form with no mock, so it named the operator's REAL crash
@@ -416,9 +436,9 @@ describe("breadcrumbFilePath()", () => {
     const pinned = path.join(os.tmpdir(), "breadcrumb-home-probe");
     process.env.MUONROI_CLI_HOME = pinned;
     try {
-      expect(breadcrumbFilePath()).toBe(path.join(pinned, "council-breadcrumbs.jsonl"));
+      expect(breadcrumbFilePath()).toBe(diagnosticPath(pinned));
       delete process.env.MUONROI_CLI_HOME;
-      expect(breadcrumbFilePath()).toBe(path.join(os.homedir(), ".muonroi-cli", "council-breadcrumbs.jsonl"));
+      expect(breadcrumbFilePath()).toBe(diagnosticPath(path.join(os.homedir(), ".muonroi-cli")));
     } finally {
       if (saved === undefined) delete process.env.MUONROI_CLI_HOME;
       else process.env.MUONROI_CLI_HOME = saved;

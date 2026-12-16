@@ -28,6 +28,8 @@
  * https://api-docs.deepseek.com/guides/thinking_mode
  */
 
+import { getModelInfo } from "../../models/registry.js";
+
 export function shouldDisableThinking(): boolean {
   const v = process.env.MUONROI_DEEPSEEK_DISABLE_THINKING;
   return v === undefined ? false : v === "1" || v.toLowerCase() === "true";
@@ -322,12 +324,14 @@ export function sanitizeToolCallArguments(messages: WireMessage[]): WireMessage[
  *   - clamp max_tokens > 4096 down to 4096 (higher values seen in 1210s)
  * Trade-off: more sequential tool use + slightly lower token budget.
  */
-export function transformZaiThinkingBody<T extends Record<string, unknown>>(body: T): T {
+export function transformZaiThinkingBody<T extends Record<string, unknown>>(body: T, catalogId = body.model): T {
   const out: Record<string, unknown> = { ...body };
 
-  if (shouldDisableZaiThinking()) {
+  const forced = typeof catalogId === "string" && getModelInfo(catalogId)?.thinkingType === "forced";
+  if (!forced && shouldDisableZaiThinking()) {
     out.thinking = { type: "disabled" };
   } else {
+    if (forced) out.thinking = { type: "enabled" };
     const messages = body.messages;
     if (Array.isArray(messages)) {
       let patched = backfillReasoningContent(messages as WireMessage[], { onlyIfMixed: true });

@@ -1,5 +1,5 @@
 /**
- * logInteraction bypasses src/utils/logger.ts entirely — it JSON.stringifies
+ * logInteraction omits raw data from diagnostics and JSON.stringifies
  * `metadata.data` straight into the `interaction_logs.metadata_json` column.
  * That is the same defect class the logger fix closes: `message`/`stack` are
  * non-enumerable on a real Error, so a raw Error nested in `data` used to

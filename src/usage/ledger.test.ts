@@ -1,7 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loadCatalog } from "../models/registry.js";
 import { atomicReadJSON } from "../storage/atomic-io.js";
 import type { UsageState } from "../storage/usage-cap.js";
 import { commit, release, reserve } from "./ledger.js";
@@ -19,6 +20,8 @@ async function readUsage(home: string): Promise<UsageState | null> {
   return atomicReadJSON<UsageState>(path.join(home, "usage.json"));
 }
 
+beforeAll(loadCatalog);
+
 describe("ledger", () => {
   let home: string;
 
@@ -30,7 +33,7 @@ describe("ledger", () => {
     it("returns ReservationToken when projection < cap", async () => {
       const result = await reserve({
         provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-4-5-20251001",
         estInputTokens: 1000,
         estOutputTokens: 500,
         homeOverride: home,
@@ -38,7 +41,7 @@ describe("ledger", () => {
       expect(result).not.toBeInstanceOf(CapBreachError);
       const tok = result as ReservationToken;
       expect(tok.id).toBeTruthy();
-      expect(tok.model).toBe("claude-3-5-haiku-latest");
+      expect(tok.model).toBe("claude-haiku-4-5-20251001");
       expect(tok.provider).toBe("anthropic");
       expect(tok.projected_usd).toBeGreaterThan(0);
 
@@ -49,11 +52,10 @@ describe("ledger", () => {
     });
 
     it("returns CapBreachError when projection would exceed cap", async () => {
-      // claude-3-5-sonnet-latest: $3/M in + $15/M out
-      // 1M input = $3 + 1M output = $15 = $18 total >> $1.00 cap
+      // One million tokens each way costs $12 and exceeds the $1 cap.
       const result = await reserve({
         provider: "anthropic",
-        model: "claude-3-5-sonnet-latest",
+        model: "claude-sonnet-5-5",
         estInputTokens: 1_000_000,
         estOutputTokens: 1_000_000,
         homeOverride: home,
@@ -70,7 +72,7 @@ describe("ledger", () => {
     it("removes reservation and increments current_usd by actual cost", async () => {
       const tok = (await reserve({
         provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-4-5-20251001",
         estInputTokens: 10_000,
         estOutputTokens: 5_000,
         homeOverride: home,
@@ -86,7 +88,7 @@ describe("ledger", () => {
     it("is idempotent -- second commit on same token is a no-op", async () => {
       const tok = (await reserve({
         provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-4-5-20251001",
         estInputTokens: 10_000,
         estOutputTokens: 5_000,
         homeOverride: home,
@@ -106,7 +108,7 @@ describe("ledger", () => {
     it("removes reservation without committing actual cost", async () => {
       const tok = (await reserve({
         provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-4-5-20251001",
         estInputTokens: 10_000,
         estOutputTokens: 5_000,
         homeOverride: home,
@@ -126,7 +128,7 @@ describe("ledger", () => {
       try {
         tok = (await reserve({
           provider: "anthropic",
-          model: "claude-3-5-haiku-latest",
+          model: "claude-haiku-4-5-20251001",
           estInputTokens: 10_000,
           estOutputTokens: 5_000,
           homeOverride: home,
@@ -153,44 +155,19 @@ describe("ledger", () => {
       if (unsub) unsub();
     });
 
-    it("fires 80% threshold event when commit pushes past boundary", async () => {
-      // Use a very small cap so haiku costs are meaningful
-      home = await makeTmpHome(0.01); // $0.01 cap
-
+    it("fires a 50% threshold event when commit pushes past the boundary", async () => {
       const events: ThresholdEvent[] = [];
       unsub = subscribeThresholds((e) => events.push(e));
-
-      // Reserve with haiku: 100k input + 25k output ~ $0.18 >> $0.01 cap
-      // Use smaller tokens to stay under cap for reservation
-      const tok = (await reserve({
-        provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
-        estInputTokens: 1_000,
-        estOutputTokens: 500,
-        homeOverride: home,
-      })) as ReservationToken;
-
-      // Commit with actual tokens that push past 50% and 80%
-      // haiku: $0.80/M input, $4.00/M output
-      // 1000 in + 500 out = $0.0008 + $0.002 = $0.0028
-      // $0.0028 / $0.01 = 28% -- not enough for 50%
-
-      // Let's use a bigger cap scenario
-      await release(tok, home);
-
-      // Re-create home with better numbers
-      home = await makeTmpHome(0.005); // $0.005 cap
-
+      home = await makeTmpHome(0.005);
       const tok2 = (await reserve({
         provider: "anthropic",
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-4-5-20251001",
         estInputTokens: 1_000,
         estOutputTokens: 500,
         homeOverride: home,
       })) as ReservationToken;
 
-      // Commit: 1000 in + 500 out = $0.0028
-      // $0.0028 / $0.005 = 56% -- should fire 50% threshold
+      // 1000 input and 500 output at $1/$5 per million use 70% of this cap.
       await commit(tok2, 1_000, 500, home);
 
       expect(events.length).toBeGreaterThanOrEqual(1);

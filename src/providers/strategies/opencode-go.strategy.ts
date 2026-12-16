@@ -46,7 +46,7 @@ export class OpenCodeGoStrategy extends BaseProviderStrategy {
           out = transformThinkingModeBody(body);
         } else if (isGlmModel) {
           // For GLM models via opencode-go, use zai-style sanitization (reasoning backfill + tool shape).
-          out = transformZaiThinkingBody(body);
+          out = transformZaiThinkingBody(body, `opencode/${modelInBody}`);
         } else {
           // Other reasoning-capable models via Console Go (e.g. kimi-k2.7-code).
           // Verified 2026-07-02 (session 53f3c3ea4ae8): kimi histories arrive

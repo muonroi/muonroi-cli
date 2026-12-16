@@ -1,12 +1,7 @@
-import { createRequire } from "node:module";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { loadCatalog } from "../../models/registry.js";
 import { DEFAULT_HEURISTIC, formatCostPreview, previewRunCost } from "../cost-preview.js";
 
-vi.mock("../../models/catalog-client.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../models/catalog-client.js")>()),
-  fetchCatalogDocument: async () => createRequire(import.meta.url)("../../models/catalog.json"),
-}));
 beforeAll(async () => {
   await loadCatalog();
 });
@@ -58,9 +53,9 @@ describe("previewRunCost — an estimate, never a cap", () => {
   });
 
   it("cache hit rate scales the estimate down", () => {
-    const cached = previewRunCost({ sessionModelId: "gpt-4o-mini", maxSprints: 4 });
+    const cached = previewRunCost({ sessionModelId: "gpt-6.1-sol", maxSprints: 4 });
     const uncached = previewRunCost({
-      sessionModelId: "gpt-4o-mini",
+      sessionModelId: "gpt-6.1-sol",
       maxSprints: 4,
       heuristic: { ...DEFAULT_HEURISTIC, cacheHitRate: 0 },
     });
