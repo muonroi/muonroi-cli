@@ -1,14 +1,12 @@
-import { generateObject } from "ai";
 import { z } from "zod";
 import type { CouncilWarning } from "../ee/council-bridge.js";
-import { detectProviderForModel, resolveModelRuntime } from "../providers/runtime.js";
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { type CouncilExperienceMode, getProviderStallTimeoutMs } from "../utils/settings.js";
 import { reportDegraded } from "./degraded.js";
-import { ensureCouncilFactory, tracedGenerate } from "./llm.js";
+import { tracedGenerate } from "./llm.js";
 import { buildDebatePlanPrompt } from "./prompts.js";
 import { differentiateOverlappingStances } from "./stance-overlap.js";
 import type {
@@ -42,17 +40,28 @@ const FALLBACK_PLAN: DebatePlan = {
 
 // ── Zod schemas mirroring DebatePlan interface ───────────────────────────────
 
+// STRICT-COMPATIBLE on purpose. The OpenAI Responses `json_schema` format is sent
+// with `strict: true`, which rejects any object whose `required` does not list
+// every property. Captured on the wire (codex backend, once the request streamed):
+//   400 invalid_json_schema "Invalid schema for response_format 'response': In
+//   context=('properties','stances','items'), 'required' is required to be
+//   supplied and to be an array including every key in properties. Missing 'focus'."
+// So nothing here is `.optional()` / `.default()`: absent values are `nullable`
+// (the model emits null) and bounds are not expressed in the schema. Range
+// clamping and defaults live in sanitizeStances / sanitizeSections / the
+// plannedRounds clamp below, which already treat null/missing as "not provided".
+
 const DebateStanceSchema = z.object({
   name: z.string(),
   lens: z.string(),
-  focus: z.string().optional(),
+  focus: z.string().nullable(),
 });
 
 const OutputSectionSchema = z.object({
   key: z.string(),
   heading: z.string(),
-  prompt: z.string().optional().default(""),
-  shape: z.enum(["list", "text", "objectList"]).default("list"),
+  prompt: z.string(),
+  shape: z.enum(["list", "text", "objectList"]),
 });
 
 const DebatePlanSchema = z.object({
@@ -61,10 +70,13 @@ const DebatePlanSchema = z.object({
   outputShape: z.object({
     kind: z.string(),
     sections: z.array(OutputSectionSchema),
-    guardrails: z.array(z.string()).default([]),
+    guardrails: z.array(z.string()),
   }),
-  plannedRounds: z.number().int().min(1).max(5).optional(),
+  plannedRounds: z.number().int().nullable(),
 });
+
+/** Exported for the strict-compatibility test only. @internal */
+export const __testDebatePlanSchema = DebatePlanSchema;
 
 // ── planDebate ────────────────────────────────────────────────────────────────
 
@@ -187,7 +199,7 @@ export async function* planDebate(
   experienceMode?: CouncilExperienceMode, // CQ-14: controls Experience Auditor injection
   taskType?: string, // CQ-11: task type from PIL (e.g. "architecture", "bugfix")
   complexityTier?: string, // CQ-11: complexity tier from PIL (e.g. "heavy", "medium", "light")
-  signal?: AbortSignal, // user-abort signal — threaded into the direct generateObject attempt
+  signal?: AbortSignal, // user-abort signal — threaded into the structured attempt
   onDegraded?: CouncilDegradedSink, // F3 — receives a `plan_debate` entry when FALLBACK_PLAN is used
 ): AsyncGenerator<StreamChunk, DebatePlan, unknown> {
   const eeSnippets = eeWarnings?.map((w) => w.text).filter(Boolean) ?? [];
@@ -245,30 +257,25 @@ export async function* planDebate(
   // F3 — why the debate ends up on FALLBACK_PLAN (last failure wins).
   let fallbackCause: unknown;
 
-  // Attempt 1: generateObject with Zod schema
+  // Attempt 1: schema-validated structured output over the STREAMING transport
+  // (`llm.generateStructured`). A non-stream `generateObject` 400'd on the codex
+  // backend ("Stream must be set to true") on every plan, and also lacked the
+  // council runtime options (stage + `council:<session>:<model>` cache key). The
+  // council LLM owns the factory registration (OAuth-aware, registered only when
+  // none exists), the runtime resolution and the stall watchdog.
   try {
-    // Registers the leader provider's factory only when none exists, OAuth-aware.
-    // An unconditional API-key registration here replaced the subscription-primary
-    // factory for every later call of that provider (council probe: platform API
-    // credit_balance_exhausted).
-    await ensureCouncilFactory(detectProviderForModel(leaderModelId));
-    const runtime = resolveModelRuntime(leaderModelId);
+    if (!llm.generateStructured) {
+      throw new Error("council llm has no structured-output support");
+    }
+    const generateStructured = llm.generateStructured.bind(llm);
 
     // Bound attempt-1: a wedged provider response here would freeze the whole
-    // council/loop silently (no streamText stall watchdog covers generateObject).
-    // On timeout this rejects → caught below → retry (guarded) → fallback plan.
-    // The user-abort signal is combined in so an Esc during planning aborts it.
+    // council/loop silently. On timeout this rejects → caught below → retry
+    // (guarded) → fallback plan. The user-abort signal is combined in so an Esc
+    // during planning aborts it.
     const { signal: timedSignal, cleanup: cleanupTimeout } = withTimeoutSignal(signal, getProviderStallTimeoutMs());
-    const { object } = await withDeadlineRace(
-      () =>
-        generateObject({
-          model: runtime.model,
-          schema: DebatePlanSchema,
-          system,
-          prompt,
-          abortSignal: timedSignal,
-          ...(runtime.providerOptions ? { providerOptions: runtime.providerOptions } : {}),
-        }),
+    const object = await withDeadlineRace(
+      () => generateStructured(leaderModelId, system, prompt, DebatePlanSchema, timedSignal),
       getProviderStallTimeoutMs() + 5_000,
       "plan_debate",
       signal,
@@ -278,7 +285,7 @@ export async function* planDebate(
     const stances = sanitizeStances(object.stances);
     const outputShape = sanitizeShape(object.outputShape);
     if (stances.length >= 2 && outputShape) {
-      const rawPlanned = (object as { plannedRounds?: number }).plannedRounds;
+      const rawPlanned = object.plannedRounds;
       const plannedRounds =
         typeof rawPlanned === "number" && Number.isFinite(rawPlanned)
           ? Math.max(1, Math.min(5, Math.floor(rawPlanned)))

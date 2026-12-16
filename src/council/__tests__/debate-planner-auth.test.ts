@@ -6,6 +6,10 @@
  * factory with an API-key one for every later call of that provider in the
  * process. With an env key present this is the platform-API path the council
  * probes failed on (credit_balance_exhausted).
+ *
+ * F9: the structured attempt now runs inside `CouncilLLM.generateStructured`
+ * (streaming), which owns the factory registration — so this goes through the
+ * real council LLM rather than a stub.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +19,8 @@ import { getTestModelForProvider } from "../../__test-helpers__/catalog-fixtures
 import { loadCatalog } from "../../models/registry.js";
 import { __resetProviderFactoryRegistry, createProviderFactoryAsync } from "../../providers/runtime.js";
 import { planDebate } from "../debate-planner.js";
-import type { ClarifiedSpec, CouncilLLM } from "../types.js";
+import { createCouncilLLM } from "../llm.js";
+import type { ClarifiedSpec } from "../types.js";
 
 const OAUTH_BASE = "https://oauth.example.invalid/backend/codex";
 const REAL_KEY = `sk-fixture-${"k".repeat(32)}`;
@@ -32,6 +37,10 @@ vi.mock("../../providers/auth/registry.js", () => ({
         }
       : undefined,
 }));
+
+// The real council LLM records failures/usage; keep its sqlite handle out of the
+// temp HOME so the Windows cleanup in afterEach is not blocked by an open DB.
+vi.mock("../../storage/index.js", () => ({ logInteraction: vi.fn(), recordUsageEvent: vi.fn() }));
 
 let home: string;
 let urls: string[];
@@ -71,7 +80,9 @@ it("the structured plan attempt keeps the registered subscription factory", asyn
     scope: "fixture",
     rawQA: [],
   } as unknown as ClarifiedSpec;
-  const llm = { generate: vi.fn().mockResolvedValue("") } as unknown as CouncilLLM;
+  const stats = { calls: 0, startMs: Date.now(), phases: [] };
+  // biome-ignore lint/suspicious/noExplicitAny: minimal BashTool/mode stubs
+  const llm = createCouncilLLM({ fork: () => ({ cleanup: async () => {} }) } as any, "agent" as any, undefined, stats);
   const gen = planDebate(spec, getTestModelForProvider("openai", "fast"), llm);
   let step = await gen.next();
   while (!step.done) step = await gen.next();

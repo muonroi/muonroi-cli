@@ -13,7 +13,7 @@
  *     SDK call via `withTimeoutSignal(signal, …)`.
  *  2. `runCouncil` wraps the injected `llm` with `withCouncilSignal(llm, signal)`
  *     so EVERY generate call site (none of which pass a signal) inherits it.
- *  3. `planDebate` forwards the signal to its direct `generateObject` attempt.
+ *  3. `planDebate` forwards the signal to its structured (`llm.generateStructured`) attempt.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withCouncilSignal } from "../index.js";
@@ -266,41 +266,31 @@ describe("evaluateResearchNeed — generate call inherits the wrapped signal", (
   });
 });
 
-describe("planDebate — forwards signal to the direct generateObject attempt", () => {
+describe("planDebate — forwards signal to the structured attempt", () => {
   beforeEach(() => vi.resetModules());
 
-  it("passes an abort-linked signal to generateObject", async () => {
-    const captured: Array<Record<string, unknown>> = [];
-    vi.doMock("ai", () => ({
-      generateObject: vi.fn().mockImplementation(async (args: Record<string, unknown>) => {
-        captured.push(args);
-        return {
-          object: {
+  it("passes an abort-linked signal to llm.generateStructured", async () => {
+    const captured: Array<AbortSignal | undefined> = [];
+    const generateStructured = vi
+      .fn()
+      .mockImplementation(
+        async (_model: string, _system: string, _prompt: string, _schema: unknown, signal?: AbortSignal) => {
+          captured.push(signal);
+          return {
             intentSummary: "s",
             stances: [
-              { name: "A", lens: "l1" },
-              { name: "B", lens: "l2" },
+              { name: "A", lens: "l1", focus: null },
+              { name: "B", lens: "l2", focus: null },
             ],
-            outputShape: { kind: "decision", sections: [{ key: "k", heading: "H", shape: "list" }], guardrails: [] },
-          },
-        };
-      }),
-    }));
-    vi.doMock("../../providers/keychain.js", () => ({
-      loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-    }));
-    vi.doMock("../../providers/runtime.js", () => ({
-      hasProviderFactory: vi.fn().mockReturnValue(false),
-      detectProviderForModel: vi.fn().mockReturnValue("openai"),
-      createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-      createProviderFactoryAsync: vi.fn().mockResolvedValue({ factory: {} }),
-      resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-      shouldDropParam: vi.fn().mockReturnValue(false),
-      // Mocked runtime carries no modelInfo, so the real helper would pass the
-      // caller number through unchanged (the reasoning-model widening in
-      // resolveMaxOutputTokens needs modelInfo.reasoning). Mirror that.
-      resolveMaxOutputTokensParam: vi.fn((_rt: unknown, n: number) => ({ maxOutputTokens: n })),
-    }));
+            outputShape: {
+              kind: "decision",
+              sections: [{ key: "k", heading: "H", prompt: "p", shape: "list" }],
+              guardrails: [],
+            },
+            plannedRounds: null,
+          };
+        },
+      );
 
     const { planDebate } = await import("../debate-planner.js");
     const spec = {
@@ -314,12 +304,21 @@ describe("planDebate — forwards signal to the direct generateObject attempt", 
     ac.abort(new Error("user pressed Esc"));
 
     const { llm } = recordingLlm();
-    const gen = planDebate(spec, "leader-model", llm, undefined, undefined, undefined, undefined, ac.signal);
+    const gen = planDebate(
+      spec,
+      "leader-model",
+      { ...llm, generateStructured },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ac.signal,
+    );
     let step = await gen.next();
     while (!step.done) step = await gen.next();
 
     expect(captured).toHaveLength(1);
-    const sig = captured[0].abortSignal as AbortSignal | undefined;
+    const sig = captured[0];
     expect(sig).toBeDefined();
     expect(sig?.aborted).toBe(true);
   });

@@ -1,5 +1,6 @@
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
-import { stepCountIs, streamText } from "ai";
+import { Output, stepCountIs, streamText } from "ai";
+import type { ZodType } from "zod";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { emitMatches } from "../ee/render.js";
 import { getMcpKey } from "../mcp/mcp-keychain.js";
@@ -612,12 +613,18 @@ async function collectStreamText(args: {
   onDelta?: (chars: number) => void;
   /** Host-only durable capture, awaited before advancing the stream. */
   onToolResult?: (result: import("./types.js").CouncilToolResult) => void | Promise<void>;
+  /**
+   * Structured-output spec (`Output.object({ schema })`). The request is still
+   * a STREAM; the schema-validated object comes back as `output`.
+   */
+  output?: Output.Output<unknown, unknown, never>;
 }): Promise<{
   text: string;
   usage?: unknown;
   finishReason?: string;
   reasoningText?: string;
   toolCalls: Array<{ toolName: string; input?: unknown; result?: unknown }>;
+  output?: unknown;
 }> {
   const hasTools = !!args.tools && Object.keys(args.tools).length > 0;
   // Time-to-next-chunk guard. The council had NO stall watchdog — every phase
@@ -657,6 +664,7 @@ async function collectStreamText(args: {
     ...(args.temperature === undefined ? {} : { temperature: args.temperature }),
     ...(args.providerOptions ? { providerOptions: args.providerOptions as never } : {}),
     ...(hasTools ? { tools: args.tools, stopWhen: args.stopWhen, prepareStep: prepareStep as never } : {}),
+    ...(args.output ? { output: args.output } : {}),
     abortSignal: combineAbortSignals(args.abortSignal, stall.signal),
   });
   let text = "";
@@ -748,7 +756,10 @@ async function collectStreamText(args: {
   // a stream part rather than a throw) — surface it rather than returning a
   // truncated answer as if it were complete.
   if (stall.fired()) throw new Error(STALL_ERROR_MESSAGE);
-  return { text, usage, finishReason, reasoningText: reasoningText || undefined, toolCalls };
+  // Resolves to the schema-validated object once the stream has finished; rejects
+  // (NoObjectGeneratedError) when the streamed text does not satisfy the schema.
+  const output = args.output ? await result.output : undefined;
+  return { text, usage, finishReason, reasoningText: reasoningText || undefined, toolCalls, output };
 }
 
 /**
@@ -1094,6 +1105,93 @@ export function createCouncilLLM(
         });
         // Fix 1 (DB-blind council failures) + Fix 2 (non-retryable entitlement
         // blocklist) — see recordCouncilProviderFailure doc comment.
+        recordCouncilProviderFailure({
+          sessionId,
+          kind: "generate",
+          modelId,
+          resolvedModelId: runtime.modelInfo?.id,
+          providerId,
+          durationMs: Date.now() - t0,
+          aborted: signal?.aborted === true,
+          err,
+        });
+        throw err;
+      }
+    },
+
+    /**
+     * Schema-validated generation over the STREAMING transport (`streamText` +
+     * `Output.object`), through the same runtime/providerOptions path as
+     * generate/debate/research.
+     *
+     * The planner used to call `generateObject`, which issues a non-stream
+     * request without the council cache identity. Captured on the wire against
+     * the ChatGPT codex backend: HTTP 400 `{"detail":"Stream must be set to
+     * true"}` every time. Streaming is the universal transport; the council
+     * key (`council:<session>:<model>`) rides in `providerOptions` exactly as
+     * for every other council call. Deadline + user-abort are the caller's
+     * (`signal`); the stall watchdog is inside `collectStreamText`.
+     */
+    async generateStructured<T>(
+      modelId: string,
+      system: string,
+      prompt: string,
+      schema: ZodType<T, unknown>,
+      signal?: AbortSignal,
+      onUsage?: UsageCallback,
+    ): Promise<T> {
+      if (getMockLlm()) {
+        throw new Error("structured output is unavailable on the mock council LLM");
+      }
+      const providerId = detectProviderForModel(modelId);
+      await ensureCouncilFactory(providerId);
+      const { runtime, providerOptions: councilProviderOptions } = resolveCouncilRuntime(
+        modelId,
+        sessionId,
+        cacheSessionId,
+      );
+      const t0 = Date.now();
+      try {
+        const result = await collectStreamText({
+          model: runtime.model,
+          modelId: runtime.modelId,
+          system,
+          prompt,
+          providerOptions: councilProviderOptions,
+          abortSignal: signal,
+          output: Output.object({ schema }) as Output.Output<unknown, unknown, never>,
+          onDelta: (chars: number) => {
+            noteCouncilStreamDelta(chars);
+            pingTurnProgress();
+          },
+        });
+        stats.calls++;
+        const callUsage = logCouncilCost({
+          callsite: "council.generateStructured",
+          provider: providerId,
+          modelId,
+          rawUsage: result.usage,
+          systemChars: system.length,
+          promptChars: prompt.length,
+          durationMs: Date.now() - t0,
+        });
+        onUsage?.(callUsage);
+        recordCouncilUsage(sessionId, modelId, callUsage);
+        return result.output as T;
+      } catch (err) {
+        const described = describeError(err);
+        logger.error("orchestrator", "[council.generateStructured] call failed", {
+          modelId,
+          resolvedModelId: runtime.modelInfo?.id,
+          provider: providerId,
+          durationMs: Date.now() - t0,
+          aborted: signal?.aborted === true,
+          error: described.message,
+          errorCode: described.code,
+          errorType: described.type,
+          status: described.status,
+        });
+        wireDebug.logError(providerId, err);
         recordCouncilProviderFailure({
           sessionId,
           kind: "generate",

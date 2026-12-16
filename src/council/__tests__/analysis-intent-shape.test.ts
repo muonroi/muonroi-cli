@@ -27,20 +27,10 @@ const IMPL_PLAN_OBJECT = {
   },
 };
 
+let structured: ReturnType<typeof vi.fn>;
+
 function mockPlannerDeps(object: unknown) {
-  vi.doMock("ai", () => ({
-    generateObject: vi.fn().mockResolvedValue({ object }),
-    generateText: vi.fn(),
-  }));
-  vi.doMock("../../providers/keychain.js", () => ({
-    loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-  }));
-  vi.doMock("../../providers/runtime.js", () => ({
-    detectProviderForModel: vi.fn().mockReturnValue("openai"),
-    hasProviderFactory: vi.fn().mockReturnValue(true),
-    createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-    resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-  }));
+  structured = vi.fn().mockResolvedValue(object);
   vi.doMock("../prompts.js", () => ({
     buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "prompt" }),
   }));
@@ -56,7 +46,7 @@ const SPEC = {
 
 async function runPlan(taskType?: string) {
   const { planDebate } = await import("../debate-planner.js");
-  const gen = planDebate(SPEC, "gpt-4o", {} as never, undefined, undefined, taskType);
+  const gen = planDebate(SPEC, "gpt-4o", { generateStructured: structured } as never, undefined, undefined, taskType);
   let result = await gen.next();
   while (!result.done) result = await gen.next();
   return result.value;

@@ -1,106 +1,87 @@
 /**
- * CQ-10: debate-planner uses generateObject with one-retry fallback
+ * CQ-10 / F9: debate-planner uses the council LLM's STREAMING structured output
+ * (`llm.generateStructured`) with a one-retry fallback.
  *
  * Tests that planDebate:
- * 1. Calls generateObject on first attempt (structured output)
- * 2. Retries once via tracedGenerate when generateObject fails
+ * 1. Calls llm.generateStructured on the first attempt (never a non-stream generateObject)
+ * 2. Retries once via tracedGenerate when the structured attempt fails or is unavailable
  * 3. Returns FALLBACK_PLAN after both attempts fail
+ * 4. Sends a schema the OpenAI strict json_schema format accepts
  */
+import { zodSchema } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const FALLBACK_STANCES = ["Primary Analyst", "Critical Reviewer"];
 
-describe("CQ-10: planDebate uses generateObject as first attempt", () => {
+const SPEC = {
+  problemStatement: "test",
+  constraints: [],
+  successCriteria: [],
+  scope: "test",
+  rawQA: [],
+};
+
+const VALID_OBJECT = {
+  intentSummary: "Test intent",
+  stances: [
+    { name: "Analyst", lens: "Analyse the problem", focus: null },
+    { name: "Critic", lens: "Challenge assumptions", focus: "risks" },
+  ],
+  outputShape: {
+    kind: "decision",
+    sections: [{ key: "result", heading: "Result", prompt: "findings", shape: "text" as const }],
+    guardrails: [],
+  },
+  plannedRounds: null,
+};
+
+function mockPromptDeps(prompt = "prompt") {
+  vi.doMock("../prompts.js", () => ({
+    buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt }),
+  }));
+}
+
+async function run(llm: unknown, leader = "gpt-4o") {
+  const { planDebate } = await import("../debate-planner.js");
+  const gen = planDebate(SPEC, leader, llm as never);
+  let result = await gen.next();
+  while (!result.done) {
+    result = await gen.next();
+  }
+  return result.value;
+}
+
+describe("CQ-10: planDebate uses streaming structured output as first attempt", () => {
   beforeEach(() => {
     vi.resetModules();
   });
 
-  it("calls generateObject (not generateText) on first attempt", async () => {
-    const mockGenerateObject = vi.fn().mockResolvedValue({
-      object: {
-        intentSummary: "Test intent",
-        stances: [
-          { name: "Analyst", lens: "Analyse the problem" },
-          { name: "Critic", lens: "Challenge assumptions" },
-        ],
-        outputShape: {
-          kind: "decision",
-          sections: [{ key: "result", heading: "Result", prompt: "findings", shape: "text" as const }],
-          guardrails: [],
-        },
-      },
-    });
+  it("calls llm.generateStructured (not generateText) on first attempt", async () => {
+    mockPromptDeps();
+    const generateStructured = vi.fn().mockResolvedValue(VALID_OBJECT);
+    const plan = await run({ generateStructured });
 
-    vi.doMock("ai", () => ({
-      generateObject: mockGenerateObject,
-      generateText: vi.fn(),
-    }));
-    vi.doMock("../../providers/keychain.js", () => ({
-      loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-    }));
-    vi.doMock("../../providers/runtime.js", () => ({
-      detectProviderForModel: vi.fn().mockReturnValue("openai"),
-      hasProviderFactory: vi.fn().mockReturnValue(true),
-      createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-      resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-    }));
-    vi.doMock("../prompts.js", () => ({
-      buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "prompt" }),
-    }));
-
-    const { planDebate } = await import("../debate-planner.js");
-
-    const spec = {
-      problemStatement: "test",
-      constraints: [],
-      successCriteria: [],
-      scope: "test",
-      rawQA: [],
-    };
-
-    // Consume the generator to get the return value
-    const llm = {} as never;
-    const gen = planDebate(spec, "gpt-4o", llm);
-    let result = await gen.next();
-    while (!result.done) {
-      result = await gen.next();
-    }
-    const plan = result.value;
-
-    expect(mockGenerateObject).toHaveBeenCalledOnce();
+    expect(generateStructured).toHaveBeenCalledOnce();
+    const [modelId, system, prompt, schema, signal] = generateStructured.mock.calls[0]!;
+    expect(modelId).toBe("gpt-4o");
+    expect(system).toBe("sys");
+    expect(prompt).toBe("prompt");
+    expect(schema).toBeDefined();
+    // The deadline/abort signal rides along so Esc and the stall deadline still cancel it.
+    expect(signal).toBeInstanceOf(AbortSignal);
     expect(plan.stances.length).toBeGreaterThanOrEqual(2);
     expect(plan.intentSummary).toBe("Test intent");
   });
 
-  it("retries once with schema error feedback when generateObject fails", async () => {
-    const mockGenerateObject = vi.fn().mockRejectedValue(new Error("Schema validation failed: missing stances"));
-
-    const _mockTracedGenerateLlm = {
-      generate: vi.fn().mockResolvedValue(""),
-    };
+  it("retries once with schema error feedback when the structured attempt fails", async () => {
+    const generateStructured = vi.fn().mockRejectedValue(new Error("Schema validation failed: missing stances"));
 
     // Capture what prompt the retry uses
     let capturedRetryPrompt: string | undefined;
 
-    vi.doMock("ai", () => ({
-      generateObject: mockGenerateObject,
-      generateText: vi.fn(),
-    }));
-    vi.doMock("../../providers/keychain.js", () => ({
-      loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-    }));
-    vi.doMock("../../providers/runtime.js", () => ({
-      detectProviderForModel: vi.fn().mockReturnValue("openai"),
-      hasProviderFactory: vi.fn().mockReturnValue(true),
-      createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-      resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-    }));
-    vi.doMock("../prompts.js", () => ({
-      buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "original-prompt" }),
-    }));
+    mockPromptDeps("original-prompt");
     // Mock tracedGenerate to return valid JSON on retry
     vi.doMock("../llm.js", () => ({
-      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
       tracedGenerate: vi.fn().mockImplementation(async function* (_llm: unknown, opts: { prompt: string }) {
         capturedRetryPrompt = opts.prompt;
         yield { type: "content", content: "" };
@@ -119,75 +100,43 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
       }),
     }));
 
-    const { planDebate } = await import("../debate-planner.js");
+    const plan = await run({ generateStructured });
 
-    const spec = {
-      problemStatement: "test",
-      constraints: [],
-      successCriteria: [],
-      scope: "test",
-      rawQA: [],
-    };
-
-    const llm = {} as never;
-    const gen = planDebate(spec, "gpt-4o", llm);
-    let result = await gen.next();
-    while (!result.done) {
-      result = await gen.next();
-    }
-    const plan = result.value;
-
-    // generateObject was tried
-    expect(mockGenerateObject).toHaveBeenCalledOnce();
+    expect(generateStructured).toHaveBeenCalledOnce();
     // Retry prompt must contain schema error feedback
     expect(capturedRetryPrompt).toContain("Schema validation failed");
     // Should return the retry-parsed plan
-    expect(plan.stances.length).toBeGreaterThanOrEqual(2);
+    expect(plan.intentSummary).toBe("Retry intent");
   });
 
-  it("returns FALLBACK_PLAN after both generateObject and retry fail", async () => {
-    vi.doMock("ai", () => ({
-      generateObject: vi.fn().mockRejectedValue(new Error("API error")),
-      generateText: vi.fn(),
+  it("goes straight to the retry (no direct provider call) when the llm has no structured support", async () => {
+    mockPromptDeps();
+    let retryCalls = 0;
+    vi.doMock("../llm.js", () => ({
+      tracedGenerate: vi.fn().mockImplementation(async function* () {
+        retryCalls++;
+        yield { type: "content", content: "" };
+        return JSON.stringify(VALID_OBJECT);
+      }),
     }));
-    vi.doMock("../../providers/keychain.js", () => ({
-      loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-    }));
-    vi.doMock("../../providers/runtime.js", () => ({
-      detectProviderForModel: vi.fn().mockReturnValue("openai"),
-      hasProviderFactory: vi.fn().mockReturnValue(true),
-      createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-      resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-    }));
-    vi.doMock("../prompts.js", () => ({
-      buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "prompt" }),
-    }));
+
+    const plan = await run({});
+
+    expect(retryCalls).toBe(1);
+    expect(plan.intentSummary).toBe("Test intent");
+  });
+
+  it("returns FALLBACK_PLAN after both the structured attempt and retry fail", async () => {
+    mockPromptDeps();
     // tracedGenerate also fails
     vi.doMock("../llm.js", () => ({
-      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
       // biome-ignore lint/correctness/useYield: mocks a generator that fails before its first chunk
       tracedGenerate: vi.fn().mockImplementation(async function* () {
         throw new Error("Retry also failed");
       }),
     }));
 
-    const { planDebate } = await import("../debate-planner.js");
-
-    const spec = {
-      problemStatement: "test",
-      constraints: [],
-      successCriteria: [],
-      scope: "test",
-      rawQA: [],
-    };
-
-    const llm = {} as never;
-    const gen = planDebate(spec, "gpt-4o", llm);
-    let result = await gen.next();
-    while (!result.done) {
-      result = await gen.next();
-    }
-    const plan = result.value;
+    const plan = await run({ generateStructured: vi.fn().mockRejectedValue(new Error("API error")) });
 
     // Must be FALLBACK_PLAN — check by known stance names
     expect(plan.stances.map((s: { name: string }) => s.name)).toEqual(FALLBACK_STANCES);
@@ -195,26 +144,10 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
 
   it("schema error text is sliced to 200 chars in retry prompt (T-15-07 threat mitigation)", async () => {
     const longError = "x".repeat(500);
-    vi.doMock("ai", () => ({
-      generateObject: vi.fn().mockRejectedValue(new Error(longError)),
-      generateText: vi.fn(),
-    }));
-    vi.doMock("../../providers/keychain.js", () => ({
-      loadKeyForProvider: vi.fn().mockResolvedValue("test-key"),
-    }));
-    vi.doMock("../../providers/runtime.js", () => ({
-      detectProviderForModel: vi.fn().mockReturnValue("openai"),
-      hasProviderFactory: vi.fn().mockReturnValue(true),
-      createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-      resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-    }));
-    vi.doMock("../prompts.js", () => ({
-      buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "prompt" }),
-    }));
+    mockPromptDeps();
 
     let capturedPrompt = "";
     vi.doMock("../llm.js", () => ({
-      ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
       // biome-ignore lint/correctness/useYield: mocks a generator that fails before its first chunk
       tracedGenerate: vi.fn().mockImplementation(async function* (_llm: unknown, opts: { prompt: string }) {
         capturedPrompt = opts.prompt;
@@ -222,24 +155,46 @@ describe("CQ-10: planDebate uses generateObject as first attempt", () => {
       }),
     }));
 
-    const { planDebate } = await import("../debate-planner.js");
-
-    const spec = { problemStatement: "test", constraints: [], successCriteria: [], scope: "test", rawQA: [] };
-    const gen = planDebate(spec, "gpt-4o", {} as never);
-    let result = await gen.next();
-    while (!result.done) {
-      result = await gen.next();
-    }
+    await run({ generateStructured: vi.fn().mockRejectedValue(new Error(longError)) });
 
     // The injected error feedback must not exceed 200 chars (T-15-07)
-    const _errorInPrompt = capturedPrompt.slice(
-      capturedPrompt.indexOf("Schema validation failed:") + "Schema validation failed: ".length,
-    );
-    // First token after "Schema validation failed: " must be at most 200 chars before next period/sentence
     // Simple check: the injected error segment is <= 200 chars
     const match = capturedPrompt.match(/Schema validation failed: (.{1,220})/);
     expect(match).toBeTruthy();
     const injected = match![1].split(".")[0]; // up to first period
     expect(injected.length).toBeLessThanOrEqual(205); // small buffer for "." suffix
+  });
+});
+
+describe("F9: the planner schema is OpenAI strict json_schema compatible", () => {
+  /**
+   * Captured on the codex backend once the call streamed: HTTP 400
+   * invalid_json_schema "'required' is required to be supplied and to be an
+   * array including every key in properties. Missing 'focus'." Every object in
+   * the schema the provider receives must therefore list ALL its properties as
+   * required and close additionalProperties.
+   */
+  it("every object lists all of its properties as required", async () => {
+    vi.resetModules();
+    const { __testDebatePlanSchema } = await import("../debate-planner.js");
+    const json = (await zodSchema(__testDebatePlanSchema).jsonSchema) as Record<string, unknown>;
+
+    const offenders: string[] = [];
+    const walk = (node: unknown, path: string): void => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      const props = n.properties as Record<string, unknown> | undefined;
+      if (props) {
+        const required = new Set((n.required as string[] | undefined) ?? []);
+        for (const key of Object.keys(props)) {
+          if (!required.has(key)) offenders.push(`${path}.${key}`);
+        }
+        for (const [key, child] of Object.entries(props)) walk(child, `${path}.${key}`);
+      }
+      if (n.items) walk(n.items, `${path}[]`);
+    };
+    walk(json, "$");
+
+    expect(offenders).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import type { ZodType } from "zod";
 import type { ProcessMessageObserver } from "../orchestrator/agent-options.js";
 import type { CouncilPanelLedgerEntry, CouncilStanceRow, TaskRequest, ToolResult } from "../types/index.js";
 import type { ModelRole } from "../utils/settings.js";
@@ -984,6 +985,22 @@ export interface CouncilLLM {
      */
     onDiagnostics?: GenerateDiagnosticsCallback,
   ): Promise<string>;
+  /**
+   * Schema-validated generation over the STREAMING transport, with the same
+   * council runtime/providerOptions (stage, cache key) as generate/debate. A
+   * non-stream structured call 400s on the codex/oauth backend ("Stream must be
+   * set to true"). Optional so literal test mocks and non-council adapters keep
+   * compiling; callers fall back to `generate` + JSON parsing when absent.
+   * Rejects when the model's output does not satisfy `schema`.
+   */
+  generateStructured?<T>(
+    modelId: string,
+    system: string,
+    prompt: string,
+    schema: ZodType<T, unknown>,
+    signal?: AbortSignal,
+    onUsage?: UsageCallback,
+  ): Promise<T>;
   research(
     modelId: string,
     topic: string,

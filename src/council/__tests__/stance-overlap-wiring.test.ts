@@ -27,20 +27,12 @@ const OVERLAPPING = {
 };
 
 async function planWith(object: unknown): Promise<DebatePlan> {
-  vi.doMock("ai", () => ({ generateObject: vi.fn().mockResolvedValue({ object }), generateText: vi.fn() }));
-  vi.doMock("../../providers/keychain.js", () => ({ loadKeyForProvider: vi.fn().mockResolvedValue("k") }));
-  vi.doMock("../../providers/runtime.js", () => ({
-    detectProviderForModel: vi.fn().mockReturnValue("openai"),
-    hasProviderFactory: vi.fn().mockReturnValue(true),
-    createProviderFactory: vi.fn().mockReturnValue({ factory: {} }),
-    resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-  }));
   vi.doMock("../prompts.js", () => ({
     buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "p" }),
   }));
   const { planDebate } = await import("../debate-planner.js");
   const spec = { problemStatement: "t", constraints: [], successCriteria: [], scope: "t", rawQA: [] };
-  const gen = planDebate(spec as never, "leader", {} as never);
+  const gen = planDebate(spec as never, "leader", { generateStructured: vi.fn().mockResolvedValue(object) } as never);
   let res = await gen.next();
   while (!res.done) res = await gen.next();
   return res.value as DebatePlan;

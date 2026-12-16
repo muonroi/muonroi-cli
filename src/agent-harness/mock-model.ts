@@ -39,8 +39,9 @@ export interface MockModelFixture {
   stream: StreamChunks | StreamChunks[];
   /**
    * JSON text returned per `doGenerate` call — the path `generateObject` uses
-   * (council `debate-planner` plans the debate via `generateObject`, research
-   * classifiers via `generateText`, etc.). Without this the mock's `doGenerate`
+   * (research classifiers via `generateText`, etc.). NOTE: the council
+   * `debate-planner` no longer uses this: it streams its structured plan
+   * (`CouncilLLM.generateStructured`), so it reads the `stream` fixture. Without this the mock's `doGenerate`
    * returns `"{}"`, which `generateObject` schema-validates → throws → the
    * caller's retry/fallback path runs. Supply the exact object JSON to exercise
    * the happy path.

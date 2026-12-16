@@ -23,17 +23,14 @@ const VALID_PLAN = {
   },
 };
 
-function mockCommon(generateObject: ReturnType<typeof vi.fn>, retry: () => AsyncGenerator<unknown, string>) {
-  vi.doMock("ai", () => ({ generateObject, generateText: vi.fn() }));
-  vi.doMock("../../providers/runtime.js", () => ({
-    detectProviderForModel: vi.fn().mockReturnValue("openai"),
-    resolveModelRuntime: vi.fn().mockReturnValue({ model: {}, providerOptions: undefined }),
-  }));
+let structured: ReturnType<typeof vi.fn>;
+
+function mockCommon(generateStructured: ReturnType<typeof vi.fn>, retry: () => AsyncGenerator<unknown, string>) {
+  structured = generateStructured;
   vi.doMock("../prompts.js", () => ({
     buildDebatePlanPrompt: vi.fn().mockReturnValue({ system: "sys", prompt: "prompt" }),
   }));
   vi.doMock("../llm.js", () => ({
-    ensureCouncilFactory: vi.fn().mockResolvedValue(undefined),
     tracedGenerate: vi.fn().mockImplementation(retry),
   }));
 }
@@ -44,7 +41,7 @@ async function plan(): Promise<{ stances: string[]; degraded: CouncilDegradedSte
   const gen = planDebate(
     SPEC,
     "leader-model",
-    {} as never,
+    { generateStructured: structured } as never,
     undefined,
     undefined,
     undefined,
@@ -94,7 +91,7 @@ describe("F3 — planDebate degraded reporting", () => {
 
   it("reports nothing when the leader plans the debate", async () => {
     mockCommon(
-      vi.fn().mockResolvedValue({ object: VALID_PLAN }),
+      vi.fn().mockResolvedValue(VALID_PLAN),
       // biome-ignore lint/correctness/useYield: never called on the happy path
       async function* () {
         return "";
