@@ -12,12 +12,14 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, expect, it } from "vitest";
+import { catalogTestEnvironment } from "../../__test-helpers__/catalog-environment.js";
 
 describe("tools-mcp server smoke", () => {
   it("advertises the selfverify_* tools over stdio", async () => {
     const transport = new StdioClientTransport({
       command: "bun",
       args: ["run", "src/index.ts", "tools-mcp"],
+      env: catalogTestEnvironment(),
     });
     const client = new Client({ name: "smoke-test", version: "0" }, { capabilities: {} });
     await client.connect(transport);

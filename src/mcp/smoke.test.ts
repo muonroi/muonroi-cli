@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { catalogTestEnvironment } from "../__test-helpers__/catalog-environment.js";
 import { buildMcpToolSet } from "./runtime.js";
 
 /**
@@ -102,6 +103,7 @@ describe("MCP smoke test — buildMcpToolSet", () => {
             transport: "stdio",
             command: "bun",
             args: ["run", "src/index.ts", "tools-mcp"],
+            env: catalogTestEnvironment(),
           },
         ]);
 
