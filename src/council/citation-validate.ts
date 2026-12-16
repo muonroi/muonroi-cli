@@ -15,57 +15,100 @@
  * `src/council/debate.ts:2734` against the repo. The `UnverifiedClaim` shape is
  * reused for the dropped list.
  *
- * Offline and bounded: no network (a URL citation cannot be checked here and
- * is dropped), paths resolve relative to the council cwd and must stay inside
- * it, at most MAX_CHECKED_CITATIONS citations are checked, and files larger
- * than MAX_FILE_BYTES are not read.
+ * Accepted citation shapes (fix round 1, I2 — 87% of stored council tags are
+ * tool-prefixed because prompts.ts mandates `<tool>:<evidence>`):
+ *   read_file:src/a.ts:366-393 · src/a.ts:10 · src/a.ts:10:3 · src/a.ts#L10 ·
+ *   `src/a.ts`:10 · src/a.ts line 10 · src/a.ts, lines 3-9 ·
+ *   src/a.ts:10 (read_file) · an absolute path inside the cwd · a bare basename
+ *   or partial path (`a.ts:10`) when exactly ONE file under the cwd matches.
+ *
+ * URL citations (I3) cannot be checked offline and the verifier's tool traces
+ * carry no fetched URLs (ToolResult has no web evidence, src/types/index.ts),
+ * so a row whose only citations are URLs is kept as "unchecked web evidence":
+ * fed to the judge clearly labelled, never counted toward density.
+ *
+ * Offline and bounded: no network, paths must stay inside the cwd, at most
+ * MAX_CHECKED_CITATIONS file citations are checked, files larger than
+ * MAX_FILE_BYTES are not read, and the basename search indexes at most
+ * MAX_INDEX_ENTRIES files (skipping hidden dirs, node_modules, dist, build).
  */
 
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { UnverifiedClaim } from "../orchestrator/grounding-check.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
 
-/** Citations checked per grounding-verify output; the rest are dropped unchecked. */
+/** File citations checked per grounding-verify output; the rest are dropped unchecked. */
 export const MAX_CHECKED_CITATIONS = 20;
 /** Files above this size are not read to count lines (citation dropped). */
 const MAX_FILE_BYTES = 2_000_000;
+/** Files indexed for a basename / partial-path lookup; a truncated index never resolves. */
+const MAX_INDEX_ENTRIES = 20_000;
+const MAX_INDEX_DEPTH = 12;
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", "out", "target", "bin", "obj"]);
 
 const TAG_RE = /\[(CONFIRMED|REFUTED) via ([^\]]+)\]/g;
 const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
-// path, then an optional line: ":12", ":12-20", ":12:5", "#L12", "#L12-L20".
-const TARGET_RE = /^(.+?)(?::(\d+)(?:[-–:]\d+)?|#L(\d+)(?:-L?\d+)?)?$/;
+// path, then an optional line: " line 12", " lines 12-20", ":12", ":12-20", ":12:5", "#L12", "#L12-L20".
+const TARGET_RE = /^(.+?)(?:\s+(?:lines?|L)\s*(\d+)(?:\s*[-–]\s*\d+)?|:(\d+)(?:\s*[-–:]\s*\d+)?|#L(\d+)(?:-L?\d+)?)?$/i;
+// A leading tool name: `read_file:`, `grep:`, `web_fetch:`. Not a drive letter, not a URL scheme.
+const TOOL_PREFIX_RE = /^([A-Za-z_][\w-]*):(?!\/\/)(.+)$/;
 
 export interface DroppedCitation extends UnverifiedClaim {
-  /** The citation target as written inside the tag, e.g. "src/a.ts:12". */
+  /** The citation target as written inside the tag, e.g. "read_file:src/a.ts:12". */
   citation: string;
   reason: string;
 }
 
 export interface CitationValidation {
-  /** The output with every line carrying an unresolvable citation removed. */
+  /** Density input: lines without CONFIRMED/REFUTED tags plus the file-verified rows. */
   text: string;
-  /** Lines whose CONFIRMED/REFUTED citations all resolved — the rows fed to eval + synthesis. */
+  /** Rows whose file citations all resolved — counted, and fed to eval + synthesis. */
   verifiedRows: string[];
+  /** Rows citing only URLs — fed labelled "unchecked", never counted toward density. */
+  webRows: string[];
   dropped: DroppedCitation[];
 }
 
-function stripWrapping(raw: string): string {
-  return raw.trim().replace(/^[`'"<(]+|[`'">),.;]+$/g, "");
+/**
+ * Reduce a raw citation to `<path>[<line spec>]` or a URL: drop backticks and
+ * quotes, trailing parenthetical notes ("(read_file)") and leading tool prefixes.
+ */
+export function normalizeCitationTarget(raw: string): string {
+  let t = raw.replace(/`/g, "").trim();
+  for (;;) {
+    const next = t
+      .replace(/\s*\([^()]*\)\s*$/, "")
+      .replace(/^[<'"(]+|[>'",.;)]+$/g, "")
+      .trim();
+    if (next === t) break;
+    t = next;
+  }
+  for (;;) {
+    const m = TOOL_PREFIX_RE.exec(t);
+    if (!m) break;
+    const rest = m[2]!.trim();
+    if (/^\d/.test(rest)) break; // "Dockerfile:2" — a line number, not a tool prefix
+    if (m[1]!.length === 1 && /^[\\/]/.test(rest)) break; // "C:\…" — a Windows drive
+    t = rest;
+  }
+  return t;
 }
 
 /**
  * Validate every `[CONFIRMED via …]` / `[REFUTED via …]` tag in `output`
- * against files under `cwd`. A line with any unresolvable citation is dropped
- * whole (one row = one claim); lines without such tags pass through.
+ * against files under `cwd`. A line with any unresolvable file citation is
+ * dropped whole (one row = one claim); lines without such tags pass through.
  */
 export function validateGroundingCitations(output: string, cwd: string): CitationValidation {
   const root = resolve(cwd);
   const lineCounts = new Map<string, number | string>(); // abs path → line count, or failure reason
+  let fileIndex: { files: string[]; truncated: boolean } | undefined;
   let checked = 0;
   const dropped: DroppedCitation[] = [];
   const verifiedRows: string[] = [];
+  const webRows: string[] = [];
   const kept: string[] = [];
 
   const countLines = (abs: string): number | string => {
@@ -95,16 +138,70 @@ export function validateGroundingCitations(output: string, cwd: string): Citatio
     return result;
   };
 
-  const checkTarget = (target: string): string | null => {
-    if (URL_RE.test(target)) return "URL citation cannot be checked offline";
+  /** Repo-relative forward-slash paths under the cwd, built once per validation. */
+  const indexFiles = (): { files: string[]; truncated: boolean } => {
+    if (fileIndex) return fileIndex;
+    const files: string[] = [];
+    let truncated = false;
+    const walk = (dir: string, rel: string, depth: number) => {
+      if (truncated || depth > MAX_INDEX_DEPTH) return;
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch (err) {
+        // An unreadable directory only narrows the search; logged for diagnosis.
+        logger.debug("orchestrator", "[council] grounding-verify index: directory unreadable", {
+          dir,
+          error: describeError(err).message,
+        });
+        return;
+      }
+      for (const e of entries) {
+        if (files.length >= MAX_INDEX_ENTRIES) {
+          truncated = true;
+          return;
+        }
+        const childRel = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) {
+          if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
+          walk(join(dir, e.name), childRel, depth + 1);
+        } else if (e.isFile()) {
+          files.push(childRel);
+        }
+      }
+    };
+    walk(root, "", 0);
+    fileIndex = { files, truncated };
+    return fileIndex;
+  };
+
+  /** Resolve a relative path that does not exist at the cwd by a unique suffix match. */
+  const resolveBySuffix = (pathPart: string): { abs?: string; reason?: string } => {
+    const wanted = pathPart.replace(/\\/g, "/").replace(/^\.\//, "");
+    const { files, truncated } = indexFiles();
+    if (truncated)
+      return { reason: `file not found at the cwd and the search was bounded (${MAX_INDEX_ENTRIES} files)` };
+    const hits = files.filter((f) => f === wanted || f.endsWith(`/${wanted}`));
+    if (hits.length === 1) return { abs: resolve(root, hits[0]!) };
+    if (hits.length === 0) return { reason: "file not found under the council cwd" };
+    return { reason: `ambiguous: ${hits.length} files under the cwd match ${wanted}` };
+  };
+
+  const checkFile = (target: string): string | null => {
     const m = TARGET_RE.exec(target);
     const pathPart = m?.[1]?.trim() ?? "";
     if (!pathPart) return "no file path";
-    const lineRaw = m?.[2] ?? m?.[3];
-    const abs = resolve(root, pathPart);
+    const lineRaw = m?.[2] ?? m?.[3] ?? m?.[4];
+    let abs = resolve(root, pathPart);
     const rel = relative(root, abs);
     if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return "path is outside the council cwd";
-    const total = countLines(abs);
+    let total = countLines(abs);
+    if (typeof total === "string" && !isAbsolute(pathPart)) {
+      const found = resolveBySuffix(pathPart);
+      if (!found.abs) return found.reason ?? total;
+      abs = found.abs;
+      total = countLines(abs);
+    }
     if (typeof total === "string") return total;
     if (lineRaw !== undefined) {
       const line = Number.parseInt(lineRaw, 10);
@@ -119,31 +216,62 @@ export function validateGroundingCitations(output: string, cwd: string): Citatio
       kept.push(line);
       continue;
     }
-    let lineOk = true;
+    let bad = false;
+    let fileOk = 0;
+    let urls = 0;
     for (const tag of tags) {
-      for (const part of tag[2]!.split(/[,;]/)) {
-        const target = stripWrapping(part);
+      // "src/a.ts, line 10" is one citation, not two.
+      const body = tag[2]!.replace(/,\s*(?=lines?\s+\d)/gi, " ");
+      for (const part of body.split(/[,;]/)) {
+        const raw = part.trim();
+        const target = normalizeCitationTarget(raw);
         if (!target) continue;
+        if (URL_RE.test(target)) {
+          urls++;
+          continue;
+        }
         let reason: string | null;
         if (checked >= MAX_CHECKED_CITATIONS) {
           reason = `not checked: over the ${MAX_CHECKED_CITATIONS}-citation cap`;
         } else {
           checked++;
-          reason = checkTarget(target);
+          reason = checkFile(target);
         }
         if (reason) {
-          lineOk = false;
-          dropped.push({ kind: "fileline", value: target, text: line.trim(), citation: target, reason });
+          bad = true;
+          dropped.push({ kind: "fileline", value: target, text: line.trim(), citation: raw, reason });
+        } else {
+          fileOk++;
         }
       }
     }
-    if (lineOk) {
+    if (bad) continue;
+    if (fileOk > 0) {
       kept.push(line);
       verifiedRows.push(line.trim());
+    } else if (urls > 0) {
+      webRows.push(line.trim());
     }
   }
 
-  return { text: kept.join("\n"), verifiedRows, dropped };
+  return { text: kept.join("\n"), verifiedRows, webRows, dropped };
+}
+
+/** Heading for URL-only rows wherever they are shown or fed. */
+export const UNCHECKED_WEB_LABEL =
+  "Unchecked web evidence (URLs the verifier cited; not fetched or checked here, not counted toward evidence density):";
+
+/**
+ * The body of the "Verified evidence" section: file-checked rows, then any
+ * URL-only rows under an explicit "unchecked" label. Undefined when neither.
+ */
+export function formatVerifiedEvidence(v: CitationValidation): string | undefined {
+  const parts: string[] = [];
+  if (v.verifiedRows.length > 0) parts.push(v.verifiedRows.join("\n"));
+  if (v.webRows.length > 0) {
+    parts.push(`${UNCHECKED_WEB_LABEL}\n${v.webRows.join("\n")}`);
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 /** Log a validation that dropped citations (count + up to 3 examples). No-op when none dropped. */
@@ -153,6 +281,7 @@ export function logDroppedCitations(v: CitationValidation, model: string, cwd: s
     model,
     cwd,
     kept: v.verifiedRows.length,
+    unchecked_web: v.webRows.length,
     examples: v.dropped.slice(0, 3).map((d) => `${d.citation} — ${d.reason}`),
   });
 }

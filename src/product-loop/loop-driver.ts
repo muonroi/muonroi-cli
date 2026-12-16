@@ -7,7 +7,8 @@ import {
   writeDebateInputs,
 } from "../council/debate-checkpoint.js";
 import { resolveDebateSummary } from "../council/debate-summary.js";
-import { resolveLeaderModelDetailed, resolveParticipants } from "../council/leader.js";
+import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "../council/leader.js";
+import { enforceMemberTierPolicy, pinnedMemberModels } from "../council/panel-select.js";
 import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
 import { extractJsonObject } from "../council/planner.js";
 import { runPreflight } from "../council/preflight.js";
@@ -259,7 +260,31 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
   // and the provider would reject the request.
   const leaderResolution = await resolveLeaderModelDetailed(ctx.sessionModelId);
   const leaderModelId = leaderResolution.modelId;
-  const councilParticipants = await resolveParticipants(ctx.sessionModelId, isCouncilMultiProviderPreferred());
+  let councilParticipants = await resolveParticipants(ctx.sessionModelId, isCouncilMultiProviderPreferred());
+  // S1d (fix round 1, I5) — /ideal's product council maps stances onto this
+  // roster and calls runDebate directly, bypassing runCouncil's panel policy.
+  // Apply the same member tier policy here: a flagship member needs a
+  // roleModels pin; the decision is recorded on the council audit trail
+  // (interaction_logs `council_panel_tier` + the `council_summary` row).
+  let panelTierPolicy: import("../council/types.js").CouncilPanelTierDecision | undefined;
+  if (councilParticipants.length >= 2) {
+    try {
+      const applied = enforceMemberTierPolicy(
+        councilParticipants,
+        await buildCouncilCandidatePool(councilParticipants),
+        { pinned: pinnedMemberModels(), source: "default_roster" },
+      );
+      councilParticipants = applied.roster;
+      panelTierPolicy = applied.decision;
+      if (applied.decision) logLoopEvent(ctx, "council_panel_tier", { phase: "setup", ...applied.decision });
+    } catch (err) {
+      // The policy is a cost guard, not a gate: keep the resolved roster.
+      console.error(
+        `[loop-driver] member tier policy failed, keeping the resolved roster: ${err instanceof Error ? err.message : String(err)}`,
+        { leaderModelId },
+      );
+    }
+  }
 
   // C-v2 cross-session resume — a persisted debate checkpoint means the council
   // debate was interrupted in a PRIOR session (the process died mid-round; the
@@ -646,7 +671,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         // model is reachable this session, route the Researcher to it; otherwise
         // record degraded confidence into research.md (the fallback add-in path
         // — Tavily/MCP — is untrusted per the owner's Part E principle).
-        const { modelHasNativeWebResearch, getWebResearchModel } = await import("../models/registry.js");
+        const { modelHasNativeWebResearch, getWebResearchModel, getModelInfo } = await import("../models/registry.js");
         const reachableIds = new Set<string>(
           [...councilParticipants.map((p) => p.model), leaderModelId].filter(Boolean),
         );
@@ -660,10 +685,24 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             // creation ("no factory for model's provider") and wedge the debate —
             // so if no reachable web-native model exists, degrade gracefully and
             // KEEP the current reachable model rather than swap in a dead id.
-            const webModel = getWebResearchModel(reachableIds);
+            // S1d — prefer a non-flagship web model (reachableIds includes the
+            // leader); a flagship stays only when it is the only web-capable one.
+            const cheaperIds = new Set([...reachableIds].filter((id) => getModelInfo(id)?.tier !== "premium"));
+            const webModel = getWebResearchModel(cheaperIds) ?? getWebResearchModel(reachableIds);
             if (webModel) {
               participants[researcherIdx]!.model = webModel.id;
               researchWebConfidence = { confidence: "native", model: webModel.id };
+              if (webModel.tier === "premium" && !pinnedMemberModels().has(webModel.id)) {
+                const entry = { model: webModel.id, basis: "no_cheaper_candidate" as const };
+                panelTierPolicy = panelTierPolicy
+                  ? { ...panelTierPolicy, flagshipMembers: [...panelTierPolicy.flagshipMembers, entry] }
+                  : { source: "default_roster", flagshipMembers: [entry], excludedFlagship: [] };
+                logLoopEvent(ctx, "council_panel_tier", {
+                  phase: "research",
+                  reason: "Researcher stance: no non-flagship native web-research model is reachable",
+                  ...panelTierPolicy,
+                });
+              }
             } else {
               researchWebConfidence = { confidence: "degraded" };
               logLoopEvent(ctx, "research_web_degraded", {
@@ -910,6 +949,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             roundCount: debateState.roundCount ?? 0,
             participantCount: participants.length,
             stances: stancesForLog,
+            ...(panelTierPolicy ? { panelTierPolicy } : {}),
             summaryExcerpt: (debateState.runningSummary ?? "").slice(0, 4000),
             researchFindingsExcerpt: (debateState.researchFindings ?? "").slice(0, 4000),
             durationMs: Date.now() - researchPhaseStartMs,

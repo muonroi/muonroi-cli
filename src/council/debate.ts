@@ -16,7 +16,12 @@ import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { getIsolatedTaskDeadlineMs, withDeadlineRace } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { getCouncilLanguage } from "../utils/settings.js";
-import { logDroppedCitations, validateGroundingCitations } from "./citation-validate.js";
+import {
+  formatVerifiedEvidence,
+  logDroppedCitations,
+  UNCHECKED_WEB_LABEL,
+  validateGroundingCitations,
+} from "./citation-validate.js";
 import {
   buildDebateCheckpoint,
   checkpointMatches,
@@ -999,17 +1004,26 @@ export async function* runDebate(
             .join("; "),
       };
     }
-    // Only fold in when it actually produced verified citations — appending
-    // pure [UNVERIFIED] output would LOWER density, defeating the purpose.
+    // Only fold into the density input when it produced file-verified
+    // citations — appending pure [UNVERIFIED] output would LOWER density, and
+    // URL-only rows are unchecked so they never count (fix round 1, I3).
     if (countCitations(validated.text) > 0) {
       groundingVerifyText = validated.text;
-      verifiedEvidence = validated.verifiedRows.join("\n");
+    }
+    // Fed to the evaluations + synthesis: file-verified rows, plus URL-only rows
+    // under an explicit "unchecked web evidence" label.
+    const fed = formatVerifiedEvidence(validated);
+    if (fed) {
+      verifiedEvidence = fed;
       yield {
         type: "council_message" as const,
         councilMessage: {
           kind: "research" as const,
           speaker: { role: "verify", model: gvModel },
-          text: validated.text,
+          text:
+            validated.webRows.length > 0
+              ? `${validated.text}\n${UNCHECKED_WEB_LABEL}\n${validated.webRows.join("\n")}`
+              : validated.text,
         },
       };
     }
@@ -2073,14 +2087,14 @@ export async function* runDebate(
       consecutiveRoundFailures = 0;
     }
 
-    // S1c — this is the planned last round: verify the debate's load-bearing
-    // claims BEFORE the leader grades it, so the final evaluation (and every
-    // later one, if the budget is extended) judges CONFIRMED/REFUTED rows, not
-    // transcript wording. Same trigger conditions and at-most-once rule as
-    // before; a debate that stops earlier runs the pass after the loop.
-    if (round >= maxRounds) {
-      yield* runGroundingVerifyPass();
-    }
+    // S1c (fix round 1, I1) — verify the debate's load-bearing claims BEFORE
+    // the evaluation that can stop the debate. Any round's evaluation may stop
+    // it (the eval prompt biases toward stopping early), so the pass runs before
+    // the first evaluation whose trigger conditions hold (weak density, bridge
+    // wired, flag on, in-repo topic), at most once per debate; that evaluation
+    // and every later one get the rows. A debate whose density only turns weak
+    // after its last evaluation still runs the pass after the loop (synthesis).
+    yield* runGroundingVerifyPass();
 
     // ── Leader evaluation (replaces self-evaluated convergence) ──────────────
     const evalPhaseId = `phase:evaluation-${round}`;
@@ -2147,6 +2161,7 @@ export async function* runDebate(
         leaderEvalFailure = err;
       },
       verifiedEvidence,
+      round >= maxRounds,
     );
     panelLedger.recordTurn(LEADER_LEDGER_ROLE, leaderModelId);
     // Eval robustness: the leader's cost-tier eval model can be on a flaky proxy
@@ -2192,6 +2207,7 @@ export async function* runDebate(
             roundItemFocus?.text,
             undefined,
             verifiedEvidence,
+            round >= maxRounds,
           );
           if (evaluation) break;
         }
@@ -3028,6 +3044,12 @@ async function* evaluateDebate(
   onFailure?: (err: unknown) => void,
   /** S1c — validated grounding-verify rows, rendered as the "Verified evidence" section. */
   verifiedEvidence?: string,
+  /**
+   * Fix round 1, I1 — this is the planned last round. The code-forced
+   * mid-debate research on weak density is skipped: no round is left to use
+   * its findings, and grounding-verify already acted on the same signal.
+   */
+  finalRound = false,
 ): AsyncGenerator<StreamChunk, LeaderEvaluation | null, unknown> {
   try {
     const { system, prompt } = buildLeaderEvaluationPrompt({
@@ -3066,7 +3088,7 @@ async function* evaluateDebate(
 
       let needsResearch = parsed.needsResearch ?? false;
       let researchQuery = parsed.researchQuery;
-      if (!needsResearch && round >= 2 && evidenceDensity < 0.3) {
+      if (!needsResearch && !finalRound && round >= 2 && evidenceDensity < 0.3) {
         needsResearch = true;
         researchQuery = `Verify claims from debate round ${round} on: ${spec.problemStatement.slice(0, 80)}`;
       }

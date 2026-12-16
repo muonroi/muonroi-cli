@@ -13,7 +13,7 @@
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
-import type { ModelRole } from "../utils/settings.js";
+import { getRoleModels, type ModelRole } from "../utils/settings.js";
 import { reportDegraded } from "./degraded.js";
 import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
@@ -40,8 +40,10 @@ const SELECT_SYSTEM =
  * only when the user pinned it (`pinned`, from roleModels), the leader gave a
  * non-empty `flagshipReason` for it, or the pool has no cheaper model to keep
  * the panel at two members. Any other flagship member is replaced, in its
- * routing slot, by an unpicked balanced model, else fast, else untiered; with
- * no replacement left it is dropped. Catalog-driven: tier comes from the pool
+ * routing slot, by an unpicked non-premium model — from the excluded member's
+ * own provider first, then a provider not yet on the panel, then any; within
+ * that, balanced before fast before untiered — and with no replacement left
+ * it is dropped. Catalog-driven: tier comes from the pool
  * (`buildCouncilCandidatePool` reads the catalog); an untiered model is never
  * treated as flagship. `decision` is undefined when no flagship was involved.
  */
@@ -79,23 +81,45 @@ export function enforceMemberTierPolicy(
     };
   }
 
-  const rank = (tier?: string) => (tier === "balanced" ? 0 : tier === "fast" ? 1 : 2);
+  const tierRank = (tier?: string) => (tier === "balanced" ? 0 : tier === "fast" ? 1 : 2);
+  const providerOf = new Map(pool.map((c) => [c.model, c.provider]));
   const used = new Set(roster.map((r) => r.model));
-  const replacements = pool
-    .filter((c) => !used.has(c.model) && c.tier !== "premium")
-    .map((c, order) => ({ c, order }))
-    .sort((a, b) => rank(a.c.tier) - rank(b.c.tier) || a.order - b.order)
-    .map((x) => x.c);
+  const replacements = pool.filter((c) => !used.has(c.model) && c.tier !== "premium");
 
   const slots: Array<{ role: ModelRole; model: string } | null> = roster.map((r) => ({ ...r }));
+  for (const idx of excludedIdx) slots[idx] = null;
   const replacedBy = new Map<number, string>();
   for (const idx of excludedIdx) {
-    const next = replacements.shift();
-    if (next) {
-      slots[idx] = { role: roster[idx]!.role, model: next.model };
-      replacedBy.set(idx, next.model);
-    } else {
-      slots[idx] = null;
+    // Fix round 1, I4 — keep the leader's provider diversity: the excluded
+    // member's own provider first, then a provider not yet seated, then any;
+    // balanced before fast before untiered, pool order last.
+    const ownProvider = providerOf.get(roster[idx]!.model);
+    const seated = new Set(slots.flatMap((r) => (r ? [providerOf.get(r.model)] : [])));
+    const providerRank = (c: CouncilCandidate) =>
+      ownProvider !== undefined && c.provider === ownProvider
+        ? 0
+        : c.provider !== undefined && !seated.has(c.provider)
+          ? 1
+          : 2;
+    let best = -1;
+    for (let i = 0; i < replacements.length; i++) {
+      if (best < 0) {
+        best = i;
+        continue;
+      }
+      const a = replacements[i]!;
+      const b = replacements[best]!;
+      if (
+        providerRank(a) - providerRank(b) < 0 ||
+        (providerRank(a) === providerRank(b) && tierRank(a.tier) < tierRank(b.tier))
+      ) {
+        best = i;
+      }
+    }
+    if (best >= 0) {
+      const [next] = replacements.splice(best, 1);
+      slots[idx] = { role: roster[idx]!.role, model: next!.model };
+      replacedBy.set(idx, next!.model);
     }
   }
   // Keep the panel runnable: re-admit dropped flagships (pick order) up to two members.
@@ -117,6 +141,19 @@ export function enforceMemberTierPolicy(
     roster: slots.filter((r): r is { role: ModelRole; model: string } => r !== null),
     decision: { source: opts.source, flagshipMembers, excludedFlagship },
   };
+}
+
+/**
+ * S1d — member models the user pinned: the roleModels implement / verify /
+ * research values. A pinned flagship member is kept by enforceMemberTierPolicy.
+ */
+export function pinnedMemberModels(): Set<string> {
+  const roleModels = getRoleModels();
+  return new Set(
+    (["implement", "verify", "research"] as const)
+      .map((role) => roleModels[role])
+      .filter((m): m is string => typeof m === "string" && m.length > 0),
+  );
 }
 
 /** USD per 1M tokens as " $in/$out per 1M tokens", or "" when the catalog has no price. */

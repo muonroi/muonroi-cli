@@ -186,3 +186,87 @@ describe("S1d — enforceMemberTierPolicy (default roster path)", () => {
     expect(decision).toBeUndefined();
   });
 });
+
+// Fix round 1, I4 — the replacement keeps the leader's provider diversity:
+// the excluded member's OWN provider first, then a provider not yet on the
+// panel, then any.
+describe("S1d — flagship replacement respects provider diversity", () => {
+  const cand = (model: string, tier: CouncilCandidate["tier"], provider: string): CouncilCandidate => ({
+    model,
+    tier,
+    provider,
+    description: model,
+  });
+  const policy = (
+    roster: Array<{ role: "implement" | "verify" | "research"; model: string }>,
+    pool: CouncilCandidate[],
+  ) => enforceMemberTierPolicy(roster, pool, { pinned: new Set(), source: "default_roster" });
+
+  it("prefers a cheaper model from the excluded member's own provider", () => {
+    const pool = [
+      cand("p1-flag", "premium", "p1"),
+      cand("p2-bal", "balanced", "p2"),
+      cand("p3-bal", "balanced", "p3"),
+      cand("p1-fast", "fast", "p1"),
+    ];
+    const { roster } = policy(
+      [
+        { role: "implement", model: "p1-flag" },
+        { role: "verify", model: "p2-bal" },
+      ],
+      pool,
+    );
+    expect(roster.map((r) => r.model)).toEqual(["p1-fast", "p2-bal"]);
+  });
+
+  it("no own-provider option → a provider not yet on the panel beats one already seated", () => {
+    const pool = [
+      cand("p1-flag", "premium", "p1"),
+      cand("p2-bal", "balanced", "p2"),
+      cand("p2-fast", "fast", "p2"),
+      cand("p3-fast", "fast", "p3"),
+    ];
+    const { roster } = policy(
+      [
+        { role: "implement", model: "p1-flag" },
+        { role: "verify", model: "p2-bal" },
+      ],
+      pool,
+    );
+    expect(roster.map((r) => r.model)).toEqual(["p3-fast", "p2-bal"]);
+  });
+
+  it("only seated providers left → any cheaper model (balanced first)", () => {
+    const pool = [
+      cand("p1-flag", "premium", "p1"),
+      cand("p2-bal", "balanced", "p2"),
+      cand("p2-fast", "fast", "p2"),
+      cand("p2-bal2", "balanced", "p2"),
+    ];
+    const { roster } = policy(
+      [
+        { role: "implement", model: "p1-flag" },
+        { role: "verify", model: "p2-bal" },
+      ],
+      pool,
+    );
+    expect(roster.map((r) => r.model)).toEqual(["p2-bal2", "p2-bal"]);
+  });
+
+  it("two excluded flagships on distinct providers each get their own provider's model", () => {
+    const pool = [
+      cand("p1-flag", "premium", "p1"),
+      cand("p2-flag", "premium", "p2"),
+      cand("p2-fast", "fast", "p2"),
+      cand("p1-bal", "balanced", "p1"),
+    ];
+    const { roster } = policy(
+      [
+        { role: "implement", model: "p1-flag" },
+        { role: "verify", model: "p2-flag" },
+      ],
+      pool,
+    );
+    expect(roster.map((r) => r.model)).toEqual(["p1-bal", "p2-fast"]);
+  });
+});

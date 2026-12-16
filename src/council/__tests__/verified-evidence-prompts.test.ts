@@ -121,3 +121,14 @@ describe("S1c — runPlanning feeds DebateState.verifiedEvidence to the synthesi
     expect(prompt).not.toContain("Verified evidence");
   });
 });
+
+describe("Verified evidence header attributes judgement (fix round 1, M1)", () => {
+  it("says citations were checked only for existence; REFUTED rows stay visible", () => {
+    const block = renderVerifiedEvidenceBlock(ROWS);
+    expect(block).toContain("checked only for existence");
+    expect(block).toContain("not for");
+    expect(block).toContain("verifier's judgement");
+    expect(block).not.toContain("weigh these over");
+    expect(block).toContain("[REFUTED via src/council/prompts.ts:655]");
+  });
+});

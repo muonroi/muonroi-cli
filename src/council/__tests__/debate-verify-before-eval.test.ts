@@ -172,3 +172,95 @@ describe("runDebate — grounding-verify before the final evaluation (S1c)", () 
     expect(a.evalPrompts).toMatchSnapshot();
   });
 });
+
+// Fix round 1, I1 — the pass runs before the evaluation that can STOP the
+// debate (any round, once the trigger holds), at most once; the final round
+// never pays for a forced mid-debate research call on the same weak-density
+// signal.
+function twoRoundLLM(shouldContinue: (round: number) => boolean) {
+  const evalPrompts: string[] = [];
+  let researchCalls = 0;
+  let evalRound = 0;
+  const llm = {
+    generate: async (_model: string, system: string, prompt: string) => {
+      if (system.includes("evaluating whether")) {
+        evalRound++;
+        evalPrompts.push(prompt);
+        return JSON.stringify({
+          allCriteriaMet: false,
+          criteriaStatus: [],
+          unresolvedPoints: [],
+          needsResearch: false,
+          shouldContinue: shouldContinue(evalRound),
+          reason: "r",
+        });
+      }
+      return "Summary bullet.";
+    },
+    debate: async () => ({ text: "Plain debate turn with no citations.", toolCalls: [] }),
+    research: async () => {
+      researchCalls++;
+      return "findings";
+    },
+  } as unknown as CouncilLLM;
+  return { llm, evalPrompts, researchCalls: () => researchCalls };
+}
+
+function twoRoundConfig(overrides: Partial<CouncilConfig> = {}): CouncilConfig {
+  const base = config(overrides);
+  return { ...base, debatePlan: { ...base.debatePlan!, plannedRounds: 2 } } as CouncilConfig;
+}
+
+describe("runDebate — verified evidence reaches every stopping evaluation (fix round 1, I1)", () => {
+  it("a 2-round debate that stops after round 1: the round-1 evaluation sees the rows", async () => {
+    const runIsolatedTask = vi.fn(async () => ({ success: true, output: GV_OUTPUT }));
+    const t = twoRoundLLM(() => false);
+    const { chunks, state } = await drain(runDebate(spec(), twoRoundConfig({ runIsolatedTask }), t.llm));
+    expect(state.roundCount).toBe(1);
+    expect(t.evalPrompts).toHaveLength(1);
+    expect(t.evalPrompts[0]).toContain("## Verified evidence");
+    expect(t.evalPrompts[0]).toContain(REAL_ROW);
+    const order = phaseStarts(chunks);
+    expect(order.indexOf("phase:grounding-verify")).toBeLessThan(order.indexOf("phase:evaluation-1"));
+  });
+
+  it("a debate that runs both rounds: the pass runs once and both evaluations see the rows", async () => {
+    const runIsolatedTask = vi.fn(async (req: { description: string }) => ({
+      success: true,
+      output: req.description.startsWith("Council grounding-verify") ? GV_OUTPUT : "findings",
+    }));
+    const t = twoRoundLLM(() => true);
+    const { state } = await drain(runDebate(spec(), twoRoundConfig({ runIsolatedTask }), t.llm));
+    expect(state.roundCount).toBe(2);
+    const gvCalls = runIsolatedTask.mock.calls.filter((c) => c[0].description.startsWith("Council grounding-verify"));
+    expect(gvCalls).toHaveLength(1);
+    expect(t.evalPrompts).toHaveLength(2);
+    for (const p of t.evalPrompts) expect(p).toContain(REAL_ROW);
+  });
+
+  it("no forced mid-debate research on the final round (weak density, verify off)", async () => {
+    process.env.MUONROI_COUNCIL_GROUNDING_VERIFY = "0";
+    const runIsolatedTask = vi.fn(async () => ({ success: true, output: "findings" }));
+    const t = twoRoundLLM(() => true);
+    const { chunks, state } = await drain(runDebate(spec(), twoRoundConfig({ runIsolatedTask }), t.llm));
+    expect(state.roundCount).toBe(2);
+    expect(runIsolatedTask).not.toHaveBeenCalled();
+    expect(t.researchCalls()).toBe(0);
+    expect(phaseStarts(chunks).some((id) => id.startsWith("phase:mid-research"))).toBe(false);
+  });
+});
+
+describe("runDebate — web-only verifier output (fix round 1, I3)", () => {
+  it("URL rows are fed labelled unchecked and never counted", async () => {
+    const WEB_ROW = "- the SDK retries 429s [CONFIRMED via web_fetch:https://example.com/sdk/retries]";
+    const runIsolatedTask = vi.fn(async () => ({ success: true, output: `## Grounding Check\n${WEB_ROW}` }));
+    const { llm, evalPrompts } = capturingLLM();
+    const { state } = await drain(runDebate(spec(), config({ runIsolatedTask }), llm));
+    expect(evalPrompts[0]!.prompt).toContain("## Verified evidence");
+    expect(evalPrompts[0]!.prompt).toContain("Unchecked web evidence");
+    expect(evalPrompts[0]!.prompt).toContain(WEB_ROW);
+    expect(state.verifiedEvidence).toContain(WEB_ROW);
+    expect(state.finalTaggedClaims).toBe(0);
+    expect(state.finalEvidenceDensity).toBe(0);
+  });
+});

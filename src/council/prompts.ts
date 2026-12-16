@@ -665,9 +665,10 @@ export function renderVerifiedEvidenceBlock(rows: string | undefined): string {
   if (!body) return "";
   return (
     `## Verified evidence\n` +
-    `An independent check of the debate's load-bearing claims against this repository. Every citation below ` +
-    `was resolved (the file exists and the line is within it). CONFIRMED: the cited code supports the claim. ` +
-    `REFUTED: the cited code contradicts it — weigh these over the debaters' wording.\n` +
+    `The verifier, an independent sub-agent, reports these checks of the debate's load-bearing claims. ` +
+    `Its file citations were checked only for existence (the file exists and the line is within it), not for ` +
+    `content: CONFIRMED / REFUTED is the verifier's judgement, not proof. A REFUTED row names evidence the ` +
+    `verifier says contradicts a claim — address it rather than ignore it.\n` +
     `${body}\n\n`
   );
 }

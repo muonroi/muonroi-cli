@@ -9,7 +9,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_CHECKED_CITATIONS, validateGroundingCitations } from "../citation-validate.js";
+import {
+  formatVerifiedEvidence,
+  MAX_CHECKED_CITATIONS,
+  normalizeCitationTarget,
+  validateGroundingCitations,
+} from "../citation-validate.js";
 import { countCitations } from "../debate.js";
 
 let cwd: string;
@@ -18,6 +23,15 @@ beforeAll(() => {
   mkdirSync(join(cwd, "src"), { recursive: true });
   writeFileSync(join(cwd, "src", "real.ts"), Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n"));
   writeFileSync(join(cwd, "Dockerfile"), "FROM x\nRUN y\n");
+  mkdirSync(join(cwd, "src", "council"), { recursive: true });
+  writeFileSync(join(cwd, "src", "council", "debate.ts"), Array.from({ length: 30 }, (_, i) => `// ${i}`).join("\n"));
+  mkdirSync(join(cwd, "a"), { recursive: true });
+  mkdirSync(join(cwd, "b"), { recursive: true });
+  writeFileSync(join(cwd, "a", "dup.ts"), "x\n");
+  writeFileSync(join(cwd, "b", "dup.ts"), "y\n");
+  // Hidden and vendored dirs are never searched for a basename.
+  mkdirSync(join(cwd, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(join(cwd, "node_modules", "pkg", "debate.ts"), "z\n");
 });
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
@@ -55,15 +69,87 @@ describe("validateGroundingCitations", () => {
     expect(v.dropped).toEqual([]);
   });
 
-  it("drops URLs (not checkable offline), paths escaping the cwd and line 0", () => {
-    const out = [
-      "- web [CONFIRMED via https://example.com/docs]",
-      "- escape [CONFIRMED via ../outside.ts:1]",
-      "- zero [CONFIRMED via src/real.ts:0]",
-    ].join("\n");
+  it("drops paths escaping the cwd and line 0", () => {
+    const out = ["- escape [CONFIRMED via ../outside.ts:1]", "- zero [CONFIRMED via src/real.ts:0]"].join("\n");
     const v = validateGroundingCitations(out, cwd);
     expect(v.verifiedRows).toEqual([]);
-    expect(v.dropped.map((d) => d.citation)).toEqual(["https://example.com/docs", "../outside.ts:1", "src/real.ts:0"]);
+    expect(v.dropped.map((d) => d.citation)).toEqual(["../outside.ts:1", "src/real.ts:0"]);
+  });
+
+  // Fix round 1, I3 — URL rows are kept as a separate, uncounted class.
+  it("URL-only rows become unchecked web evidence: fed, never counted", () => {
+    const out = [
+      "- docs say X [CONFIRMED via https://example.com/docs]",
+      "- tool-prefixed url [REFUTED via web_fetch:https://example.com/api]",
+      "- file and url [CONFIRMED via src/real.ts:2, https://example.com/x]",
+    ].join("\n");
+    const v = validateGroundingCitations(out, cwd);
+    expect(v.webRows).toEqual([
+      "- docs say X [CONFIRMED via https://example.com/docs]",
+      "- tool-prefixed url [REFUTED via web_fetch:https://example.com/api]",
+    ]);
+    // Counted only through the checked file citation.
+    expect(v.verifiedRows).toEqual(["- file and url [CONFIRMED via src/real.ts:2, https://example.com/x]"]);
+    expect(countCitations(v.text)).toBe(1);
+    expect(v.dropped).toEqual([]);
+    const body = formatVerifiedEvidence(v)!;
+    expect(body).toContain("Unchecked web evidence");
+    expect(body).toContain("https://example.com/api");
+    expect(body.indexOf("src/real.ts:2")).toBeLessThan(body.indexOf("Unchecked web evidence"));
+  });
+
+  it("formatVerifiedEvidence is undefined when nothing survives", () => {
+    expect(
+      formatVerifiedEvidence(validateGroundingCitations("- x [CONFIRMED via src/ghost.ts:1]", cwd)),
+    ).toBeUndefined();
+  });
+
+  // Fix round 1, I2 — the shapes councils actually emit (prompts.ts mandates `<tool>:<evidence>`).
+  it.each([
+    ["tool prefix + range", "read_file:src/council/debate.ts:10-20"],
+    ["bare basename (unique)", "debate.ts:10"],
+    ["inner backticks", "`src/council/debate.ts`:10"],
+    ["'line N'", "src/council/debate.ts line 10"],
+    ["', lines N-M'", "src/council/debate.ts, lines 3-9"],
+    ["trailing parenthetical", "src/council/debate.ts:10 (read_file)"],
+    ["tool prefix + basename", "grep:debate.ts:12"],
+    ["partial path suffix", "council/debate.ts:10"],
+    ["#L anchor", "src/council/debate.ts#L10"],
+    ["line:col", "src/council/debate.ts:10:3"],
+  ])("accepts %s: %s", (_label, target) => {
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.dropped).toEqual([]);
+    expect(v.verifiedRows).toHaveLength(1);
+  });
+
+  it("accepts an absolute path inside the cwd", () => {
+    const abs = join(cwd, "src", "council", "debate.ts");
+    const v = validateGroundingCitations(`- claim [REFUTED via ${abs}:10:3]`, cwd);
+    expect(v.dropped).toEqual([]);
+    expect(v.verifiedRows).toHaveLength(1);
+  });
+
+  it("tool-prefixed citation past the end is still dropped", () => {
+    const v = validateGroundingCitations("- x [CONFIRMED via read_file:src/council/debate.ts:999]", cwd);
+    expect(v.verifiedRows).toEqual([]);
+    expect(v.dropped[0]).toMatchObject({ citation: "read_file:src/council/debate.ts:999" });
+  });
+
+  it("an ambiguous bare basename is dropped (two files named dup.ts)", () => {
+    const v = validateGroundingCitations("- x [CONFIRMED via dup.ts:1]", cwd);
+    expect(v.verifiedRows).toEqual([]);
+    expect(v.dropped[0]!.reason).toContain("ambiguous");
+  });
+
+  it("an unknown bare basename is dropped", () => {
+    const v = validateGroundingCitations("- x [CONFIRMED via nowhere.ts:1]", cwd);
+    expect(v.dropped[0]!.reason).toContain("not found");
+  });
+
+  it("Dockerfile:2 keeps its line (not mistaken for a tool prefix)", () => {
+    expect(normalizeCitationTarget("Dockerfile:2")).toBe("Dockerfile:2");
+    expect(normalizeCitationTarget("read_file:`src/a.ts`:3 (lines)")).toBe("src/a.ts:3");
+    expect(normalizeCitationTarget("C:\\repo\\a.ts:3")).toBe("C:\\repo\\a.ts:3");
   });
 
   it("a row with one bad citation among several is dropped whole", () => {

@@ -18,7 +18,6 @@ import { logger } from "../utils/logger.js";
 import {
   getCouncilExperienceMode,
   getCouncilLanguage,
-  getRoleModels,
   isCouncilCostAware,
   isCouncilMultiProviderPreferred,
 } from "../utils/settings.js";
@@ -45,7 +44,7 @@ import {
 import { INTENT_COPY, parseIntentAnswer } from "./intent-card.js";
 import { buildLaunchCard, cheapRunShape, EDIT_SPEC_OPTION_VALUE } from "./launch-card.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "./leader.js";
-import { enforceMemberTierPolicy, selectTaskAwarePanel } from "./panel-select.js";
+import { enforceMemberTierPolicy, pinnedMemberModels, selectTaskAwarePanel } from "./panel-select.js";
 import { phaseDone, phaseStart } from "./phase-events.js";
 import { type PlanPhase, parsePlanMarkdown } from "./plan-artifact.js";
 import { runPlanExecution } from "./plan-execution.js";
@@ -1030,11 +1029,7 @@ export async function* runCouncil(
   // S1d — members default to balanced/fast catalog tiers: a flagship member
   // needs a user pin (roleModels) or a leader-stated reason; the decision is
   // recorded on the council trace. The leader's own model is not affected.
-  const pinnedMembers = new Set(
-    (["implement", "verify", "research"] as const)
-      .map((role) => getRoleModels()[role])
-      .filter((m): m is string => typeof m === "string" && m.length > 0),
-  );
+  const pinnedMembers = pinnedMemberModels();
   let panelTierDecision: import("./types.js").CouncilPanelTierDecision | undefined;
   let panelPool: Awaited<ReturnType<typeof buildCouncilCandidatePool>> | undefined;
   let leaderSelectedPanel = false;
