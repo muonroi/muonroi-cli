@@ -564,19 +564,21 @@ async function collectStreamText(args: {
   const stall = createStallWatchdog(getProviderStallTimeoutMs());
   // Anthropic caches nothing without a cache_control breakpoint. The main loop
   // and workers mark the last message of every step; the council sent none
-  // (system + prompt string), so retries and research/debate tool steps re-paid
-  // the whole prefix. Same helper, same model-id gate; other models keep the
-  // exact `prompt` request.
+  // (system + prompt string), so research/debate tool steps re-paid the whole
+  // prefix. Marked ONLY on tool calls: there step N reads what step N-1 wrote.
+  // A no-tools call is a single request whose prompt block no later council
+  // call repeats, so a breakpoint would only add the 1.25x write premium.
+  // Same helper, same model-id gate; other calls keep the exact `prompt` request.
   const promptMessages: ModelMessage[] = [{ role: "user", content: args.prompt }];
-  const cachedMessages = args.modelId ? applyAnthropicPromptCaching(promptMessages, args.modelId) : promptMessages;
+  const cachedMessages =
+    hasTools && args.modelId ? applyAnthropicPromptCaching(promptMessages, args.modelId) : promptMessages;
   const cacheModelId = cachedMessages !== promptMessages ? args.modelId : undefined;
-  const prepareStep =
-    cacheModelId && args.prepareStep
-      ? async (opts: { stepNumber: number; messages: ModelMessage[] }) => {
-          const res = ((await args.prepareStep?.(opts)) ?? {}) as { messages?: ModelMessage[] };
-          return { ...res, messages: applyAnthropicPromptCaching(res.messages ?? opts.messages, cacheModelId) };
-        }
-      : args.prepareStep;
+  const prepareStep = cacheModelId
+    ? async (opts: { stepNumber: number; messages: ModelMessage[] }) => {
+        const res = ((await args.prepareStep?.(opts)) ?? {}) as { messages?: ModelMessage[] };
+        return { ...res, messages: applyAnthropicPromptCaching(res.messages ?? opts.messages, cacheModelId) };
+      }
+    : args.prepareStep;
   const result = streamText({
     model: args.model,
     system: args.system,

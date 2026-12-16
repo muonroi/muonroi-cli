@@ -80,4 +80,50 @@ describe("council collectStreamText — Anthropic breakpoints", () => {
     expect(args.messages).toBeUndefined();
     expect(args.prepareStep).toBe(callerStep);
   });
+
+  // A single-request call (generate, debate without tools) can never read its own
+  // write: the next council call has a different prompt block. A breakpoint there
+  // only adds the 1.25x cache-write premium.
+  it("adds no breakpoint to a no-tools call on an anthropic model (single request)", async () => {
+    await loadCatalog();
+    streamMock.mockReset();
+    emptyStream();
+    await collectStreamText({
+      model: {} as never,
+      modelId: getAnyTestModelForProvider("anthropic"),
+      system: "system",
+      prompt: "generate prompt",
+    });
+    const args = streamMock.mock.calls[0][0] as { prompt?: string; messages?: unknown; prepareStep?: unknown };
+    expect(args.prompt).toBe("generate prompt");
+    expect(args.messages).toBeUndefined();
+    expect(JSON.stringify(args)).not.toContain("cacheControl");
+  });
+
+  it("re-marks every step of a tools call even without a caller prepareStep", async () => {
+    await loadCatalog();
+    streamMock.mockReset();
+    emptyStream();
+    await collectStreamText({
+      model: {} as never,
+      modelId: getAnyTestModelForProvider("anthropic"),
+      system: "system",
+      prompt: "research prompt",
+      tools: { t: {} as never },
+    });
+    const args = streamMock.mock.calls[0][0] as {
+      messages?: Msg[];
+      prepareStep?: (o: { stepNumber: number; messages: Msg[] }) => Promise<{ messages?: Msg[] }>;
+    };
+    expect(hasBreakpoint(args.messages?.[0])).toBe(true);
+    expect(typeof args.prepareStep).toBe("function");
+    const step = await args.prepareStep?.({
+      stepNumber: 1,
+      messages: [
+        { role: "user", content: "research prompt" },
+        { role: "assistant", content: [{ type: "text", text: "calling" }] },
+      ],
+    });
+    expect(hasBreakpoint(step?.messages?.at(-1))).toBe(true);
+  });
 });
