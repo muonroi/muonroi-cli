@@ -771,6 +771,27 @@ export interface CouncilDegradedStep {
 }
 export type CouncilDegradedSink = (step: CouncilDegradedStep) => void;
 
+/**
+ * S1d — how the member tier policy treated flagship (catalog tier "premium")
+ * models on this run's panel. Members default to balanced/fast; a flagship
+ * member stays only on a user pin (roleModels), a leader-stated reason in the
+ * panel selection output, or when the pool has no cheaper model to keep the
+ * panel runnable. Written to the council trace only when a flagship was
+ * involved. The leader's own model is never subject to this policy.
+ */
+export interface CouncilPanelTierDecision {
+  /** "leader_selection": the leader's task-aware pick; "default_roster": the resolved fallback roster. */
+  source: "leader_selection" | "default_roster";
+  flagshipMembers: Array<{
+    model: string;
+    basis: "user_pin" | "leader_reason" | "no_cheaper_candidate";
+    /** The leader's stated `flagshipReason` (basis "leader_reason" only). */
+    reason?: string;
+  }>;
+  /** Flagship picks removed from the members; `replacedBy` absent = dropped without a replacement. */
+  excludedFlagship: Array<{ model: string; replacedBy?: string }>;
+}
+
 export interface CouncilMemoryRecord {
   topic: string;
   spec: ClarifiedSpec;
@@ -792,6 +813,8 @@ export interface CouncilMemoryRecord {
    * not degraded. Non-empty caps `confidence.level` at "low".
    */
   degraded?: CouncilDegradedStep[];
+  /** S1d — flagship member decisions; absent when no flagship model was involved. */
+  panelTierPolicy?: CouncilPanelTierDecision;
   stats: { calls: number; durationMs: number; phases: Array<{ name: string; durationMs: number }> };
   timestamp: string;
 }

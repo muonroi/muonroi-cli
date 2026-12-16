@@ -12,11 +12,12 @@
 
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
+import { logger } from "../utils/logger.js";
 import type { ModelRole } from "../utils/settings.js";
 import { reportDegraded } from "./degraded.js";
 import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
-import type { CouncilDegradedSink, CouncilLLM } from "./types.js";
+import type { CouncilDegradedSink, CouncilLLM, CouncilPanelTierDecision } from "./types.js";
 
 const ALL_ROLES: ModelRole[] = ["implement", "verify", "research"];
 
@@ -26,7 +27,104 @@ const SELECT_SYSTEM =
   "tier diversity, and match model strengths to what the task actually needs (e.g. a decision/analysis task " +
   "wants strong reasoners; a build task wants a coding-capable model plus a critical reviewer). " +
   'Return ONLY JSON: {"members":[{"model":"<exact id from the list>","why":"<short reason>"}]}. ' +
-  "Use exact model ids from the list; never invent an id.";
+  "Use exact model ids from the list; never invent an id. " +
+  // S1d — appended, not reworded: members are billed per call and the leader
+  // already runs on its own model, so the panel defaults to balanced/fast.
+  "Each model shows its catalog tier and price. Members are paid on every turn and you (the leader) already " +
+  "judge every round, so default to balanced/fast-tier members. Pick a premium (flagship) member only when this " +
+  'task genuinely needs it, and then add "flagshipReason":"<why this task needs a flagship member>" to that ' +
+  "member's entry — a premium pick without a flagshipReason is replaced by a cheaper model.";
+
+/**
+ * S1d — member tier policy. A flagship (catalog tier "premium") member stays
+ * only when the user pinned it (`pinned`, from roleModels), the leader gave a
+ * non-empty `flagshipReason` for it, or the pool has no cheaper model to keep
+ * the panel at two members. Any other flagship member is replaced, in its
+ * routing slot, by an unpicked balanced model, else fast, else untiered; with
+ * no replacement left it is dropped. Catalog-driven: tier comes from the pool
+ * (`buildCouncilCandidatePool` reads the catalog); an untiered model is never
+ * treated as flagship. `decision` is undefined when no flagship was involved.
+ */
+export function enforceMemberTierPolicy(
+  roster: ReadonlyArray<{ role: ModelRole; model: string }>,
+  pool: readonly CouncilCandidate[],
+  opts: {
+    pinned: ReadonlySet<string>;
+    source: CouncilPanelTierDecision["source"];
+    /** model id to the leader's `flagshipReason` from the panel selection output. */
+    leaderReasons?: ReadonlyMap<string, string>;
+  },
+): { roster: Array<{ role: ModelRole; model: string }>; decision?: CouncilPanelTierDecision } {
+  const tierOf = new Map(pool.map((c) => [c.model, c.tier]));
+  const isFlagship = (model: string) => tierOf.get(model) === "premium";
+  const flagshipMembers: CouncilPanelTierDecision["flagshipMembers"] = [];
+  const excludedIdx: number[] = [];
+  roster.forEach((r, i) => {
+    if (!isFlagship(r.model)) return;
+    if (opts.pinned.has(r.model)) {
+      flagshipMembers.push({ model: r.model, basis: "user_pin" });
+      return;
+    }
+    const reason = opts.leaderReasons?.get(r.model)?.trim();
+    if (reason) {
+      flagshipMembers.push({ model: r.model, basis: "leader_reason", reason });
+      return;
+    }
+    excludedIdx.push(i);
+  });
+  if (excludedIdx.length === 0) {
+    return {
+      roster: roster.map((r) => ({ ...r })),
+      decision: flagshipMembers.length > 0 ? { source: opts.source, flagshipMembers, excludedFlagship: [] } : undefined,
+    };
+  }
+
+  const rank = (tier?: string) => (tier === "balanced" ? 0 : tier === "fast" ? 1 : 2);
+  const used = new Set(roster.map((r) => r.model));
+  const replacements = pool
+    .filter((c) => !used.has(c.model) && c.tier !== "premium")
+    .map((c, order) => ({ c, order }))
+    .sort((a, b) => rank(a.c.tier) - rank(b.c.tier) || a.order - b.order)
+    .map((x) => x.c);
+
+  const slots: Array<{ role: ModelRole; model: string } | null> = roster.map((r) => ({ ...r }));
+  const replacedBy = new Map<number, string>();
+  for (const idx of excludedIdx) {
+    const next = replacements.shift();
+    if (next) {
+      slots[idx] = { role: roster[idx]!.role, model: next.model };
+      replacedBy.set(idx, next.model);
+    } else {
+      slots[idx] = null;
+    }
+  }
+  // Keep the panel runnable: re-admit dropped flagships (pick order) up to two members.
+  const readmitted = new Set<number>();
+  for (const idx of excludedIdx) {
+    if (slots.filter((r) => r !== null).length >= 2) break;
+    if (slots[idx] !== null) continue;
+    slots[idx] = { ...roster[idx]! };
+    readmitted.add(idx);
+    flagshipMembers.push({ model: roster[idx]!.model, basis: "no_cheaper_candidate" });
+  }
+  const excludedFlagship: CouncilPanelTierDecision["excludedFlagship"] = excludedIdx
+    .filter((idx) => !readmitted.has(idx))
+    .map((idx) => {
+      const by = replacedBy.get(idx);
+      return by ? { model: roster[idx]!.model, replacedBy: by } : { model: roster[idx]!.model };
+    });
+  return {
+    roster: slots.filter((r): r is { role: ModelRole; model: string } => r !== null),
+    decision: { source: opts.source, flagshipMembers, excludedFlagship },
+  };
+}
+
+/** USD per 1M tokens as " $in/$out per 1M tokens", or "" when the catalog has no price. */
+function priceLabel(c: CouncilCandidate): string {
+  if (typeof c.inputPrice !== "number" || typeof c.outputPrice !== "number") return "";
+  if (!Number.isFinite(c.inputPrice) || !Number.isFinite(c.outputPrice)) return "";
+  return ` $${c.inputPrice}/$${c.outputPrice} per 1M tokens`;
+}
 
 /**
  * Ask the leader to select a task-appropriate debate panel from `pool`.
@@ -41,6 +139,10 @@ export async function* selectTaskAwarePanel(opts: {
   llm: CouncilLLM;
   /** F3 — one `panel_select` entry per branch that keeps the default roster after a leader call. */
   onDegraded?: CouncilDegradedSink;
+  /** S1d — member models the user pinned (roleModels); a pinned flagship is kept as-is. */
+  pinnedModels?: ReadonlySet<string>;
+  /** S1d — receives the tier decision when a flagship model was involved, for the council trace. */
+  onTierDecision?: (decision: CouncilPanelTierDecision) => void;
 }): AsyncGenerator<StreamChunk, Array<{ role: ModelRole; model: string }> | null, unknown> {
   const { topic, pool, leaderModelId, llm, onDegraded } = opts;
   if (pool.length < 2) return null;
@@ -48,7 +150,7 @@ export async function* selectTaskAwarePanel(opts: {
   const poolList = pool
     .map(
       (c) =>
-        `- ${c.model}${c.tier ? ` [${c.tier}]` : ""}${c.provider ? ` (${c.provider})` : ""}: ${c.description.slice(0, 120)}`,
+        `- ${c.model}${c.tier ? ` [${c.tier}]` : ""}${c.provider ? ` (${c.provider})` : ""}${priceLabel(c)}: ${c.description.slice(0, 120)}`,
     )
     .join("\n");
   const prompt = `## Task\n${topic}\n\n## Available models\n${poolList}\n\nSelect the 2-4 models best suited to debate this task.`;
@@ -86,9 +188,9 @@ export async function* selectTaskAwarePanel(opts: {
     reportDegraded(onDegraded, "panel_select", new Error("leader returned no JSON object; kept the default roster"));
     return null;
   }
-  let parsed: { members?: Array<{ model?: unknown }> };
+  let parsed: { members?: Array<{ model?: unknown; flagshipReason?: unknown }> };
   try {
-    parsed = JSON.parse(match[0]) as { members?: Array<{ model?: unknown }> };
+    parsed = JSON.parse(match[0]) as { members?: Array<{ model?: unknown; flagshipReason?: unknown }> };
   } catch (err) {
     console.error(
       `[council/panel-select] leader selection JSON parse failed, keeping default roster: ${err instanceof Error ? err.message : String(err)}`,
@@ -100,9 +202,15 @@ export async function* selectTaskAwarePanel(opts: {
 
   const valid = new Set(pool.map((c) => c.model));
   const picked: string[] = [];
+  const leaderReasons = new Map<string, string>();
   for (const m of parsed.members ?? []) {
     const id = typeof m?.model === "string" ? m.model.trim() : "";
-    if (id && valid.has(id) && !picked.includes(id)) picked.push(id);
+    if (id && valid.has(id) && !picked.includes(id)) {
+      picked.push(id);
+      if (typeof m.flagshipReason === "string" && m.flagshipReason.trim()) {
+        leaderReasons.set(id, m.flagshipReason.trim());
+      }
+    }
     if (picked.length >= 4) break;
   }
   if (picked.length < 2) {
@@ -114,5 +222,16 @@ export async function* selectTaskAwarePanel(opts: {
   }
 
   // Roles are internal cost-tier routing slots (hidden from UI); assign cyclically.
-  return picked.map((model, i) => ({ role: ALL_ROLES[i % ALL_ROLES.length], model }));
+  const selected = picked.map((model, i) => ({ role: ALL_ROLES[i % ALL_ROLES.length], model }));
+  // S1d — members default to balanced/fast; a flagship needs a pin or a stated reason.
+  const { roster, decision } = enforceMemberTierPolicy(selected, pool, {
+    pinned: opts.pinnedModels ?? new Set<string>(),
+    source: "leader_selection",
+    leaderReasons,
+  });
+  if (decision) {
+    logger.info("orchestrator", "[council/panel-select] member tier policy applied", { leaderModelId, ...decision });
+    opts.onTierDecision?.(decision);
+  }
+  return roster;
 }

@@ -18,6 +18,7 @@ import { logger } from "../utils/logger.js";
 import {
   getCouncilExperienceMode,
   getCouncilLanguage,
+  getRoleModels,
   isCouncilCostAware,
   isCouncilMultiProviderPreferred,
 } from "../utils/settings.js";
@@ -44,7 +45,7 @@ import {
 import { INTENT_COPY, parseIntentAnswer } from "./intent-card.js";
 import { buildLaunchCard, cheapRunShape, EDIT_SPEC_OPTION_VALUE } from "./launch-card.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "./leader.js";
-import { selectTaskAwarePanel } from "./panel-select.js";
+import { enforceMemberTierPolicy, selectTaskAwarePanel } from "./panel-select.js";
 import { phaseDone, phaseStart } from "./phase-events.js";
 import { type PlanPhase, parsePlanMarkdown } from "./plan-artifact.js";
 import { runPlanExecution } from "./plan-execution.js";
@@ -1026,11 +1027,36 @@ export async function* runCouncil(
   // U3 — task-aware panel: let the leader read the task and pick which reachable
   // models should debate it, instead of the prompt-blind capability roster.
   // Fails open to the default roster on any provider/parse failure.
+  // S1d — members default to balanced/fast catalog tiers: a flagship member
+  // needs a user pin (roleModels) or a leader-stated reason; the decision is
+  // recorded on the council trace. The leader's own model is not affected.
+  const pinnedMembers = new Set(
+    (["implement", "verify", "research"] as const)
+      .map((role) => getRoleModels()[role])
+      .filter((m): m is string => typeof m === "string" && m.length > 0),
+  );
+  let panelTierDecision: import("./types.js").CouncilPanelTierDecision | undefined;
+  let panelPool: Awaited<ReturnType<typeof buildCouncilCandidatePool>> | undefined;
+  let leaderSelectedPanel = false;
   if (participants.length >= 2 && isTaskAwarePanelEnabled()) {
     try {
       const pool = await buildCouncilCandidatePool(participants);
-      const taskAware = yield* selectTaskAwarePanel({ topic, pool, leaderModelId, llm, onDegraded });
-      if (taskAware && taskAware.length >= 2) participants = taskAware;
+      panelPool = pool;
+      const taskAware = yield* selectTaskAwarePanel({
+        topic,
+        pool,
+        leaderModelId,
+        llm,
+        onDegraded,
+        pinnedModels: pinnedMembers,
+        onTierDecision: (d) => {
+          panelTierDecision = d;
+        },
+      });
+      if (taskAware && taskAware.length >= 2) {
+        participants = taskAware;
+        leaderSelectedPanel = true;
+      }
     } catch (err) {
       // Fail-open — keep the default roster, but never silently.
       logger.error("orchestrator", "[council] task-aware panel selection threw, keeping the default roster", {
@@ -1038,6 +1064,32 @@ export async function* runCouncil(
         error: describeError(err).message,
       });
       reportDegraded(onDegraded, "panel_select", err);
+    }
+  }
+  // S1d — the default roster (task-aware panel off, or its selection fell back:
+  // still reported "degraded" above) gets the same member tier policy; with no
+  // leader selection there is no leader reason, so only a pin keeps a flagship.
+  if (participants.length >= 2 && !leaderSelectedPanel) {
+    try {
+      const pool = panelPool ?? (await buildCouncilCandidatePool(participants));
+      const applied = enforceMemberTierPolicy(participants, pool, {
+        pinned: pinnedMembers,
+        source: "default_roster",
+      });
+      participants = applied.roster;
+      panelTierDecision = applied.decision;
+      if (applied.decision) {
+        logger.info("orchestrator", "[council] member tier policy applied to the default roster", {
+          leaderModelId,
+          ...applied.decision,
+        });
+      }
+    } catch (err) {
+      // Keep the roster as resolved; the policy is a cost guard, not a gate.
+      logger.error("orchestrator", "[council] member tier policy failed on the default roster, keeping it", {
+        leaderModelId,
+        error: describeError(err).message,
+      });
     }
   }
 
@@ -3040,6 +3092,7 @@ export async function* runCouncil(
       rounds: debateState.roundCount,
     },
     degraded: [...degraded],
+    ...(panelTierDecision ? { panelTierPolicy: panelTierDecision } : {}),
     stats: { calls: stats.calls, durationMs: Date.now() - stats.startMs, phases: stats.phases },
     timestamp: new Date().toISOString(),
   };

@@ -455,6 +455,9 @@ export interface CouncilCandidate {
   provider?: string;
   roles?: string[];
   description: string;
+  /** S1d — catalog USD per 1M input/output tokens, shown to the leader at panel selection. */
+  inputPrice?: number;
+  outputPrice?: number;
 }
 
 /**
@@ -477,6 +480,8 @@ export async function buildCouncilCandidatePool(
       provider: info?.provider ?? detectProviderForModel(modelId),
       roles: info?.roles,
       description: info?.description ?? "",
+      inputPrice: info?.inputPrice,
+      outputPrice: info?.outputPrice,
     });
   };
   for (const r of defaultRoster) add(r.model);
