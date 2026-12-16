@@ -132,7 +132,8 @@ rows from a prior process linger and a naive query mixes runs/modes.
 | `MUONROI_GATE_CEILING_RATIO` | `1.0` | soft warn ceiling = `contextWindow × ratio` (0<r≤1) |
 | `MUONROI_GATE_THROW_MAX_TOKENS` | `100000` est (~200k real) | absolute hard throw cap for eligible stages |
 | `MUONROI_INTERACTION_LOG_RETENTION_DAYS` | `14` | raise it before a long calibration window |
-| `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS` | `60000` | min gap between progress-only worker wakes per job; `0` = legacy wake on every progress; valid 0..600000 (questions and terminal notices always wake) |
+| `MUONROI_WAKE_ON_PROGRESS` | off | progress-only worker notices never wake the orchestrator (they are persisted and shown in the rail; the next wake or user turn sees them). Questions, unknown kinds, header-less or non-running worker blocks and terminal notices always wake. `=1` restores the debounced progress wake below. Evidence: session 63b5a05fece7, 10 progress-only wakes = $2.59 (18% of the orchestrator), the 60 s debounce deferred 0 |
+| `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS` | `60000` | only with `MUONROI_WAKE_ON_PROGRESS=1`: min gap between progress-only worker wakes per job; `0` = wake on every progress; valid 0..600000 |
 
 ### Ready-to-use agent prompt (measure the meter)
 

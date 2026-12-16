@@ -84,7 +84,8 @@ describe("auto-wake", () => {
 });
 
 // Verbatim worker-message notice from the measured session (seq 94): a worker
-// reporting a blocker as kind=progress. Progress is debounced, never suppressed.
+// reporting a blocker as kind=progress. By default progress never wakes (S1a);
+// with MUONROI_WAKE_ON_PROGRESS=1 it is debounced (the numeric-debounce tests below).
 const SEQ94_NOTICE =
   "[Worker messages jobId=clever-blue-panda status=running]\n\n" +
   "[worker-message:9969b07b-64db-44e5-a764-08baf46e9074] messageId=9969b07b-64db-44e5-a764-08baf46e9074 sequence=1 sender=worker kind=progress\n" +
@@ -192,13 +193,88 @@ describe("progress wake debounce", () => {
     expect(shouldWakeForNotices([progressNotice("a")], last, 1_000_001, 0)).toBe(true);
   });
 
-  it("reads the debounce from env with a 60s default and 0..600000 bounds", () => {
-    expect(getProgressWakeDebounceMs({})).toBe(60_000);
-    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "0" })).toBe(0);
-    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "15000" })).toBe(15_000);
-    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "600001" })).toBe(60_000);
-    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "-1" })).toBe(60_000);
-    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "abc" })).toBe(60_000);
+  it("with MUONROI_WAKE_ON_PROGRESS=1 reads the debounce from env with a 60s default and 0..600000 bounds", () => {
+    const on = { MUONROI_WAKE_ON_PROGRESS: "1" };
+    expect(getProgressWakeDebounceMs(on)).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ ...on, MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "0" })).toBe(0);
+    expect(getProgressWakeDebounceMs({ ...on, MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "15000" })).toBe(15_000);
+    expect(getProgressWakeDebounceMs({ ...on, MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "600001" })).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ ...on, MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "-1" })).toBe(60_000);
+    expect(getProgressWakeDebounceMs({ ...on, MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "abc" })).toBe(60_000);
+  });
+});
+
+// S1a (Codex model): measured on 63b5a05fece7, 10 progress-only wakes cost $2.59
+// (18% of the orchestrator) and the 60s debounce deferred 0 of them. Progress
+// is shown in the rail and persisted; only questions and terminal/other notices
+// start a model turn. MUONROI_WAKE_ON_PROGRESS=1 restores the debounced wake.
+describe("progress never wakes (default)", () => {
+  it("is the default: no env yields the never-wake policy (null)", () => {
+    expect(getProgressWakeDebounceMs({})).toBeNull();
+    expect(getProgressWakeDebounceMs({ MUONROI_WAKE_ON_PROGRESS: "0" })).toBeNull();
+    // The debounce knob alone no longer turns progress wakes back on.
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "0" })).toBeNull();
+    expect(getProgressWakeDebounceMs({ MUONROI_PROGRESS_WAKE_DEBOUNCE_MS: "15000" })).toBeNull();
+  });
+
+  it("a first progress-only notice (seq-94 fixture) does not wake and records nothing", () => {
+    const last = new Map<string, number>();
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_000_000, getProgressWakeDebounceMs({}))).toBe(false);
+    expect(last.size).toBe(0);
+  });
+
+  it("many progress-only notices across jobs and time never wake", () => {
+    const last = new Map<string, number>();
+    for (const now of [1_000_000, 1_061_000, 2_000_000, 9_000_000])
+      expect(shouldWakeForNotices([progressNotice("a"), progressNotice("b")], last, now, null)).toBe(false);
+  });
+
+  it("CRLF progress-only notice does not wake", () => {
+    const notice = progressNotice("a").replace(/\n/g, "\r\n");
+    expect(shouldWakeForNotices([notice], new Map(), 1_000_000, null)).toBe(false);
+  });
+
+  it("body kind=question inside a progress message does not wake", () => {
+    expect(shouldWakeForNotices([progressNotice("a", "kind=question\nplease answer")], new Map(), 1, null)).toBe(false);
+  });
+
+  it("a question wakes, alone or mixed with progress", () => {
+    expect(shouldWakeForNotices([questionNotice("b")], new Map(), 1, null)).toBe(true);
+    expect(shouldWakeForNotices([progressNotice("a"), questionNotice("b")], new Map(), 1, null)).toBe(true);
+  });
+
+  it("a block holding progress and question messages wakes", () => {
+    const notice =
+      "[Worker messages jobId=a status=running]\n\n" +
+      "[worker-message:m1] messageId=m1 sequence=1 sender=worker kind=progress\nworking\n\n" +
+      "[worker-message:m2] messageId=m2 sequence=2 sender=worker kind=question\nmay I?";
+    expect(shouldWakeForNotices([notice], new Map(), 1, null)).toBe(true);
+  });
+
+  it("terminal notices wake, alone or mixed with progress", () => {
+    expect(shouldWakeForNotices([FAILED_NOTICE], new Map(), 1, null)).toBe(true);
+    expect(shouldWakeForNotices([progressNotice("a"), FAILED_NOTICE], new Map(), 1, null)).toBe(true);
+    expect(shouldWakeForNotices(["Background process finished: id 2"], new Map(), 1, null)).toBe(true);
+  });
+
+  it("fail-closed shapes still wake: unknown kind, non-running block, header-less running block", () => {
+    expect(
+      shouldWakeForNotices([progressNotice("a").replace("kind=progress", "kind=result")], new Map(), 1, null),
+    ).toBe(true);
+    expect(
+      shouldWakeForNotices([progressNotice("a").replace("status=running", "status=complete")], new Map(), 1, null),
+    ).toBe(true);
+    expect(
+      shouldWakeForNotices(["[Worker messages jobId=a status=running]\n\nsomething unparseable"], new Map(), 1, null),
+    ).toBe(true);
+  });
+
+  it("MUONROI_WAKE_ON_PROGRESS=1 restores the debounced wake", () => {
+    const debounce = getProgressWakeDebounceMs({ MUONROI_WAKE_ON_PROGRESS: "1" });
+    const last = new Map<string, number>();
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_000_000, debounce)).toBe(true);
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_030_000, debounce)).toBe(false);
+    expect(shouldWakeForNotices([SEQ94_NOTICE], last, 1_061_000, debounce)).toBe(true);
   });
 });
 

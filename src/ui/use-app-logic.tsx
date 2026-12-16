@@ -5136,21 +5136,25 @@ export function useAppLogic(props: AppLogicProps) {
           // The callback half of "run it in the background": the agent ended
           // its turn instead of waiting, so the finished job starts the next one.
           if (isBackgroundAutoWakeEnabled() && !isProcessingRef.current) {
-            // Progress-only batches wake at most once per job per debounce window;
-            // questions and terminal notices always wake. A deferred notice is
-            // already persisted, so the next wake or user turn sees it.
-            if (
-              shouldWakeForNotices(notifications, lastProgressWakeRef.current, Date.now(), getProgressWakeDebounceMs())
-            ) {
+            // Progress-only batches never wake by default (MUONROI_WAKE_ON_PROGRESS=1
+            // restores a per-job debounce); questions and terminal notices always
+            // wake. An unwoken notice is already persisted, so the next wake or
+            // user turn sees it.
+            const progressDebounceMs = getProgressWakeDebounceMs();
+            if (shouldWakeForNotices(notifications, lastProgressWakeRef.current, Date.now(), progressDebounceMs)) {
               void processMessageRef.current(
                 buildBackgroundWakePrompt(notifications),
                 backgroundWakeLabel(notifications),
                 true,
               );
             } else {
-              logger.info("ui", "background wake deferred: progress debounce", {
-                jobIds: parseWakeNotices(notifications).progressJobIds,
-              });
+              logger.info(
+                "ui",
+                progressDebounceMs === null
+                  ? "background wake skipped: progress-only notices never wake"
+                  : "background wake deferred: progress debounce",
+                { jobIds: parseWakeNotices(notifications).progressJobIds },
+              );
             }
           }
         })

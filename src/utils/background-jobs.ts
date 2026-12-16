@@ -172,8 +172,16 @@ export function parseWakeNotices(notices: readonly string[]): ParsedWakeNotices 
   return out;
 }
 
-/** Progress-only wakes closer than this to the job's previous progress wake are deferred (0 = every progress wakes). */
-export function getProgressWakeDebounceMs(env: NodeJS.ProcessEnv = process.env): number {
+/**
+ * Progress-wake policy. Default `null`: a progress-only batch never wakes the
+ * orchestrator (Codex model) — measured on session 63b5a05fece7, 10 progress
+ * wakes cost $2.59 (18% of the orchestrator) and the 60s debounce deferred none.
+ * `MUONROI_WAKE_ON_PROGRESS=1` restores the debounced wake: progress closer than
+ * the returned ms to the job's previous progress wake is deferred (0 = every
+ * progress wakes), tuned by `MUONROI_PROGRESS_WAKE_DEBOUNCE_MS`.
+ */
+export function getProgressWakeDebounceMs(env: NodeJS.ProcessEnv = process.env): number | null {
+  if (env.MUONROI_WAKE_ON_PROGRESS?.trim() !== "1") return null;
   const DEFAULT_MS = 60_000;
   const raw = env.MUONROI_PROGRESS_WAKE_DEBOUNCE_MS?.trim();
   if (!raw || !/^\d+$/.test(raw)) return DEFAULT_MS;
@@ -183,25 +191,27 @@ export function getProgressWakeDebounceMs(env: NodeJS.ProcessEnv = process.env):
 
 /**
  * Whether a batch of consumed notices should start a model turn. Questions and
- * terminal/other notices always wake; progress wakes once per job per window.
- * The notices are already persisted, so a deferred progress notice is simply
- * seen on the next wake or user turn. Records `nowMs` per progress job on wake.
+ * terminal/other notices always wake. Progress never wakes when `debounceMs` is
+ * null (the default policy); otherwise it wakes once per job per window. The
+ * notices are already persisted, so an unwoken progress notice is simply seen on
+ * the next wake or user turn. Records `nowMs` per progress job on wake.
  */
 export function shouldWakeForNotices(
   notices: readonly string[],
   lastProgressWakeMs: Map<string, number>,
   nowMs: number,
-  debounceMs: number,
+  debounceMs: number | null,
 ): boolean {
   const parsed = parseWakeNotices(notices);
   const wake =
     parsed.terminalOrOther ||
     parsed.questionJobIds.length > 0 ||
-    debounceMs === 0 ||
-    parsed.progressJobIds.some((id) => {
-      const last = lastProgressWakeMs.get(id);
-      return last === undefined || nowMs - last >= debounceMs;
-    });
+    (debounceMs !== null &&
+      (debounceMs === 0 ||
+        parsed.progressJobIds.some((id) => {
+          const last = lastProgressWakeMs.get(id);
+          return last === undefined || nowMs - last >= debounceMs;
+        })));
   if (wake) for (const id of parsed.progressJobIds) lastProgressWakeMs.set(id, nowMs);
   return wake;
 }
