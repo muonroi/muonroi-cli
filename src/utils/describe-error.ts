@@ -31,8 +31,11 @@ const UNSAFE_KEY =
 
 type Fields = { message?: string; code?: string; type?: string; status?: number };
 
+/** A bare `Bearer <token>` — the shared redactor only matches it after `Authorization:`. */
+const BARE_BEARER = /\bBearer\s+(?!\*\*\*REDACTED)\S+/gi;
+
 function bounded(text: string): string {
-  const safe = redactor.redact(text);
+  const safe = redactor.redact(text).replace(BARE_BEARER, "Bearer ***REDACTED***");
   return safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS - 1)}…` : safe;
 }
 
@@ -110,7 +113,44 @@ function safeJson(value: unknown): string {
   }
 }
 
+/** `.message` of an internal failure, read without letting it throw again. */
+function internalMessage(e: unknown): string {
+  try {
+    return e instanceof Error ? e.message : typeof e;
+  } catch (_readErr) {
+    // The thrown value itself traps reads; log that fact without touching it.
+    logger.debug("orchestrator", "[describe-error] internal failure value is unreadable");
+    return "unreadable";
+  }
+}
+
+/** Last-resort description: never reads a property a hostile value could trap. */
+function tagOf(err: unknown): string {
+  try {
+    return Object.prototype.toString.call(err);
+  } catch (tagErr) {
+    // A Proxy can trap Symbol.toStringTag too.
+    logger.debug("orchestrator", "[describe-error] value tag unreadable", { error: internalMessage(tagErr) });
+    return "[unreadable error value]";
+  }
+}
+
+/**
+ * Never throws: a throwing getter or Proxy trap on the failure value must not
+ * escape a failure logger (recordCouncilProviderFailure calls this first).
+ */
 export function describeError(err: unknown): DescribedError {
+  try {
+    return describeUnsafe(err);
+  } catch (internal) {
+    logger.debug("orchestrator", "[describe-error] describing a failure value threw", {
+      error: internalMessage(internal),
+    });
+    return { message: tagOf(err) };
+  }
+}
+
+function describeUnsafe(err: unknown): DescribedError {
   if (err === null || err === undefined) return { message: String(err) };
   if (typeof err !== "object") return { message: bounded(String(err)) };
 

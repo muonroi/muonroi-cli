@@ -94,6 +94,43 @@ describe("describeError", () => {
     expect(describeError("plain failure")).toEqual({ message: "plain failure" });
   });
 
+  it("a throwing getter does not escape — falls back to the value's tag", () => {
+    const hostile = {
+      get message(): string {
+        throw new Error("getter boom");
+      },
+    };
+    let d: ReturnType<typeof describeError> | undefined;
+    expect(() => {
+      d = describeError(hostile);
+    }).not.toThrow();
+    expect(d).toEqual({ message: "[object Object]" });
+  });
+
+  it("a Proxy whose get trap throws does not escape", () => {
+    const proxy = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("proxy boom");
+        },
+      },
+    );
+    let d: ReturnType<typeof describeError> | undefined;
+    expect(() => {
+      d = describeError(proxy);
+    }).not.toThrow();
+    expect(typeof d?.message).toBe("string");
+    expect(d?.message.length).toBeGreaterThan(0);
+  });
+
+  it("redacts a bare Bearer token (no Authorization: prefix)", () => {
+    const d = describeError(new Error("upstream said: Bearer abcDEF1234567890xyz rejected"));
+    expect(d.message).not.toContain("abcDEF1234567890xyz");
+    expect(d.message).toContain("upstream said");
+    expect(d.message).toContain("rejected");
+  });
+
   it("undefined / null → a non-empty readable message", () => {
     expect(describeError(undefined)).toEqual({ message: "undefined" });
     expect(describeError(null)).toEqual({ message: "null" });
