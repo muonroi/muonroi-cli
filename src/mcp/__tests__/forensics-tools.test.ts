@@ -29,6 +29,7 @@ const fakeSummary = (id: string): CostForensicsSummary =>
     totalCacheRead: 0,
     totalCacheCreation: 0,
     totalCostUsd: 0.01,
+    totalCostUsdInclWorkers: 0.01,
     cacheHitRatio: 0,
     peakSingleCallInput: 100,
     peakSingleCallFresh: 100,

@@ -65,6 +65,7 @@ function summary(events: CostForensicsRow[]): CostForensicsSummary {
     totalCacheRead,
     totalCacheCreation,
     totalCostUsd: 0,
+    totalCostUsdInclWorkers: 0,
     cacheHitRatio: totalInput > 0 ? totalCacheRead / totalInput : 0,
     peakSingleCallInput: Math.max(0, ...events.map((e) => e.inputTokens)),
     peakSingleCallFresh: Math.max(0, ...events.map((e) => Math.max(0, e.inputTokens - e.cacheReadTokens))),

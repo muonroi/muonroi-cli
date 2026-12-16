@@ -265,6 +265,33 @@ function utcDays(fromMs: number, toMs: number): string[] {
   return days;
 }
 
+/**
+ * Cost-log rows (every process) stamped within [fromMs, toMs]. Detached workers
+ * run with persistSession:false, so this log is the only record of their spend.
+ * Unknown row fields are ignored.
+ */
+export function loadCostRows(fromMs: number, toMs: number, home?: string): FmCostRow[] {
+  const costRows: FmCostRow[] = [];
+  for (const day of utcDays(fromMs, toMs)) {
+    for (const e of reportRows<CostLogEntry>("cost", day, home)) {
+      if (e.ts < fromMs || e.ts > toMs) continue;
+      costRows.push({
+        ts: e.ts,
+        model: e.model,
+        callsite: e.callsite ?? "unknown",
+        usd: e.estimatedUsd ?? 0,
+        inputTokens: e.actualInputTokens ?? 0,
+        cachedInputTokens: e.cachedInputTokens ?? 0,
+        outputTokens: e.actualOutputTokens ?? 0,
+        iteration: e.iteration,
+        parentSessionId: e.parentSessionId,
+        delegationId: e.delegationId,
+      });
+    }
+  }
+  return costRows;
+}
+
 export async function collectFlowMetricsInput(
   db: RoDatabase,
   sessionId: string,
@@ -387,25 +414,7 @@ export async function collectFlowMetricsInput(
     )
     .all(new Date(fromMs).toISOString(), new Date(toMs).toISOString()) as FlowMetricsInput["usageEventsInRange"];
 
-  const costRows: FmCostRow[] = [];
-  for (const day of utcDays(fromMs, toMs)) {
-    for (const e of reportRows<CostLogEntry>("cost", day, home)) {
-      if (e.ts < fromMs || e.ts > toMs) continue;
-      const tagged = e as typeof e & { parentSessionId?: string; delegationId?: string };
-      costRows.push({
-        ts: e.ts,
-        model: e.model,
-        callsite: e.callsite ?? "unknown",
-        usd: e.estimatedUsd ?? 0,
-        inputTokens: e.actualInputTokens ?? 0,
-        cachedInputTokens: e.cachedInputTokens ?? 0,
-        outputTokens: e.actualOutputTokens ?? 0,
-        iteration: e.iteration,
-        parentSessionId: tagged.parentSessionId,
-        delegationId: tagged.delegationId,
-      });
-    }
-  }
+  const costRows = loadCostRows(fromMs, toMs, home);
 
   return {
     sessionId,

@@ -16,6 +16,8 @@ import { getDatabase } from "../storage/db.js";
 import { getSessionChain } from "../storage/index.js";
 import { selectSessionExperience } from "../storage/session-experience-store.js";
 import { redactSecrets } from "../utils/logger.js";
+import { loadCostRows } from "./flow-metrics.js";
+import { attributeWorkerCost } from "./flow-metrics-aggregate.js";
 import {
   collectForensicsDiagnostics,
   collectPreparedRequests,
@@ -43,6 +45,22 @@ export interface CostForensicsRow {
   providerOptionsShapeTruncated?: boolean;
 }
 
+/**
+ * Spend of detached background workers attributed to this session chain. They
+ * run with persistSession:false, so it lives only in the cost log (rows tagged
+ * `parentSessionId`), never in `usage_events`.
+ */
+export interface WorkerCostSummary {
+  usd: number;
+  /** Distinct job runs (delegationId); an untagged row counts as its own run. */
+  runs: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  /** Rows attributed by a parentSessionId tag. */
+  exactRows: number;
+  ambiguousUsd: number;
+}
+
 export interface CostForensicsSummary extends Partial<ForensicsDiagnostics> {
   snapshot?: { capturedAt: string; until: string; usageFrom: string | null; usageTo: string | null };
   usagePage?: { offset: number; returned: number; total: number; nextOffset: number | null };
@@ -56,6 +74,10 @@ export interface CostForensicsSummary extends Partial<ForensicsDiagnostics> {
   totalCacheRead: number;
   totalCacheCreation: number;
   totalCostUsd: number;
+  /** Detached worker spend from the cost log (not part of totalCostUsd). */
+  workerCost?: WorkerCostSummary;
+  /** totalCostUsd + workerCost.usd. */
+  totalCostUsdInclWorkers: number;
   cacheHitRatio: number;
   peakSingleCallInput: number;
   /** Largest recorded uncached usage event. Aggregated events do not prove a per-request context size. */
@@ -123,6 +145,54 @@ export function resolveSessionIds(prefix: string): string[] {
 export function collectCostForensics(sessionId: string, options: ForensicsOptions = {}): CostForensicsSummary {
   const until = forensicsCutoff(options);
   return getDatabase().transaction(() => collectSnapshot(sessionId, options, until))();
+}
+
+const WORKER_RANGE_PAD_MS = 15 * 60 * 1000;
+
+/** Cost-log rows tagged to this chain, up to the snapshot cutoff, minus calls usage_events already billed. */
+function collectWorkerCost(
+  chain: string[],
+  placeholders: string,
+  sessionCreatedAt: string,
+  usageFrom: string | null,
+  until: string,
+): WorkerCostSummary {
+  const db = getDatabase();
+  const chainStart = db
+    .prepare(`SELECT MIN(created_at) AS m FROM sessions WHERE id IN (${placeholders})`)
+    .get(...chain) as { m: string | null } | undefined;
+  const starts = [chainStart?.m, sessionCreatedAt, usageFrom]
+    .map((v) => (v ? Date.parse(v) : Number.NaN))
+    .filter(Number.isFinite);
+  const toMs = Date.parse(until);
+  const fromMs = (starts.length > 0 ? Math.min(...starts) : toMs) - WORKER_RANGE_PAD_MS;
+
+  const usageEventsInRange = db
+    .prepare(
+      `SELECT model, input_tokens AS inputTokens, created_at AS createdAt FROM usage_events WHERE created_at >= ? AND created_at <= ?`,
+    )
+    .all(new Date(fromMs).toISOString(), until) as Array<{ model: string; inputTokens: number; createdAt: string }>;
+  // Tagged rows only: untagged rows need delegation windows (see `usage flow-metrics`).
+  const attributed = attributeWorkerCost(loadCostRows(fromMs, toMs), usageEventsInRange, new Set(chain), [], []);
+
+  const runIds = new Set<string>();
+  let usd = 0;
+  let inputTokens = 0;
+  let cacheReadTokens = 0;
+  attributed.rows.forEach((r, i) => {
+    runIds.add(r.delegationId ?? `untagged:${i}`);
+    usd += r.usd;
+    inputTokens += r.inputTokens;
+    cacheReadTokens += r.cachedInputTokens;
+  });
+  return {
+    usd,
+    runs: runIds.size,
+    inputTokens,
+    cacheReadTokens,
+    exactRows: attributed.exactRows,
+    ambiguousUsd: attributed.ambiguousUsd,
+  };
 }
 
 function collectSnapshot(sessionId: string, options: ForensicsOptions, until: string): CostForensicsSummary {
@@ -215,6 +285,8 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
   }
   const cacheable = totalInput;
   const cacheHitRatio = cacheable > 0 ? totalCacheRead / cacheable : 0;
+  const totalCostUsd = totalCostMicros / 1_000_000;
+  const workerCost = collectWorkerCost(chain, placeholders, session.created_at, usageFrom, until);
   const usageOffset = options.usageOffset ?? 0;
   const page = options.usageOffset === undefined ? events : events.slice(usageOffset, usageOffset + 20);
 
@@ -236,7 +308,9 @@ function collectSnapshot(sessionId: string, options: ForensicsOptions, until: st
     totalOutput,
     totalCacheRead,
     totalCacheCreation,
-    totalCostUsd: totalCostMicros / 1_000_000,
+    totalCostUsd,
+    workerCost,
+    totalCostUsdInclWorkers: totalCostUsd + workerCost.usd,
     cacheHitRatio,
     peakSingleCallInput,
     peakSingleCallFresh,
@@ -322,6 +396,12 @@ export function printCostForensics(summary: CostForensicsSummary, opts: { json?:
       `(${formatNum(summary.peakSingleCallFresh)} fresh)`,
   );
   w(`Estimated cost:      $${summary.totalCostUsd.toFixed(4)}`);
+  if (summary.workerCost) {
+    const wc = summary.workerCost;
+    const readPct = formatPct(wc.inputTokens > 0 ? wc.cacheReadTokens / wc.inputTokens : 0);
+    w(`detached jobs: $${wc.usd.toFixed(2)} · ${wc.runs} runs · cache-read ${readPct} (cost log, not in usage events)`);
+    w(`total incl. detached jobs: $${summary.totalCostUsdInclWorkers.toFixed(2)}`);
+  }
   w(
     `Context interpretation: Cache-read tokens still occupy request context. Aggregated usage and failed requests require separate request/error evidence.`,
   );
