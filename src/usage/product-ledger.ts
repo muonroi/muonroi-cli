@@ -27,6 +27,8 @@ export interface CostMeta {
   actualInputTokens?: number;
   actualOutputTokens?: number;
   cachedInputTokens?: number;
+  /** Cache writes (provider-reported; absent when none were reported). */
+  cacheCreationTokens?: number;
   durationMs?: number;
 }
 

@@ -10,6 +10,7 @@ import {
 } from "../providers/runtime.js";
 import { generateTextStreamed } from "../providers/streamed-generate.js";
 import type { ModelInfo } from "../types/index.js";
+import { normalizeCacheUsage } from "../usage/cache-usage.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import { parseCompactionProposal } from "./compaction-proposal.js";
@@ -873,6 +874,10 @@ export function serializeConversation(messages: ModelMessage[]): string {
 export interface CompactionUsage {
   promptTokens: number;
   completionTokens: number;
+  /** Cache reads of the summary call(s); absent when the provider reported no cache field. */
+  cacheReadTokens?: number;
+  /** Cache writes of the summary call(s); absent when the provider reported none. */
+  cacheWriteTokens?: number;
 }
 
 export interface CompactionSummaryResult {
@@ -975,7 +980,17 @@ export function getBilledCompactionUsage(err: unknown): CompactionUsage {
   return billedUsageByError.get(err) ?? emptyUsage();
 }
 
-function readUsage(usage: unknown): CompactionUsage {
+/**
+ * Read a summary call's usage. Cache fields go through the shared normalizer
+ * (N1: this used to keep prompt/completion only, so every compaction row
+ * recorded 0 cache for every provider). Per-step usage is preferred for cache
+ * fields because the summed total drops raw provider fields.
+ */
+function readUsage(result: {
+  usage?: unknown;
+  steps?: Array<{ usage?: unknown; providerMetadata?: unknown }>;
+}): CompactionUsage {
+  const usage = result.usage;
   if (!isRecord(usage)) return { promptTokens: 0, completionTokens: 0 };
   const prompt =
     typeof usage.inputTokens === "number"
@@ -989,7 +1004,21 @@ function readUsage(usage: unknown): CompactionUsage {
       : typeof (usage as Record<string, unknown>).completionTokens === "number"
         ? (usage as { completionTokens: number }).completionTokens
         : 0;
-  return { promptTokens: prompt, completionTokens: completion };
+  const caches = result.steps?.length
+    ? result.steps.map((s) => normalizeCacheUsage(s.usage, s.providerMetadata))
+    : [normalizeCacheUsage(usage)];
+  const out: CompactionUsage = { promptTokens: prompt, completionTokens: completion };
+  const read = sumDefinedTokens(caches.map((c) => c.cacheReadTokens));
+  const write = sumDefinedTokens(caches.map((c) => c.cacheWriteTokens));
+  if (read !== undefined) out.cacheReadTokens = read;
+  if (write !== undefined) out.cacheWriteTokens = write;
+  return out;
+}
+
+/** Sum of the defined values; undefined when none is defined (unknown ≠ 0). */
+function sumDefinedTokens(values: Array<number | undefined>): number | undefined {
+  const present = values.filter((v): v is number => v !== undefined);
+  return present.length > 0 ? present.reduce((a, b) => a + b, 0) : undefined;
 }
 
 async function summarizeConversation(
@@ -1065,7 +1094,7 @@ async function summarizeConversation(
     });
 
   const first = await attempt(outputParam);
-  let usage = readUsage(first.usage);
+  let usage = readUsage(first);
   try {
     assertUsableCompactionSummary(modelId, first, usage.completionTokens, outputParam.maxOutputTokens);
     return { summary: first.text.trim(), usage };
@@ -1098,9 +1127,9 @@ async function summarizeConversation(
       attachBilledCompactionUsage(retryErr, usage);
       throw retryErr;
     }
-    usage = addUsage(usage, readUsage(second.usage));
+    usage = addUsage(usage, readUsage(second));
     try {
-      assertUsableCompactionSummary(modelId, second, readUsage(second.usage).completionTokens, wider);
+      assertUsableCompactionSummary(modelId, second, readUsage(second).completionTokens, wider);
     } catch (secondErr) {
       attachBilledCompactionUsage(secondErr, usage);
       throw secondErr;
@@ -1170,10 +1199,15 @@ function emptyUsage(): CompactionUsage {
 }
 
 function addUsage(a: CompactionUsage, b: CompactionUsage): CompactionUsage {
-  return {
+  const out: CompactionUsage = {
     promptTokens: a.promptTokens + b.promptTokens,
     completionTokens: a.completionTokens + b.completionTokens,
   };
+  const read = sumDefinedTokens([a.cacheReadTokens, b.cacheReadTokens]);
+  const write = sumDefinedTokens([a.cacheWriteTokens, b.cacheWriteTokens]);
+  if (read !== undefined) out.cacheReadTokens = read;
+  if (write !== undefined) out.cacheWriteTokens = write;
+  return out;
 }
 
 export async function generateCompactionSummary(

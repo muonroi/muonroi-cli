@@ -44,6 +44,9 @@ let replyFor: (body: string) => StubReply = () => ({
   completion: 20,
 });
 
+// The stub wire carries no cache field, so @ai-sdk/openai-compatible reports
+// cacheRead 0 (index.mjs:68) and compaction usage now carries it (N1) — the same
+// 0 the message path records for this provider.
 function sse(reply: StubReply): string {
   const chunks: unknown[] = [];
   if (reply.reasoning) chunks.push({ choices: [{ index: 0, delta: { reasoning_content: reply.reasoning } }] });
@@ -154,7 +157,11 @@ describe("compaction reasoning control (StepFun step-3.7-flash)", () => {
     expect((caught as CompactionSummaryRejectedError).reason).toBe("empty");
     // Both the first attempt and the one wider retry were billed.
     expect(bodies).toHaveLength(2);
-    expect(getBilledCompactionUsage(caught)).toEqual({ promptTokens: 6_000, completionTokens: 8_192 });
+    expect(getBilledCompactionUsage(caught)).toEqual({
+      promptTokens: 6_000,
+      completionTokens: 8_192,
+      cacheReadTokens: 0,
+    });
   });
 
   // Session c2fda568be6b (2026-11-06 07:11:56Z): "compaction summary rejected
@@ -185,7 +192,7 @@ describe("compaction reasoning control (StepFun step-3.7-flash)", () => {
     expect(result.summary).toContain("retried summary");
     expect(bodies).toHaveLength(2);
     expect(Number(bodies[1]?.max_tokens)).toBeGreaterThan(Number(bodies[0]?.max_tokens));
-    expect(result.usage).toEqual({ promptTokens: 6_000, completionTokens: 10_692 });
+    expect(result.usage).toEqual({ promptTokens: 6_000, completionTokens: 10_692, cacheReadTokens: 0 });
   });
 
   it("no retry when the model is already at its declared output ceiling", () => {
@@ -213,7 +220,11 @@ describe("compaction reasoning control (StepFun step-3.7-flash)", () => {
     // history half + prefix half + the prefix half's one wider retry.
     expect(bodies).toHaveLength(3);
     expect(caught).toBeInstanceOf(CompactionSummaryRejectedError);
-    expect(getBilledCompactionUsage(caught)).toEqual({ promptTokens: 4_000, completionTokens: 4_396 });
+    expect(getBilledCompactionUsage(caught)).toEqual({
+      promptTokens: 4_000,
+      completionTokens: 4_396,
+      cacheReadTokens: 0,
+    });
   });
 
   it("errors with no billed usage report zero (provider threw before any usage)", () => {

@@ -51,6 +51,12 @@ export interface StreamedGenerateResult {
   usage?: StreamedUsage;
   finishReason?: string;
   toolCalls: Array<{ toolName: string; input?: unknown; result?: unknown }>;
+  /**
+   * Per-step usage + providerMetadata from `finish-step` parts. The final
+   * `totalUsage` is a sum that drops the provider's raw usage object (ai
+   * addLanguageModelUsage), so raw-only cache fields are readable only here.
+   */
+  steps?: Array<{ usage?: StreamedUsage; providerMetadata?: unknown }>;
 }
 
 export async function generateTextStreamed(args: StreamedGenerateArgs): Promise<StreamedGenerateResult> {
@@ -80,6 +86,7 @@ export async function generateTextStreamed(args: StreamedGenerateArgs): Promise<
   let finishReason: string | undefined;
   const toolCalls: Array<{ toolName: string; input?: unknown; result?: unknown }> = [];
   const byId = new Map<string, { toolName: string; input?: unknown; result?: unknown }>();
+  const steps: Array<{ usage?: StreamedUsage; providerMetadata?: unknown }> = [];
 
   for await (const part of result.fullStream) {
     switch (part.type) {
@@ -102,6 +109,11 @@ export async function generateTextStreamed(args: StreamedGenerateArgs): Promise<
         if (tc) tc.result = p.output;
         break;
       }
+      case "finish-step": {
+        const p = part as { usage?: StreamedUsage; providerMetadata?: unknown };
+        steps.push({ usage: p.usage, providerMetadata: p.providerMetadata });
+        break;
+      }
       case "finish": {
         const p = part as { totalUsage?: StreamedUsage; usage?: StreamedUsage; finishReason?: string };
         usage = p.totalUsage ?? p.usage;
@@ -117,5 +129,5 @@ export async function generateTextStreamed(args: StreamedGenerateArgs): Promise<
     }
   }
 
-  return { text, reasoningText: reasoningText || undefined, usage, finishReason, toolCalls };
+  return { text, reasoningText: reasoningText || undefined, usage, finishReason, toolCalls, steps };
 }

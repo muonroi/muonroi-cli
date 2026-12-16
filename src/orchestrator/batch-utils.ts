@@ -1,6 +1,7 @@
 import { convertToBase64 } from "@ai-sdk/provider-utils";
 import type { ModelMessage } from "ai";
 import type { ToolCall, ToolResult } from "../types/index";
+import { normalizeCacheUsage } from "../usage/cache-usage.js";
 import type {
   BatchChatCompletionRequest,
   BatchChatCompletionResponse,
@@ -210,13 +211,18 @@ export function getBatchUsage(response: BatchChatCompletionResponse): ProcessMes
   const outputTokens = asNumber(usage?.output_tokens) ?? asNumber(usage?.completion_tokens);
   const totalTokens = asNumber(usage?.total_tokens) ?? sumDefined(inputTokens, outputTokens);
   const u = usage as Record<string, unknown> | undefined;
+  // Batch responses carry the provider's raw usage: run it through the shared
+  // normalizer as `raw` so every documented field is read (N5: OpenAI/xAI/Z.ai
+  // `prompt_tokens_details.cached_tokens`, Responses `input_tokens_details.*`,
+  // StepFun top-level `cached_tokens` were previously missed here).
+  const cache = normalizeCacheUsage({ raw: usage });
   return {
     inputTokens,
     outputTokens,
     totalTokens,
     costUsdTicks: asNumber(usage?.cost_in_usd_ticks),
-    cacheReadTokens: asNumber(u?.cache_read_input_tokens) ?? asNumber(u?.prompt_cache_hit_tokens),
-    cacheCreationTokens: asNumber(u?.cache_creation_input_tokens),
+    cacheReadTokens: cache.cacheReadTokens,
+    cacheCreationTokens: cache.cacheWriteTokens,
     // Phase C1: DeepSeek's batch API reports a cache-miss split alongside the
     // hit count. Surface it so downstream cost attribution can charge cached
     // vs. non-cached input at the right rate.

@@ -185,6 +185,7 @@ import { getCompactionFocus } from "./compact-request.js";
 import {
   buildMechanicalCompactionStub,
   type CompactionSettings,
+  type CompactionUsage,
   createCompactionSummaryMessage,
   DEFAULT_KEEP_RECENT_TOKENS,
   DEFAULT_RESERVE_TOKENS,
@@ -1687,8 +1688,13 @@ export class Agent {
           messageSeq: lastSeqForEvent,
         });
       }
-    } catch {
+    } catch (err) {
       // best-effort: do not let sidechannel failures interrupt usage recording
+      logger.debug("orchestrator", "recordUsage: agent-mode usage sidechannel emit failed", {
+        source,
+        model,
+        error: (err as Error)?.message,
+      });
     }
     // Update status bar token counters + provider/model + cache metrics + cost
     const prev = statusBarStore.getState();
@@ -1756,7 +1762,13 @@ export class Agent {
       systemChars: breakdown?.systemChars,
       promptChars: breakdown?.messagesChars,
       breakdown,
-    }).catch(() => undefined);
+    }).catch((err: unknown) => {
+      logger.warn("orchestrator", "recordUsage: cost-log append failed", {
+        source,
+        model,
+        error: (err as Error)?.message,
+      });
+    });
     // Don't clear breakdown — onStepFinish fires recordUsage per step within
     // the same streamText call, and they all share the same prompt structure.
     // It is overwritten on the next streamText setup, which is the right scope.
@@ -3286,14 +3298,24 @@ export class Agent {
           state: { surfacedIds, timestamp },
           nextPromptMeta: { trigger: "auto-compact", cwd: this.bash.getCwd(), tenantId: getTenantId() },
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          // Fire-and-forget: a stale-suggestion notice must not block compaction.
+          logger.debug("orchestrator", "[compactForContext] EE promptStale failed", {
+            sessionId: this.session?.id,
+            error: (err as Error)?.message,
+          });
+        });
     }
 
     // Emit pre-compact transcript snapshot so lessons survive the rewrite.
     try {
       emitTranscriptToDisk(this.messages, this.session?.id ?? null, "cli-compact", this.bash.getCwd());
-    } catch {
-      /* fail-open */
+    } catch (err) {
+      // Fail-open: the snapshot is for lesson extraction; compaction proceeds without it.
+      logger.warn("orchestrator", "[compactForContext] pre-compact transcript snapshot failed", {
+        sessionId: this.session?.id,
+        error: (err as Error)?.message,
+      });
     }
 
     const preCompactInput: PreCompactHookInput = {
@@ -3302,7 +3324,12 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(preCompactInput, signal).catch(() => {});
+    await this.fireHook(preCompactInput, signal).catch((err: unknown) => {
+      logger.warn("orchestrator", "[compactForContext] PreCompact hook failed", {
+        sessionId: this.session?.id,
+        error: (err as Error)?.message,
+      });
+    });
 
     const keptSeqs = preparation.keptMessages.map((m) => this.messageSeqs[this.messages.indexOf(m)] ?? null);
     const firstKeptSeq = keptSeqs.find((seq): seq is number => seq !== null) ?? getNextMessageSequence(this.session.id);
@@ -3316,7 +3343,12 @@ export class Agent {
           | { parent_session_id: string | null }
           | undefined;
         return !!row?.parent_session_id;
-      } catch {
+      } catch (err) {
+        // Unknown parentage is treated as a top-level session.
+        logger.warn("orchestrator", "[compactForContext] sub-session lookup failed; treating as top-level", {
+          sessionId: this.session?.id,
+          error: (err as Error)?.message,
+        });
         return false;
       }
     })();
@@ -3372,7 +3404,7 @@ export class Agent {
     // compaction attempt THIS session does not re-attempt a model already
     // known to be doomed — it goes straight to the next step in the chain.
     let summary: string;
-    let compactUsage: { promptTokens: number; completionTokens: number };
+    let compactUsage: CompactionUsage;
     let summaryModelId = compactModelId;
     let usedMechanicalSummary = false;
     const sessionIdForCooldown = this.session.id;
@@ -3402,7 +3434,12 @@ export class Agent {
         const billed = getBilledCompactionUsage(err);
         if (billed.promptTokens > 0 || billed.completionTokens > 0) {
           this.recordUsage(
-            { inputTokens: billed.promptTokens, outputTokens: billed.completionTokens },
+            {
+              inputTokens: billed.promptTokens,
+              outputTokens: billed.completionTokens,
+              cacheReadTokens: billed.cacheReadTokens,
+              cacheCreationTokens: billed.cacheWriteTokens,
+            },
             "compaction",
             modelId,
           );
@@ -3417,6 +3454,8 @@ export class Agent {
             iteration: this._compactionStats.count + 1,
             actualInputTokens: billed.promptTokens,
             actualOutputTokens: billed.completionTokens,
+            cachedInputTokens: billed.cacheReadTokens,
+            cacheCreationTokens: billed.cacheWriteTokens,
             durationMs: Date.now() - compactStartedAt,
           }).catch((logErr: unknown) => {
             logger.warn("orchestrator", "[compactForContext] cost-log append for rejected summary failed", {
@@ -3480,7 +3519,12 @@ export class Agent {
     // or unchanged from `compactModelId` when the mechanical stub was used,
     // where `compactUsage` is zero anyway so the id barely matters).
     this.recordUsage(
-      { inputTokens: compactUsage.promptTokens, outputTokens: compactUsage.completionTokens },
+      {
+        inputTokens: compactUsage.promptTokens,
+        outputTokens: compactUsage.completionTokens,
+        cacheReadTokens: compactUsage.cacheReadTokens,
+        cacheCreationTokens: compactUsage.cacheWriteTokens,
+      },
       "compaction",
       summaryModelId,
     );
@@ -3500,6 +3544,8 @@ export class Agent {
       iteration: this._compactionStats.count + 1,
       actualInputTokens: compactUsage.promptTokens,
       actualOutputTokens: compactUsage.completionTokens,
+      cachedInputTokens: compactUsage.cacheReadTokens,
+      cacheCreationTokens: compactUsage.cacheWriteTokens,
       durationMs: Date.now() - compactStartedAt,
     }).catch((logErr: unknown) => {
       logger.warn("orchestrator", "[compactForContext] cost-log append for compaction failed", {
@@ -3681,7 +3727,13 @@ export class Agent {
         },
         AbortSignal.timeout(1500),
       )
-      .catch(() => {});
+      .catch((err: unknown) => {
+        // Fail-open: the checkpoint is already persisted locally; EE recall is a bonus.
+        logger.debug("orchestrator", "[compactForContext] EE checkpoint extract failed", {
+          sessionId: this.session?.id,
+          error: (err as Error)?.message,
+        });
+      });
 
     // Mark as surfaced for prompt-stale reconciliation (per plan Phase 1).
     updateLastSurfacedState([`compact-checkpoint-${this._compactionStats.count + 1}`]);
@@ -3715,7 +3767,12 @@ export class Agent {
       session_id: this.session?.id,
       cwd: this.bash.getCwd(),
     };
-    await this.fireHook(postCompactInput, signal).catch(() => {});
+    await this.fireHook(postCompactInput, signal).catch((err: unknown) => {
+      logger.warn("orchestrator", "[compactForContext] PostCompact hook failed", {
+        sessionId: this.session?.id,
+        error: (err as Error)?.message,
+      });
+    });
 
     // Interaction log: compaction
     try {
@@ -3737,8 +3794,12 @@ export class Agent {
           },
         });
       }
-    } catch {
-      /* fail-open */
+    } catch (err) {
+      // Fail-open: logInteraction is itself fail-open; this guards the data assembly.
+      logger.warn("orchestrator", "[compactForContext] compaction interaction log failed", {
+        sessionId: this.session?.id,
+        error: (err as Error)?.message,
+      });
     }
 
     this._compactedThisTurn = true;
