@@ -19,7 +19,7 @@ import {
   syncTaskPhaseOnPlan,
   syncTaskPhaseOnVerifyPass,
 } from "./phase-sync.js";
-import { type PlanCouncilOpts, type RunPerspectiveFn, runPlanCouncil } from "./plan-council.js";
+import { type PlanCouncilOpts, type PlanCouncilResult, type RunPerspectiveFn, runPlanCouncil } from "./plan-council.js";
 import { runTaskShip } from "./ship-bridge.js";
 import type { FlowPhase } from "./types.js";
 import { readState, readWorkflowKind, setStateField } from "./workflow-engine.js";
@@ -42,6 +42,8 @@ export interface LoopHostContext {
   commitMessage?: string;
   runDebate?: PlanCouncilOpts["runDebate"];
   abortSignal?: AbortSignal;
+  /** Output of plan:post — this call's plan-council result (F3 N4: callers read it instead of re-parsing disk). */
+  planCouncilResult?: PlanCouncilResult;
 }
 
 export interface LoopPointResult {
@@ -217,6 +219,7 @@ export class FlowLoopHost {
         });
         throw error;
       }
+      ctx.planCouncilResult = council;
       logFlowNativeEvent(ctx.sessionId ?? "flow-native", {
         phase: ctx.phase ?? readState(ctx.cwd).phase,
         depth: ctx.depth,

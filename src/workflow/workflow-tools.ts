@@ -661,7 +661,13 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         const reviewResult = await host.firePoint("plan-review:post", ctx);
         // F3 — a degraded council is never admission: not even by settlement on
         // this call. The rerun decides; settlement stays with healthy rounds.
-        const degradedReview = buildFlowStatusPayload(cwd, reviewDepth).review.degraded;
+        // N4 — from THIS call's plan:post result, never from PLAN-VERIFY on disk
+        // (a path that writes no PLAN-VERIFY would otherwise echo a stale one).
+        const councilOutcome = ctx.planCouncilResult;
+        const degradedReview =
+          councilOutcome?.verdict === "degraded"
+            ? { phases: councilOutcome.degraded?.phases ?? [], rerunRequired: true as const }
+            : null;
         // F3 I2 — it reviewed nothing, so it does not spend the review allowance:
         // refund the reservation and count it against the degraded-rerun cap
         // instead. Once per council job (a revalidation of a degraded council is
@@ -709,14 +715,16 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
             ? {
                 degraded: degradedReview,
                 degradedReruns: { count: reviewBudget.degradedReruns ?? 0, cap: degradedRerunCap() },
-                ...(degradedCapHit ? { nextAction: "stop_and_report" } : {}),
+                ...(degradedCapHit || reviewBudget.used >= reviewBudget.max ? { nextAction: "stop_and_report" } : {}),
                 message:
                   `DEGRADED: ${degradedReview.phases.join(", ")} — the council's leader control steps fell back to defaults, ` +
-                  "so its verdict is not plan admission (planVerified stays false). Its concerns are information only; " +
-                  "the review allowance was not spent. " +
+                  "so its verdict is not plan admission (planVerified stays false). Its concerns are information only. " +
+                  // N3 — the advice must match nextAction.
                   (degradedCapHit
                     ? `Degraded-council cap reached (${reviewBudget.degradedReruns}/${degradedRerunCap()}): stop and report that the council leader is failing; do not settle or execute.`
-                    : "Rerun required: start a fresh flow_plan_review once the leader provider is healthy."),
+                    : reviewBudget.used >= reviewBudget.max
+                      ? `The review allowance is spent (${reviewBudget.used}/${reviewBudget.max}): stop and report — no further council is bought, and a degraded review cannot settle the plan.`
+                      : "The review allowance was not spent. Rerun required: start a fresh flow_plan_review once the leader provider is healthy."),
               }
             : {}),
         });
@@ -794,7 +802,19 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         if (deliverable?.refusals.length) effectivePassed = false;
       }
       const deliverableConcerns = deliverable?.refusals ?? [];
-      if (effectivePassed && depth !== "quick") {
+      // F3 — a degraded verify council returns revise on every call and
+      // flow_verify had no council attempt cap, so repeated degraded councils
+      // would be paid for without any chance of a pass. At the degraded-rerun
+      // cap no further verify council is bought: the verify fails and main is
+      // told to stop and report.
+      let verifyDegradedStop = false;
+      if (effectivePassed && depth !== "quick" && (reviewBudget.degradedVerifyRuns ?? 0) >= degradedRerunCap()) {
+        effectivePassed = false;
+        verifyDegradedStop = true;
+        councilConcerns = [
+          `Verify council came back DEGRADED ${reviewBudget.degradedVerifyRuns} time(s) in this request (cap ${degradedRerunCap()}); no further verify council is bought. Stop and report the failing council leader steps.`,
+        ];
+      } else if (effectivePassed && depth !== "quick") {
         try {
           const diff = readImplementationDiff(cwd);
           let workerEvidence = "";
@@ -823,6 +843,10 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
           if (!council.skipped && council.verdict !== "pass") {
             effectivePassed = false;
             councilConcerns = council.concerns;
+          }
+          if (council.verdictSource === "degraded") {
+            reviewBudget.degradedVerifyRuns = (reviewBudget.degradedVerifyRuns ?? 0) + 1;
+            verifyDegradedStop = reviewBudget.degradedVerifyRuns >= degradedRerunCap();
           }
         } catch (err) {
           // Fail OPEN — a council wiring failure must not block a genuinely-passing verify;
@@ -864,6 +888,12 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
         phase: effectivePassed ? "review" : "debug",
         passed: effectivePassed,
         councilConcerns,
+        ...(verifyDegradedStop
+          ? {
+              degradedVerifyRuns: { count: reviewBudget.degradedVerifyRuns ?? 0, cap: degradedRerunCap() },
+              nextAction: "stop_and_report",
+            }
+          : {}),
         ...(deliverableConcerns.length
           ? {
               deliverableRefusals: deliverableConcerns,

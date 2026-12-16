@@ -125,9 +125,13 @@ type Chunk = {
   councilQuestion?: { phase?: string; options: Array<{ label: string; description: string }>; defaultIndex: number };
 };
 
-async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: boolean } = {}) {
+async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: boolean; answer?: string } = {}) {
   const { runCouncil } = await import("../index.js");
   const onCouncilRecord = vi.fn(async (_record: CouncilMemoryRecord) => {});
+  const onPostDebateAction = vi.fn();
+  const paidCalls = () =>
+    llm.generate.mock.calls.length + llm.debate.mock.calls.length + llm.research.mock.calls.length;
+  let callsAtCard = -1;
   const chunks: Chunk[] = [];
   const gen = runCouncil(
     "Should we use gRPC internally?",
@@ -135,13 +139,16 @@ async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: bo
     [],
     opts.postDebate ? "f3-session" : undefined,
     llm,
-    vi.fn(async () => "save_exit"),
+    vi.fn(async () => {
+      callsAtCard = paidCalls();
+      return opts.answer ?? "save_exit";
+    }),
     vi.fn(async () => true),
     async function* () {
       yield { type: "done" };
     },
     opts.postDebate
-      ? { skipClarification: true, suppressPreDebateCards: true, onCouncilRecord }
+      ? { skipClarification: true, suppressPreDebateCards: true, onCouncilRecord, onPostDebateAction }
       : { skipClarification: true, suppressPreDebateCards: true, suppressPostDebate: true, onCouncilRecord },
   );
   let step = await gen.next();
@@ -150,7 +157,13 @@ async function runOnce(llm: ReturnType<typeof buildLLM>, opts: { postDebate?: bo
     step = await gen.next();
   }
   expect(onCouncilRecord).toHaveBeenCalledTimes(1);
-  return { record: onCouncilRecord.mock.calls[0]![0] as CouncilMemoryRecord, chunks };
+  return {
+    record: onCouncilRecord.mock.calls[0]![0] as CouncilMemoryRecord,
+    chunks,
+    callsAtCard,
+    callsAtEnd: paidCalls(),
+    postDebateAction: onPostDebateAction.mock.calls.at(-1)?.[0] as string | undefined,
+  };
 }
 
 describe("F3 — degraded council record", () => {
@@ -251,19 +264,47 @@ describe("F3 — degraded council record", () => {
     expect(visibleOf(chunks)).toContain("RECOVERED: research_need");
   });
 
-  it("I5: a degraded run pins a re-run default and never claims density stayed at 0", async () => {
-    const { record, chunks } = await runOnce(buildLLM({ panelSelectError: new Error("insufficient_quota") }), {
-      postDebate: true,
-    });
+  it("I5: a degraded run defaults to an honest Stop, offers no implement and spends no paid call after the card", async () => {
+    // Empty submit = "take the card's default".
+    const { record, chunks, callsAtCard, callsAtEnd, postDebateAction } = await runOnce(
+      buildLLM({ panelSelectError: new Error("insufficient_quota") }),
+      { postDebate: true, answer: "" },
+    );
     expect(record.confidence.level).toBe("low");
     // Precondition for the regression: grounding itself is not low.
     expect(record.confidence.evidenceDensity).toBeGreaterThanOrEqual(0.3);
     const card = chunks.find((c) => c.type === "council_question" && c.councilQuestion?.phase === "post-debate");
     expect(card).toBeDefined();
-    const q = card!.councilQuestion!;
-    expect(q.options[q.defaultIndex]!.label).toContain("Re-run");
-    expect(q.options[q.defaultIndex]!.description).toContain("DEGRADED: panel_select");
+    const q = card!.councilQuestion as unknown as {
+      options: Array<{ label: string; description: string; value: string }>;
+      defaultIndex: number;
+    };
+    const def = q.options[q.defaultIndex]!;
+    expect(def.label).toBe("Stop — council degraded; rerun /council later");
+    expect(def.value).toBe("save_exit");
+    expect(def.description).toContain("DEGRADED: panel_select");
+    expect(q.options.some((o) => o.value === "implement")).toBe(false);
+    expect(q.options.filter((o) => o.value === "save_exit")).toHaveLength(1);
     expect(q.options.some((o) => o.label.startsWith("Raise confidence"))).toBe(false);
     expect(q.options.map((o) => o.description).join(" ")).not.toContain("evidence density stayed at 0");
+    // The default does what it says: stop, with no further paid model call.
+    expect(postDebateAction).toBe("save_exit");
+    expect(callsAtCard).toBeGreaterThan(0);
+    expect(callsAtEnd).toBe(callsAtCard);
+  });
+
+  it("I5: a typed 'implement' on a degraded run is refused without a paid planner call", async () => {
+    const { callsAtCard, callsAtEnd, postDebateAction, chunks } = await runOnce(
+      buildLLM({ panelSelectError: new Error("insufficient_quota") }),
+      { postDebate: true, answer: "implement" },
+    );
+    expect(postDebateAction).toBe("save_exit");
+    expect(callsAtEnd).toBe(callsAtCard);
+    expect(
+      chunks
+        .filter((c) => c.type === "content")
+        .map((c) => c.content ?? "")
+        .join(""),
+    ).toContain("implement is unavailable for a degraded council");
   });
 });

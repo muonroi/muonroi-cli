@@ -245,3 +245,19 @@ describe("buildPostPlanCard", () => {
     });
   });
 });
+
+describe("F3 N1 — degraded council: no paid redraft offered", () => {
+  it("offers Save only, defaults to it, and says rerun (not a plan defect)", () => {
+    const card = buildPostPlanCard({
+      planPath: ".planning/PLAN.md",
+      phases: [],
+      verdict: "block",
+      concerns: ["Council DEGRADED: panel_select — leader control steps fell back to defaults"],
+      degraded: { phases: ["panel_select"] },
+    });
+    expect(card.question).toBe("Council degraded — rerun required (not a plan defect). Save and stop?");
+    expect(card.options.map((o) => o.value)).toEqual(["save_exit"]);
+    expect(card.defaultIndex).toBe(0);
+    expect(card.context).toContain("DEGRADED: panel_select");
+  });
+});

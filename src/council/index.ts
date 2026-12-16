@@ -684,6 +684,13 @@ export interface PostPlanCardInput {
    * outright with no more information than the first.
    */
   revisionConverged?: boolean;
+  /**
+   * F3 N1 — plan review refused admission because the debate council was
+   * DEGRADED (leader control steps fell back). Not a plan defect: a revise
+   * would pay for another planner draft that the same run's review refuses
+   * again, so the card offers Save only.
+   */
+  degraded?: { phases: string[] };
 }
 
 export interface PostPlanCard {
@@ -725,6 +732,25 @@ export interface PostPlanCard {
  * the commands being consented to have to be on it.
  */
 export function buildPostPlanCard(input: PostPlanCardInput): PostPlanCard {
+  if (input.degraded) {
+    const phases = input.degraded.phases.join(", ");
+    return {
+      question: "Council degraded — rerun required (not a plan defect). Save and stop?",
+      context:
+        [`Plan: ${input.planPath}`, `Verdict: degraded — rerun required (DEGRADED: ${phases})`].join("\n") +
+        (input.concerns.length ? `\n\nWhy:\n${input.concerns.map((c) => `- ${c}`).join("\n")}` : "") +
+        "\n\nRevise and execute are unavailable: this run's leader control steps fell back to defaults, so no redraft of this plan can be admitted. Rerun /council once the leader provider is healthy.",
+      options: [
+        {
+          label: "Save & Exit",
+          description: "Keep the plan on disk and stop here without executing it.",
+          value: "save_exit",
+          kind: "choice",
+        },
+      ],
+      defaultIndex: 0,
+    };
+  }
   const phaseLines = input.phases.flatMap((p) => [
     `${p.id} — ${p.title} · ${p.acceptance.length} acceptance criteria`,
     // Never elide: an empty verify is itself the decision-relevant fact (that
@@ -2242,19 +2268,21 @@ export async function* runCouncil(
       }
 
       // F3 I5 — a DEGRADED run (leader control steps fell back to defaults)
-      // is not fixed by more grounding: the debate itself ran on defaults. Pin
-      // a re-run as the default (same ask_followup routing: a fresh leader pass
-      // on this debate's context), replacing the generic follow-up rows.
+      // cannot be repaired from this card: every option here re-uses the same
+      // degraded debate (follow-up = one re-synthesis, implement = a paid
+      // planner draft that plan review then refuses). Say so and make stopping
+      // the default; "implement" is withdrawn so no paid call is spent on a plan
+      // that cannot be admitted. Re-running /council is the real fix.
       const degradedRerunPinned = hasDegradingStep(degraded) && !synthesisFailed;
       if (degradedRerunPinned) {
         for (let i = baseOptions.length - 1; i >= 0; i--) {
-          if (baseOptions[i].value === "ask_followup") baseOptions.splice(i, 1);
+          if (baseOptions[i].value === "implement" || baseOptions[i].value === "save_exit") baseOptions.splice(i, 1);
         }
         baseOptions.unshift({
-          label: "Re-run — this council was DEGRADED",
-          description: `${formatDegradedLine(degraded)}: leader control step(s) fell back to defaults, so this outcome is not a full council decision. Re-run once the leader provider is healthy before committing to it.`,
-          value: "ask_followup",
-          kind: "freetext",
+          label: "Stop — council degraded; rerun /council later",
+          description: `${formatDegradedLine(degraded)}: leader control step(s) fell back to defaults, so this outcome is not a full council decision and cannot be admitted as a plan. Save the notes and stop; rerun /council once the leader provider is healthy.`,
+          value: "save_exit",
+          kind: "choice",
         });
       }
 
@@ -2425,6 +2453,16 @@ export async function* runCouncil(
             answer = fallback;
           }
         }
+      }
+      // F3 I5 — a degraded run's plan can never be admitted, so "implement"
+      // (a paid planner draft) is refused even when typed by hand.
+      // Not in sprintPlanningMode: there "implement" is only an auto-lock token (see above).
+      if (degradedRerunPinned && answer === "implement" && !options?.sprintPlanningMode) {
+        yield {
+          type: "content",
+          content: `\n> ${formatDegradedLine(degraded)} — implement is unavailable for a degraded council (its plan cannot be admitted). Saving instead; rerun /council once the leader is healthy.\n`,
+        };
+        answer = "save_exit";
       }
       const transition = resolvePhaseOutcomeTransition(
         outcomeEnvelope,
@@ -2864,6 +2902,7 @@ export async function* runCouncil(
             concerns: reviewOutcome.concerns,
             gateBlocksExecution,
             revisionConverged,
+            degraded: reviewOutcome.degraded,
           });
           const planQuestionId = randomUUID();
           yield {
@@ -2908,6 +2947,15 @@ export async function* runCouncil(
             break;
           }
           if (planAnswer === "save_exit") {
+            break;
+          }
+          // F3 N1 — a typed revision cannot rescue a degraded run's plan (the
+          // same run's review refuses it again); never pay for that redraft.
+          if (reviewOutcome.degraded) {
+            yield {
+              type: "content",
+              content: `\n> Council degraded — rerun required; not redrafting. Plan saved at ${plannerOutcome.planPath} without executing.\n`,
+            };
             break;
           }
 

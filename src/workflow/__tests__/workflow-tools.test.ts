@@ -130,6 +130,137 @@ describe("flow workflow tools registry", () => {
       await bash.cleanup();
     }
   });
+  it("F3 N3: a degraded revalidation completion with the allowance spent says stop, matching nextAction", async () => {
+    ensurePlanningWorkspace(tmp, "test-model");
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), "# Plan\n1. Edit src/a.ts\n2. Acceptance: bun test passes\n");
+    const binding = planReviewBinding(tmp, { depth: "standard", revisionCycle: 2 });
+    const leaderSpy = vi.spyOn(leader, "resolvePlanCouncilLeader").mockResolvedValue({ modelId: "test-model" });
+    const bash = new BashTool(tmp);
+    const budget = { used: 3, max: 3, stopRequested: true };
+    try {
+      const tools = createBuiltinTools(bash, "agent", {
+        modelId: "test-model",
+        depthTier: "standard",
+        executionRole: "orchestrator",
+        planReviewBudget: budget,
+        startPlanReview: vi.fn(async () => ({ success: true, output: "queued" })),
+        readPlanReview: async () => ({
+          synthesis: '```council-verdict\n{"verdict":"approve","concerns":[],"evidence":["PLAN.md"]}\n```',
+          requiresAdjudication: true,
+          binding,
+          assertCurrent: () => {},
+          degraded: [{ phase: "plan_debate", reason: "quota", severity: "degraded" as const }],
+          revalidation: {
+            jobId: "verify-1",
+            resultVersion: "vv1",
+            sourceJobId: "council-1",
+            sourceResultVersion: "cv1",
+            inputsDigest: binding.inputsDigest,
+          },
+        }),
+      });
+      const out = JSON.parse(
+        String(
+          await tools.flow_plan_review!.execute!(
+            { action: "complete", jobId: "verify-1", resultVersion: "vv1", assessment: "Checked.", decisions: [] },
+            { toolCallId: "complete-reval", messages: [] },
+          ),
+        ),
+      );
+      expect(out.planVerified).toBe(false);
+      expect(out.nextAction).toBe("stop_and_report");
+      expect(out.message).toContain("allowance is spent");
+      expect(out.message).not.toContain("start a fresh flow_plan_review");
+      // A revalidation reserved nothing, so nothing is refunded.
+      expect(budget.used).toBe(3);
+    } finally {
+      leaderSpy.mockRestore();
+      await bash.cleanup();
+    }
+  });
+  it("F3 N4: a leftover degraded PLAN-VERIFY is not mistaken for this call's degraded review", async () => {
+    ensurePlanningWorkspace(tmp, "test-model");
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), "   \n");
+    writeFileSync(
+      planningArtifact(tmp, "PLAN-VERIFY.md"),
+      "# PLAN-VERIFY\nreviewId: old\n\nverdict: degraded\nrerunRequired: yes\ndegradedPhases: panel_select\n",
+    );
+    const leaderSpy = vi.spyOn(leader, "resolvePlanCouncilLeader").mockResolvedValue({ modelId: "test-model" });
+    const bash = new BashTool(tmp);
+    const budget: { used: number; max: number; stopRequested: boolean; degradedReruns?: number } = {
+      used: 0,
+      max: 3,
+      stopRequested: false,
+    };
+    const runDebate = vi.fn(async () => "unused");
+    try {
+      const tools = createBuiltinTools(bash, "agent", {
+        modelId: "test-model",
+        depthTier: "standard",
+        runDebate,
+        planReviewBudget: budget,
+      });
+      const out = JSON.parse(
+        String(await tools.flow_plan_review!.execute!({}, { toolCallId: "empty-plan", messages: [] })),
+      );
+      expect(out.degraded).toBeUndefined();
+      expect(budget.degradedReruns ?? 0).toBe(0);
+      expect(budget.used).toBe(1);
+      expect(runDebate).not.toHaveBeenCalled();
+    } finally {
+      leaderSpy.mockRestore();
+      await bash.cleanup();
+    }
+  });
+  it("F3: degraded verify councils are capped — no paid council past the cap, stop_and_report", async () => {
+    vi.stubEnv("MUONROI_FLOW_PLAN_REVIEW_DEGRADED_RERUNS", "");
+    ensurePlanningWorkspace(tmp, "test-model");
+    writeFileSync(planningArtifact(tmp, "PLAN.md"), "# Plan\n1. Edit src/a.ts\n2. Acceptance: bun test passes\n");
+    const leaderSpy = vi.spyOn(leader, "resolvePlanCouncilLeader").mockResolvedValue({ modelId: "test-model" });
+    const bash = new BashTool(tmp);
+    const budget: { used: number; max: number; stopRequested: boolean; degradedVerifyRuns?: number } = {
+      used: 0,
+      max: 3,
+      stopRequested: false,
+    };
+    const runDebate = vi.fn(async () => ({
+      synthesis: '```council-verdict\n{"verdict":"approve","concerns":[]}\n```',
+      degraded: [{ phase: "panel_select", reason: "quota", severity: "degraded" as const }],
+    }));
+    try {
+      const tools = createBuiltinTools(bash, "agent", {
+        modelId: "test-model",
+        depthTier: "heavy",
+        runDebate,
+        planReviewBudget: budget,
+      });
+      const verify = async () =>
+        JSON.parse(
+          String(
+            await tools.flow_verify!.execute!(
+              { passed: true, evidence: "bun test: 12 passed" },
+              { toolCallId: "verify", messages: [] },
+            ),
+          ),
+        );
+      const first = await verify();
+      expect(first.passed).toBe(false);
+      expect(first.nextAction).toBeUndefined();
+      const second = await verify();
+      expect(second).toMatchObject({
+        passed: false,
+        nextAction: "stop_and_report",
+        degradedVerifyRuns: { count: 2, cap: 2 },
+      });
+      const third = await verify();
+      expect(third).toMatchObject({ passed: false, nextAction: "stop_and_report" });
+      expect(third.councilConcerns[0]).toContain("no further verify council is bought");
+      expect(runDebate).toHaveBeenCalledTimes(2);
+    } finally {
+      leaderSpy.mockRestore();
+      await bash.cleanup();
+    }
+  });
   it("returns bounded machine-readable review concerns and a recovery action without unlocking or writing state", () => {
     ensurePlanningWorkspace(tmp, "test-model");
     writeFileSync(

@@ -14,6 +14,11 @@ export interface PlanReviewBudget {
   degradedRerunCap?: number;
   /** Job ids whose degraded completion was already refunded/counted (idempotent). */
   degradedJobs?: string[];
+  /**
+   * F3 — degraded VERIFY councils this request. flow_verify had no council
+   * attempt cap; at the degraded-rerun cap no further verify council is bought.
+   */
+  degradedVerifyRuns?: number;
 }
 
 /**

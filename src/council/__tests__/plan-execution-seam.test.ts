@@ -215,6 +215,12 @@ describe("C1 — no ungated implement turn after the gated phase loop", () => {
   beforeEach(() => {
     prevEscalate = process.env.MUONROI_COUNCIL_ESCALATE;
     process.env.MUONROI_COUNCIL_ESCALATE = "0";
+    // Task-aware panel selection is orthogonal to the seam under test and its
+    // leader call is not mocked (no buildCouncilCandidatePool): it would fall
+    // back to the default roster and, since F3, mark the run DEGRADED — whose
+    // plan can never be admitted, so "implement" is refused. Keep the default
+    // roster without a leader call.
+    vi.stubEnv("MUONROI_TASK_AWARE_PANEL", "0");
     cwd = mkdtempSync(join(tmpdir(), "council-seam-"));
     timeline.length = 0;
   });
@@ -222,6 +228,7 @@ describe("C1 — no ungated implement turn after the gated phase loop", () => {
   afterEach(() => {
     if (prevEscalate === undefined) delete process.env.MUONROI_COUNCIL_ESCALATE;
     else process.env.MUONROI_COUNCIL_ESCALATE = prevEscalate;
+    vi.unstubAllEnvs();
     if (cwd) rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     vi.restoreAllMocks();
   });
