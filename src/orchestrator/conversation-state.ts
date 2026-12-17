@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { logger } from "../utils/logger.js";
 
 export interface ConversationSnapshot {
   messages: ModelMessage[];
@@ -71,7 +72,7 @@ export class ConversationState {
 
   append(m: ModelMessage, seq?: number | null): void {
     this.entries.push({ message: m, seq: seq ?? null });
-    this.invalidate(true, true);
+    this.invalidate(true, true, "append");
   }
 
   appendMany(ms: ModelMessage[], seqs?: Array<number | null>): void {
@@ -81,7 +82,7 @@ export class ConversationState {
     for (let i = 0; i < ms.length; i++) {
       this.entries.push({ message: ms[i], seq: seqs?.[i] ?? null });
     }
-    this.invalidate(true, true);
+    this.invalidate(true, true, "appendMany");
   }
 
   insertAt(i: number, m: ModelMessage, seq?: number | null): void {
@@ -89,13 +90,13 @@ export class ConversationState {
       throw new RangeError(`ConversationState.insertAt: index ${i} out of range 0..${this.entries.length}`);
     }
     this.entries.splice(i, 0, { message: m, seq: seq ?? null });
-    this.invalidate(true, true);
+    this.invalidate(true, true, "insertAt");
   }
 
   removeAt(i: number): void {
     this.assertIndex(i, "removeAt");
     this.entries.splice(i, 1);
-    this.invalidate(true, true);
+    this.invalidate(true, true, "removeAt");
   }
 
   /** Replaces the message at `i`. An `undefined` seq keeps the old one; `null` clears it. */
@@ -103,13 +104,13 @@ export class ConversationState {
     this.assertIndex(i, "replaceAt");
     const entry = this.entries[i];
     this.entries[i] = { message: m, seq: seq === undefined ? entry.seq : seq };
-    this.invalidate(true, seq !== undefined);
+    this.invalidate(true, seq !== undefined, "replaceAt");
   }
 
   setSeqAt(i: number, seq: number | null): void {
     this.assertIndex(i, "setSeqAt");
     this.entries[i].seq = seq;
-    this.invalidate(false, true);
+    this.invalidate(false, true, "setSeqAt");
   }
 
   /** Replaces the whole state. Throws (leaving the state untouched) when the lengths differ. */
@@ -118,7 +119,7 @@ export class ConversationState {
       throw new Error(`ConversationState.restore: ${messages.length} messages but ${seqs.length} seqs`);
     }
     this.entries = messages.map((message, i) => ({ message, seq: seqs[i] ?? null }));
-    this.invalidate(true, true);
+    this.invalidate(true, true, "restore");
   }
 
   /** Replaces the whole state; seqs default to all `null`. */
@@ -138,12 +139,12 @@ export class ConversationState {
     }
     const old = this.entries;
     this.entries = messages.map((message, k) => ({ message, seq: old[sourceIndices[k]]?.seq ?? null }));
-    this.invalidate(true, true);
+    this.invalidate(true, true, "rebuild");
   }
 
   clear(): void {
     this.entries = [];
-    this.invalidate(true, true);
+    this.invalidate(true, true, "clear");
   }
 
   /** Copies the arrays, NOT the message objects. */
@@ -164,26 +165,42 @@ export class ConversationState {
     }
   }
 
-  private invalidate(messages: boolean, seqs: boolean): void {
+  private invalidate(messages: boolean, seqs: boolean, op: string): void {
     if (messages) this.messagesView = null;
     if (seqs) this.seqsView = null;
-    this.assertAligned();
+    this.assertAligned(op);
   }
 
   /**
-   * Dev-mode invariant, run after every mutation (each one ends in `invalidate`):
-   * a view still cached after the mutation must match the entries. A mutation
-   * that forgot to invalidate would otherwise hand out a stale view whose
-   * indexes no longer line up with the seqs. O(1): length checks only.
+   * Invariant, run after every mutation (each one ends in `invalidate`): a view
+   * still cached after the mutation must match the entries. A mutation that forgot
+   * to invalidate would otherwise hand out a stale view whose indexes no longer
+   * line up with the seqs. O(1): it compares LENGTHS only, so a stale view of the
+   * same length (e.g. a replaced message that kept its old cached view) is not caught.
+   *
+   * Under a test runner a drift throws, so a buggy mutator fails its test. In the
+   * shipped CLI it must not: the mutation has already landed (possibly after a DB
+   * write, e.g. inside appendCompletedTurn), so it logs and drops both views; the
+   * next read rebuilds them from the entries.
    */
-  private assertAligned(): void {
-    if (process.env.NODE_ENV === "production") return;
+  private assertAligned(op: string): void {
     const n = this.entries.length;
-    if (this.messagesView !== null && this.messagesView.length !== n) {
-      throw new Error(`ConversationState: messages view has ${this.messagesView.length} entries, expected ${n}`);
+    const messagesStale = this.messagesView !== null && this.messagesView.length !== n;
+    const seqsStale = this.seqsView !== null && this.seqsView.length !== n;
+    if (!messagesStale && !seqsStale) return;
+    const detail = messagesStale
+      ? `messages view has ${this.messagesView!.length} entries, expected ${n}`
+      : `seqs view has ${this.seqsView!.length} entries, expected ${n}`;
+    if (process.env.VITEST !== undefined || process.env.NODE_ENV === "test") {
+      throw new Error(`ConversationState.${op}: ${detail}`);
     }
-    if (this.seqsView !== null && this.seqsView.length !== n) {
-      throw new Error(`ConversationState: seqs view has ${this.seqsView.length} entries, expected ${n}`);
-    }
+    logger.error("orchestrator", `ConversationState.${op}: view drifted from its entries; views rebuilt (${detail})`, {
+      operation: op,
+      messagesView: this.messagesView?.length ?? null,
+      seqsView: this.seqsView?.length ?? null,
+      entries: n,
+    });
+    this.messagesView = null;
+    this.seqsView = null;
   }
 }

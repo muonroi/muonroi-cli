@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { logger } from "../../utils/logger.js";
 import { ConversationState } from "../conversation-state.js";
 
 const u = (text: string): ModelMessage => ({ role: "user", content: text });
@@ -242,7 +243,7 @@ describe("ConversationState", () => {
     expect(s.seqAt(10)).toBeNull();
   });
 
-  describe("dev-mode invariant (assertAligned after every mutation)", () => {
+  describe("alignment invariant (assertAligned after every mutation)", () => {
     /** A cached view one entry short: what a mutation that forgot to invalidate would leave behind. */
     function withStaleMessagesView(): ConversationState {
       const s = new ConversationState();
@@ -251,21 +252,35 @@ describe("ConversationState", () => {
       return s;
     }
 
-    it("throws when a cached view no longer matches the entries", () => {
+    it("under a test runner: throws, naming the operation and both lengths", () => {
       const s = withStaleMessagesView();
       // setSeqAt keeps the messages view cached, so the stale one survives the mutation.
-      expect(() => s.setSeqAt(0, 7)).toThrow(/messages view has 1 entries, expected 2/);
+      expect(() => s.setSeqAt(0, 7)).toThrow(/setSeqAt: messages view has 1 entries, expected 2/);
     });
 
-    it("is skipped when NODE_ENV is production", () => {
-      const previous = process.env.NODE_ENV;
-      process.env.NODE_ENV = "production";
+    it("outside a test runner: logs the drift and heals the views instead of throwing", () => {
+      // Simulate the shipped CLI: neither VITEST nor NODE_ENV=test is set.
+      const saved = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV };
+      delete process.env.VITEST;
+      delete process.env.NODE_ENV;
+      const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
       try {
         const s = withStaleMessagesView();
         expect(() => s.setSeqAt(0, 7)).not.toThrow();
+        expect(logged).toHaveBeenCalledWith(
+          "orchestrator",
+          expect.stringContaining("view drifted from its entries"),
+          expect.objectContaining({ operation: "setSeqAt", messagesView: 1, seqsView: null, entries: 2 }),
+        );
+        // Healed: both views are rebuilt from the entries on the next read.
+        expect(s.view()).toHaveLength(2);
+        expect(s.seqs()).toEqual([7, 2]);
       } finally {
-        if (previous === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = previous;
+        logged.mockRestore();
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
       }
     });
 

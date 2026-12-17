@@ -1,7 +1,8 @@
 /**
  * Helpers for attributing usage_events to the most recent persisted message.
  *
- * `messageSeqs` is the orchestrator's parallel array to `this.messages`:
+ * The seqs come from the Agent's ConversationState (`conversation.seqs()`), one
+ * per message:
  * - `number` entries are DB-persisted message sequence numbers
  * - `null`   entries are in-memory messages not yet persisted (e.g. interrupted
  *   stubs, system notifications inserted between turns, transient state)

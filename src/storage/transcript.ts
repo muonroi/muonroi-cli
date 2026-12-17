@@ -708,15 +708,15 @@ export function persistToolCallWriteAhead(
  * Mirrors {@link persistToolCallWriteAhead} for the assistant/user row that
  * `streamText` will accumulate. The orchestrator's `onStepFinish` callback
  * fires `recordUsage` while the stream is in-flight; without a pre-existing
- * row, `lastPersistedSeq(this.messageSeqs)` returns the previous turn's seq
+ * row, `lastPersistedSeq(conversation.seqs())` returns the previous turn's seq
  * (or NULL for the first turn → exactly the anomaly forensics surfaces).
  *
  * Strategy:
  *   1. Caller computes the next seq via `getNextMessageSequence(sessionId)`.
- *   2. Caller invokes this helper just before pushing the message into
- *      `this.messages` and BEFORE calling streamText.
- *   3. Caller stores the seq into `this.messageSeqs` so subsequent
- *      `recordUsage` calls resolve `message_seq` to a non-NULL value.
+ *   2. Caller invokes this helper before appending the message to the
+ *      Agent's ConversationState and BEFORE calling streamText.
+ *   3. Caller appends the message WITH that seq (`conversation.append(m, seq)`)
+ *      so subsequent `recordUsage` calls resolve `message_seq` to a non-NULL value.
  *   4. After the turn settles, `appendMessages(...)` upserts the same row
  *      via `ON CONFLICT(session_id, seq) DO UPDATE` — finalizing
  *      `status='completed'` and overwriting the placeholder `message_json`.
@@ -744,6 +744,12 @@ export function persistMessageWriteAhead(sessionId: string, seq: number, role: s
         ) VALUES (?, ?, ?, ?, ?, 'pending')
       `)
       .run(sessionId, seq, role, messageJson, now) as { changes?: number } | undefined;
+    // Only an explicit `changes === 0` counts as ignored. A driver that returns no
+    // result object fails open (treated as inserted): it cannot tell us, and that is
+    // exactly the behaviour before this check existed. bun:sqlite and the vitest
+    // driver both report `changes` (conversation-seq-ownership.test.ts proves the
+    // false path on a real table); only the fake db in message-write-ahead.test.ts
+    // returns undefined.
     if (result?.changes === 0) {
       logger.warn("storage", "[transcript] persistMessageWriteAhead: seq already taken; caller inserts the row later", {
         sessionId,
