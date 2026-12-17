@@ -11,12 +11,6 @@
   "src/cli/keys.ts": {
     "xai": 1
   },
-  "src/models/registry.ts": {
-    "deepseek": 1,
-    "zai": 1,
-    "opencode-go": 1,
-    "xai": 1
-  },
   "src/ops/doctor.ts": {
     "ollama": 2
   },
@@ -159,10 +153,6 @@
     "xai": 1
   },
   "src/utils/settings.ts": {
-    "opencode-go": 5,
-    "deepseek": 1,
-    "xai": 1,
-    "zai": 1,
-    "stepfun": 1
+    "opencode-go": 1
   }
 }
