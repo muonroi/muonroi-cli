@@ -8,6 +8,7 @@ import {
   writeDebateInputs,
 } from "../council/debate-checkpoint.js";
 import { resolveDebateSummary } from "../council/debate-summary.js";
+import { logRunInteraction } from "../council/interaction-sink.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "../council/leader.js";
 import { enforceMemberTierPolicy, pinnedMemberModels } from "../council/panel-select.js";
 import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
@@ -22,7 +23,6 @@ import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
 import { ensureRunScoped } from "../flow/hierarchy.js";
 import { renderResumeDigest, writeContextDoc, writeResearchDoc, writeSpecLayoutCheck } from "../flow/run-artifacts.js";
 import { DEFAULT_TOKEN_BUDGET, truncateToBudget } from "../pil/budget.js";
-import { logInteraction } from "../storage/index.js";
 import type { CouncilInfoCard, StreamChunk } from "../types/index.js";
 import { isCouncilMultiProviderPreferred } from "../utils/settings.js";
 import { extractAssumptionsFromDebate, mergeAssumptions, renderLedgerSummary } from "./assumption-ledger.js";
@@ -61,7 +61,7 @@ function logLoopEvent(
   cols?: { model?: string; durationMs?: number },
 ): void {
   try {
-    const sid = ctx.sessionId ?? ctx.runId;
+    const sid = { sessionId: ctx.sessionId, runId: ctx.runId };
     // Stamp runId on every row so multi-run sessions can be demuxed during
     // forensics — previously only route_decision carried this field. Caller
     // overrides win if the payload already contained a runId.
@@ -70,7 +70,7 @@ function logLoopEvent(
     // aggregatable in SQL. Without it every council_message row landed with
     // duration_ms NULL, leaving `debate_complete` (the whole debate) as the only
     // timed row — an aggregate that cannot name which speaker was slow.
-    logInteraction(sid, "council", {
+    logRunInteraction(sid, "council", {
       eventSubtype: subtype,
       data: enriched,
       ...(cols?.model ? { model: cols.model } : {}),

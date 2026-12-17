@@ -53,3 +53,18 @@ export function logCouncilInteraction(
     });
   }
 }
+
+/**
+ * Product-loop / sprint rows: `sessionId` is the real chat session when there is one,
+ * `runId` the product-run id (which has NO sessions row, so it is never a valid
+ * interaction_logs FK). With a session the row is unchanged; without one it goes to the
+ * sessionless sink tagged with `runId`.
+ */
+export function logRunInteraction(
+  scope: { sessionId?: string; runId?: string },
+  eventType: InteractionType,
+  metadata?: InteractionMeta,
+  opts?: { home?: string },
+): void {
+  logCouncilInteraction(scope.sessionId, eventType, metadata, { ...opts, runId: scope.runId });
+}

@@ -7,11 +7,11 @@
 
 import { createHash } from "node:crypto";
 import * as path from "node:path";
+import { logRunInteraction } from "../council/interaction-sink.js";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { buildScope } from "../ee/scope.js";
 import { getTenantId } from "../ee/tenant.js";
 import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
-import { logInteraction } from "../storage/index.js";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -212,7 +212,7 @@ export async function recordVerifyFailureAndMaybePush(input: {
 
     // P3.6: telemetry row so /ideal stats can surface pattern detection rate.
     try {
-      logInteraction(sessionId ?? runId, "ee_judge", {
+      logRunInteraction({ sessionId, runId }, "ee_judge", {
         eventSubtype: "ideal_verify_pattern",
         data: { signature: sig, count: sigs[sig].count, file: fileTouched },
       });

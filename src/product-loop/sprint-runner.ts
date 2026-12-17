@@ -29,6 +29,7 @@ import { splitCouncilSystem } from "../council/council-brief.js";
 import { prependDecisionsLock, readDecisionsLock } from "../council/decisions-lock.js";
 import { degradedPhases, hasDegradingStep } from "../council/degraded.js";
 import { runCouncil } from "../council/index.js";
+import { logRunInteraction } from "../council/interaction-sink.js";
 import { resolveLeaderModel } from "../council/leader.js";
 import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
 import type { CouncilLLM, CouncilStats } from "../council/types.js";
@@ -52,7 +53,7 @@ import { isInteractivePaused } from "../orchestrator/interactive-pause.js";
 import { beginUnattendedTurn } from "../orchestrator/unattended-turn.js";
 import { SPRINT_EXECUTION_MARKER } from "../pil/layer6-output.js";
 import { detectProviderForModel } from "../providers/runtime.js";
-import { logInteraction, logUIInteraction } from "../storage/index.js";
+import { logUIInteraction } from "../storage/index.js";
 import type { CouncilStanceRow, StreamChunk, ToolResult, VerifyRecipe } from "../types/index.js";
 import { runGitSpawn } from "../utils/git-spawn.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
@@ -1205,7 +1206,7 @@ export function logSprintImplError(
   },
 ): void {
   try {
-    logInteraction(ctx.sessionId ?? ctx.runId, "council", {
+    logRunInteraction({ sessionId: ctx.sessionId, runId: ctx.runId }, "council", {
       eventSubtype: "sprint_impl_error",
       ...(info.implModelId ? { model: info.implModelId } : {}),
       durationMs: info.elapsedMs,

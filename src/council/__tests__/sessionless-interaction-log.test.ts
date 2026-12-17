@@ -4,7 +4,7 @@
  * not lose the row either: it goes to the JSONL application log (the sink the
  * detached workers already use), tagged with parentSessionId / delegationId.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +56,18 @@ describe("F7 — logCouncilInteraction", () => {
     logCouncilInteraction("sess-1", "error", { eventSubtype: "x", data: { a: 1 } }, { home });
     expect(logInteraction).toHaveBeenCalledWith("sess-1", "error", { eventSubtype: "x", data: { a: 1 } });
     expect(readReportEvents("usage", "council_interaction", day(), home)).toHaveLength(0);
+  });
+
+  it("logRunInteraction: real session keeps the DB row; a bare run id goes to the sink tagged with runId", async () => {
+    const { logRunInteraction } = await import("../interaction-sink.js");
+    logRunInteraction({ sessionId: "sess-9", runId: "run-9" }, "council", { eventSubtype: "a" }, { home });
+    expect(logInteraction).toHaveBeenCalledWith("sess-9", "council", { eventSubtype: "a" });
+    logInteraction.mockClear();
+    logRunInteraction({ runId: "run-9" }, "council", { eventSubtype: "b", data: { k: 1 } }, { home });
+    expect(logInteraction).not.toHaveBeenCalled();
+    const rows = readReportEvents<Record<string, unknown>>("usage", "council_interaction", day(), home);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ runId: "run-9", eventSubtype: "b", data: { k: 1 } });
   });
 
   it("no council production file still logs under a fabricated 'unknown' session id", () => {

@@ -6,6 +6,7 @@ vi.mock("../../storage/index.js", () => ({
   logUIInteraction: vi.fn(),
 }));
 
+import { readReportEvents } from "../../utils/logger.js";
 import { logSprintImplError } from "../sprint-runner.js";
 import type { DriverContext } from "../types.js";
 
@@ -52,14 +53,17 @@ describe("logSprintImplError", () => {
     expect(data.isolated).toBe(true);
   });
 
-  it("falls back to runId when no chat session id is threaded", () => {
+  it("with no chat session the row goes to the sessionless sink under the runId, never an FK-violating insert", () => {
     logSprintImplError({ runId: "run-1" } as unknown as DriverContext, {
       sprintN: 2,
       message: "boom",
       elapsedMs: 5,
       isolated: false,
     });
-    expect((logInteraction.mock.calls[0] as unknown[])[0]).toBe("run-1");
+    expect(logInteraction).not.toHaveBeenCalled();
+    const day = new Date().toISOString().slice(0, 10);
+    const rows = readReportEvents<{ runId?: string; eventSubtype?: string }>("usage", "council_interaction", day);
+    expect(rows.some((r) => r.runId === "run-1" && r.eventSubtype === "sprint_impl_error")).toBe(true);
   });
 
   it("truncates a runaway message so one row cannot blow the text limit", () => {

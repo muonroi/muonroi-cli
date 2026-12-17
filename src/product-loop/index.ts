@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { readDebateCheckpoint } from "../council/debate-checkpoint.js";
+import { logRunInteraction } from "../council/interaction-sink.js";
 import { resolveLeaderModel } from "../council/leader.js";
 import type { CouncilLLM, PreflightResponder, QuestionResponder } from "../council/types.js";
 import type { EERouteResult } from "../ee/bridge.js";
@@ -15,7 +16,7 @@ import type { ProviderId } from "../providers/types.js";
 import { ALL_PROVIDER_IDS } from "../providers/types.js";
 import { defaultResolveChannelId, maybeAutoFire } from "../reporter/auto-fire.js";
 import { clearWorkspaceFocus, setWorkspaceFocus } from "../state/active-run.js";
-import { logInteraction, logUIInteraction } from "../storage/index.js";
+import { logUIInteraction } from "../storage/index.js";
 import type { ModelInfo, StreamChunk, VerifyRecipe } from "../types/index.js";
 import { logger } from "../utils/logger.js";
 import { isProviderDisabled } from "../utils/settings.js";
@@ -486,7 +487,7 @@ async function* runHotPath(
 
   // Telemetry: log routing decision.
   try {
-    logInteraction(opts.sessionId ?? runId, "routing", {
+    logRunInteraction({ sessionId: opts.sessionId, runId }, "routing", {
       eventSubtype: "ideal_hot_path",
       data: { complexity: "low", forceCouncil: false },
     });
@@ -659,7 +660,7 @@ async function* runHotPath(
   if (opts.cwd) {
     const eeResult = await extractRunToEE(flowDir, runId, opts.cwd);
     try {
-      logInteraction(opts.sessionId ?? runId, "ee_injection", {
+      logRunInteraction({ sessionId: opts.sessionId, runId }, "ee_injection", {
         eventSubtype: "extract",
         durationMs: Math.round(eeResult.durationMs),
         data: {
@@ -780,7 +781,7 @@ async function* runMaintain(
     /* best-effort */
   }
   try {
-    logInteraction(opts.sessionId ?? runId, "routing", {
+    logRunInteraction({ sessionId: opts.sessionId, runId }, "routing", {
       eventSubtype: "ideal_maintain",
       data: { mode: "maintain", explicit: opts.mode === "maintain" },
     });
@@ -1053,9 +1054,9 @@ async function* runStart(
     // Circuit-breaker rejections (CB-1 cost-projection in sprint-runner) are
     // the common case — they previously vanished into the TUI scrollback only.
     try {
-      const sid = opts.sessionId ?? runId;
+      const sid = { sessionId: opts.sessionId, runId };
       const isCB = msg.startsWith("Halted by circuit breaker");
-      logInteraction(sid, "council", {
+      logRunInteraction(sid, "council", {
         eventSubtype: isCB ? "sprint_halt" : "loop_error",
         data: {
           runId,
@@ -1365,9 +1366,9 @@ async function* drainSprints(args: {
       // projection breaches (`Halted by circuit breaker: …`) are by far the
       // common case and they previously vanished into TUI scrollback only.
       try {
-        const sid = ctx.sessionId ?? ctx.runId;
+        const sid = { sessionId: ctx.sessionId, runId: ctx.runId };
         const isCB = msg.startsWith("Halted by circuit breaker");
-        logInteraction(sid, "council", {
+        logRunInteraction(sid, "council", {
           eventSubtype: "sprint_halt",
           data: {
             runId: ctx.runId,
@@ -1472,7 +1473,7 @@ async function* drainSprints(args: {
       if (ctx.cwd) {
         const eeResult = await extractRunToEE(ctx.flowDir, ctx.runId, ctx.cwd);
         try {
-          logInteraction(ctx.sessionId ?? ctx.runId, "ee_injection", {
+          logRunInteraction({ sessionId: ctx.sessionId, runId: ctx.runId }, "ee_injection", {
             eventSubtype: "extract",
             durationMs: Math.round(eeResult.durationMs),
             data: {
@@ -1893,7 +1894,7 @@ async function* runPhasesPath(args: {
   if (ctx.cwd) {
     const eeResult = await extractRunToEE(ctx.flowDir, ctx.runId, ctx.cwd);
     try {
-      logInteraction(ctx.sessionId ?? ctx.runId, "ee_injection", {
+      logRunInteraction({ sessionId: ctx.sessionId, runId: ctx.runId }, "ee_injection", {
         eventSubtype: "extract",
         durationMs: Math.round(eeResult.durationMs),
         data: {
@@ -2264,7 +2265,7 @@ async function* runAbort(opts: ProductLoopOptions): AsyncGenerator<StreamChunk, 
   {
     const eeResult = await extractRunToEE(opts.flowDir, resolvedRunId, opts.cwd ?? process.cwd());
     try {
-      logInteraction(opts.sessionId ?? resolvedRunId ?? "abort", "ee_injection", {
+      logRunInteraction({ sessionId: opts.sessionId, runId: resolvedRunId ?? "abort" }, "ee_injection", {
         eventSubtype: "extract",
         durationMs: Math.round(eeResult.durationMs),
         data: {
@@ -2531,7 +2532,7 @@ async function* runResume(
       respondToQuestion: opts.respondToQuestion,
       audit: (data) => {
         try {
-          logInteraction(opts.sessionId ?? resolvedRunId, "council", {
+          logRunInteraction({ sessionId: opts.sessionId, runId: resolvedRunId }, "council", {
             eventSubtype: "undebated_criteria_gate",
             data: { phase: "resume", runId: resolvedRunId, ...data },
           });
