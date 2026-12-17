@@ -4,8 +4,10 @@
  * `messages` and `messageSeqs` arrays, and the turn then runs aligned in the parent.
  *
  * Real Agent + real SQLite; the router classifier is mocked to choose
- * SPAWN_SUB_SESSION, and `SessionStore.linkChild` (a call inside the fork's try,
- * after createSession) throws once.
+ * SPAWN_SUB_SESSION, and `SessionStore.touchSession` throws once at the first call
+ * made AFTER the fork assigned the child's seed (`this.messages = seedMessages`),
+ * so the catch has real state to roll back. A throw before that assignment (e.g.
+ * from linkChild) would pass even with the restore deleted.
  */
 import { describe, expect, it, vi } from "vitest";
 import { textOnlyStream } from "../../agent-harness/mock-model.js";
@@ -50,12 +52,27 @@ describe("fork-rollback", () => {
       const seqsBefore = [...seqsRef];
 
       mockClassify.mockResolvedValue({ action: "SPAWN_SUB_SESSION", confidence: 0.9, reason: "fixture" });
-      const linkChild = vi.spyOn(SessionStore.prototype, "linkChild").mockImplementationOnce(() => {
-        throw new Error("simulated seed failure");
+      const realTouch = SessionStore.prototype.touchSession;
+      let thrownWithSeed: { messages: unknown[]; seqs: unknown[]; sessionId: string | null } | null = null;
+      const touch = vi.spyOn(SessionStore.prototype, "touchSession").mockImplementation(function (
+        this: SessionStore,
+        ...args: Parameters<SessionStore["touchSession"]>
+      ) {
+        const live = internals(h.agent);
+        if (!thrownWithSeed && live.messages !== messagesRef) {
+          thrownWithSeed = { messages: live.messages, seqs: live.messageSeqs, sessionId: h.agent.getSessionId() };
+          throw new Error("simulated seed failure after the child seed was assigned");
+        }
+        return realTouch.apply(this, args);
       });
       await h.run("second question");
+      touch.mockRestore();
 
-      expect(linkChild, "the fork must have been attempted").toHaveBeenCalledTimes(1);
+      expect(thrownWithSeed, "the throw must happen after the fork mutated messages").not.toBeNull();
+      const seeded = thrownWithSeed as unknown as { messages: unknown[]; seqs: unknown[]; sessionId: string | null };
+      expect(seeded.sessionId, "the fork had switched to the child session").not.toBe(parentSession);
+      expect(seeded.messages).not.toBe(messagesRef);
+      expect(seeded.seqs).not.toBe(seqsRef);
       expect(h.agent.getSessionId()).toBe(parentSession);
       expect(internals(h.agent).messages, "the parent's messages array is restored by reference").toBe(messagesRef);
       expect(internals(h.agent).messageSeqs, "the parent's seq array is restored by reference").toBe(seqsRef);

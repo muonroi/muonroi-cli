@@ -14,6 +14,7 @@ import type { ModelMessage } from "ai";
 import { expect, vi } from "vitest";
 import { type InstalledMockHandle, installMockModel, type StreamChunks } from "../../agent-harness/mock-model.js";
 import { loadCatalog, MODELS } from "../../models/registry.js";
+import { ENV_BY_PROVIDER } from "../../providers/keychain.js";
 import { closeDatabase, getDatabase } from "../../storage/db.js";
 import { Agent } from "../orchestrator.js";
 
@@ -32,7 +33,14 @@ export function internals(agent: Agent): AgentInternals {
 export async function pickCatalogModel(
   filter: (row: (typeof MODELS)[number]) => boolean = () => true,
 ): Promise<string> {
-  await loadCatalog();
+  // Whatever loadCatalog touches in process.env must not leak into the turn env.
+  const envBefore = { ...process.env };
+  try {
+    await loadCatalog();
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in envBefore)) delete process.env[key];
+    for (const [key, value] of Object.entries(envBefore)) if (process.env[key] !== value) process.env[key] = value;
+  }
   const chosen = MODELS.find(
     (row) =>
       row.provider &&
@@ -50,6 +58,33 @@ export interface TurnEnv {
   restore(): void;
 }
 
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * Network backstop: any fetch to a non-local host throws. The mock model never
+ * fetches; the catalog fixture server and the dead EE URL are on 127.0.0.1. A real
+ * provider call from a test (the vision proxy did this once) fails loudly instead.
+ */
+function blockRemoteFetch(): void {
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch (err) {
+      console.error(`[conversation-alignment] fetch with unparseable url blocked: ${(err as Error)?.message}`);
+    }
+    if (!LOCAL_HOSTS.has(host)) {
+      throw new Error(`[conversation-alignment] blocked real network call to ${host || url} from a test`);
+    }
+    return realFetch(input, init);
+  });
+}
+
+/** Provider credentials present in this process (machine env / loaded .env); hidden during a turn. */
+const CREDENTIAL_ENV = /(_API_KEY|_AUTH_TOKEN|_ACCESS_TOKEN|_SECRET)$/;
+
 /** Temp HOME + cwd + env isolation; the DB is reopened under the temp HOME. */
 export function enterTurnEnv(
   extraEnv: Record<string, string> = {},
@@ -59,6 +94,10 @@ export function enterTurnEnv(
   const cwd = process.cwd();
   const home = mkdtempSync(join(tmpdir(), "conversation-alignment-"));
   const env: Record<string, string> = {
+    // Every provider "has" a key, as on a configured machine, but the value is a
+    // fixture: model calls go to the mock, and blockRemoteFetch stops anything else.
+    // (keychain.ts ignores values shorter than 20 chars.)
+    ...Object.fromEntries(Object.values(ENV_BY_PROVIDER).map((name) => [name, "fixture-key-not-a-real-credential"])),
     HOME: home,
     USERPROFILE: home,
     MUONROI_CLI_HOME: home,
@@ -70,10 +109,16 @@ export function enterTurnEnv(
     MUONROI_DISABLE_GROUNDING_CHECK: "1",
     ...extraEnv,
   };
-  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  // Real provider keys in process.env would let any non-mocked provider path
+  // (vision proxy, title fallback, ...) reach a real API. Hide them for the turn.
+  const credentials = Object.keys(process.env).filter(
+    (key) => CREDENTIAL_ENV.test(key) && !key.startsWith("MUONROI_CATALOG") && !(key in env),
+  );
+  const previous = Object.fromEntries([...Object.keys(env), ...credentials].map((key) => [key, process.env[key]]));
   const restore = () => {
     closeDatabase();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     process.chdir(cwd);
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
@@ -82,7 +127,9 @@ export function enterTurnEnv(
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   };
   try {
+    for (const key of credentials) delete process.env[key];
     Object.assign(process.env, env);
+    blockRemoteFetch();
     process.chdir(home);
     closeDatabase();
     mkdirSync(join(home, ".muonroi-cli"), { recursive: true });
@@ -122,10 +169,10 @@ export async function createHarness(opts: {
   userSettings?: Record<string, unknown>;
   agentOptions?: Record<string, unknown>;
 }): Promise<Harness> {
-  const modelId = opts.modelId ?? (await pickCatalogModel());
   const env = enterTurnEnv(opts.extraEnv, opts.settings, opts.userSettings);
   let mock: InstalledMockHandle | undefined;
   try {
+    const modelId = opts.modelId ?? (await pickCatalogModel());
     mock = installMockModel({ fixture: { autoClassify: true, stream: opts.streams } });
     const agent = new Agent("fixture-key", undefined, modelId, opts.maxToolRounds ?? 8, {
       persistSession: opts.persistSession ?? true,
@@ -175,17 +222,26 @@ export function describeArrays(agent: Agent): string {
  * The alignment invariant:
  *  - `messages.length === messageSeqs.length`;
  *  - every non-null seq names a persisted row (current session) whose
- *    `message_json` equals that in-memory message.
+ *    `message_json` equals that in-memory message;
+ *  - every persisted row of the session is referenced by some in-memory seq.
+ *    The one allowed exception: rows below the latest compaction's
+ *    `first_kept_seq` were summarized away on purpose (the summary message
+ *    carries seq null), so the live view no longer references them.
  */
 export function expectAligned(agent: Agent): void {
   const { messages, messageSeqs } = internals(agent);
   const dump = describeArrays(agent);
   expect(messageSeqs.length, `messages/messageSeqs length differ\n${dump}`).toBe(messages.length);
   const sessionId = agent.getSessionId();
-  const persisted = messageSeqs.filter((seq): seq is number => seq !== null);
-  if (persisted.length === 0) return;
-  expect(sessionId, "non-null seqs but no session").toBeTruthy();
-  const select = getDatabase().prepare("SELECT message_json FROM messages WHERE session_id = ? AND seq = ?");
+  if (!sessionId) {
+    expect(
+      messageSeqs.every((seq) => seq === null),
+      "non-null seqs but no session",
+    ).toBe(true);
+    return;
+  }
+  const db = getDatabase();
+  const select = db.prepare("SELECT message_json FROM messages WHERE session_id = ? AND seq = ?");
   messageSeqs.forEach((seq, i) => {
     if (seq === null) return;
     const row = select.get(sessionId, seq) as { message_json: string } | undefined;
@@ -194,6 +250,15 @@ export function expectAligned(agent: Agent): void {
       JSON.parse(JSON.stringify(messages[i])),
     );
   });
+  const compaction = db
+    .prepare("SELECT first_kept_seq FROM compactions WHERE session_id = ? ORDER BY id DESC LIMIT 1")
+    .get(sessionId) as { first_kept_seq: number } | undefined;
+  const summarizedBelow = compaction?.first_kept_seq ?? Number.NEGATIVE_INFINITY;
+  const referenced = new Set(messageSeqs.filter((seq): seq is number => seq !== null));
+  const orphans = persistedRows(agent)
+    .filter((row) => !referenced.has(row.seq) && row.seq >= summarizedBelow)
+    .map((row) => `${row.seq}:${row.role}:${row.message_json.slice(0, 60)}`);
+  expect(orphans, `persisted rows no in-memory seq references\n${dump}`).toEqual([]);
 }
 
 /** Persisted rows of the current session, oldest first. */

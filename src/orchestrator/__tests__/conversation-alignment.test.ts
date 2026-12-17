@@ -48,11 +48,12 @@ describe("abort-stub", () => {
     const h = await createHarness({ streams: [stall(30_000), textOnlyStream("NEXT_ANSWER")] });
     try {
       const turn = h.run("first question that gets interrupted");
+      // The agent's own model call (the one carrying tools) has started and is now
+      // held open by the stall round; abort lands inside the stream.
       await waitFor(
-        () => internals(h.agent).messages.some((m) => text(m).includes("first question that gets interrupted")),
-        "user message push",
+        () => h.mock.model.doStreamCalls.some((c) => (c.tools?.length ?? 0) > 0),
+        "the agent model call to start",
       );
-      await new Promise((r) => setTimeout(r, 200));
       h.agent.abort();
       await turn;
 
@@ -207,6 +208,22 @@ describe("resume", () => {
       } catch (err) {
         console.error(`[conversation-alignment] resumed agent cleanup failed: ${(err as Error)?.message}`);
       }
+      await h.dispose();
+    }
+  }, 60_000);
+});
+
+describe("harness network backstop", () => {
+  it("blocks fetch to any non-local host and hides real provider keys during a turn env", async () => {
+    const h = await createHarness({ streams: [textOnlyStream("UNUSED")] });
+    try {
+      await expect(fetch("https://provider.invalid/v1/models")).rejects.toThrow(/blocked real network call/);
+      for (const [name, value] of Object.entries(process.env)) {
+        if (/_API_KEY$/.test(name) && !name.startsWith("MUONROI_CATALOG")) {
+          expect(value, name).toBe("fixture-key-not-a-real-credential");
+        }
+      }
+    } finally {
       await h.dispose();
     }
   }, 60_000);

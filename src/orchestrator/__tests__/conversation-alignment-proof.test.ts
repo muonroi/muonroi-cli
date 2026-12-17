@@ -22,7 +22,9 @@
  *  - tool-engine.ts:5398 (DSML intent): needs streamOk=false after a stream that
  *    drained normally. streamOk=false needs `await result.response` to reject, which
  *    the AI SDK does only with zero recorded steps (ai/dist/index.mjs:6749); an
- *    in-stream error part still records a step (5354 fires instead) and a thrown
+ *    in-stream error part still records a step (5354 fires instead), so does a
+ *    model stream with leaked markup and NO finish chunk (the step's finish-step is
+ *    enqueued in the model-stream flush, ai/dist/index.mjs:7420/7458), and a thrown
  *    stream error ends the turn in the outer catch.
  */
 import { APICallError } from "@ai-sdk/provider";
@@ -64,7 +66,8 @@ vi.mock("../../providers/vision-proxy.js", async (original) => ({
 }));
 
 /** Proven misalignment on the current code (observed failing, output in the task report). */
-const provenBug = process.env.ALIGNMENT_PROOF_STRICT === "1" ? it : it.fails;
+const STRICT = process.env.ALIGNMENT_PROOF_STRICT === "1";
+const provenBug = STRICT ? it : it.fails;
 
 const read = (id: string) =>
   toolCallStream({ toolCallId: id, toolName: "read_file", input: { file_path: "fixture.txt" } });
@@ -124,6 +127,20 @@ async function turn(opts: Parameters<typeof createHarness>[0], message = "please
   }
 }
 
+/**
+ * The alignment check of a proven bug, pinned to its observed failure mode.
+ * `it.fails` passes on ANY throw, so an unrelated error would look like the known
+ * bug. Here the check only runs (and throws) when the arrays differ by exactly the
+ * observed count of seq-less pushes; any other shape (bug fixed, or a different
+ * bug) returns normally, so `it.fails` turns red and forces a look.
+ * In ALIGNMENT_PROOF_STRICT mode it always runs, to show the real output.
+ */
+function expectProvenMisalignment(h: Harness, missingSeqs: number): void {
+  const { messages, messageSeqs } = internals(h.agent);
+  if (!STRICT && messages.length - messageSeqs.length !== missingSeqs) return;
+  expectAligned(h.agent);
+}
+
 const retryEvents = (h: Harness) => interactionEvents(h.agent).filter((e) => e.type === "stream_retry");
 
 describe("D-list tool-engine.ts:2143 — pattern-loop warning", () => {
@@ -137,7 +154,8 @@ describe("D-list tool-engine.ts:2143 — pattern-loop warning", () => {
     expect(warning, describeArrays(s.h!.agent)).toBeDefined();
   });
   provenBug("keeps messages and messageSeqs aligned", () => {
-    expectAligned(s.h!.agent);
+    // Observed: 1 message(s) pushed without a seq.
+    expectProvenMisalignment(s.h!, 1);
   });
 });
 
@@ -150,7 +168,8 @@ describe("D-list tool-engine.ts:4096 — error-part continuation graft", () => {
     expect(resumed, JSON.stringify(interactionEvents(s.h!.agent))).toHaveLength(1);
   });
   provenBug("keeps messages and messageSeqs aligned", () => {
-    expectAligned(s.h!.agent);
+    // Observed: 2 message(s) pushed without a seq.
+    expectProvenMisalignment(s.h!, 2);
   });
 });
 
@@ -167,7 +186,8 @@ describe("D-list tool-engine.ts:4267 — mid-loop stall continuation graft", () 
     expect(resumed, JSON.stringify(interactionEvents(s.h!.agent))).toHaveLength(1);
   });
   provenBug("keeps messages and messageSeqs aligned", () => {
-    expectAligned(s.h!.agent);
+    // Observed: 2 message(s) pushed without a seq.
+    expectProvenMisalignment(s.h!, 2);
   });
 });
 
@@ -191,6 +211,16 @@ describe("D-list tool-engine.ts:4590 — SAMR phase-1 graft", () => {
   it("keeps messages and messageSeqs aligned", () => {
     expectAligned(s.h!.agent);
   });
+  // Concern C3: `phase1Response.messages.slice(deps.messages.length)` slices the
+  // response-only messages by the history length, so the phase-1 assistant
+  // tool-call is never grafted and the step is lost from memory and the DB.
+  provenBug("phase-1 tool-call retained in messages and persisted", () => {
+    const hasCall = (json: string) => json.includes('"toolCallId":"s1"');
+    const inMemory = internals(s.h!.agent).messages.filter((m) => m.role === "assistant" && hasCall(JSON.stringify(m)));
+    const persisted = persistedRows(s.h!.agent).filter((r) => r.role === "assistant" && hasCall(r.message_json));
+    expect(inMemory, describeArrays(s.h!.agent)).toHaveLength(1);
+    expect(persisted, JSON.stringify(persistedRows(s.h!.agent).map((r) => [r.seq, r.role]))).toHaveLength(1);
+  });
 });
 
 describe("D-list tool-engine.ts:5354 — text-tool re-steer", () => {
@@ -203,11 +233,13 @@ describe("D-list tool-engine.ts:5354 — text-tool re-steer", () => {
     expect(interactionEvents(s.h!.agent).filter((e) => e.type === "text_tool_resteer")).toHaveLength(1);
   });
   provenBug("keeps messages and messageSeqs aligned", () => {
-    expectAligned(s.h!.agent);
+    // Observed: 1 message(s) pushed without a seq.
+    expectProvenMisalignment(s.h!, 1);
   });
 });
 
 describe("deps.setMessages (orchestrator.ts:6477) — vision-unavailable strip rewrites image history", () => {
+  let originals: Array<{ role: string }> = [];
   const s = scenario(async () => {
     const visionModel = await pickCatalogModel((row) => row.supportsVision === true);
     const textModel = await pickCatalogModel((row) => row.supportsVision === false);
@@ -218,6 +250,7 @@ describe("deps.setMessages (orchestrator.ts:6477) — vision-unavailable strip r
     try {
       const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
       await h.run("describe this image", [{ path: "pixel.png", mediaType: "image/png", base64: png }]);
+      originals = JSON.parse(JSON.stringify(internals(h.agent).messages));
       h.agent.setModel(textModel);
       return { h, chunks: await h.run("and now summarise") };
     } catch (err) {
@@ -246,7 +279,18 @@ describe("deps.setMessages (orchestrator.ts:6477) — vision-unavailable strip r
     });
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
   });
-  provenBug("each seq row holds that exact in-memory message", () => {
-    expectAligned(s.h!.agent);
+  // Design decision (ruling R6, still to be confirmed in the migration): the seq
+  // identifies the PERSISTED ORIGINAL. The in-memory rewrite is model-facing only,
+  // so the row keeps the pre-rewrite message and the seq stays on its index.
+  it("R6 (pending design decision): seqs stay per-index and each row keeps the persisted original", () => {
+    const { messages, messageSeqs } = internals(s.h!.agent);
+    const rows = new Map(persistedRows(s.h!.agent).map((r) => [r.seq, r]));
+    expect(originals.length).toBe(2);
+    originals.forEach((original, i) => {
+      const seq = messageSeqs[i];
+      expect(seq, `index ${i} keeps its seq`).toEqual(expect.any(Number));
+      expect(JSON.parse(rows.get(seq!)!.message_json), `row ${seq} is the original`).toEqual(original);
+      expect(JSON.stringify(messages[i]), `index ${i} is the rewritten view`).not.toBe(JSON.stringify(original));
+    });
   });
 });
