@@ -626,6 +626,14 @@ function toCouncilSystemMessages(
   }));
 }
 
+/**
+ * Usage of a stream that finished (and was billed) but whose structured output
+ * then failed schema validation, keyed by the thrown error. Lets
+ * generateStructured record the failed attempt without changing collectStreamText's
+ * return type or the error the caller sees.
+ */
+const billedUsageByError = new WeakMap<object, unknown>();
+
 async function collectStreamText(args: {
   model: LanguageModel;
   /** Catalog id of `model`; gates the Anthropic cache breakpoints (applyAnthropicPromptCaching). */
@@ -798,7 +806,17 @@ async function collectStreamText(args: {
   if (stall.fired()) throw new Error(STALL_ERROR_MESSAGE);
   // Resolves to the schema-validated object once the stream has finished; rejects
   // (NoObjectGeneratedError) when the streamed text does not satisfy the schema.
-  const output = args.output ? await result.output : undefined;
+  // The stream FINISHED, so the provider already billed this attempt: remember its
+  // usage against the validation error so the caller can still record it.
+  let output: unknown;
+  if (args.output) {
+    try {
+      output = await result.output;
+    } catch (err) {
+      if (err !== null && typeof err === "object") billedUsageByError.set(err, usage);
+      throw err;
+    }
+  }
   return { text, usage, finishReason, reasoningText: reasoningText || undefined, toolCalls, output };
 }
 
@@ -1241,6 +1259,21 @@ export function createCouncilLLM(
         billCouncilCall("structured", modelId, callUsage);
         return result.output as T;
       } catch (err) {
+        if (err !== null && typeof err === "object" && billedUsageByError.has(err)) {
+          // Schema validation failed AFTER the stream finished: the call was billed.
+          stats.calls++;
+          const failedUsage = logCouncilCost({
+            callsite: "council.generateStructured",
+            provider: providerId,
+            modelId,
+            rawUsage: billedUsageByError.get(err),
+            systemChars: system.length,
+            promptChars: prompt.length,
+            durationMs: Date.now() - t0,
+          });
+          onUsage?.(failedUsage);
+          billCouncilCall("structured", modelId, failedUsage);
+        }
         const described = describeError(err);
         logger.error("orchestrator", "[council.generateStructured] call failed", {
           modelId,
