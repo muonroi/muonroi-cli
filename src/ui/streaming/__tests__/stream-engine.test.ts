@@ -8,15 +8,69 @@ function makeEngine(preview = true) {
 }
 
 describe("StreamEngine", () => {
-  it("releases one queued line per tick", () => {
+  it("releases the first line at once, then one queued line per tick", () => {
     const { engine } = makeEngine();
     engine.push("a\nb\nc\n");
-    expect(engine.view().released).toBe("");
-    expect(engine.tick()).toBe(true);
     expect(engine.view().released).toBe("a\n");
-    engine.tick();
+    expect(engine.tick()).toBe(true);
+    expect(engine.view().released).toBe("a\nb\n");
     engine.tick();
     expect(engine.view().released).toBe("a\nb\nc\n");
+  });
+
+  it("queues a newly committed line when lines are already waiting", () => {
+    const { engine } = makeEngine();
+    engine.push("a\nb\n");
+    engine.push("c\n");
+    expect(engine.view().released).toBe("a\n");
+    engine.tick();
+    expect(engine.view().released).toBe("a\nb\n");
+    engine.tick();
+    expect(engine.view().released).toBe("a\nb\nc\n");
+  });
+
+  it("reports the push-released line as a change on the next tick even with preview off", () => {
+    const { engine } = makeEngine(false);
+    engine.push("a\n");
+    expect(engine.isIdle()).toBe(false);
+    expect(engine.tick()).toBe(true);
+    expect(engine.isIdle()).toBe(true);
+    expect(engine.tick()).toBe(false);
+  });
+
+  it("never blanks the visible line at a line break (char-by-char corpus)", () => {
+    const corpus = [
+      "abc\nde",
+      "# Title\n\nFirst paragraph line.\nSecond line.\n\n- item one\n- item two\n",
+      "```ts\nconst x = 1;\n```\nafter\n",
+      "Xin chào, đây là một dòng tiếng Việt.\nDòng thứ hai.\n",
+      "crlf line\r\nnext\r\nend",
+    ];
+    for (const text of corpus) {
+      const { engine, clock } = makeEngine();
+      let pushed = "";
+      const check = (when: string) => {
+        const v = engine.view();
+        const shown = v.released + v.preview;
+        const normalized = pushed.replace(/\r\n/g, "\n").replace(/\r$/, "");
+        // The line the user is reading: the unfinished line, or the line a newline just completed.
+        const body = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+        const visibleLine = body.slice(body.lastIndexOf("\n") + 1);
+        expect(
+          shown.includes(visibleLine),
+          `${when}: ${JSON.stringify(visibleLine)} missing from ${JSON.stringify(shown)}`,
+        ).toBe(true);
+        expect(normalized.startsWith(shown), `${when}: shown text is not a prefix of the input`).toBe(true);
+      };
+      for (const ch of text) {
+        engine.push(ch);
+        pushed += ch;
+        check(`after push ${JSON.stringify(ch)}`);
+        clock.t += 16;
+        engine.tick();
+        check(`after tick ${JSON.stringify(ch)}`);
+      }
+    }
   });
 
   it("catches up a 10-line backlog on the first tick", () => {
@@ -52,12 +106,13 @@ describe("StreamEngine", () => {
 
     it("is hidden while lines are queued", () => {
       const { engine } = makeEngine();
-      engine.push("a\nb\npart");
+      engine.push("a\nb\nc\npart");
+      expect(engine.view().released).toBe("a\n");
       expect(engine.view().preview).toBe("");
       engine.tick();
       expect(engine.view().preview).toBe("");
       engine.tick();
-      expect(engine.view().released).toBe("a\nb\n");
+      expect(engine.view().released).toBe("a\nb\nc\n");
       expect(engine.view().preview).toBe("part");
     });
   });
@@ -147,15 +202,13 @@ describe("StreamEngine", () => {
     expect(once.full).toBe("a\nb\ntail");
   });
 
-  it("throws on push after finish until reset", () => {
+  it("starts a new message on push after finish without reset (no glue onto the old tail)", () => {
     const { engine } = makeEngine();
     engine.push("unterminated");
     engine.finish();
-    expect(() => engine.push("glued")).toThrow(/after finish\(\) without reset\(\)/);
-    engine.reset();
-    engine.push("fresh\n");
-    engine.tick();
+    expect(() => engine.push("fresh\n")).not.toThrow();
     expect(engine.view().released).toBe("fresh\n");
+    expect(engine.fullText()).toBe("fresh\n");
   });
 
   it("reset returns to smooth (one line per tick) after catch-up", () => {
@@ -166,15 +219,18 @@ describe("StreamEngine", () => {
     engine.reset();
     clock.t += 1;
     engine.push("a\nb\nc\n");
+    expect(engine.view().released).toBe("a\n"); // smooth: first line released at once
     engine.tick();
-    expect(engine.view().released).toBe("a\n");
+    expect(engine.view().released).toBe("a\nb\n"); // then one per tick, not a batch
   });
 
   it("fullText mid-drain includes every queued line once, in order", () => {
     const { engine } = makeEngine();
     engine.push("one\ntwo\nthree\nfour\npart");
-    engine.tick();
     expect(engine.view().released).toBe("one\n");
+    expect(engine.fullText()).toBe("one\ntwo\nthree\nfour\npart");
+    engine.tick();
+    expect(engine.view().released).toBe("one\ntwo\n");
     expect(engine.fullText()).toBe("one\ntwo\nthree\nfour\npart");
   });
 

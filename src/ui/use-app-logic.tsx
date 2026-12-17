@@ -332,6 +332,7 @@ import {
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { streamSmoothEnabled } from "./streaming/stream-engine.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
+import { createContextStatsReader } from "./utils/context-stats.js";
 import { sanitizeContent } from "./utils/text.js";
 import { dominantVerb, toolArgs, toolLabel, tryParseArg } from "./utils/tools.js";
 import { buildAskcardAnswerEntry } from "./askcard-transcript.js";
@@ -2209,7 +2210,11 @@ export function useAppLogic(props: AppLogicProps) {
   const modeInfo = MODES.find((m) => m.id === mode)!;
   modeInfoRef.current = modeInfo;
   const modelInfo = getModelInfo(model);
-  const contextStats = modelInfo ? agent.getContextStats(modelInfo.contextWindow, streamContent) : null;
+  // History stats (system prompt + full tokenization) only when the transcript,
+  // mode, agent or window change; the live stream adds a cheap estimate.
+  const contextStatsReaderRef = useRef<ReturnType<typeof createContextStatsReader> | null>(null);
+  contextStatsReaderRef.current ??= createContextStatsReader();
+  const contextStats = contextStatsReaderRef.current(agent, modelInfo?.contextWindow, [messages, mode], streamContent);
 
   // UI Loading logic for dynamic models — restrict to providers that have API keys configured
   // and have not been explicitly disabled by the user. Catalog entries lacking a provider are
@@ -4277,19 +4282,13 @@ export function useAppLogic(props: AppLogicProps) {
 
       // Stage 2: queue empty → abort current process
       interruptedRunIdRef.current = activeRunIdRef.current;
-      // Smooth path: keep what was received (queued lines + pending tail) as
-      // the reply instead of dropping it, and stop the tick — same as the
-      // tool-call flush. MUONROI_STREAM_SMOOTH=0 keeps today's discard.
-      if (streamSmoothEnabled() && activeTurnRef.current?.kind === "local") {
-        flushPendingAssistantMessage();
-      }
       const activeAgent = activeTurnRef.current?.agent ?? agent;
       activeTurnRef.current = null;
       clearLiveTurnUi();
       activeAgent.abort();
       return true;
     },
-    [agent, clearLiveTurnUi, flushPendingAssistantMessage],
+    [agent, clearLiveTurnUi],
   );
 
   useEffect(() => {

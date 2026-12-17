@@ -1,3 +1,4 @@
+import { logger } from "../../utils/logger.js";
 import { StreamCollector } from "./collector";
 import { CommitPolicy } from "./commit-policy";
 
@@ -34,6 +35,8 @@ export class StreamEngine {
   private shownPreview = "";
   /** Set by finish(); cleared by reset(). */
   private finished = false;
+  /** A line was released by push() since the last tick; the next tick reports a change. */
+  private releasedSincePushTick = false;
 
   constructor(opts: { now: () => number; preview: boolean }) {
     this.now = opts.now;
@@ -41,17 +44,35 @@ export class StreamEngine {
   }
 
   /**
-   * Append a delta. Throws after finish() until reset(): the finished tail has
-   * no newline, so a later delta would be glued onto it. This is a programming
-   * error; the UI driver (`createSmoothStream`) resets right after finish(), so
-   * production code never reaches the throw.
+   * Append a delta.
+   *
+   * When the queue was empty and the policy is smooth, the first newly
+   * committed line is released at once: it was on screen as the preview, and
+   * holding it in the queue until the next tick would blank it for a frame at
+   * every line break. Further lines from the same delta queue as usual (one per
+   * tick, batched on catch-up).
+   *
+   * After finish() the released tail has no newline, so a delta would be glued
+   * onto it. The UI driver resets inside finish(); if a caller still pushes,
+   * this logs and starts a new message instead.
    */
   push(delta: string): void {
-    if (this.finished) throw new Error("StreamEngine.push() after finish() without reset()");
+    if (this.finished) {
+      logger.warn("ui", "stream-engine push() after finish() without reset(); starting a new message", {
+        deltaLength: delta.length,
+      });
+      this.reset();
+    }
     const lines = this.collector.push(delta);
     if (lines.length === 0) return;
+    let first = 0;
+    if (this.queue.length === 0 && this.policy.mode === "smooth") {
+      this.releasedText += `${lines[0]}\n`;
+      this.releasedSincePushTick = true;
+      first = 1;
+    }
     const at = this.now();
-    for (const text of lines) this.queue.push({ text, enqueuedAt: at });
+    for (let i = first; i < lines.length; i++) this.queue.push({ text: lines[i]!, enqueuedAt: at });
   }
 
   /** Drain per the policy decision. Returns true when the view changed. */
@@ -71,8 +92,9 @@ export class StreamEngine {
     }
 
     const preview = this.currentPreview();
-    const changed = drained > 0 || preview !== this.shownPreview;
+    const changed = drained > 0 || this.releasedSincePushTick || preview !== this.shownPreview;
     this.shownPreview = preview;
+    this.releasedSincePushTick = false;
     return changed;
   }
 
@@ -83,6 +105,7 @@ export class StreamEngine {
     this.queue = [];
     this.releasedText += this.collector.takePending();
     this.shownPreview = "";
+    this.releasedSincePushTick = false;
   }
 
   view(): StreamView {
@@ -91,7 +114,7 @@ export class StreamEngine {
 
   /** True when a further tick would change nothing. */
   isIdle(): boolean {
-    if (this.queue.length > 0) return false;
+    if (this.queue.length > 0 || this.releasedSincePushTick) return false;
     return !this.previewEnabled || this.currentPreview() === this.shownPreview;
   }
 
@@ -113,6 +136,7 @@ export class StreamEngine {
     this.releasedText = "";
     this.shownPreview = "";
     this.finished = false;
+    this.releasedSincePushTick = false;
   }
 
   private currentPreview(): string {

@@ -23,15 +23,14 @@ describe("createSmoothStream (driver behind useSmoothStream)", () => {
 
   it("pushes produce onView calls in line order", () => {
     const { stream, views } = setup();
-    stream.push("first\nsec");
-    stream.push("ond\nthird\n");
-    expect(views).toEqual([]); // nothing is shown before the first tick
+    stream.push("first\nsecond\nthird\nfourth\n");
+    expect(views).toEqual([]); // onView fires only on a tick
     vi.advanceTimersByTime(STREAM_TICK_MS);
-    expect(views.at(-1)?.released).toBe("first\n");
-    vi.advanceTimersByTime(STREAM_TICK_MS);
-    expect(views.at(-1)?.released).toBe("first\nsecond\n");
+    expect(views.at(-1)?.released).toBe("first\nsecond\n"); // first released at push, second on tick
     vi.advanceTimersByTime(STREAM_TICK_MS);
     expect(views.at(-1)?.released).toBe("first\nsecond\nthird\n");
+    vi.advanceTimersByTime(STREAM_TICK_MS);
+    expect(views.at(-1)?.released).toBe("first\nsecond\nthird\nfourth\n");
     // Every view extends the previous one: released text only ever grows at its end.
     for (let i = 1; i < views.length; i++) {
       expect(views[i]!.released.startsWith(views[i - 1]!.released)).toBe(true);

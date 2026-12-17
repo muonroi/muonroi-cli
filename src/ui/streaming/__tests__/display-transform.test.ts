@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { splitBlockSources } from "../../markdown-render.js";
+import { sanitizeContent } from "../../utils/text.js";
 import { isStructuredStream, streamDisplayText } from "../display-transform";
 
 const RECEIPT =
@@ -21,6 +23,26 @@ describe("streamDisplayText", () => {
     const raw =
       "[Worker messages jobId=j1 status=running]\n\nbody line\n\nReply to a question with delegation_send({id: jobId, message: answer, replyTo: messageId}). Messages do not verify or accept work.";
     expect(streamDisplayText(raw)).toBe("Worker j1 (running)\n\nbody line");
+  });
+
+  it("keeps trailing line breaks so a break shows before the next line starts", () => {
+    expect(streamDisplayText("a\n\n")).toBe("a\n\n");
+    expect(streamDisplayText("a\n")).toBe("a\n");
+    expect(streamDisplayText("  assistant: a\n  \n ")).toBe("a\n\n");
+    // Saved history is unchanged: sanitizeContent still trims.
+    expect(sanitizeContent("a\n\n")).toBe("a");
+  });
+
+  it("keeps an empty stream empty", () => {
+    expect(streamDisplayText("\n\n")).toBe("");
+  });
+
+  it("does not change the block count when the next paragraph starts", () => {
+    const before = splitBlockSources(streamDisplayText("a\n\n"));
+    const after = splitBlockSources(streamDisplayText("a\n\nb"));
+    expect(before).toEqual(["a", "", ""]);
+    expect(after).toEqual(["a", "", "b"]);
+    expect(after.length).toBe(before.length);
   });
 
   it("leaves ordinary text unchanged", () => {
