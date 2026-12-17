@@ -1680,11 +1680,22 @@ export class MessageProcessor {
       let userWriteAheadSeq: number | null = null;
       if (deps.session) {
         try {
-          userWriteAheadSeq = getNextMessageSequence(deps.session.id);
-          persistMessageWriteAhead(deps.session.id, userWriteAheadSeq, "user", JSON.stringify(userModelMessage));
-        } catch {
+          const seq = getNextMessageSequence(deps.session.id);
+          // A failed INSERT must not leave the seq set: appendCompletedTurn
+          // would then treat the user row as persisted and write only the reply.
+          if (persistMessageWriteAhead(deps.session.id, seq, "user", JSON.stringify(userModelMessage))) {
+            userWriteAheadSeq = seq;
+          }
+        } catch (err) {
           // Fail-open: if seq lookup throws, fall back to the legacy NULL
           // path. The forensics anomaly returns but the turn proceeds.
+          logger.error(
+            "orchestrator",
+            `[message-processor] user message write-ahead failed: ${(err as Error).message}`,
+            {
+              sessionId: deps.session.id,
+            },
+          );
           userWriteAheadSeq = null;
         }
       }

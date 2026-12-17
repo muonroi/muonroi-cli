@@ -725,11 +725,14 @@ export function persistToolCallWriteAhead(
  * constraint is satisfied; the post-stream UPDATE overwrites it.
  *
  * Fail-open: callers are inside the orchestrator hot path, so a SQL
- * exception here MUST NOT propagate. The downstream `appendMessages(...)`
- * still writes the row (just without a write-ahead trail in forensics).
+ * exception here MUST NOT propagate. Returns whether the row INSERT ran.
+ * On `false` the caller MUST drop the seq, so the post-stream
+ * `appendCompletedTurn(...)` inserts the message itself; keeping the seq
+ * makes it assume the row exists and persist only the reply.
  */
-export function persistMessageWriteAhead(sessionId: string, seq: number, role: string, messageJson: string): void {
+export function persistMessageWriteAhead(sessionId: string, seq: number, role: string, messageJson: string): boolean {
   const now = new Date().toISOString();
+  let inserted = false;
   try {
     const db = getDatabase();
     db.prepare(`
@@ -737,14 +740,17 @@ export function persistMessageWriteAhead(sessionId: string, seq: number, role: s
           session_id, seq, role, message_json, created_at, status
         ) VALUES (?, ?, ?, ?, ?, 'pending')
       `).run(sessionId, seq, role, messageJson, now);
+    inserted = true;
     indexMessageInFts(db, sessionId, seq, role, messageJson);
   } catch (err) {
     logger.error("storage", `[transcript] persistMessageWriteAhead failed: ${(err as Error).message}`, {
       sessionId,
       seq,
       role,
+      rowInserted: inserted,
     });
   }
+  return inserted;
 }
 
 /**

@@ -105,10 +105,16 @@ describe("A5: write-ahead messages persistence", () => {
       expect(messageInserts[0]!.sql).toContain("INSERT OR IGNORE");
     });
 
+    it("returns true when the row INSERT ran", () => {
+      expect(persistMessageWriteAhead("s", 2, "user", "{}")).toBe(true);
+    });
+
     it("is fail-open: a thrown SQL error does NOT propagate to the orchestrator", () => {
       dbShouldThrow = true;
       try {
         expect(() => persistMessageWriteAhead("session-y", 1, "user", "{}")).not.toThrow();
+        // The caller drops its seq on false so the user row is inserted with the reply.
+        expect(persistMessageWriteAhead("session-y", 1, "user", "{}")).toBe(false);
       } finally {
         dbShouldThrow = false;
       }
