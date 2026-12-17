@@ -38,6 +38,40 @@ const APPROVE_VERDICT = `\`\`\`council-verdict\n${JSON.stringify({
   findings: [],
 })}\n\`\`\``;
 
+// Healthy-council fixtures. F3 (src/council/degraded.ts) marks a council whose leader control steps
+// fall back to host defaults as DEGRADED, and a degraded verify council can never count as a pass.
+// The council LLM mock (createMockLlm) matches on the USER prompt only, first non-wildcard entry
+// wins, so each leader control step gets its own scripted reply and the "*" entry answers the rest.
+//
+// panel_select (src/council/panel-select.ts): a JSON object with `members`; ids not in the
+// candidate pool are ignored and at least two valid ones are needed. The pool depends on which
+// provider keys are reachable on the machine, so the list spans the catalog fixture's providers.
+const PANEL_SELECT = JSON.stringify({
+  members: ["deepseek-v4-flash", "deepseek-v4-pro", "glm-4.7", "step-3.7-flash", "glm-5-turbo"].map((model) => ({
+    model,
+    why: "scripted panel for the harness",
+  })),
+});
+// plan_debate (src/council/debate-planner.ts): the structured DebatePlan. The mock council LLM has
+// no structured-output transport (generateStructured throws there), so the planner's text retry
+// path serves this reply; parsePlan accepts the same shape.
+const DEBATE_PLAN = JSON.stringify({
+  intentSummary: "Verify the tiny parser against its acceptance criteria",
+  stances: [
+    { name: "Verifier", lens: "Check the recorded evidence against each acceptance criterion.", focus: null },
+    { name: "Skeptic", lens: "Look for claims the evidence does not support.", focus: null },
+  ],
+  outputShape: {
+    kind: "decision",
+    sections: [
+      { key: "agreed", heading: "Agreed", prompt: "points converged on", shape: "list" },
+      { key: "recommendation", heading: "Recommendation", prompt: "decisive verdict", shape: "text" },
+    ],
+    guardrails: [],
+  },
+  plannedRounds: 1,
+});
+
 const usage = (input: number, output: number) => ({
   inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: output, text: output, reasoning: undefined },
@@ -119,8 +153,13 @@ async function boot(
   writeFileSync(
     join(fixDir, "fixture.json"),
     JSON.stringify({
-      // Every council LLM call (the verify council at standard depth) answers "approve".
-      responses: [{ match: "*", text: APPROVE_VERDICT }],
+      // The verify council's leader control steps get real replies (a degraded council is never a
+      // pass); every other council LLM call answers "approve".
+      responses: [
+        { match: "Select the 2-4 models best suited", text: PANEL_SELECT },
+        { match: "one sentence in the user's language naming what they want", text: DEBATE_PLAN },
+        { match: "*", text: APPROVE_VERDICT },
+      ],
       // loadMockModelFromDir reads ONLY the `model` block: knobs placed beside it are ignored.
       // `chunkDelayMs` sat at the top level here, so every turn streamed instantly (~0.2s) and
       // "user wins" only passed when typing beat a host turn (harness run 42978447303).
@@ -251,6 +290,10 @@ describe("/ideal host autopilot", { retry: 0 }, () => {
     // Evidence the gate was satisfied by the recorded verification, not by chance.
     const planning = [join(run.work, ".planning"), join(run.work, ".muonroi-flow", "planning")].find(existsSync)!;
     expect(readFileSync(join(planning, "VERIFY.md"), "utf8")).toMatch(/^verdict: pass$/m);
+    // The verify council itself was healthy: a degraded council (F3) can never count as a pass, so
+    // fixture drift in panel_select / plan_debate must fail here, not as a no_progress halt.
+    const councilRecord = readFileSync(join(planning, "VERIFY-COUNCIL.md"), "utf8");
+    expect(councilRecord).not.toMatch(/DEGRADED|verdictSource: degraded/);
 
     // The user sees why turns 2 and 3 started (a visible host entry per turn), and that the run ended.
     expect(

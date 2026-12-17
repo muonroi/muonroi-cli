@@ -68,6 +68,40 @@ const COUNCIL_VERDICT = `\`\`\`council-verdict\n${JSON.stringify({
   ],
 })}\n\`\`\``;
 
+// Healthy-council fixtures. F3 (src/council/degraded.ts) marks a council whose leader control steps
+// fall back to host defaults as DEGRADED, and a degraded plan council never admits or settles a plan.
+// The council LLM mock (createMockLlm) matches on the USER prompt only, first non-wildcard entry
+// wins, so each leader control step gets its own scripted reply and the "*" entry answers the rest.
+//
+// panel_select (src/council/panel-select.ts): a JSON object with `members`; ids not in the
+// candidate pool are ignored and at least two valid ones are needed. The pool depends on which
+// provider keys are reachable on the machine, so the list spans the catalog fixture's providers.
+const PANEL_SELECT = JSON.stringify({
+  members: ["deepseek-v4-flash", "deepseek-v4-pro", "glm-4.7", "step-3.7-flash", "glm-5-turbo"].map((model) => ({
+    model,
+    why: "scripted panel for the harness",
+  })),
+});
+// plan_debate (src/council/debate-planner.ts): the structured DebatePlan. The mock council LLM has
+// no structured-output transport (generateStructured throws there), so the planner's text retry
+// path serves this reply; parsePlan accepts the same shape.
+const DEBATE_PLAN = JSON.stringify({
+  intentSummary: "Review the docs MCP server plan",
+  stances: [
+    { name: "Plan Reviewer", lens: "Check the plan's acceptance criteria against the stated goal.", focus: null },
+    { name: "Skeptic", lens: "Look for gates that cannot go red.", focus: null },
+  ],
+  outputShape: {
+    kind: "decision",
+    sections: [
+      { key: "agreed", heading: "Agreed", prompt: "points converged on", shape: "list" },
+      { key: "recommendation", heading: "Recommendation", prompt: "decisive verdict", shape: "text" },
+    ],
+    guardrails: [],
+  },
+  plannedRounds: 1,
+});
+
 const complete = (n: number) =>
   toolRound(`complete-${n}`, "flow_plan_review", {
     action: "complete",
@@ -109,8 +143,13 @@ describe("plan review stops at the round allowance and the turn proceeds", { ret
     writeFileSync(
       join(fixDir, "fixture.json"),
       JSON.stringify({
-        // Every council LLM call in every background child gets the same verdict.
-        responses: [{ match: "*", text: COUNCIL_VERDICT }],
+        // The leader control steps get real replies (a degraded council never admits a plan);
+        // every other council LLM call in every background child gets the same verdict.
+        responses: [
+          { match: "Select the 2-4 models best suited", text: PANEL_SELECT },
+          { match: "one sentence in the user's language naming what they want", text: DEBATE_PLAN },
+          { match: "*", text: COUNCIL_VERDICT },
+        ],
         model: {
           stream: [
             // Turn 1 (user): plan v1, start council #1, end the turn.
@@ -213,9 +252,12 @@ describe("plan review stops at the round allowance and the turn proceeds", { ret
     };
     expect(ledger.entries.find((e) => e.finding.id === "F1")?.state).toBe("open");
     const rounds = JSON.parse(readFileSync(join(planningDir, "PLAN-REVIEW-ROUNDS.json"), "utf8")) as {
-      rounds: Array<{ openBlocking: Array<{ id: string }>; settled?: { reason: string } }>;
+      rounds: Array<{ openBlocking: Array<{ id: string }>; settled?: { reason: string }; degraded?: unknown }>;
     };
     expect(rounds.rounds).toHaveLength(2);
+    // Both councils were healthy: a degraded council (F3) never counts as a review, so fixture drift in
+    // panel_select / plan_debate must fail here, not as a wait_for timeout.
+    expect(rounds.rounds.filter((r) => r.degraded)).toEqual([]);
     expect(rounds.rounds.every((r) => r.openBlocking.some((f) => f.id === "F1"))).toBe(true);
     expect(rounds.rounds.at(-1)?.settled?.reason).toBe("persistent_blocker");
 
