@@ -1,0 +1,70 @@
+/**
+ * Characterization: a sub-session fork whose seeding throws restores the parent
+ * exactly (orchestrator.ts "Defect B" catch, ~5896-5907): same session, same
+ * `messages` and `messageSeqs` arrays, and the turn then runs aligned in the parent.
+ *
+ * Real Agent + real SQLite; the router classifier is mocked to choose
+ * SPAWN_SUB_SESSION, and `SessionStore.linkChild` (a call inside the fork's try,
+ * after createSession) throws once.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { textOnlyStream } from "../../agent-harness/mock-model.js";
+import { SessionStore } from "../../storage/sessions.js";
+import { createHarness, expectAligned, internals, persistedRows } from "./conversation-alignment-harness.js";
+
+const mockClassify = vi.fn();
+vi.mock("../../pil/llm-classify.js", async (original) => ({
+  ...(await original<typeof import("../../pil/llm-classify.js")>()),
+  classifySubSessionAction: (...a: unknown[]) => mockClassify(...a),
+  classifySubSessionRelatedness: async () => ({ related: true, confidence: 0.9, reason: "fixture" }),
+}));
+vi.mock("../../pil/pipeline.js", () => ({ runPipeline: () => new Promise(() => {}) }));
+vi.mock("../../ee/intercept.js", async (original) => ({
+  ...(await original<typeof import("../../ee/intercept.js")>()),
+  getDefaultEEClient: () => ({
+    promptStale: async () => null,
+    extract: async () => null,
+    routeFeedback: async () => null,
+  }),
+}));
+
+describe("fork-rollback", () => {
+  it("restores the parent's session and arrays exactly when seeding the child throws", async () => {
+    const h = await createHarness({
+      streams: [textOnlyStream("PARENT_FIRST"), textOnlyStream("PARENT_SECOND")],
+      // Sub-session routing is skipped for the orchestrator role and in mock mode
+      // unless forced (orchestrator.ts processMessageCore routing block).
+      agentOptions: { executionRole: "worker" },
+      settings: { routerSubSessions: true },
+      extraEnv: { MUONROI_FORCE_ROUTING_CLASSIFY: "1" },
+    });
+    try {
+      mockClassify.mockResolvedValue({ action: "DIRECT_ANSWER", confidence: 0.9, reason: "fixture" });
+      await h.run("first question");
+      expectAligned(h.agent);
+
+      const parentSession = h.agent.getSessionId();
+      const messagesRef = internals(h.agent).messages;
+      const seqsRef = internals(h.agent).messageSeqs;
+      const messagesBefore = [...messagesRef];
+      const seqsBefore = [...seqsRef];
+
+      mockClassify.mockResolvedValue({ action: "SPAWN_SUB_SESSION", confidence: 0.9, reason: "fixture" });
+      const linkChild = vi.spyOn(SessionStore.prototype, "linkChild").mockImplementationOnce(() => {
+        throw new Error("simulated seed failure");
+      });
+      await h.run("second question");
+
+      expect(linkChild, "the fork must have been attempted").toHaveBeenCalledTimes(1);
+      expect(h.agent.getSessionId()).toBe(parentSession);
+      expect(internals(h.agent).messages, "the parent's messages array is restored by reference").toBe(messagesRef);
+      expect(internals(h.agent).messageSeqs, "the parent's seq array is restored by reference").toBe(seqsRef);
+      expect(internals(h.agent).messages.slice(0, messagesBefore.length)).toEqual(messagesBefore);
+      expect(internals(h.agent).messageSeqs.slice(0, seqsBefore.length)).toEqual(seqsBefore);
+      expect(persistedRows(h.agent).at(-1)!.message_json).toContain("PARENT_SECOND");
+      expectAligned(h.agent);
+    } finally {
+      await h.dispose();
+    }
+  }, 60_000);
+});
