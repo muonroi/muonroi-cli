@@ -347,3 +347,105 @@ describe("smooth streaming E2E: tool events", () => {
     expect([...new Set(tops)]).toEqual([before.top]);
   }, 180_000);
 });
+
+// A fenced code block streamed line by line must render one source line per
+// row while it is still in the live stream view, not only after the reply is
+// saved. Observed live (2026-12-17): the 5 lines below were drawn over each
+// other on ONE row of `#stream-live` (" ];{srole:l"user","content:tquestion_}…").
+const CODE_LINES = [
+  "const buildPrompt = (question: string) => [",
+  '  { role: "system", content: SYSTEM_PROMPT },',
+  '  { role: "system", content: STATIC_DOCUMENTATION },',
+  '  { role: "user", content: question }',
+  "];",
+];
+const PROSE_BEFORE = "Here is the prompt builder used by the docs agent.";
+const PROSE_AFTER = Array.from(
+  { length: 12 },
+  (_, i) => `Trailing prose line ${String(i + 1).padStart(2, "0")} follows the code block.`,
+);
+/** Split a line into two deltas so the live preview of an unfinished line is exercised too. */
+const halves = (line: string) => {
+  const mid = Math.max(1, Math.floor(line.length / 2));
+  return [line.slice(0, mid), `${line.slice(mid)}\n`];
+};
+const codeBlockDeltas = [PROSE_BEFORE, "", "```typescript", ...CODE_LINES, "```", "", ...PROSE_AFTER].flatMap((line) =>
+  halves(line).map((delta) => ({ type: "text-delta", id: "t", delta })),
+);
+
+describe("smooth streaming E2E: code block", () => {
+  let h: CostLeakHarness | null = null;
+
+  beforeAll(async () => {
+    h = await spawnCostLeakHarness(
+      {
+        stream: [
+          [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            ...codeBlockDeltas,
+            { type: "text-end", id: "t" },
+            { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+          ],
+        ],
+        // Slow enough that every intermediate shape of the block is on screen
+        // for several frames while `#stream-live` is mounted.
+        chunkDelayMs: 60,
+      } as Parameters<typeof spawnCostLeakHarness>[0],
+      { isolatedCwd: true, env: { MUONROI_CONTEXT_RAIL: "0" } },
+    );
+    await h.driver.wait_for({ event: "input-ready", timeoutMs: 60_000 });
+    await h.driver.wait_for({ selector: "role=textbox", timeoutMs: 10_000 });
+  }, 120_000);
+
+  afterAll(() => h?.cleanup());
+
+  it("streamed code block lines stay on their own rows", async () => {
+    if (!h) throw new Error("harness failed to spawn");
+    const run = h;
+    const live = () => run.driver.query("id=stream-live") !== null;
+    run.driver.type("show the prompt builder");
+    run.driver.press("Enter");
+    await until(live, 60_000, "stream-live to mount");
+
+    // Sample the visual grid while the reply streams. Once the last code line
+    // has been released (the first trailing prose line is on screen), every
+    // code line must sit on a row of its own, character for character.
+    const bad: string[] = [];
+    let checked = 0;
+    while (live()) {
+      const screen = run.driver.render_visual();
+      const rows = screen.split("\n");
+      // Every frame: a row showing code is one code line, or the unfinished
+      // prefix of one (the live preview), never fragments of several.
+      for (const r of rows) {
+        if (!/role|buildPrompt|\];/.test(r)) continue;
+        const shown = r
+          .split("│")[0]!
+          .replace(/[\u2580-\u259f]/g, "")
+          .trim();
+        if (!CODE_LINES.some((l) => l.trim().startsWith(shown))) bad.push(`garbled row ${JSON.stringify(shown)}`);
+      }
+      // The live reply is everything below the last visible prompt row (the
+      // whole screen once the prompt has scrolled off).
+      let promptRow = -1;
+      rows.forEach((r, i) => {
+        if (r.includes("show the prompt builder")) promptRow = i;
+      });
+      const liveRows = rows.slice(promptRow + 1);
+      if (liveRows.some((r) => r.includes(PROSE_AFTER[0]!))) {
+        checked++;
+        const missing = CODE_LINES.filter((l) => !liveRows.some((r) => r.includes(l)));
+        if (missing.length > 0) bad.push(`missing ${JSON.stringify(missing)} in:\n${screen}`);
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(checked).toBeGreaterThan(3);
+    expect(bad.slice(0, 1)).toEqual([]);
+
+    // Saved message: the same block on 5 rows.
+    await run.driver.wait_for({ idle: true, timeoutMs: 30_000 });
+    const rows = run.driver.render_visual().split("\n");
+    for (const l of CODE_LINES) expect(rows.some((r) => r.includes(l))).toBe(true);
+  }, 120_000);
+});

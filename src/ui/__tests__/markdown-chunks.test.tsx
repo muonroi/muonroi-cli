@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { __markdownChunkRenders, Markdown, MarkdownChunk } from "../markdown.js";
-import { closesFence, renderMarkdown, splitBlockSources } from "../markdown-render.js";
+import { closesFence, renderMarkdown, renderMarkdownBlock, splitBlockSources } from "../markdown-render.js";
 import { dark } from "../theme.js";
 
 const t = dark;
@@ -198,5 +198,26 @@ describe("<Markdown> chunk memoization", () => {
     __markdownChunkRenders.count = 0;
     expand(<Markdown content={"a\nb"} t={t} />);
     expect(__markdownChunkRenders.count).toBe(2);
+  });
+});
+
+describe("renderMarkdownBlock keys", () => {
+  // @opentui/react applies a prop that disappears between renders as
+  // `instance[prop] = null`, and @opentui/core's dimension setters ignore null.
+  // A slot that changes kind while streaming (the trailing blank line becoming
+  // an opened fence) must therefore mount a new host node, not reuse the old one
+  // with the blank line's `height={1}` still applied.
+  it("gives each block kind in the same slot a different key", () => {
+    const blank = renderMarkdownBlock("", t, false) as ReactElement;
+    const code = renderMarkdownBlock("```ts\nconst x = 1;", t, false) as ReactElement;
+    const para = renderMarkdownBlock("text", t, false) as ReactElement;
+    expect(blank.type).toBe(code.type);
+    expect(new Set([blank.key, code.key, para.key]).size).toBe(3);
+  });
+
+  it("keeps the key of a growing code block stable", () => {
+    const one = renderMarkdownBlock("```ts\nconst x = 1;", t, false) as ReactElement;
+    const two = renderMarkdownBlock("```ts\nconst x = 1;\nconst y = 2;", t, false) as ReactElement;
+    expect(two.key).toBe(one.key);
   });
 });

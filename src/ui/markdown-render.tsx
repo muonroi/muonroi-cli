@@ -286,7 +286,13 @@ function Spans({ segs }: { segs: InlineSegment[] }) {
   );
 }
 
-function renderBlock(blk: Block, key: string, t: Theme, first: boolean): ReactNode {
+function renderBlock(blk: Block, slot: string, t: Theme, first: boolean): ReactNode {
+  // The kind is part of the key so a slot that changes kind mounts a fresh host
+  // node. Reusing one drops props on the floor: @opentui/react applies a removed
+  // prop as `instance[prop] = null`, and @opentui/core's dimension setters ignore
+  // null, so a blank line's `height={1}` survived into the code box that replaced
+  // it while streaming and squeezed every code line onto one row.
+  const key = `${slot}:${blk.kind}`;
   switch (blk.kind) {
     case "blank":
       return <box key={key} height={1} />;
