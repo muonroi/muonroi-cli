@@ -1,0 +1,118 @@
+import { StreamCollector } from "./collector";
+import { CommitPolicy } from "./commit-policy";
+
+/** What the UI should render: committed text plus an optional live preview of the pending line. */
+export interface StreamView {
+  /** Released lines, each followed by `\n`; `finish()` appends the pending tail without one. */
+  released: string;
+  /** Tail of the unfinished line; empty while lines are still queued or when preview is off. */
+  preview: string;
+}
+
+/** Cap on the preview so a single enormous line cannot grow the rendered tail unbounded. */
+export const MAX_PREVIEW_BYTES = 8192;
+
+interface QueuedLine {
+  text: string;
+  enqueuedAt: number;
+}
+
+/**
+ * Codex-style stream engine. Completed lines enter a queue; a periodic tick
+ * (driven by the UI) releases them at the pace chosen by the commit policy.
+ * All time comes from `opts.now`.
+ */
+export class StreamEngine {
+  private readonly collector = new StreamCollector();
+  private policy = new CommitPolicy();
+  private readonly now: () => number;
+  private readonly previewEnabled: boolean;
+
+  private queue: QueuedLine[] = [];
+  private releasedText = "";
+  /** Preview as of the last tick/finish/reset, i.e. what the UI was last told about. */
+  private shownPreview = "";
+
+  constructor(opts: { now: () => number; preview: boolean }) {
+    this.now = opts.now;
+    this.previewEnabled = opts.preview;
+  }
+
+  push(delta: string): void {
+    const lines = this.collector.push(delta);
+    if (lines.length === 0) return;
+    const at = this.now();
+    for (const text of lines) this.queue.push({ text, enqueuedAt: at });
+  }
+
+  /** Drain per the policy decision. Returns true when the view changed. */
+  tick(): boolean {
+    const now = this.now();
+    const oldest = this.queue[0];
+    const plan = this.policy.decide(
+      { depth: this.queue.length, oldestAgeMs: oldest ? Math.max(0, now - oldest.enqueuedAt) : 0 },
+      now,
+    );
+
+    let drained = 0;
+    if (this.queue.length > 0) {
+      const batch = plan.kind === "batch" ? this.queue.splice(0, this.queue.length) : this.queue.splice(0, 1);
+      for (const line of batch) this.releasedText += `${line.text}\n`;
+      drained = batch.length;
+    }
+
+    const preview = this.currentPreview();
+    const changed = drained > 0 || preview !== this.shownPreview;
+    this.shownPreview = preview;
+    return changed;
+  }
+
+  /** Release the whole queue and the pending tail (no trailing newline for the tail). */
+  finish(): void {
+    for (const line of this.queue) this.releasedText += `${line.text}\n`;
+    this.queue = [];
+    this.releasedText += this.collector.takePending();
+    this.shownPreview = "";
+  }
+
+  view(): StreamView {
+    return { released: this.releasedText, preview: this.currentPreview() };
+  }
+
+  /** True when a further tick would change nothing. */
+  isIdle(): boolean {
+    if (this.queue.length > 0) return false;
+    return !this.previewEnabled || this.currentPreview() === this.shownPreview;
+  }
+
+  /** Everything received so far in arrival order, CRLF normalised to LF. */
+  fullText(): string {
+    let out = this.releasedText;
+    for (const line of this.queue) out += `${line.text}\n`;
+    return out + this.collector.pending();
+  }
+
+  reset(): void {
+    this.collector.reset();
+    this.policy = new CommitPolicy();
+    this.queue = [];
+    this.releasedText = "";
+    this.shownPreview = "";
+  }
+
+  private currentPreview(): string {
+    if (!this.previewEnabled || this.queue.length > 0) return "";
+    const pending = this.collector.pending();
+    return pending.length > MAX_PREVIEW_BYTES ? pending.slice(pending.length - MAX_PREVIEW_BYTES) : pending;
+  }
+}
+
+/** Live preview of the unfinished line; disabled only by `MUONROI_STREAM_PREVIEW=0`. */
+export function streamPreviewEnabled(): boolean {
+  return process.env.MUONROI_STREAM_PREVIEW !== "0";
+}
+
+/** Smooth line-gated streaming; disabled only by `MUONROI_STREAM_SMOOTH=0`. */
+export function streamSmoothEnabled(): boolean {
+  return process.env.MUONROI_STREAM_SMOOTH !== "0";
+}
