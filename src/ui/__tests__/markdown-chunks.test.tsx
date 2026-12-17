@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { __markdownChunkRenders, Markdown, MarkdownChunk } from "../markdown.js";
-import { renderMarkdown, splitBlockSources } from "../markdown-render.js";
+import { closesFence, renderMarkdown, splitBlockSources } from "../markdown-render.js";
 import { dark } from "../theme.js";
 
 const t = dark;
@@ -22,6 +22,66 @@ describe("splitBlockSources", () => {
   it("closes a fence only with the same marker char and at least the same length", () => {
     expect(splitBlockSources("````\n```\nx\n````\nz")).toEqual(["````\n```\nx\n````", "z"]);
     expect(splitBlockSources("~~~\n```\n~~~\nz")).toEqual(["~~~\n```\n~~~", "z"]);
+  });
+});
+
+describe("closesFence", () => {
+  // The previous implementation, kept as the reference: same char, run >= opener, only whitespace around.
+  const reference = (marker: string, line: string) =>
+    new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(line);
+
+  it("closes ``` with ``` and longer runs, not with ``", () => {
+    expect(closesFence("```", "```")).toBe(true);
+    expect(closesFence("```", "`````")).toBe(true);
+    expect(closesFence("```", "``")).toBe(false);
+    expect(closesFence("````", "```")).toBe(false);
+  });
+
+  it("never closes ~~~ with ``` or the reverse", () => {
+    expect(closesFence("~~~", "```")).toBe(false);
+    expect(closesFence("```", "~~~")).toBe(false);
+    expect(closesFence("~~~", "~~~~")).toBe(true);
+  });
+
+  it("allows only whitespace around the run", () => {
+    expect(closesFence("```", "  ```  ")).toBe(true);
+    expect(closesFence("```", "\t```\u00a0")).toBe(true);
+    expect(closesFence("```", "``` ts")).toBe(false);
+    expect(closesFence("```", "x```")).toBe(false);
+    expect(closesFence("```", "`` `")).toBe(false);
+    expect(closesFence("```", "")).toBe(false);
+    expect(closesFence("```", "   ")).toBe(false);
+  });
+
+  it("agrees with the regex reference on every marker and line in the table", () => {
+    const markers = ["```", "````", "~~~", "~~~~~"];
+    const lines = [
+      "",
+      " ",
+      "`",
+      "``",
+      "```",
+      "````",
+      "`````",
+      "~",
+      "~~~",
+      "~~~~",
+      "~~~~~~",
+      "``~",
+      "~``",
+      "```~",
+      " ``` ",
+      "\t~~~\t",
+      "\u00a0```",
+      "```\u3000",
+      "\ufeff```",
+      "``` x",
+      "x ```",
+      "` ``",
+      "~~ ~",
+      "```\n",
+    ];
+    for (const m of markers) for (const l of lines) expect([m, l, closesFence(m, l)]).toEqual([m, l, reference(m, l)]);
   });
 });
 

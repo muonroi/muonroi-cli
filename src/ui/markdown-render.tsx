@@ -164,9 +164,18 @@ const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const ORDERED = /^(\s*)(\d+)[.)]\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 
-/** True when `line` closes a fence opened with `marker` (same char, at least as long). */
-function closesFence(marker: string, line: string): boolean {
-  return new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(line);
+/**
+ * True when `line` closes a fence opened with `marker`: only the marker char, at
+ * least as many as the opener, with only whitespace around. Runs for every line
+ * inside a fence on every stream tick, so it compares chars instead of building a
+ * RegExp. `trim()` strips the same WhiteSpace + LineTerminator set as regex `\s`.
+ */
+export function closesFence(marker: string, line: string): boolean {
+  const run = line.trim();
+  if (run.length < marker.length) return false;
+  const ch = marker.charCodeAt(0);
+  for (let i = 0; i < run.length; i++) if (run.charCodeAt(i) !== ch) return false;
+  return true;
 }
 
 /**
