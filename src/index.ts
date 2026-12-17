@@ -422,6 +422,10 @@ async function startInteractive(
 
   const renderer = await createCliRenderer({
     exitOnCtrlC: false,
+    // OpenTUI defaults to 30 fps (`config.targetFps || 30`); the stream engine
+    // releases a line per STREAM_TICK_MS (16 ms) tick, so at 30 fps every other
+    // release waited for the next frame.
+    targetFps: 60,
     // OpenTUI defaults openConsoleOnError:true — its process-level
     // unhandledRejection/uncaughtException handler then calls console.show(),
     // which focuses the debug console overlay and captures ALL keypresses.

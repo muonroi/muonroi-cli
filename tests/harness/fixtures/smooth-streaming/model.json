@@ -1,0 +1,639 @@
+{
+  "___comment": "smooth-streaming.spec: 120 plain prose lines (no markdown markers), one line per chunk, paced at chunkDelayMs so the stream stays in flight long enough to scroll, type and page while it grows. Every model call replays this round.",
+  "model": {
+    "provider": "mock",
+    "modelId": "mock-smooth-streaming",
+    "chunkDelayMs": 40,
+    "stream": [
+      {
+        "type": "stream-start",
+        "warnings": []
+      },
+      {
+        "type": "text-start",
+        "id": "t"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 001 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 002 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 003 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 004 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 005 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 006 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 007 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 008 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 009 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 010 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 011 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 012 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 013 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 014 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 015 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 016 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 017 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 018 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 019 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 020 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 021 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 022 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 023 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 024 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 025 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 026 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 027 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 028 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 029 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 030 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 031 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 032 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 033 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 034 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 035 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 036 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 037 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 038 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 039 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 040 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 041 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 042 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 043 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 044 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 045 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 046 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 047 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 048 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 049 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 050 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 051 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 052 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 053 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 054 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 055 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 056 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 057 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 058 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 059 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 060 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 061 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 062 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 063 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 064 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 065 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 066 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 067 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 068 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 069 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 070 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 071 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 072 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 073 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 074 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 075 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 076 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 077 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 078 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 079 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 080 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 081 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 082 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 083 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 084 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 085 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 086 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 087 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 088 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 089 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 090 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 091 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 092 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 093 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 094 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 095 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 096 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 097 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 098 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 099 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 100 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 101 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 102 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 103 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 104 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 105 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 106 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 107 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 108 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 109 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 110 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 111 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 112 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 113 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 114 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 115 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 116 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 117 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 118 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 119 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-delta",
+        "id": "t",
+        "delta": "Line 120 streams in order for the smooth streaming check.\n"
+      },
+      {
+        "type": "text-end",
+        "id": "t"
+      },
+      {
+        "type": "finish",
+        "finishReason": {
+          "unified": "stop",
+          "raw": null
+        },
+        "usage": {
+          "inputTokens": {
+            "total": 60,
+            "noCache": 60
+          },
+          "outputTokens": {
+            "total": 400,
+            "text": 400
+          }
+        }
+      }
+    ]
+  }
+}

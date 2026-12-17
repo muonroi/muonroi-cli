@@ -1705,6 +1705,32 @@ export function useAppLogic(props: AppLogicProps) {
     }
     clearScrollLock();
   }, [clearScrollLock]);
+  // Exactly at the last row (0-row tolerance). isPinnedToBottom's 2-row slack
+  // treated a one-notch wheel scroll as "still at the bottom", so the stream
+  // pulled the reader straight back down.
+  const isPinnedExactly = useCallback((): boolean => {
+    const sb = scrollRef.current;
+    if (!sb) return true;
+    const vpH = (sb.viewport as unknown as { height?: number }).height ?? 0;
+    return sb.scrollTop + vpH >= sb.scrollHeight;
+  }, []);
+  // Streamed text grew. Never scrolls: while the user sits at the bottom the
+  // scrollbox's native stickyScroll follows the new rows. When the user has
+  // scrolled away (native manual-scroll flag, or not exactly at the bottom),
+  // engage the lock and refresh the jump-to-latest pill instead.
+  const noteStreamGrowth = useCallback(() => {
+    if (!isScrollLockEnabled()) return;
+    const sb = scrollRef.current;
+    if (!sb) return;
+    const manual = (sb as unknown as { _hasManualScroll?: boolean })._hasManualScroll === true;
+    if (!manual && isPinnedExactly()) return;
+    engageScrollLock();
+    const fresh = Math.max(0, messageCountRef.current - lockedAtCountRef.current);
+    if (fresh !== newSinceLockRef.current) {
+      newSinceLockRef.current = fresh;
+      setNewSinceLock(fresh);
+    }
+  }, [isPinnedExactly, engageScrollLock]);
   const { width, height } = useTerminalDimensions();
   const processedInitial = useRef(false);
   const contentAccRef = useRef("");
@@ -1716,7 +1742,7 @@ export function useAppLogic(props: AppLogicProps) {
     onView: (view) => {
       const text = streamDisplayText(view.released + view.preview);
       setStreamContent(isStructuredStream(text) ? "" : text);
-      setTimeout(scrollToBottom, 10);
+      noteStreamGrowth();
     },
   });
   const startTimeRef = useRef(0);
@@ -3176,12 +3202,12 @@ export function useAppLogic(props: AppLogicProps) {
   const flushContent = useCallback(() => {
     setStreamContent(sanitizeContent(contentAccRef.current));
     lastFlushRef.current = Date.now();
-    setTimeout(scrollToBottom, 10);
+    noteStreamGrowth();
     if (flushTimerRef.current) {
       clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     }
-  }, [scrollToBottom]);
+  }, [noteStreamGrowth]);
 
   const applyLocalAssistantDelta = useCallback(
     (delta: string) => {
@@ -4378,13 +4404,16 @@ export function useAppLogic(props: AppLogicProps) {
   // ScrollBoxRenderable exposes no scroll event (checked @opentui/core 0.1.107:
   // scrollTo/scrollBy/scrollTop, no emitter), so a poll is the only hook. It
   // runs ONLY while the pill is up, and stops the moment it clears.
+  // Exact pin, not the 2-row slack: a one-notch wheel scroll during a stream
+  // engages the lock (noteStreamGrowth), and the slack would retire it again on
+  // the next poll, so the pill flickered instead of staying up.
   useEffect(() => {
     if (!scrollLockedAway) return;
     const id = setInterval(() => {
-      if (isPinnedToBottom()) clearScrollLock();
+      if (isPinnedExactly()) clearScrollLock();
     }, 200);
     return () => clearInterval(id);
-  }, [scrollLockedAway, isPinnedToBottom, clearScrollLock]);
+  }, [scrollLockedAway, isPinnedExactly, clearScrollLock]);
 
   useEffect(() => {
     const onRawInput = (sequence: string) => {
@@ -6931,13 +6960,15 @@ export function useAppLogic(props: AppLogicProps) {
         }
       }
 
-      // Scroll-lock navigation (MUONROI_SCROLL_LOCK). Composer-aware: only act
-      // when the prompt input is empty, so End/PageUp/PageDown still edit text
-      // while composing. End re-pins to the live tail; PageUp/PageDown page the
-      // transcript by one viewport without disturbing the composer.
+      // Scroll-lock navigation (MUONROI_SCROLL_LOCK). PageUp/PageDown page the
+      // transcript by one viewport whatever the composer holds (the composer has
+      // no use for them, and the text is left untouched). End re-pins to the live
+      // tail only when the composer is empty, so End still moves the cursor
+      // while composing.
       if (!approvalCardNow?.workerApproval && isScrollLockEnabled() && !key.ctrl && !key.meta) {
         const composerEmpty = !(inputRef.current?.plainText ?? "").trim();
-        if (composerEmpty && (key.name === "pageup" || key.name === "pagedown" || key.name === "end")) {
+        const isPageKey = key.name === "pageup" || key.name === "pagedown";
+        if (isPageKey || (composerEmpty && key.name === "end")) {
           const sb = scrollRef.current;
           if (key.name === "end") {
             scrollToBottomForced();

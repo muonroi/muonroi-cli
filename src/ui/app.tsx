@@ -818,7 +818,12 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
   // layout getters, and sampling them outside the render pass keeps them from
   // feeding back into it. setState only on a real change, so a settled
   // transcript stops producing frames.
-  const [scrollGeom, setScrollGeom] = useState<{ vpH: number; scrollH: number; manual: boolean } | null>(null);
+  const [scrollGeom, setScrollGeom] = useState<{
+    vpH: number;
+    scrollH: number;
+    top: number;
+    manual: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!agentRuntime || process.env.MUONROI_HARNESS_SCROLL_GEOM !== "1") return;
     const read = () => {
@@ -827,10 +832,19 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
       const next = {
         vpH: (sb.viewport as unknown as { height?: number })?.height ?? -1,
         scrollH: sb.scrollHeight ?? -1,
+        // Sampled with vpH/scrollH so "pinned" is decided on one instant, not on a
+        // render-time scrollTop paired with a geometry from up to 200 ms earlier.
+        top: sb.scrollTop ?? -1,
         manual: Boolean((sb as unknown as { _hasManualScroll?: boolean })._hasManualScroll),
       };
       setScrollGeom((prev) =>
-        prev && prev.vpH === next.vpH && prev.scrollH === next.scrollH && prev.manual === next.manual ? prev : next,
+        prev &&
+        prev.vpH === next.vpH &&
+        prev.scrollH === next.scrollH &&
+        prev.top === next.top &&
+        prev.manual === next.manual
+          ? prev
+          : next,
       );
     };
     const id = setInterval(read, 200);
@@ -1425,6 +1439,7 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
                       ? {
                           viewportH: scrollGeom.vpH,
                           scrollHeight: scrollGeom.scrollH,
+                          sampledScrollTop: scrollGeom.top,
                           manualScroll: scrollGeom.manual,
                           // The one derived answer every scroll spec actually
                           // wants: is there anything to scroll away from?
