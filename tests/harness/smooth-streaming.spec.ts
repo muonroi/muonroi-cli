@@ -85,7 +85,8 @@ async function wheelDownToBottom(h: Harness): Promise<void> {
   );
 }
 
-describe("smooth streaming E2E", () => {
+// retry: 0 — this describe shares one child spawned in beforeAll and types inside each test; a retry would re-type into the same child and run a second turn, which can turn a real failure into a pass.
+describe("smooth streaming E2E", { retry: 0 }, () => {
   let ctx: HarnessContext;
 
   const geom = () => geomOf(ctx);
@@ -264,7 +265,8 @@ const PAUSE_MS = 4_000;
 // transcript entry, so that entry appearing marks the first tool event.
 const FIRST_TOOL_EVENT = 'role=listitem name~="assistant:Tool round"';
 
-describe("smooth streaming E2E: tool events", () => {
+// retry: 0 — this describe shares one child spawned in beforeAll and types inside each test; a retry would re-type into the same child and run a second turn, which can turn a real failure into a pass.
+describe("smooth streaming E2E: tool events", { retry: 0 }, () => {
   let h: CostLeakHarness | null = null;
 
   beforeAll(async () => {
