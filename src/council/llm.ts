@@ -33,7 +33,6 @@ import type { BashTool } from "../tools/bash.js";
 import { createBuiltinTools as createTools } from "../tools/registry.js";
 import type { AgentMode, CouncilStatusPhase, StreamChunk } from "../types/index.js";
 import { appendCostLog } from "../usage/cost-log.js";
-import { projectCostUSD } from "../usage/estimator.js";
 import { describeError } from "../utils/describe-error.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
@@ -308,7 +307,10 @@ function logCouncilCost(args: {
     ts: Date.now() - args.durationMs,
     provider: args.provider,
     model: args.modelId,
-    estimatedUsd: projectCostUSD(args.provider, args.modelId, usage.inputTokens, usage.outputTokens),
+    // FC3 — the SAME catalog formula as the per-council record and the StatusBar
+    // mirror (cached input at the cached rate). projectCostUSD ignored cache reads
+    // and read a second price table, so the log over-priced every cached call.
+    estimatedUsd: councilCallCostUsd(args.modelId, usage),
     callsite: args.callsite,
     role: args.role,
     phase: "council",
