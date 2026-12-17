@@ -13,12 +13,6 @@
 // (below) so the call is metered. Full removal of the adapter subsystem is a
 // separate cleanup tracked in docs/cost/BUOC2-metered-gate-design.md §5.
 export { ALL_PROVIDER_IDS, createAdapter } from "./adapter.js";
-// Back-compat Phase 0 exports (still used by some callers)
-export {
-  AnthropicKeyMissingError,
-  loadAnthropicKey,
-  streamAnthropicMessage,
-} from "./anthropic.js";
 // Keychain
 export { firstAvailableProvider, loadKeyForProvider, ProviderKeyMissingError } from "./keychain.js";
 // Multi-provider runtime
