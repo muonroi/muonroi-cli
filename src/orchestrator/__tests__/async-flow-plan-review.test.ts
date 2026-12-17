@@ -813,6 +813,13 @@ describe("durable nonblocking root Flow plan review", () => {
     expect(canExecute(cwd, "heavy").allowed).toBe(false);
   });
 
+  it("F6 — the plan-review council brief records the dispatching main's model as the plan author", async () => {
+    const { source } = await staleCouncil("gpt-6-astra");
+    expect(source.council?.planAuthorModelId).toBe("gpt-6-astra");
+    const { councilBriefRunOptions } = await import("../delegations.js");
+    expect(councilBriefRunOptions(source.council!).planAuthorModelId).toBe("gpt-6-astra");
+  });
+
   // F8 — the host picks the revalidation model when the orchestrator names none. Morning run:
   // it dispatched to a model the active ChatGPT-subscription account is not entitled to (HTTP 400
   // "The '<model>' model is not supported when using Codex with a ChatGPT account"). The catalog

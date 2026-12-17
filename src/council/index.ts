@@ -29,6 +29,7 @@ import { buildSpecFromTopic, inferSpecFromTopicOnly, runClarification } from "./
 import { buildCouncilContext, buildProjectSnapshot } from "./context.js";
 import { resolveContractCouncilLanguage } from "./contract-language.js";
 import { councilCostDelta, createCouncilBudgetGuard, formatCouncilCostLine, snapshotCouncilCost } from "./cost.js";
+import { separateCriticFromAuthor } from "./critic-author.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
@@ -196,6 +197,13 @@ export interface RunCouncilOptions {
   onCouncilRecord?: (record: import("./types.js").CouncilMemoryRecord) => void | Promise<void>;
   /** Final leader contract survives spec inference and debate shape selection. */
   synthesisOutputContract?: string;
+  /**
+   * F6 — the model that authored the plan under review (plan-review councils only;
+   * the dispatching main's model). The critic/adversarial stance is kept off it
+   * when any other eligible model exists; otherwise the record carries
+   * `criticIsAuthor: true`.
+   */
+  planAuthorModelId?: string;
   /**
    * R35 — the caller's explicit output language for a contract council (one with
    * `synthesisOutputContract`), e.g. the parent session's user language. Used
@@ -1078,6 +1086,7 @@ export async function* runCouncil(
   const pinnedMembers = pinnedMemberModels();
   let panelTierDecision: import("./types.js").CouncilPanelTierDecision | undefined;
   let panelPool: Awaited<ReturnType<typeof buildCouncilCandidatePool>> | undefined;
+  let criticIsAuthor: true | undefined;
   let leaderSelectedPanel = false;
   if (participants.length >= 2 && isTaskAwarePanelEnabled()) {
     try {
@@ -1538,6 +1547,35 @@ export async function* runCouncil(
   // Trim active to the number of stances proposed (avoid orphan participants).
   if (debatePlan.stances.length >= 2 && debatePlan.stances.length < active.length) {
     active.length = debatePlan.stances.length;
+  }
+  // F6 — a model critiquing its own plan is a weaker critic: move the adversarial stance off
+  // the plan author's model (stance swap, else a tier-policy-compliant pool model).
+  if (options?.planAuthorModelId) {
+    try {
+      const pool = panelPool ?? (await buildCouncilCandidatePool(active));
+      const separated = separateCriticFromAuthor({
+        active,
+        authorModelId: options.planAuthorModelId,
+        pool,
+        pinned: pinnedMembers,
+        isBlocked: (id) => llm.isModelBlocked?.(id) === true,
+      });
+      active.splice(0, active.length, ...separated.active);
+      criticIsAuthor = separated.criticIsAuthor;
+      if (separated.action || separated.criticIsAuthor) {
+        logger.info("orchestrator", "[council] critic stance kept off the plan author's model", {
+          authorModelId: options.planAuthorModelId,
+          action: separated.action,
+          criticIsAuthor: separated.criticIsAuthor,
+        });
+      }
+    } catch (err) {
+      // The separation is a quality guard, not a gate: keep the stance assignment, but say so.
+      logger.error("orchestrator", "[council] critic/author separation failed, keeping the stance assignment", {
+        authorModelId: options.planAuthorModelId,
+        error: describeError(err).message,
+      });
+    }
   }
   stats.phases.push({ name: "plan_debate", durationMs: Date.now() - planStartMs });
 
@@ -3161,6 +3199,7 @@ export async function* runCouncil(
     },
     degraded: [...degraded],
     ...(panelTierDecision ? { panelTierPolicy: panelTierDecision } : {}),
+    ...(criticIsAuthor ? { criticIsAuthor } : {}),
     // T-obs — the grounding-verify citation check, auditable after the run.
     ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
     // FC3 — what this council spent, and the optional work the budget skipped. A budget

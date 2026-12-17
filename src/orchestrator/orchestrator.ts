@@ -4040,6 +4040,8 @@ export class Agent {
       outputLanguage?: string;
       /** R35 — "fixed" marks a workflow contract council (RunCouncilOptions.languagePolicy). */
       languagePolicy?: "fixed";
+      /** F6 — the plan author's model; RunCouncilOptions.planAuthorModelId keeps the critic stance off it. */
+      planAuthorModelId?: string;
       /** Host collector for actually completed council tool calls. */
       onCouncilToolResult?: import("../council/types.js").CouncilToolEvidenceSink;
       onCouncilRecord?: import("../council/index.js").RunCouncilOptions["onCouncilRecord"];
@@ -4171,6 +4173,7 @@ export class Agent {
           synthesisOutputContract: options?.synthesisOutputContract,
           outputLanguage: options?.outputLanguage,
           languagePolicy: options?.languagePolicy,
+          planAuthorModelId: options?.planAuthorModelId,
           onCouncilRecord: options?.onCouncilRecord,
           // When the Context Rail is active it carries leader/panel/cost as
           // ambient sidebar rows, so suppress the duplicate inline summary.

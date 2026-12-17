@@ -899,6 +899,11 @@ export interface CouncilMemoryRecord {
   degraded?: CouncilDegradedStep[];
   /** S1d — flagship member decisions; absent when no flagship model was involved. */
   panelTierPolicy?: CouncilPanelTierDecision;
+  /**
+   * F6 — set only when the critic/adversarial stance ran on the model that authored the
+   * plan under review because no other eligible model existed. Absent otherwise.
+   */
+  criticIsAuthor?: true;
   /** T-obs — the grounding-verify citation check; absent when the pass did not run. */
   groundingVerify?: CouncilGroundingVerifyTrace;
   /** FC3 — what this council spent (see {@link CouncilCost}). */

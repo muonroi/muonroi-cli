@@ -147,6 +147,11 @@ export interface StoredDelegation {
      * the "auto" language.
      */
     languagePolicy?: "fixed";
+    /**
+     * F6 — the model that authored the plan under review: the dispatching main's model
+     * (flow_plan runs on it). The council keeps its critic stance off this model.
+     */
+    planAuthorModelId?: string;
   };
   planReview?: PlanReviewBinding;
   /** Host-only independent revalidation, never accepted by task/delegate schemas. */
@@ -287,11 +292,13 @@ export function councilBriefRunOptions(brief: NonNullable<StoredDelegation["coun
   synthesisOutputContract: string;
   outputLanguage?: string;
   languagePolicy?: "fixed";
+  planAuthorModelId?: string;
 } {
   return {
     synthesisOutputContract: brief.outputContract,
     ...(brief.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
     ...(brief.languagePolicy ? { languagePolicy: brief.languagePolicy } : {}),
+    ...(brief.planAuthorModelId ? { planAuthorModelId: brief.planAuthorModelId } : {}),
   };
 }
 
@@ -600,6 +607,7 @@ export class DelegationManager {
           outputContract: VERDICT_OUTPUT_CONTRACT,
           // R35 — machine-built plan-review council: fixed output language.
           languagePolicy: "fixed",
+          planAuthorModelId: options.model,
         },
         binding,
       );
