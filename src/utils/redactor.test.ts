@@ -98,3 +98,18 @@ describe("Redactor — idempotency", () => {
     expect(result1).not.toContain(secret);
   });
 });
+
+describe("Redactor — bare Bearer token", () => {
+  it("redacts `Bearer <token>` that is not part of an Authorization header", () => {
+    const fake = "fixtureTOKEN0123456789abcdef";
+    const out = redactor.redact(`request failed: 401 for Bearer ${fake} (retry)`);
+    expect(out).not.toContain(fake);
+    expect(out).toContain("Bearer ***REDACTED***");
+  });
+
+  it("keeps ordinary prose and is idempotent on redacted output", () => {
+    expect(redactor.redact("uses Bearer authentication")).toBe("uses Bearer authentication");
+    const once = redactor.redact("x Bearer fixtureTOKEN0123456789abcdef");
+    expect(redactor.redact(once)).toBe(once);
+  });
+});

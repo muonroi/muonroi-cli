@@ -44,6 +44,13 @@ const STATIC_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
     pattern: /Authorization:\s*Bearer\s+\S+/gi,
     replacement: "Authorization: Bearer ***REDACTED***",
   },
+  // Bare `Bearer <token>` outside an Authorization header (error text, URLs-less
+  // logs). Needs 16+ token chars so prose like "Bearer authentication" is kept;
+  // `*` is not a token char, so an already-redacted `Bearer ***REDACTED***` is stable.
+  {
+    pattern: /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g,
+    replacement: "Bearer ***REDACTED***",
+  },
   // x-api-key header (case-insensitive)
   {
     pattern: /[Xx]-[Aa]pi-[Kk]ey:\s*\S+/g,
