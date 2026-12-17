@@ -50,9 +50,11 @@ import { enforceUndebatedCriteriaGate, undebatedHaltDetail } from "./undebated-c
 
 /**
  * Best-effort interaction_logs writer for the loop-driver. Logs and continues on
- * failure so a broken DB never blocks the FSM. `ctx.sessionId` falls back to
- * runId for legacy callers that don't pass a chat session id. `cols` carries
- * fields that belong in real columns rather than metadata_json.
+ * failure so a broken DB never blocks the FSM. Rows go through `logRunInteraction`:
+ * with a real chat `ctx.sessionId` they land in interaction_logs; without one (the
+ * run id has no sessions row, so it is never a valid FK) they go to the sessionless
+ * JSONL sink tagged with `runId`. `cols` carries fields that belong in real
+ * columns rather than metadata_json.
  */
 function logLoopEvent(
   ctx: DriverContext,

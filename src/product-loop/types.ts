@@ -150,7 +150,8 @@ export interface DriverContext {
   /**
    * Chat session id from the orchestrator (sessions.id in the DB). Used as the
    * first argument to logInteraction so FK constraints are satisfied.
-   * Falls back to runId when not provided (e.g. unit tests / legacy callers).
+   * When not provided (unit tests, detached runs) interaction rows go to the
+   * sessionless JSONL sink tagged with runId; runId is never used as a session FK.
    */
   sessionId?: string;
   /**
