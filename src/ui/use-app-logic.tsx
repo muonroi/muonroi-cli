@@ -1642,12 +1642,16 @@ export function useAppLogic(props: AppLogicProps) {
   // (decided in app.tsx where terminal width is known).
   const [railVisible, setRailVisible] = useState(true);
   // The pill follows visible scroll geometry. The private manual-scroll flag
-  // can remain set after reaching the tail or after a layout change.
-  const isPinnedToBottom = useCallback((): boolean => {
+  // can remain set after reaching the tail or after a layout change (OpenTUI's
+  // wheel handler sets it on every notch while the log overflows, even one that
+  // lands on the last row). Exact, 0-row tolerance: native stickyScroll follows
+  // exactly when scrollTop >= maxScrollTop, and a 2-row slack here counted a
+  // reader one wheel notch up as "at the bottom", so soft scrolls pulled them back.
+  const isPinnedExactly = useCallback((): boolean => {
     const sb = scrollRef.current;
     if (!sb) return true;
     const vpH = (sb.viewport as unknown as { height?: number }).height ?? 0;
-    return sb.scrollTop + vpH >= sb.scrollHeight - 2;
+    return sb.scrollTop + vpH >= sb.scrollHeight;
   }, []);
   // Retire the jump-to-latest pill. Single writer for the three lock fields so
   // the ref mirror can never drift from the rendered state.
@@ -1673,7 +1677,7 @@ export function useAppLogic(props: AppLogicProps) {
   // Soft scroll: respects scroll-lock. New content that arrives while the user
   // reads history does NOT move the viewport; it just increments the pill count.
   const scrollToBottom = useCallback(() => {
-    if (isScrollLockEnabled() && !isPinnedToBottom()) {
+    if (isScrollLockEnabled() && !isPinnedExactly()) {
       engageScrollLock();
       const fresh = Math.max(0, messageCountRef.current - lockedAtCountRef.current);
       newSinceLockRef.current = fresh;
@@ -1688,7 +1692,7 @@ export function useAppLogic(props: AppLogicProps) {
     } catch {
       /* */
     }
-  }, [isPinnedToBottom, clearScrollLock, engageScrollLock]);
+  }, [isPinnedExactly, clearScrollLock, engageScrollLock]);
   // Hard scroll: re-arms native sticky and jumps to the latest line regardless
   // of manual-scroll state. Used by explicit user actions (new prompt submit,
   // jump-to-latest pill) that intend to return to the live tail.
@@ -1705,25 +1709,12 @@ export function useAppLogic(props: AppLogicProps) {
     }
     clearScrollLock();
   }, [clearScrollLock]);
-  // Exactly at the last row (0-row tolerance). isPinnedToBottom's 2-row slack
-  // treated a one-notch wheel scroll as "still at the bottom", so the stream
-  // pulled the reader straight back down.
-  const isPinnedExactly = useCallback((): boolean => {
-    const sb = scrollRef.current;
-    if (!sb) return true;
-    const vpH = (sb.viewport as unknown as { height?: number }).height ?? 0;
-    return sb.scrollTop + vpH >= sb.scrollHeight;
-  }, []);
-  // Streamed text grew. Never scrolls: while the user sits at the bottom the
+  // Streamed text grew. Never scrolls: while the user sits on the last row the
   // scrollbox's native stickyScroll follows the new rows. When the user has
-  // scrolled away (native manual-scroll flag, or not exactly at the bottom),
-  // engage the lock and refresh the jump-to-latest pill instead.
+  // scrolled away (geometry only, see isPinnedExactly), engage the lock and
+  // refresh the jump-to-latest pill instead.
   const noteStreamGrowth = useCallback(() => {
-    if (!isScrollLockEnabled()) return;
-    const sb = scrollRef.current;
-    if (!sb) return;
-    const manual = (sb as unknown as { _hasManualScroll?: boolean })._hasManualScroll === true;
-    if (!manual && isPinnedExactly()) return;
+    if (!isScrollLockEnabled() || isPinnedExactly()) return;
     engageScrollLock();
     const fresh = Math.max(0, messageCountRef.current - lockedAtCountRef.current);
     if (fresh !== newSinceLockRef.current) {
@@ -4379,7 +4370,7 @@ export function useAppLogic(props: AppLogicProps) {
       // — so merely typing into the composer made the counter climb (the reported
       // bug). When the user is scroll-locked-away we now do nothing: no yank, no
       // miscount; the pill keeps its accurate real-content count.
-      if (isPinnedToBottom()) scrollToBottom();
+      if (isPinnedExactly()) scrollToBottom();
     };
     renderer._internalKeyInput.onInternal("keypress", onTypingKey);
     return () => {
@@ -4388,7 +4379,7 @@ export function useAppLogic(props: AppLogicProps) {
   }, [
     renderer,
     scrollToBottom,
-    isPinnedToBottom,
+    isPinnedExactly,
     showModelPicker,
     showSandboxPicker,
     showWalletPicker,
@@ -4404,9 +4395,8 @@ export function useAppLogic(props: AppLogicProps) {
   // ScrollBoxRenderable exposes no scroll event (checked @opentui/core 0.1.107:
   // scrollTo/scrollBy/scrollTop, no emitter), so a poll is the only hook. It
   // runs ONLY while the pill is up, and stops the moment it clears.
-  // Exact pin, not the 2-row slack: a one-notch wheel scroll during a stream
-  // engages the lock (noteStreamGrowth), and the slack would retire it again on
-  // the next poll, so the pill flickered instead of staying up.
+  // Same exact pin as noteStreamGrowth: if the two disagreed, one would engage
+  // the lock and the other retire it on every tick, and the pill would flicker.
   useEffect(() => {
     if (!scrollLockedAway) return;
     const id = setInterval(() => {
@@ -6989,8 +6979,8 @@ export function useAppLogic(props: AppLogicProps) {
             // render happened to follow — measured as engaging on one run and
             // not the next. Setting it here makes it depend on the key, not on
             // whether the stream was still flushing.
-            if (key.name === "pageup" && !isPinnedToBottom()) engageScrollLock();
-            if (key.name === "pagedown" && isPinnedToBottom()) clearScrollLock();
+            if (key.name === "pageup" && !isPinnedExactly()) engageScrollLock();
+            if (key.name === "pagedown" && isPinnedExactly()) clearScrollLock();
           }
           return;
         }
@@ -9199,7 +9189,7 @@ export function useAppLogic(props: AppLogicProps) {
       setShowSessionPicker,
       setSessionPickerIndex,
       scrollToBottomForced,
-      isPinnedToBottom,
+      isPinnedExactly,
       clearScrollLock,
     ],
   );

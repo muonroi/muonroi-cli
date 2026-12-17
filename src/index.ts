@@ -422,9 +422,11 @@ async function startInteractive(
 
   const renderer = await createCliRenderer({
     exitOnCtrlC: false,
-    // OpenTUI defaults to 30 fps (`config.targetFps || 30`); the stream engine
-    // releases a line per STREAM_TICK_MS (16 ms) tick, so at 30 fps every other
-    // release waited for the next frame.
+    // On-demand renders (requestRender) are already capped by maxFps (default
+    // 60). targetFps (default 30) only sets the cadence of OpenTUI's live loop,
+    // which runs while a live renderable or a requestAnimationFrame callback is
+    // active; 60 keeps those frames in step with the 16 ms stream tick
+    // (STREAM_TICK_MS).
     targetFps: 60,
     // OpenTUI defaults openConsoleOnError:true — its process-level
     // unhandledRejection/uncaughtException handler then calls console.show(),

@@ -7,6 +7,8 @@
  * - a one-row scroll-up during the stream is respected: no forced re-pin to the
  *   bottom, and the jump-to-latest pill is shown;
  * - End returns to the live tail and the next chunk keeps it pinned;
+ * - wheeling back down to the bottom retires the pill for good (no flicker);
+ * - a tool event does not pull a reader who is one row up back to the bottom;
  * - PageUp pages the transcript even with text in the composer, and leaves that
  *   text alone.
  *
@@ -17,6 +19,7 @@
 
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type CostLeakHarness, spawnCostLeakHarness } from "./cost-leak-tui-helpers.js";
 import { type HarnessContext, spawnHarness } from "./helpers.js";
 
 const FIXTURES = resolve("tests/harness/fixtures/smooth-streaming");
@@ -27,33 +30,68 @@ const FIXTURE_LINES = Array.from(
 const LINE_RE = /Line \d{3} streams in order for the smooth streaming check\./g;
 
 type Geom = { top: number; vpH: number; scrollH: number };
+type Harness = Pick<HarnessContext, "driver" | "proc">;
+
+/** `id=log` geometry, all sampled at one instant (MUONROI_HARNESS_SCROLL_GEOM). */
+function geomOf(h: Harness): Geom | null {
+  const p = h.driver.query("id=log")?.props;
+  if (!p || typeof p.sampledScrollTop !== "number") return null;
+  return { top: p.sampledScrollTop as number, vpH: p.viewportH as number, scrollH: p.scrollHeight as number };
+}
+
+async function until(predicate: () => boolean, timeoutMs: number, what: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  if (!predicate()) throw new Error(`timed out after ${timeoutMs}ms waiting for: ${what}`);
+}
+
+// One wheel notch over the transcript, as the terminal reports it (SGR 1006:
+// button 64 = wheel up, 65 = wheel down; 1-based column;row).
+function wheel(h: Harness, dir: "up" | "down"): void {
+  h.proc.stdin?.write(`\x1b[<${dir === "up" ? 64 : 65};10;6M`);
+}
+
+/** `rows` wheel notches up from the bottom, and wait for them to land. */
+async function wheelUpRows(h: Harness, rows: number): Promise<Geom> {
+  for (let i = 0; i < rows; i++) wheel(h, "up");
+  await until(
+    () => {
+      const g = geomOf(h);
+      return g !== null && g.top <= g.scrollH - g.vpH - rows;
+    },
+    5_000,
+    `scrollTop to move ${rows} row(s) above the bottom`,
+  );
+  return geomOf(h)!;
+}
+
+/** Wheel down until the log sits on its last row (overshoot is clamped). */
+async function wheelDownToBottom(h: Harness): Promise<void> {
+  await until(
+    () => {
+      const g = geomOf(h);
+      if (g !== null && g.top + g.vpH >= g.scrollH) return true;
+      // Text keeps arriving while the notches travel, so send a few more than
+      // the distance the last sample showed.
+      const gap = g ? g.scrollH - g.vpH - g.top : 0;
+      for (let i = 0; i < gap + 10; i++) wheel(h, "down");
+      return false;
+    },
+    5_000,
+    "the log to reach its last row",
+  );
+}
 
 describe("smooth streaming E2E", () => {
   let ctx: HarnessContext;
 
-  function geom(): Geom | null {
-    const p = ctx.driver.query("id=log")?.props;
-    if (!p || typeof p.sampledScrollTop !== "number") return null;
-    return { top: p.sampledScrollTop as number, vpH: p.viewportH as number, scrollH: p.scrollHeight as number };
-  }
-
-  async function until(predicate: () => boolean, timeoutMs: number, what: string): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (predicate()) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    if (!predicate()) throw new Error(`timed out after ${timeoutMs}ms waiting for: ${what}`);
-  }
+  const geom = () => geomOf(ctx);
 
   function streaming(): boolean {
     return ctx.driver.query("id=stream-live") !== null;
-  }
-
-  // One wheel notch up over the transcript, as the terminal reports it (SGR
-  // 1006: button 64 = wheel up, 1-based column;row).
-  function wheelUp(): void {
-    ctx.proc.stdin?.write("\x1b[<64;10;6M");
   }
 
   // Submit a prompt and wait until its reply is streaming.
@@ -119,17 +157,7 @@ describe("smooth streaming E2E", () => {
   it("one-row scroll-up is respected", async () => {
     await startTurn("scroll while streaming");
     await until(() => (geom()?.scrollH ?? 0) > (geom()?.vpH ?? Infinity), 10_000, "log to overflow");
-    wheelUp();
-    // Wait for the wheel to land: one row above the bottom.
-    await until(
-      () => {
-        const g = geom();
-        return g !== null && g.top < g.scrollH - g.vpH;
-      },
-      5_000,
-      "scrollTop to leave the bottom",
-    );
-    const before = geom()!;
+    const before = await wheelUpRows(ctx, 1);
     // Five more chunks (one line each).
     await until(() => (geom()?.scrollH ?? 0) >= before.scrollH + 5, 10_000, "five more lines");
     expect(streaming()).toBe(true);
@@ -141,7 +169,7 @@ describe("smooth streaming E2E", () => {
   it("End resumes following", async () => {
     await startTurn("follow after end");
     await until(() => (geom()?.scrollH ?? 0) > (geom()?.vpH ?? Infinity), 10_000, "log to overflow");
-    wheelUp();
+    await wheelUpRows(ctx, 1);
     await ctx.driver.wait_for({ selector: "id=jump-to-latest", timeoutMs: 5_000 });
     ctx.driver.press("End");
     await ctx.driver.wait_for({ selector: "id=log props.locked=false", timeoutMs: 5_000 });
@@ -152,6 +180,28 @@ describe("smooth streaming E2E", () => {
     const g = geom()!;
     expect(g.top + g.vpH).toBe(g.scrollH);
     expect(ctx.driver.query("id=jump-to-latest")).toBeNull();
+    await waitTurnDone();
+  }, 60_000);
+
+  it("wheeling back to the bottom retires the pill without flicker", async () => {
+    await startTurn("wheel back down");
+    await until(() => (geom()?.scrollH ?? 0) > (geom()?.vpH ?? Infinity), 10_000, "log to overflow");
+    await wheelUpRows(ctx, 1);
+    await ctx.driver.wait_for({ selector: "id=jump-to-latest", timeoutMs: 5_000 });
+    // Wheeling down onto the last row leaves OpenTUI's manual-scroll flag set
+    // (its wheel handler sets it whenever the log overflows), so the pill must
+    // follow geometry, not that flag.
+    await wheelDownToBottom(ctx);
+    await until(() => ctx.driver.query("id=jump-to-latest") === null, 5_000, "pill to retire");
+    // About three geometry-sampler ticks (200 ms each) while text keeps arriving.
+    const deadline = Date.now() + 700;
+    let pillSeen = false;
+    while (Date.now() < deadline) {
+      if (ctx.driver.query("id=jump-to-latest") !== null) pillSeen = true;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(streaming()).toBe(true);
+    expect(pillSeen).toBe(false);
     await waitTurnDone();
   }, 60_000);
 
@@ -172,4 +222,128 @@ describe("smooth streaming E2E", () => {
     expect(geom()!.top).toBeLessThan(before.top);
     expect(ctx.driver.query("id=composer")?.value).toBe("abc");
   }, 30_000);
+});
+
+// Tool events call the soft scrollToBottom (showLiveToolCalls on the call,
+// appendLiveToolResult on the result). With a 2-row slack it counted a reader
+// one row up as "at the bottom" and pulled them back down.
+//
+// Script: round 1 streams text and calls a tool; round 2 holds the socket for a
+// few seconds (no new rows), then calls the tool again; round 3 answers. The
+// reader scrolls up one row during that pause, so the second tool call is the
+// first thing that happens after the scroll: nothing else grows the log in
+// between and pushes the reader further from the bottom.
+const usage = {
+  inputTokens: { total: 60, noCache: 60, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 40, text: 40, reasoning: undefined },
+};
+const textDeltas = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    type: "text-delta",
+    id: "t",
+    delta: `Tool round line ${String(i + 1).padStart(3, "0")} keeps the answer streaming.\n`,
+  }));
+const contextLoad = (id: string, revision: number) => ({
+  type: "tool-call",
+  toolCallId: id,
+  toolName: "context_load",
+  input: JSON.stringify({
+    topic: "working_set",
+    action: "update",
+    expected_revision: revision,
+    task_id: "scroll",
+    goal: "Keep the reader where they are",
+    open_items: [],
+  }),
+});
+const toolCallsFinish = { type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage };
+const PAUSE_MS = 4_000;
+// context_load is an internal tool, so its tool group is hidden from the
+// transcript (src/ui/utils/internal-activity.ts), but its events still run. The
+// tool-call event (showLiveToolCalls) first moves the streamed text into a
+// transcript entry, so that entry appearing marks the first tool event.
+const FIRST_TOOL_EVENT = 'role=listitem name~="assistant:Tool round"';
+
+describe("smooth streaming E2E: tool events", () => {
+  let h: CostLeakHarness | null = null;
+
+  beforeAll(async () => {
+    h = await spawnCostLeakHarness(
+      {
+        stream: [
+          [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            ...textDeltas(60),
+            { type: "text-end", id: "t" },
+            contextLoad("ctx-1", 0),
+            toolCallsFinish,
+          ],
+          [
+            { type: "stall", stallMs: PAUSE_MS },
+            { type: "stream-start", warnings: [] },
+            contextLoad("ctx-2", 1),
+            toolCallsFinish,
+          ],
+          [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            ...textDeltas(20),
+            { type: "text-end", id: "t" },
+            { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+          ],
+        ],
+        // Paced so the log overflows while the first round is still streaming.
+        chunkDelayMs: 40,
+      } as Parameters<typeof spawnCostLeakHarness>[0],
+      {
+        isolatedCwd: true,
+        env: { MUONROI_SCROLL_LOCK: "1", MUONROI_HARNESS_SCROLL_GEOM: "1", MUONROI_CONTEXT_RAIL: "0" },
+      },
+    );
+    await h.driver.wait_for({ event: "input-ready", timeoutMs: 60_000 });
+    await h.driver.wait_for({ selector: "role=textbox", timeoutMs: 10_000 });
+  }, 120_000);
+
+  afterAll(() => h?.cleanup());
+
+  it("a tool event does not pull a scrolled-up reader back to the bottom", async () => {
+    if (!h) throw new Error("harness failed to spawn");
+    const run = h;
+    run.driver.type("stream, then load context");
+    run.driver.press("Enter");
+    await until(() => run.driver.query(FIRST_TOOL_EVENT) !== null, 120_000, "first tool event");
+    // Let the first tool's result and the last geometry sample settle; the
+    // second round is still paused for most of PAUSE_MS.
+    await new Promise((r) => setTimeout(r, 600));
+    const settled = geomOf(run);
+    expect(settled).not.toBeNull();
+    expect(settled!.scrollH).toBeGreaterThan(settled!.vpH);
+    expect(settled!.top + settled!.vpH).toBe(settled!.scrollH);
+    // Two rows, not one: at the second tool call a one-row element below the
+    // reader goes away (measured: scrollHeight 66 -> 65 as the call starts), so
+    // a reader one row up then really is on the last row, where following is
+    // right. Two rows up stays at least one row up, which the old 2-row slack
+    // counted as "at the bottom".
+    const before = await wheelUpRows(run, 2);
+    // Sample through the second tool call and its result, until the answer
+    // round starts streaming, then about three more sampler ticks.
+    const tops: number[] = [];
+    const sample = () => {
+      const g = geomOf(run);
+      if (g) tops.push(g.top);
+    };
+    const answerDeadline = Date.now() + PAUSE_MS + 30_000;
+    while (run.driver.query("id=stream-live") === null && Date.now() < answerDeadline) {
+      sample();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(run.driver.query("id=stream-live")).not.toBeNull();
+    const tail = Date.now() + 700;
+    while (Date.now() < tail) {
+      sample();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect([...new Set(tops)]).toEqual([before.top]);
+  }, 180_000);
 });
