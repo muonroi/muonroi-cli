@@ -94,4 +94,13 @@ describe("login present but tokens unloadable", () => {
     await internals(agent)._initOAuthProvider();
     expect(internals(agent).apiKey).toBe(STORED_KEY);
   }, 30_000);
+
+  it("with no stored key the turn fails locally and points at re-login, not just 'add an API key'", async () => {
+    const modelId = getTestModelForProvider("openai", "fast");
+    agent = new Agent(AMBIENT_HELD_KEY, undefined, modelId, 1, { persistSession: false, permissionMode: "safe" });
+    await internals(agent)._initOAuthProvider();
+    expect(() => agent?.getProvider()).toThrow(/subscription login could not be loaded/);
+    expect(() => agent?.getProvider()).toThrow(/muonroi-cli keys login openai/);
+    expect(() => agent?.getProvider()).toThrow(/^API key required/);
+  }, 30_000);
 });

@@ -748,6 +748,8 @@ export class Agent {
   private _compactedThisTurn = false;
   /** Guard: OAuth provider init runs at most once per Agent instance. */
   private _oauthInitDone = false;
+  /** Set when a subscription login exists but its tokens would not load (fail-closed branch of _initOAuthProvider). */
+  private _subscriptionLoginUnloadable = false;
   private promptCacheSeed?: string;
   private authMode?: import("../providers/subscription-fallback.js").ProviderAuthMode;
   /** P0 native observation: warning IDs surfaced earlier in this session — sent as intent_context.priorWarningIdsInSession. */
@@ -6720,6 +6722,12 @@ export class Agent {
 
   private requireProvider(): LegacyProvider {
     if (!this.provider) {
+      if (this._subscriptionLoginUnloadable) {
+        throw new Error(
+          `API key required. The ${this.providerId} subscription login could not be loaded (its token file is unreadable or expired); ` +
+            `run \`muonroi-cli keys login ${this.providerId}\` to sign in again, or add an API key.`,
+        );
+      }
       throw new Error("API key required. Add an API key to continue.");
     }
 
@@ -6733,12 +6741,17 @@ export class Agent {
    * from OAuth without requiring a sync constructor change.
    *
    * Idempotent: skips on second call and for non-OpenAI providers.
-   * Fail-open: any error leaves the existing provider untouched.
+   * Fail-closed (F0): a subscription-token check that throws is rethrown (and the
+   * one-shot latch re-armed); a login whose tokens will not load, or a sentinel /
+   * deferred switch with no policy-approved key, leaves `provider` null so the
+   * turn fails locally with the missing-key error instead of sending a held or
+   * sentinel key.
    */
   private async _initOAuthProvider(): Promise<void> {
     if (this._oauthInitDone) return;
     this._oauthInitDone = true;
     if (this.authMode === "api-key") return;
+    this._subscriptionLoginUnloadable = false;
 
     // Re-resolve auth for the CURRENT provider. Runs when either:
     //  (a) no explicit API key / the "oauth" sentinel is held — OAuth may
@@ -6749,6 +6762,9 @@ export class Agent {
     //      and must be re-resolved from the NEW provider's own credentials.
     const providerDeferred = this.provider === null;
     const keyIsSentinelOrEmpty = !this.apiKey || this.apiKey === "oauth";
+    // Only the literal sentinel is poisonous on the wire; an EMPTY key may belong
+    // to a keyless provider (ollama) whose constructor provider must stay.
+    const sentinelHeld = this.apiKey === "oauth";
 
     try {
       const { listOAuthProviderIds, getOAuthProviderConfig } = await import("../providers/auth/registry.js");
@@ -6794,6 +6810,7 @@ export class Agent {
         } else {
           this.apiKey = "oauth";
           this.provider = null;
+          this._subscriptionLoginUnloadable = true;
         }
         return;
       }
@@ -6802,10 +6819,13 @@ export class Agent {
       // provider was not deferred by a model switch.
       if (!hasOAuthTokens && !providerDeferred && !keyIsSentinelOrEmpty) return;
 
-      // OAuth path: inject subscription tokens as Bearer headers. Taken when a
-      // token exists (override a held key), OR when no real key is held for an
-      // OAuth-capable provider.
-      if (oauthCapable && (hasOAuthTokens || keyIsSentinelOrEmpty)) {
+      // OAuth path: inject subscription tokens as Bearer headers. Taken ONLY when
+      // a token exists (it overrides a held key). With no token — even for an
+      // OAuth-capable provider holding no real key — the API-key path below
+      // resolves the policy-approved key: the OAuth branch there built a keyless
+      // factory that was also registered for the council and broke every
+      // API-key-only user on a provider switch (F0 I1).
+      if (oauthCapable && hasOAuthTokens) {
         const effectiveBaseURL =
           this.baseURL &&
           this.baseURL !== (await import("../providers/endpoints.js").then((m) => m.apiBaseFor("anthropic")))
@@ -6858,22 +6878,27 @@ export class Agent {
           const staleBaseURL = isAnyProviderApiBase(this.baseURL) && this.baseURL !== apiBaseFor(this.providerId);
           if (staleBaseURL) this.baseURL = null;
           this.provider = createProvider(this.providerId, key, this.baseURL ?? undefined, this.authMode);
-        } else if (providerDeferred) {
+        } else if (providerDeferred || sentinelHeld) {
           this.provider = null;
+          if (sentinelHeld) this.apiKey = null;
         }
       } catch (err) {
         // ProviderKeyMissingError (or keychain failure) — no usable key. For a
         // deferred provider switch, null the provider so the next turn fails
         // loudly ("API key required") instead of 401-ing on a wrong/sentinel
-        // key. For a non-deferred empty-key case, leave the existing provider
-        // untouched (fail-open, as before).
-        if (providerDeferred) {
+        // key. A held "oauth" sentinel is treated the same way (F0: it must never
+        // go out as `Bearer oauth`). For a non-deferred EMPTY-key case, leave the
+        // existing provider untouched (fail-open, as before).
+        if (providerDeferred || sentinelHeld) {
+          // A sentinel ("oauth") or empty key must never reach the wire as
+          // `Bearer oauth`: with no policy-approved key the turn fails locally.
           console.error(
-            `[orchestrator] no API key for provider '${this.providerId}' after model switch: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
+            `[orchestrator] no API key for provider '${this.providerId}'${
+              providerDeferred ? " after model switch" : ""
+            }: ${err instanceof Error ? err.message : String(err)}`,
           );
           this.provider = null;
+          if (sentinelHeld) this.apiKey = null;
         }
       }
     } catch (error) {
