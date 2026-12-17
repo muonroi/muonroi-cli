@@ -192,7 +192,8 @@ export function buildScopeReminder(opts: BuildScopeReminderOpts): string {
  *     `error-text` stays an error instead of being laundered into `text`.
  *   - `content` array → reminder appended as one more `{type:"text"}` part, so
  *     media parts and every existing text part survive untouched.
- *   - anything else   → serialized to text with the reminder appended. Providers
+ *   - anything else   → serialized to text with the reminder appended (an `error-json`
+ *     becomes `error-text`, never a success-looking `text`). Providers
  *     already put `JSON.stringify(output.value)` on the wire for the json
  *     members, so the model sees the same bytes plus the reminder.
  */
@@ -221,7 +222,10 @@ export function appendReminderToToolOutput(output: unknown, reminder: string): u
     });
     serialized = "";
   }
-  return { type: "text", value: `${serialized}\n\n${reminder}` };
+  // An error-* member stays an error: error-json has no string form, so it becomes
+  // error-text (the serialized payload) rather than a success-looking `text`.
+  const type = typeof out?.type === "string" && out.type.startsWith("error-") ? "error-text" : "text";
+  return { type, value: `${serialized}\n\n${reminder}` };
 }
 
 /**
