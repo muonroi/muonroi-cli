@@ -91,3 +91,107 @@ Order: W1 (tools, 66%) before W2 (static text). W0.2 fold fix landed in 232f428 
 - W3 lightweight turn (session b, step 0): tool total <= 40% of session a full set (<= 7,200 after W1) and no rate-limit/stage/mirror/completion-scope blocks; all 12 always-pinned tools present.
 - W7 guard: contract <= achieved AFTER + 5%; guardrails <= 1,200; per-tool caps above; AGENTS.md <= 9,000 chars; always-pinned tools in ORCHESTRATION_TOOLS.
 - AFTER table must cite new sha, session ids, prepared-row ids and exposed tool lists for both sessions.
+
+## W1 clause map (part a: registry/native/skill tools)
+
+Destination key: GUARDRAILS = constant created in W1b; enforced/redundant = file:line to be confirmed in W1b.
+
+| tool | clause | destination |
+|---|---|---|
+| task/delegate | maxToolRounds: "low values (<=20) only for task" | GUARDRAILS |
+| task/delegate | maxToolRounds: "do not use task for high values" | GUARDRAILS |
+| task | allowedMcpTools: "Not supported by explore, verify-detect or reviewOf" | GUARDRAILS |
+| task | allowedMcpTools: "Dispatch/council/workflow tools cannot be granted" | GUARDRAILS |
+| task | sharedExecution: "not isolated. Only when writeScope cannot serve" | GUARDRAILS (also asserted by orchestrator-contract.test.ts:72 on policy text) |
+| delegate | allowedMcpTools: "nonempty grants are refused" (explore) | GUARDRAILS |
+| delegate | cwd: "never inferred from query text" | GUARDRAILS |
+| task | reviewOf: "give read-only instructions, never 'run X'" | GUARDRAILS |
+| ask_user | "Do NOT use it to narrate or for rhetorical questions" | GUARDRAILS |
+| ask_user | "Nothing is auto-decided" | GUARDRAILS |
+| retrieve_tool_result | "Worker results and artifacts are read with delegation_read, not this tool" | GUARDRAILS |
+| retrieve_tool_result | "A miss is not proof of cache loss" | GUARDRAILS |
+| retrieve_tool_result | "never substitutes semantic EE lessons" | GUARDRAILS |
+| compact | "do not invent missing results" | GUARDRAILS |
+| read_pil_context | "do not poll" | GUARDRAILS |
+| convene_council | "Advice is not implementation verification" | GUARDRAILS |
+| convene_council | "End the turn while only jobs are pending; do not poll" | GUARDRAILS |
+| delegation_send | "do not invent correlation" | GUARDRAILS |
+| delegation_send | "Does not change workspace/tools/approvals or undo earlier writes" | GUARDRAILS |
+| delegation_send | writeScope: "it never undoes earlier writes" | GUARDRAILS |
+| delegation_accept | "Any failed verification_run blocks acceptance" | GUARDRAILS |
+| delegation_accept | "ACK and council advice do not accept work" | GUARDRAILS |
+| delegation_read | "A running job returns no content" | GUARDRAILS |
+| todo_write | "Always emit the FULL list, not just the changed items" | GUARDRAILS |
+| todo_write | status: "Only ONE item should be in_progress at any time" | GUARDRAILS |
+| ee_query | "Lessons are not evidence and never replace a tool result" | GUARDRAILS |
+| skill_create | "Never overwrites silently" (overwrite=true + user confirm) | redundant: src/tools/skill-tools.ts:125 (exists -> ERROR unless overwrite) |
+
+## W1 clause map (part b: context_load + flow_*)
+
+| tool | clause | destination |
+|---|---|---|
+| context_load | host refuses rewriting root_goal once pinned | enforced: src/orchestrator/working-context.ts:324 |
+| context_load | root_status=complete refused while open_items remain / no passing FLOW verification | enforced: src/orchestrator/working-context.ts:380 |
+| context_load | reset keeps an open root_goal unless release_root_reason is given | enforced: src/orchestrator/working-context.ts:312 |
+| context_load | release_root_reason only with action=reset | enforced: src/orchestrator/working-context.ts:317 |
+| context_load | replace_checkpoint refused while jobs unacknowledged | enforced: src/orchestrator/working-context.ts:449 |
+| context_load | Use at task/stage boundaries or after noisy work, not every step | GUARDRAILS |
+| context_load | topic "stage" accepts only stage, expected_revision, handoff | GUARDRAILS |
+| context_load | goal is the current wave, never the whole-task record | redundant: src/orchestrator/working-context.ts:326 (refusal text) |
+| flow_plan_review | Stale/failed verification never unlocks the gate | enforced: src/workflow/async-plan-review.ts:87 |
+| flow_plan_review | never create a new request to reset the council allowance | enforced: src/workflow/workflow-tools.ts:281 |
+| flow_plan_review | End the turn when only background work remains; no polling | GUARDRAILS |
+| flow_plan_review | Exhaustion permits unchanged bound completion only | redundant: src/workflow/workflow-tools.ts:287 (exhaustion message) |
+| flow_verify | your own reading is not evidence | GUARDRAILS |
+| flow_verify | verify council verdict overrides passed | enforced: src/workflow/workflow-tools.ts:738 |
+| flow_verify | transform goals need source-vs-output sampled comparison, not counts | redundant: src/workflow/verify-gate-vocabulary.ts:75 |
+| flow_execute | Runs no code | GUARDRAILS |
+| flow_ship | commits and pushes nothing | GUARDRAILS |
+| flow_status | Pure read; plan approval is not implementation completion | GUARDRAILS |
+
+## W1 AFTER (sha 22a20678 + uncommitted W1 edits, session 884356953aa8, rows 98011 98022)
+Command: `bun run src/index.ts --prompt "list the files in src/pil" --max-tool-rounds 2`, then `bun run src/index.ts cost-forensics prompt-breakdown --latest` (the `--latest` CLI parse was fixed in src/index.ts). Exposed tools: 31; the 12 pinned (task, delegate, ask_user, delegation_read, delegation_accept, flow_status, flow_execute, flow_verify, flow_ship, context_load, read_file, grep) are all present.
+- toolsChars: 30,383 -> 18,080 (-40.5%); target <= 18,000 missed by +80 (live-model enum, see parity cause).
+- static prefix: 13,107 -> 14,305 (+1,198; GUARDRAILS 1,196 chars included; W2 owns reduction). dynamic 1,333; systemChars 15,638.
+- task total 2,167 vs cap 2,400 (OK). Parity cause: tool-engine.ts:1176-1182 passes liveWorkerModelIds so task/delegate modelId is an enum (orchestration-policy.ts:179-188); the caps test stubs 12 ids and allows total <= cap + ENUM_CHARS (sum of id.length+3).
+- Top-10: task 2167, context_load 1994, delegate 1239, flow_plan_review 1238, ask_user 886, read_file 798, retrieve_tool_result 730, skill_create 563, flow_verify 534, delegation_accept 507.
+- Caps test + guardrails-once + orchestrator-contract + orchestration-runtime + prompt-breakdown-format: 5 files / 26 tests green.
+
+| tool | BEFORE | AFTER | cap |
+|---|---|---|---|
+| task | 3940 | 2167 | 2400 |
+| context_load | 3718 | 1994 | 2000 |
+| flow_plan_review | 2322 | 1238 | 1400 |
+| delegate | 2299 | 1239 | 1400 |
+| ask_user | 1777 | 886 | 900 |
+| retrieve_tool_result | 1719 | 730 | 900 |
+| read_file | 1461 | 798 | 900 |
+| todo_write | 1094 | 496 | 600 |
+| skill_create | 1077 | 563 | 600 |
+| delegation_send | 965 | 486 | 600 |
+| delegation_read | 924 | 469 | 600 |
+| flow_verify | 894 | 534 | 600 |
+| ee_query | 797 | 488 | 600 |
+| ee_write | 639 | 439 | 600 |
+| delegation_accept | 625 | 507 | 600 |
+| ee_feedback | 612 | 497 | 600 |
+| skill_load | 598 | 501 | 600 |
+| convene_council | 542 | 416 | 600 |
+| grep | 501 | 325 | 600 |
+| flow_ship | 450 | 417 | 600 |
+| flow_status | 432 | 213 | 600 |
+| flow_plan | 415 | 415 | 600 |
+| compact | 414 | 268 | 600 |
+| read_pil_context | 342 | 187 | 600 |
+| worker_models | 335 | 335 | 600 |
+| integration_status | 328 | 328 | 600 |
+| flow_execute | 278 | 259 | 600 |
+| delegation_list | 245 | 245 | 600 |
+| worker_capabilities | 245 | 245 | 600 |
+| flow_discuss | 207 | 207 | 600 |
+| delegation_kill | 188 | 188 | 600 |
+
+
+Row -> GUARDRAILS sentence coverage (clause map above; spot-checked against orchestration-policy.ts GUARDRAILS text: 3 sharedExecution->(3), 11 ask_user->(11), 21,22 delegation_accept->(7), 24,25 todo_write->(12), flow_verify->(8) all match):
+part a: 1,2->(1); 3,4->(2); 5->(3); 6->(2); 7->(4); 8->(5); 9,10->(11); 11,12,13->(9); 14->(9); 15->(10); 16->(8); 17->(10); 18,19,20->(6); 21,22->(7); 23->(10); 24,25->(12); 26->(8).
+part b: context_load rows->(13); flow_plan_review->(10); flow_verify->(8); flow_execute/flow_ship/flow_status->(14).

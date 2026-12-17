@@ -66,7 +66,7 @@ export function loadSkillForModel(cwd: string, name: string, args = ""): string 
 export function registerSkillTools(tools: ToolSet, cwd: () => string, opts: SkillToolOptions): void {
   tools.skill_load = dynamicTool({
     description:
-      "Load an Agent Skill's full instructions by name (names are listed under AGENT SKILLS in your instructions). Call it when a skill fits the request or the user names one, then follow the returned instructions. Returns the SKILL.md body and its bundled files. Loading grants no permission.",
+      "Load an Agent Skill's full instructions by name (listed under AGENT SKILLS) when it fits the request or the user names it. Returns the SKILL.md body and bundled files. Grants no permission.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
@@ -93,15 +93,15 @@ export function registerSkillTools(tools: ToolSet, cwd: () => string, opts: Skil
   const askUser = opts.askUser;
   tools.skill_create = dynamicTool({
     description:
-      'Create a new Agent Skill (SKILL.md) when the user asks you to make/save a skill. Writes only <skills dir>/<name>/SKILL.md: scope "project" = this repository\'s .agents/skills, "user" = the user\'s muonroi-cli skills. name must be kebab-case (a-z, 0-9, hyphens, <=64). description says what it does AND when to use it (<=1024). instructions is the Markdown body (steps, checks; $ARGUMENTS receives invocation arguments). Never overwrites silently: an existing skill is replaced only when overwrite=true AND the user confirms in a prompt this tool shows. Usable immediately via skill_load and /skill <name>.',
+      "Create an Agent Skill (<skills dir>/<name>/SKILL.md) when the user asks to save one. name: kebab-case. description: what it does and when to use it. overwrite=true replaces after user confirmation.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         name: { type: "string", minLength: 1, maxLength: 64 },
         description: { type: "string", minLength: 1, maxLength: 1024 },
         scope: { type: "string", enum: ["project", "user"] },
-        instructions: { type: "string", maxLength: 20000, description: "Markdown body of SKILL.md." },
-        overwrite: { type: "boolean", description: "Replace an existing skill (asks the user first)." },
+        instructions: { type: "string", maxLength: 20000 },
+        overwrite: { type: "boolean" },
       },
       required: ["name", "description", "scope"],
       additionalProperties: false,

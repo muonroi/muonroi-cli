@@ -28,7 +28,7 @@ import {
 } from "../utils/skills";
 import { BROWSER_TOOL_NAME, resolveBrowserToolAvailable } from "../verify/host-capabilities.js";
 import { gitPromptStatus } from "./git-prompt-status.js";
-import { type ExecutionRole, ORCHESTRATOR_CONTRACT } from "./orchestration-policy.js";
+import { type ExecutionRole, ORCHESTRATOR_CONTRACT, ORCHESTRATOR_GUARDRAILS } from "./orchestration-policy.js";
 
 // F3a — hard cap on tool rounds per user turn. Reduced 100 → 40
 // after session 526a83cf22df logged 2.44M input tokens over 46 LLM calls
@@ -919,7 +919,9 @@ function computeStaticPrefix(
   }
 
   const contractSection =
-    executionRole === "orchestrator" && !chitchat ? `${ORCHESTRATOR_CONTRACT}\n\n` : buildContractSection({ chitchat });
+    executionRole === "orchestrator" && !chitchat
+      ? `${ORCHESTRATOR_CONTRACT}\n\n${ORCHESTRATOR_GUARDRAILS}\n\n`
+      : buildContractSection({ chitchat });
   const nativeCapabilitiesSection =
     toolTurn && !progressive
       ? ""

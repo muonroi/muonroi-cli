@@ -467,11 +467,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // read_file
   tools.read_file = dynamicTool({
     description:
-      "Read requested file sections. Reuse sufficient current evidence; retrieve_tool_result by toolCallId for elided evidence before rereading. Use file_paths with path strings or {file_path,start_line,end_line} objects for inclusive ranges in one call. max_chars bounds returned excerpts; omissions name unreturned lines. Re-read current content when the edit guard requests it. Never infer omitted content.",
+      "Read file sections: file_path with start_line/end_line, or file_paths (strings or {file_path,start_line,end_line}) for several files in one call.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
-        file_path: { type: "string", description: "Path to a single file to read (supports start_line/end_line)." },
+        file_path: { type: "string" },
         file_paths: {
           type: "array",
           maxItems: 20,
@@ -490,16 +490,15 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               },
             ],
           },
-          description:
-            "Read MULTIPLE files in ONE call (preferred when you need 2+ files). Each is returned with its own header; each is capped independently so none is dropped. Best for small-to-medium files; for a large file use file_path + line range.",
+          description: "Several files in one call.",
         },
-        start_line: { type: "number", description: "First line to read (1-based). Applies to file_path only." },
-        end_line: { type: "number", description: "Last line to read (1-based). Applies to file_path only." },
+        start_line: { type: "number", description: "1-based; file_path only." },
+        end_line: { type: "number", description: "1-based; file_path only." },
         max_chars: {
           type: "integer",
           minimum: 256,
           maximum: MAX_TOOL_OUTPUT_CHARS,
-          description: "Total excerpt budget; split fairly across batch paths. Defaults to the normal tool output cap.",
+          description: "Total excerpt budget across paths.",
         },
       },
     }),
@@ -533,14 +532,13 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
   // grep
   tools.grep = dynamicTool({
-    description:
-      "Fast regex content search across the codebase using ripgrep. Returns matching lines with file paths and line numbers. Use this to find precise line numbers before calling read_file with start_line/end_line.",
+    description: "Regex content search (ripgrep); returns matching lines with file paths and line numbers.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
-        pattern: { type: "string", description: "Regex pattern to search for" },
-        path: { type: "string", description: "File or directory path to search in" },
-        include: { type: "string", description: "Glob pattern to filter files (e.g. '*.ts')" },
+        pattern: { type: "string", description: "Regex" },
+        path: { type: "string", description: "File or directory" },
+        include: { type: "string", description: "Glob filter, e.g. '*.ts'" },
       },
       required: ["pattern"],
     }),
@@ -564,13 +562,13 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // counterpart to the reactive tool-limit auto-recover.
   tools.compact = dynamicTool({
     description:
-      "Compress this turn's older history, preserve its decisions and continue the task. Retrieve elided tool evidence with retrieve_tool_result using the original tool_call_id. Report unavailable evidence explicitly; do not invent missing results.",
+      "Compress this turn's older history, keeping decisions, and continue the task. Elided tool evidence stays retrievable via retrieve_tool_result.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         focus: {
           type: "string",
-          description: "Short note on what to keep in mind / preserve after compaction (e.g. the current sub-task).",
+          description: "What to preserve, e.g. the current sub-task.",
         },
       },
     }),
@@ -596,7 +594,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   if (opts?.readPilContext) {
     tools.read_pil_context = dynamicTool({
       description:
-        "Read optional PIL information prepared in the background for this turn. Returns immediately with available information or pending/unavailable status. You own task, routing, and council decisions. If pending, continue without waiting or repeatedly polling. Ask human questions through ask_user.",
+        "Read optional PIL information prepared in the background for this turn; returns immediately with available, pending or unavailable status.",
       inputSchema: jsonSchema({ type: "object", properties: {} }),
       execute: async () => formatResult(opts.readPilContext!()),
     });
@@ -604,7 +602,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   if (opts?.councilConfigured && opts.startCouncil) {
     tools.convene_council = dynamicTool({
       description:
-        "Launch a durable background council on demand. Supply topic, reason, bounded context and outputContract explicitly. Returns a job receipt immediately; consume completion with delegation_read/ACK. Advice is not implementation verification. End the turn while only jobs are pending; do not poll.",
+        "Launch a durable background council. Supply topic, reason, bounded context and outputContract. Returns a job receipt immediately; read the result with delegation_read.",
       inputSchema: jsonSchema({
         type: "object",
         properties: {
@@ -664,7 +662,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     const askUser = opts.askUser;
     tools.ask_user = dynamicTool({
       description:
-        "Ask the human user a question and receive their answer AS THIS TOOL'S RESULT. Use when you need a decision, confirmation (e.g. 'proceed with implementation?'), or missing detail that only the user can provide — typically in an interactive discussion, or after a convene_council conclusion when you want a go/no-go before building. ALSO use it when you have been EXPLORING (multiple searches/reads) without a clear next step emerging: one focused question to the user is cheaper than several more speculative tool calls, and the per-step `[step N mirror]` note will flag this as 'Convergence: LOW'. Supply the exact `question` and, optionally, `options` the user picks from (omit for a free-text answer). This BLOCKS until the user responds. Nothing is auto-decided: read their answer and continue from your own judgment. Do NOT use it to narrate or for rhetorical questions — only when you genuinely need input to proceed.",
+        "Ask the human user a question; their answer is this tool's result. Use for a decision, confirmation or missing detail only the user can give, or when exploration has no clear next step. Supply `question` and optional `options` (omit for free text). Blocks until the user responds.",
       inputSchema: jsonSchema({
         type: "object",
         properties: {
@@ -674,25 +672,24 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
           },
           context: {
             type: "string",
-            description: "Optional short context shown under the question.",
+            description: "Short context shown under the question.",
           },
           options: {
             type: "array",
-            description:
-              "Optional choices the user picks from. Omit for a free-text answer. These are YOUR options — the CLI adds none.",
+            description: "Choices to pick from; omit for free text.",
             items: {
               type: "object",
               properties: {
-                label: { type: "string", description: "The choice shown to the user." },
-                description: { type: "string", description: "Optional one-line explanation of the choice." },
-                value: { type: "string", description: "Optional value returned when picked (defaults to the label)." },
+                label: { type: "string" },
+                description: { type: "string" },
+                value: { type: "string", description: "Returned when picked (default: label)." },
               },
               required: ["label"],
             },
           },
           defaultIndex: {
             type: "number",
-            description: "Optional index into options for the pre-selected choice (defaults to 0 = first).",
+            description: "Pre-selected option index (default 0).",
           },
         },
         required: ["question"],
@@ -1324,27 +1321,24 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     if (opts?.runTask) {
       const task = dynamicTool({
         description:
-          "Launch a native worker for implementation, commands or verification. In the interactive TUI it runs in the background and returns a launch receipt; you are woken with the result when it finishes. " +
-          "background=false waits (an interim correlated worker question can return first); headless callers wait by default. Use delegate for read-only research.",
+          "Launch a native worker for implementation, commands or verification. In the interactive TUI it runs in the background and returns a launch receipt; you are woken with the result. background=false waits. Use delegate for read-only research.",
         inputSchema: jsonSchema({
           type: "object",
           properties: {
             agent: {
               type: "string",
-              description: "Sub-agent type: general, explore, verify, computer, or a custom sub-agent name",
+              description: "general, explore, verify, computer or custom",
             },
-            description: { type: "string", description: "Short description of the task" },
+            description: { type: "string", description: "Short task title" },
             brief: WORKER_BRIEF_SCHEMA,
             prompt: {
               type: "string",
-              description:
-                "Free-form instructions. Required when brief is omitted. Appended after brief when both are given.",
+              description: "Required without brief, else appended.",
             },
             modelId: workerModelIdSchema(opts?.workerModelIds),
             reasoningEffort: {
               type: "string",
               enum: ["low", "medium", "high", "xhigh"],
-              description: "Optional supported reasoning effort; omitted uses the worker model default.",
             },
             reviewOf: {
               type: "object",
@@ -1352,40 +1346,34 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               required: ["jobId", "resultVersion"],
               additionalProperties: false,
               description:
-                "Fresh independent verification of this exact successful saved implementation result. Forces verify role, read/test-only tools and durable job. The worker gets read_file/grep/lsp_query/verification_run only (no shell): give read-only instructions, never 'run X'. To have commands run, dispatch agent=verify WITHOUT reviewOf first, then reviewOf on its saved result.",
+                "Saved result to verify; read_file/grep/lsp_query/verification_run only. For commands dispatch agent=verify WITHOUT reviewOf first.",
             },
             allowedMcpTools: {
               type: "array",
               items: { type: "string" },
-              description:
-                "Exact optional MCP grants from worker_capabilities for an agent-mode worker. Not supported by explore, verify-detect or reviewOf; use task/general for MCP work. Dispatch/council/workflow tools cannot be granted.",
+              description: "Exact grants from worker_capabilities.",
             },
             cwd: {
               type: "string",
-              description:
-                "Execution workspace; set explicitly for work in another repository. Defaults to the current shell directory.",
+              description: "Workspace (default: shell cwd).",
             },
             writeScope: {
               type: "array",
               maxItems: 64,
               items: { type: "string" },
-              description:
-                "Paths relative to cwd this worker may write: exact files or directories ending in '/'; [] allows no writes. A scoped worker gets native file tools plus run_gate (the verify recipe's gates by id); no shell, MCP or LSP. Edit-capable agents need writeScope or sharedExecution.",
+              description: "Writable paths under cwd (dirs end '/'); [] = none.",
             },
             sharedExecution: {
               type: "boolean",
-              description:
-                "Unscoped execution with shell (build, test, git) that may write anywhere in cwd; not isolated. Only when writeScope cannot serve the task.",
+              description: "Unscoped shell (build, test, git).",
             },
             background: {
               type: "boolean",
-              description:
-                "Run independently and return a job receipt. Defaults true in the interactive TUI, false headless. False explicitly waits for completion.",
+              description: "false waits (default true in TUI).",
             },
             maxToolRounds: {
               type: "number",
-              description:
-                "Optional maximum tool execution rounds. For research/explore use delegate + higher values (default 60); low values (≤20) only for task.",
+              description: "Default 60.",
             },
             ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
               ? { endTurn: END_TURN_SCHEMA }
@@ -1474,33 +1462,22 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       const runDelegation = opts.runDelegation;
       tools.delegate = dynamicTool({
         description:
-          "Launch a read-only background research worker (usually 'explore') in a separate process; you keep working and are woken with its result. " +
-          "Preferred over task for exploration. Avoid duplicating an active worker's assignment unless independent review is intentional.",
+          "Launch a read-only background research worker (usually 'explore') in a separate process; you keep working and are woken with its result. Preferred over task for exploration.",
         inputSchema: jsonSchema({
           type: "object",
           properties: {
-            agent: { type: "string", description: "Sub-agent type (usually 'explore')" },
-            description: { type: "string", description: "Short description of the research task" },
+            agent: { type: "string" },
+            description: { type: "string" },
             brief: WORKER_BRIEF_SCHEMA,
-            prompt: {
-              type: "string",
-              description:
-                "Free-form instructions. Required when brief is omitted. Appended after brief when both are given.",
-            },
-            cwd: { type: "string", description: "Explicit worker workspace; never inferred from query text." },
+            prompt: { type: "string", description: "Required without brief." },
+            cwd: { type: "string" },
             modelId: workerModelIdSchema(opts?.workerModelIds),
             reasoningEffort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
             allowedMcpTools: {
               type: "array",
               items: { type: "string" },
-              description:
-                "Unsupported for read-only explore: nonempty grants are refused. For MCP work use task with agent=general and exact grants.",
             },
-            maxToolRounds: {
-              type: "number",
-              description:
-                "Optional maximum tool execution rounds (high values like 60+ expected for background research; do not use task for high values).",
-            },
+            maxToolRounds: { type: "number" },
             ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
               ? { endTurn: END_TURN_SCHEMA }
               : {}),
@@ -1530,7 +1507,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     if (opts?.sendDelegation) {
       tools.delegation_send = dynamicTool({
         description:
-          "Message an owned running worker: an instruction (omit replyTo) or the answer to its pending question (replyTo = that messageId). It arrives at the worker's next model step. writeScope replaces a scoped worker's write paths before its next write; it never undoes earlier writes.",
+          "Message an owned running worker: an instruction, or with replyTo (its messageId) the answer to its pending question. writeScope replaces a scoped worker's write paths.",
         inputSchema: jsonSchema({
           type: "object",
           properties: {
@@ -1540,14 +1517,9 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               type: "array",
               maxItems: 64,
               items: { type: "string" },
-              description:
-                "Optional explicit owner scope decision for an already file-scoped worker: replaces current paths, [] revokes writes. Applies before the next write, including with a correlated reply. Does not change workspace/tools/approvals or undo earlier writes.",
+              description: "[] revokes writes.",
             },
-            replyTo: {
-              type: "string",
-              description:
-                "Omit for proactive instructions. Only a reply uses the exact pending worker question messageId; do not invent correlation.",
-            },
+            replyTo: { type: "string" },
           },
           required: ["id", "message"],
           additionalProperties: false,
@@ -1569,20 +1541,13 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       const readDelegation = opts.readDelegation;
       tools.delegation_read = dynamicTool({
         description:
-          "Read a finished background job: the remainder of a result whose notice carried only its first part (offset/maxChars), a failed/plan-review result, a raw tool artifact (toolCallId + resultVersion) or a council dossier file (report:<file>). A running job returns no content. The host acknowledges a result once a turn has processed it.",
+          "Read a finished background job: rest of a partial result (offset/maxChars), a failed/plan-review result, a tool artifact (toolCallId + resultVersion) or council file (report:<file>).",
         inputSchema: jsonSchema({
           type: "object",
           properties: {
-            id: { type: "string", description: "Delegation ID to read" },
-            toolCallId: {
-              type: "string",
-              description:
-                "Owned raw toolCallId, or report:<file> from the council dossier selectors (start with report:findings.json, then participants/evidence/reproduction). Version checked and paginated; no arbitrary paths.",
-            },
-            resultVersion: {
-              type: "string",
-              description: "Expected current saved result version for tool artifact retrieval.",
-            },
+            id: { type: "string" },
+            toolCallId: { type: "string", description: "Or report:<file>." },
+            resultVersion: { type: "string" },
             offset: { type: "integer", minimum: 0 },
             maxChars: { type: "integer", minimum: 256, maximum: 24000 },
           },
@@ -1612,7 +1577,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     if (opts?.acceptDelegation) {
       tools.delegation_accept = dynamicTool({
         description:
-          "Accept a saved worker deliverable after a distinct current delivered reviewOf with strict JSON pass, matching host evidence and unchanged source. Documents may use successful read_file/grep inspection (static); runnable tests establish executed review. Any failed verification_run blocks acceptance. ACK and council advice do not accept work.",
+          "Accept a saved worker deliverable after a distinct delivered reviewOf with strict JSON pass, matching host evidence and unchanged source. Documents may use read_file/grep inspection; runnable tests establish executed review.",
         inputSchema: jsonSchema({
           type: "object",
           properties: {
@@ -1678,19 +1643,17 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // strict proof) are host-resolved, so the description names inputs only.
   tools.ee_query = dynamicTool({
     description:
-      "Recall learned lessons, warnings and task checkpoints from the Experience Engine; hits carry `[id col]` handles " +
-      "for ee_feedback. Scope defaults to this task's repository; pass cwd or project once for another repo. " +
-      "action=projects lists slugs, scope/reset inspect or clear the binding, health probes reachability. " +
-      "Lessons are not evidence and never replace a tool result.",
+      "Recall lessons and task checkpoints from the Experience Engine; hits carry `[id col]` handles for ee_feedback. " +
+      "Scope defaults to this repo; pass cwd or project for another. action: recall, projects, scope, reset, health.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         action: { type: "string", enum: ["recall", "scope", "projects", "reset", "health"] },
         query: { type: "string" },
-        project: { type: "string", description: "Concrete EE project slug" },
-        cwd: { type: "string", description: "Absolute repository path" },
-        offset: { type: "integer", minimum: 0, description: "projects page offset" },
-        maxChars: { type: "number", description: "500-20000, default 6000" },
+        project: { type: "string" },
+        cwd: { type: "string" },
+        offset: { type: "integer", minimum: 0 },
+        maxChars: { type: "number" },
       },
     }),
     execute: async (input: any) => {
@@ -1820,36 +1783,32 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
   tools.retrieve_tool_result = dynamicTool({
     description:
-      "Retrieve the full output of a previous tool call by its tool_call_id. " +
-      "Searches exact local cache, disk cache and database history in the current session family; never substitutes semantic EE lessons. " +
-      "If the ID was lost or shortened after compaction, use view=index without tool_call_id to discover bounded local references; query is a literal tool-name, ID or input-path filter. Page with chunk_index. Copy the complete returned ID for the next exact read; metadata candidates are not evidence contents. A miss is not proof of cache loss, and EE is not required. " +
-      "Worker results and artifacts are read with delegation_read, not this tool. Set view=arguments to read captured original arguments from the current session family only; this never executes them. Arguments default to 4000-character pages. Optional max_chars and chunk_index allow paginated retrieval.",
+      "Retrieve the full output of a previous tool call by tool_call_id (local cache, disk, session history). " +
+      "view=index (no ID) lists local refs matching `query` (tool name, ID or input path). view=arguments reads the original arguments. Page with max_chars/chunk_index.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         tool_call_id: {
           type: "string",
-          description: "The complete, unshortened tool call ID. Required for result/arguments; omit for view=index.",
+          description: "Complete tool call ID; not needed for view=index.",
         },
         view: {
           type: "string",
           enum: ["result", "arguments", "index"],
-          description:
-            "Default result; arguments reads captured original parameters; index discovers local evidence references in the current session family without reading their content.",
+          description: "Default result.",
         },
         query: {
           type: "string",
           maxLength: 256,
-          description:
-            "Optional literal tool-name, ID or captured input-path filter for view=index. Empty lists recent references.",
+          description: "Filter for view=index.",
         },
         max_chars: {
           type: "number",
-          description: "Optional character limit for the returned chunk (useful for very large outputs).",
+          description: "Chunk size limit.",
         },
         chunk_index: {
           type: "number",
-          description: "Optional chunk index if splitting the output by max_chars (0-based, default 0).",
+          description: "0-based chunk (default 0).",
         },
       },
       // execute checks the ID requirement after handling view=index.
@@ -2326,28 +2285,21 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // for a multi-step task (≥3 distinct steps) so progress is visible.
   tools.todo_write = dynamicTool({
     description:
-      "Write the full current todo list. Replaces the previous list entirely on every call (no partial updates). Use when a user request resolves into ≥3 discrete steps so the UI can show progress. Mark exactly one item as in_progress at a time. Always emit the FULL list, not just the changed items.",
+      "Write the full todo list (replaces the previous list) for requests with 3+ steps; one item in_progress at a time.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         todos: {
           type: "array",
-          description:
-            "The full ordered list of todo items. Replaces any prior list. Keep order stable across updates so the UI doesn't reshuffle on every call.",
           items: {
             type: "object",
             properties: {
-              id: { type: "string", description: "Stable id across updates (e.g. '1','2', or a slug)." },
-              subject: { type: "string", description: "Short imperative title shown in the list." },
-              activeForm: {
-                type: "string",
-                description:
-                  "Present-continuous form shown while in_progress (e.g. 'Reading files'). Falls back to subject when absent.",
-              },
+              id: { type: "string" },
+              subject: { type: "string" },
+              activeForm: { type: "string", description: "Present-continuous form, e.g. 'Reading files'." },
               status: {
                 type: "string",
                 enum: ["pending", "in_progress", "completed"],
-                description: "Item status. Only ONE item should be in_progress at any time.",
               },
             },
             required: ["id", "subject", "status"],

@@ -9,13 +9,13 @@
  */
 
 export const WORKER_BRIEF_FIELDS = [
-  ["role", "Role", "e.g. implementer, reviewer"],
-  ["scope", "Scope/workspace", "files/dirs/workspace"],
-  ["input", "Input", "starting facts, paths, prior evidence"],
-  ["question", "Question", "exact task"],
-  ["exclusions", "Exclusions", "out of scope"],
-  ["budget", "Budget", "steps/files/output bound"],
-  ["evidence", "Return evidence", "e.g. file:line, command+exit, test names"],
+  ["role", "Role", ""],
+  ["scope", "Scope/workspace", ""],
+  ["input", "Input", ""],
+  ["question", "Question", ""],
+  ["exclusions", "Exclusions", ""],
+  ["budget", "Budget", ""],
+  ["evidence", "Return evidence", ""],
 ] as const;
 
 export type WorkerBriefField = (typeof WORKER_BRIEF_FIELDS)[number][0];
@@ -23,9 +23,11 @@ export type WorkerBrief = Record<WorkerBriefField, string>;
 
 export const WORKER_BRIEF_SCHEMA = {
   type: "object",
-  description: "Worker brief; the host assembles it into the worker prompt.",
   properties: Object.fromEntries(
-    WORKER_BRIEF_FIELDS.map(([key, , description]) => [key, { type: "string", minLength: 1, description }]),
+    WORKER_BRIEF_FIELDS.map(([key, , description]) => [
+      key,
+      description ? { type: "string", minLength: 1, description } : { type: "string", minLength: 1 },
+    ]),
   ),
   required: WORKER_BRIEF_FIELDS.map(([key]) => key),
   additionalProperties: false,

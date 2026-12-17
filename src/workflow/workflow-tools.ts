@@ -330,7 +330,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
 
   tools.flow_status = dynamicTool({
     description:
-      "Read machine-readable native Muonroi Flow JSON: phase, gates, review concerns/artifact/nextAction, progress and completion scope. Plan approval is not implementation completion; recorded verification is not proof of whole-goal coverage or freshness. STATE.md is human-readable storage, not the gate JSON API. Pure read — does not advance phase or write state.",
+      "Read machine-readable native Muonroi Flow JSON: phase, gates, review concerns/artifact/nextAction, progress and completion scope. Pure read.",
     inputSchema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }),
     execute: async () => {
       // Status is read-only even in a fresh workspace. Turn preparation/planning
@@ -747,7 +747,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
   tools.flow_execute = dynamicTool({
     description:
       opts.executionRole === "orchestrator"
-        ? "Record the move to the execute phase after plan-verify pass (or settlement). Runs no code: dispatch the implementation to workers with task/delegate."
+        ? "Record the move to the execute phase after plan-verify pass (or settlement). Dispatch implementation to workers via task/delegate."
         : "Advance to execute phase after plan-verify pass. Does not run code itself — unlocks implement step in workflow state.",
     inputSchema: jsonSchema({
       type: "object",
@@ -771,7 +771,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
   tools.flow_verify = dynamicTool({
     description:
       opts.executionRole === "orchestrator"
-        ? "Record the verification outcome of the whole plan. passed=true needs evidence from an executed check: dispatch an independent verify worker, then summarise its result here (cite its job id); your own reading is not evidence. When the goal transforms an input (convert/migrate/port/extract), the evidence must include a source-vs-output comparison of sampled passages (escaping, entities, identifiers), not only counts. At standard/heavy depth the verify council adjudicates goal achievement and its verdict overrides passed. A recorded pass (VERIFY.md verdict: pass) is what lets context_load accept root_status=complete."
+        ? "Record the whole-plan verification outcome. passed=true needs evidence from an executed check: dispatch an independent verify worker, cite its job id. Input-transforming goals need a source-vs-output sample. A pass lets context_load accept root_status=complete."
         : "Mark verify phase complete after tests/self-verify. Requires evidence when passed=true.",
     inputSchema: jsonSchema({
       type: "object",
@@ -1094,7 +1094,7 @@ function registerWorkspaceFlowTools(tools: ToolSet, opts: FlowWorkflowToolOpts):
   tools.flow_ship = dynamicTool({
     description:
       opts.executionRole === "orchestrator"
-        ? "Record delivery after a recorded flow_verify pass — writes .planning/SHIP.md (notes and a suggested commit message only; it commits and pushes nothing)."
+        ? "Record delivery after a recorded flow_verify pass — writes .planning/SHIP.md (notes and suggested commit message only)."
         : "Polish delivery after flow_verify pass — writes .planning/SHIP.md. Call when task is ready to hand off.",
     inputSchema: jsonSchema({
       type: "object",

@@ -217,7 +217,7 @@ export function workerModelIdSchema(ids?: readonly string[]): Record<string, unk
     ? {
         type: "string",
         enum: [...ids],
-        description: "Worker model from the live inventory (worker_models describes tier, price and roles).",
+        description: "See worker_models.",
       }
     : { type: "string", description: "Exact enabled authenticated catalog model from worker_models." };
 }
@@ -318,7 +318,7 @@ export function workerMcpGrantError(request: TaskRequest): string | undefined {
   return undefined;
 }
 
-const ORCHESTRATION_TOOLS = new Set([
+export const ORCHESTRATION_TOOLS = new Set([
   "read_file",
   "grep",
   "task",
@@ -447,12 +447,21 @@ Councils: verdicts are advice. Adjudicate each finding against the dossier evide
 Failures: report the exact blocker or repair the worker's execution/approval channel; never take over the assigned work, invent tools or repeat unsupported probes. Read the host failure observations and version-bound captured tool results, then current files, before assigning a bounded repair. Missing final output does not mean no work happened; never replay an applied edit or infer rollback. A ModelMessage schema refusal is not context overflow; Access denied does not identify a lock owner; a later success does not prove the earlier cause fixed; an output-limit stop is explained by its finish reason and output budget, not by input size.
 User-facing: keep coordination private (job IDs, worker lifecycle, EE bookkeeping) unless the user asks; give concise progress, actionable blockers or questions, and the outcome. Reply in the user's language; reasoning, tool and code text stay English.`;
 
+export const ORCHESTRATOR_GUARDRAILS = `Workers: (1) task only if maxToolRounds<=20. (2) allowedMcpTools: explore, verify-detect, reviewOf refuse grants; dispatch/council/workflow never granted. (3) sharedExecution not isolated; only if writeScope cannot serve. (4) delegate cwd never inferred. (5) reviewOf: read-only instructions, never "run X". (6) delegation_send: no invented correlation; keeps workspace/tools/approvals; never undoes writes.
+Evidence: (7) Failed verification_run blocks delegation_accept; ACK/council advice never accepts or verifies. (8) Own reading is not flow_verify evidence; EE lessons never replace tool results. (9) compact invents nothing; retrieve_tool_result miss is not cache loss; worker results use delegation_read.
+Polling: (10) Running job has no content; no polling (read_pil_context, convene_council, flow_plan_review); end turn if only jobs pend.
+Questions: (11) ask_user: no narration/rhetoric; nothing auto-decided. (12) todo_write: FULL list, one in_progress.
+Context: (13) context_load at boundaries or after noisy work; stage topic: only stage, expected_revision, handoff. (14) flow_status pure read (approval is not completion); flow_execute runs no code; flow_ship commits/pushes nothing.`;
+
 /**
  * Append the contract to an assembled system prompt unless it already carries
  * it. The static prefix includes it for non-chitchat orchestrator turns, so an
  * unconditional append sent it twice on every call.
  */
 export function withOrchestratorContract(system: string, executionRole?: ExecutionRole): string {
-  if (executionRole !== "orchestrator" || system.includes(ORCHESTRATOR_CONTRACT)) return system;
-  return `${system}\n\n${ORCHESTRATOR_CONTRACT}`;
+  if (executionRole !== "orchestrator") return system;
+  let out = system;
+  if (!out.includes(ORCHESTRATOR_CONTRACT)) out = `${out}\n\n${ORCHESTRATOR_CONTRACT}`;
+  if (!out.includes(ORCHESTRATOR_GUARDRAILS)) out = `${out}\n\n${ORCHESTRATOR_GUARDRAILS}`;
+  return out;
 }

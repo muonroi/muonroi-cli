@@ -158,9 +158,8 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
 
   tools.ee_feedback = dynamicTool({
     description:
-      "Rate a recalled/injected `[id col]` hint after acting on it. verdict: followed (it changed your approach), " +
-      "ignored (topical, did not apply), noise (wrong here). For noise the host derives wrong_repo/wrong_language " +
-      "from the hint's stored scope; give reason only for stale_rule or wrong_task. id may be a short prefix.",
+      "Rate a recalled `[id col]` hint after acting on it. verdict: followed (changed your approach), " +
+      "ignored (did not apply), noise (wrong here). reason only for stale_rule or wrong_task. id may be a prefix.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
@@ -218,15 +217,14 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
 
   tools.ee_write = dynamicTool({
     description:
-      "Save a new lesson once you have found the fix for a mistake or dead-end: the pitfall and the fix in 1-3 " +
-      "generalizable sentences (not a log of this turn). Recallable at once via ee_query. Project scope is taken " +
-      "from this task's verified recall scope; experience-principles is for project-independent principles.",
+      "Save a lesson after fixing a mistake: the pitfall and the fix in 1-3 generalizable sentences. " +
+      "Recallable via ee_query. experience-principles is for project-independent principles.",
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         lesson: { type: "string" },
-        title: { type: "string", description: "<=120 chars" },
-        project: { type: "string", description: "Concrete EE project slug" },
+        title: { type: "string" },
+        project: { type: "string" },
         collection: { type: "string", enum: ["experience-behavioral", "experience-principles"] },
       },
       required: ["lesson"],

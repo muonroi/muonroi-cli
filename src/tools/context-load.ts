@@ -40,32 +40,26 @@ export function registerContextLoader(
   if (!context.enabled) return;
   const contextLoad = dynamicTool({
     description:
-      'Select task-stage guidance or a task-aware working_set without granting permission. working_set inspect returns stable closed-turn IDs and protections; update replaces the current task ledger and archives explicitly irrelevant completed turns from future requests only. The first update pins root_goal (the user\'s whole task) and the host refuses rewriting it; goal is the current wave. root_status="complete" is refused while open_items remain or a native FLOW plan lacks a recorded passing implementation verification. Keep constraints, unresolved failures, negative evidence and dependency tool/turn IDs. reset restores available history and keeps an open root_goal unless release_root_reason is given. Ledger fields require topic="working_set"; topic "stage" accepts only stage, expected_revision and handoff. Use at task/stage boundaries or after noisy work, not every step. Also search/page skills and the CLI reference.',
+      'Task-stage guidance or task-aware working_set. inspect lists turn IDs; update replaces the ledger and archives irrelevant turns; reset restores history. Ledger fields need topic="working_set". Also pages skills and the CLI reference.',
     inputSchema: jsonSchema({
       type: "object",
       properties: {
         topic: { type: "string", enum: ["stage", "working_set", "skills", "reference"] },
         action: { type: "string", enum: ["inspect", "update", "reset"] },
         task_id: { type: "string", maxLength: 120 },
-        goal: { type: "string", maxLength: 1000, description: "Current wave/sub-goal. Never the whole-task record." },
+        goal: { type: "string", maxLength: 1000 },
         root_goal: {
           type: "string",
           maxLength: 1000,
-          description:
-            "The user's whole-task goal. Pinned on the first update (defaults to goal); later different values are refused while it is open.",
         },
         root_status: {
           type: "string",
           enum: ["open", "complete"],
-          description:
-            "complete only when every root deliverable is verified; host-refused while open_items remain or native FLOW implementation verification is missing/failed.",
         },
         release_root_reason: {
           type: "string",
           minLength: 1,
           maxLength: 300,
-          description:
-            'With action="reset" only: explicitly abandon the open root_goal (e.g. the user switched tasks). Recorded as released_root.',
         },
         constraints: { type: "array", maxItems: 32, items: { type: "string", maxLength: 500 } },
         decisions: { type: "array", maxItems: 32, items: { type: "string", maxLength: 500 } },
@@ -87,28 +81,21 @@ export function registerContextLoader(
           properties: { turn_id: { type: "string" }, reason: { type: "string", minLength: 1, maxLength: 160 } },
           required: ["turn_id", "reason"],
           additionalProperties: false,
-          description:
-            "Retire closed turns through this inspected boundary, preserving host protections and explicit kept dependencies. A bounded alternative to accumulating archive IDs. null disables the boundary; keep_turn_ids restores selected earlier turns.",
         },
         restore_turn_ids: { type: "array", maxItems: 32, items: { type: "string" } },
         replace_checkpoint: {
           type: "boolean",
-          description:
-            "Explicitly replace an old narrative checkpoint with this complete working ledger. Refused while jobs remain unacknowledged. Original history remains on disk.",
         },
         stage: { type: "string", enum: [...TASK_STAGES] },
         expected_revision: { type: "integer", minimum: 0 },
         handoff: {
           type: "string",
           maxLength: 1500,
-          description:
-            "Decisions, next action, unresolved failures and session/toolCallId evidence references; no raw logs.",
         },
         query: { type: "string", maxLength: 256 },
         offset: { type: "integer", minimum: 0 },
         include_tool_ids: {
           type: "boolean",
-          description: "Include up to 32 tool IDs per turn for a working_set inspect.",
         },
       },
       additionalProperties: false,
