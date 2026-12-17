@@ -134,11 +134,19 @@ async function runOnce(planAuthorModelId: string | undefined) {
   return onCouncilRecord.mock.calls[0]![0] as CouncilMemoryRecord;
 }
 
+const DEFAULT_POOL = [
+  { model: "mock-flag", tier: "premium", provider: "p1", description: "flagship", inputPrice: 10, outputPrice: 50 },
+  { model: "mock-bal", tier: "balanced", provider: "p1", description: "balanced", inputPrice: 2, outputPrice: 10 },
+  { model: "mock-fast", tier: "fast", provider: "p2", description: "fast", inputPrice: 0.1, outputPrice: 0.4 },
+];
+
 const criticModel = (r: CouncilMemoryRecord) =>
   r.participants.find((p) => p.stance?.name === "Critical Reviewer")?.model;
 
 describe("F6 — critic stance never runs on the plan author's model when an alternative exists", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { buildCouncilCandidatePool } = await import("../leader.js");
+    vi.mocked(buildCouncilCandidatePool).mockResolvedValue(DEFAULT_POOL);
     roleModels = {};
     vi.stubEnv("MUONROI_TASK_AWARE_PANEL", "0");
   });
@@ -186,6 +194,21 @@ describe("F6 — critic stance never runs on the plan author's model when an alt
     const record = await runOnce("mock-bal");
     expect(criticModel(record)).toBe("mock-bal");
     expect(record.criticIsAuthor).toBe(true);
+  });
+
+  it("a replaced pinned flagship leaves the panel tier trace naming the model that took its seat", async () => {
+    roleModels = { implement: "mock-flag", verify: "mock-flag" };
+    defaultRoster = [
+      { role: "implement", model: "mock-flag", position: "" },
+      { role: "verify", model: "mock-flag", position: "" },
+    ];
+    const record = await runOnce("mock-flag");
+    expect(criticModel(record)).toBe("mock-fast");
+    expect(record.participants.map((p) => p.model).sort()).toEqual(["mock-fast", "mock-flag"]);
+    // The flagship is still seated on the other seat, so it stays a pinned member;
+    // the new model is the one the record shows on the participants.
+    expect(record.panelTierPolicy?.flagshipMembers.map((m) => m.model)).toContain("mock-flag");
+    expect(record.panelTierPolicy?.excludedFlagship).toEqual([]);
   });
 
   it("no plan author known (ordinary council), untouched", async () => {

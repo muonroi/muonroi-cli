@@ -22,8 +22,10 @@ import { planningArtifact } from "../workflow/paths.js";
 import type { PerspectiveVerdict } from "../workflow/plan-council.js";
 import { extractStructuredVerdict, VERDICT_OUTPUT_CONTRACT } from "../workflow/verdict-schema.js";
 import { advancePhase, setStateField } from "../workflow/workflow-engine.js";
+import { type CriticAuthorResult, separateCriticFromAuthor } from "./critic-author.js";
 import { degradedPhases, degradingSteps, hasDegradingStep } from "./degraded.js";
 import { logCouncilInteraction } from "./interaction-sink.js";
+import type { CouncilCandidate } from "./leader.js";
 import { tracedGenerate } from "./llm.js";
 import { phaseDone, phaseError, phaseStart } from "./phase-events.js";
 import { type PlanPhase, renderPlanMarkdown } from "./plan-artifact.js";
@@ -32,8 +34,9 @@ import type { CouncilDegradedStep, CouncilLLM, CouncilParticipant } from "./type
 
 /**
  * Persist a plan-phase/plan-review failure into `interaction_logs`, mirroring
- * `recordCouncilProviderFailure` in council/llm.ts (same `sessionId ?? "unknown"`
- * fallback, same event_type "error", same best-effort discipline with its own
+ * `recordCouncilProviderFailure` in council/llm.ts (same logCouncilInteraction
+ * routing — a sessionless run lands in the JSONL sink, never a fabricated session
+ * id — same event_type "error", same best-effort discipline with its own
  * logged failure) rather than inventing a second convention for this module.
  *
  * Called ONLY at points that actually change the run's outcome — the planner
@@ -510,6 +513,18 @@ export interface ReviewArgs {
    * `verdict: degraded`, rerun required) and the panel review is not run.
    */
   degraded?: CouncilDegradedStep[];
+  /**
+   * F6 — PLAN.md is drafted on `plannerModelId`, so a reviewer holding the critic /
+   * adversarial stance must not run on that model when another is eligible. Supplied
+   * by runCouncil (candidate pool, user pins, blocklist); absent = reviewers as given.
+   */
+  criticSeparation?: {
+    pool: readonly CouncilCandidate[];
+    pinned: ReadonlySet<string>;
+    isBlocked: (modelId: string) => boolean;
+    /** Receives the outcome so the council record can carry `criticIsAuthor`. */
+    onResult?: (result: CriticAuthorResult) => void;
+  };
 }
 
 /**
@@ -592,6 +607,28 @@ export async function* runPlanReview(args: ReviewArgs): AsyncGenerator<StreamChu
     return { verdict: "block", concerns, reviewPath, planVerified: false, planVerifyPath, degraded: { phases } };
   }
 
+  // F6 — the planner authored PLAN.md; keep the critic reviewer off its model.
+  let reviewers = args.participants;
+  if (args.criticSeparation) {
+    const separated = separateCriticFromAuthor({
+      active: args.participants,
+      authorModelId: args.plannerModelId,
+      leaderModelId: args.leaderModelId,
+      pool: args.criticSeparation.pool,
+      pinned: args.criticSeparation.pinned,
+      isBlocked: args.criticSeparation.isBlocked,
+    });
+    reviewers = separated.active;
+    if (separated.changes.length > 0 || separated.criticIsAuthor) {
+      logger.info("orchestrator", "[council/plan-phase] critic reviewer kept off the plan author's model", {
+        authorModelId: args.plannerModelId,
+        changes: separated.changes,
+        criticIsAuthor: separated.criticIsAuthor,
+      });
+    }
+    args.criticSeparation.onResult?.(separated);
+  }
+
   for (let attempt = 0; ; attempt += 1) {
     let planBody: string;
     try {
@@ -638,7 +675,7 @@ export async function* runPlanReview(args: ReviewArgs): AsyncGenerator<StreamChu
     }
 
     const results: Array<{ role: string; stanceName: string; verdict: PerspectiveVerdict; concerns: string[] }> = [];
-    for (const p of args.participants) {
+    for (const p of reviewers) {
       const stanceName = p.stance?.name ?? p.role;
       // Fold the stance's concrete focus (e.g. "Cite numbers with sources only")
       // into the lens text so it actually reaches the reviewer — buildReviewPrompt's

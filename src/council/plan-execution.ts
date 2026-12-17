@@ -27,7 +27,7 @@ import { markPhaseDone, type PlanPhase, parsePlanMarkdown } from "./plan-artifac
 /**
  * Persist a plan-EXECUTION halt into `interaction_logs` — the plan-phase.ts
  * sibling to `recordCouncilProviderFailure` (council/llm.ts) and this file's
- * own `recordPlanPhaseFailure`, same `sessionId ?? "unknown"` fallback, same
+ * own `recordPlanPhaseFailure`, same logCouncilInteraction routing (sessionless → JSONL sink), same
  * event_type "error", same best-effort discipline. Called exactly at each
  * terminal `return` in `runPlanExecution` below — every one of them already IS
  * the run's outcome (the phase loop halted) — not at the two `killTree`

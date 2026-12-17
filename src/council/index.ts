@@ -29,7 +29,7 @@ import { buildSpecFromTopic, inferSpecFromTopicOnly, runClarification } from "./
 import { buildCouncilContext, buildProjectSnapshot } from "./context.js";
 import { resolveContractCouncilLanguage } from "./contract-language.js";
 import { councilCostDelta, createCouncilBudgetGuard, formatCouncilCostLine, snapshotCouncilCost } from "./cost.js";
-import { separateCriticFromAuthor } from "./critic-author.js";
+import { reflectReplacementInTierDecision, separateCriticFromAuthor } from "./critic-author.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
 import { resolveDebateSummary } from "./debate-summary.js";
@@ -1548,24 +1548,34 @@ export async function* runCouncil(
   if (debatePlan.stances.length >= 2 && debatePlan.stances.length < active.length) {
     active.length = debatePlan.stances.length;
   }
-  // F6 — a model critiquing its own plan is a weaker critic: move the adversarial stance off
-  // the plan author's model (stance swap, else a tier-policy-compliant pool model).
+  // F6 — a model critiquing its own plan is a weaker critic: move the adversarial stance(s) off
+  // the plan author's model (model swap, else a tier-policy-compliant pool model). The author
+  // is the dispatching main's model for a detached plan-review council (see critic-author.ts).
   if (options?.planAuthorModelId) {
     try {
       const pool = panelPool ?? (await buildCouncilCandidatePool(active));
       const separated = separateCriticFromAuthor({
         active,
         authorModelId: options.planAuthorModelId,
+        leaderModelId,
         pool,
         pinned: pinnedMembers,
         isBlocked: (id) => llm.isModelBlocked?.(id) === true,
       });
       active.splice(0, active.length, ...separated.active);
-      criticIsAuthor = separated.criticIsAuthor;
-      if (separated.action || separated.criticIsAuthor) {
+      if (separated.criticIsAuthor) criticIsAuthor = true;
+      panelTierDecision = reflectReplacementInTierDecision(
+        panelTierDecision,
+        separated.changes,
+        new Set(separated.active.map((p) => p.model)),
+        pool,
+        pinnedMembers,
+        leaderSelectedPanel ? "leader_selection" : "default_roster",
+      );
+      if (separated.changes.length > 0 || separated.criticIsAuthor) {
         logger.info("orchestrator", "[council] critic stance kept off the plan author's model", {
           authorModelId: options.planAuthorModelId,
-          action: separated.action,
+          changes: separated.changes,
           criticIsAuthor: separated.criticIsAuthor,
         });
       }
@@ -2954,6 +2964,25 @@ export async function* runCouncil(
         // predictable, not useful — see PostPlanCardInput.revisionConverged.
         let prevRoundSignature: string | null = null;
         let prevRevisionHadNewInput = false;
+        // F6 — the planner (the leader) writes PLAN.md, so the panel review must not seat its
+        // critic on that model. A pool failure keeps the reviewers as debated, but never silently.
+        const buildReviewCriticSeparation = async () => {
+          try {
+            return {
+              pool: panelPool ?? (await buildCouncilCandidatePool(debateState.active)),
+              pinned: pinnedMembers,
+              isBlocked: (id: string) => llm.isModelBlocked?.(id) === true,
+              onResult: (result: import("./critic-author.js").CriticAuthorResult) => {
+                if (result.criticIsAuthor) criticIsAuthor = true;
+              },
+            };
+          } catch (err) {
+            logger.error("orchestrator", "[council] critic/author separation for the plan review failed", {
+              error: describeError(err).message,
+            });
+            return undefined;
+          }
+        };
         for (let manualRevision = 0; ; manualRevision += 1) {
           yield { type: "content", content: "\n> Drafting an implementation plan from the approved conclusion...\n" };
           const plannerGen = runPlannerPhase({
@@ -3001,6 +3030,7 @@ export async function* runCouncil(
             llm,
             sessionId,
             degraded,
+            criticSeparation: await buildReviewCriticSeparation(),
           });
           // biome-ignore lint/suspicious/noImplicitAnyLet: shape inferred from runPlanReview generator
           let reviewStep;
