@@ -18,7 +18,7 @@
  */
 
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type CostLeakHarness, spawnCostLeakHarness } from "./cost-leak-tui-helpers.js";
 import { type HarnessContext, spawnHarness } from "./helpers.js";
 
@@ -374,9 +374,20 @@ const codeBlockDeltas = [PROSE_BEFORE, "", "```typescript", ...CODE_LINES, "```"
 );
 
 describe("smooth streaming E2E: code block", () => {
+  // Spawned inside the test, not in beforeAll: the harness config retries a
+  // failed test (`retry`, vitest.harness.config.ts), and a retry re-runs only
+  // the test body. With a beforeAll child the retry typed the prompt into the
+  // SAME process, so one run showed the prompt and the scripted reply twice
+  // (two turns; the mock repeats its last round). A fresh child per attempt
+  // keeps one prompt, one turn.
   let h: CostLeakHarness | null = null;
 
-  beforeAll(async () => {
+  afterEach(() => {
+    h?.cleanup();
+    h = null;
+  });
+
+  it("streamed code block lines stay on their own rows", async () => {
     h = await spawnCostLeakHarness(
       {
         stream: [
@@ -394,15 +405,9 @@ describe("smooth streaming E2E: code block", () => {
       } as Parameters<typeof spawnCostLeakHarness>[0],
       { isolatedCwd: true, env: { MUONROI_CONTEXT_RAIL: "0" } },
     );
-    await h.driver.wait_for({ event: "input-ready", timeoutMs: 60_000 });
-    await h.driver.wait_for({ selector: "role=textbox", timeoutMs: 10_000 });
-  }, 120_000);
-
-  afterAll(() => h?.cleanup());
-
-  it("streamed code block lines stay on their own rows", async () => {
-    if (!h) throw new Error("harness failed to spawn");
     const run = h;
+    await run.driver.wait_for({ event: "input-ready", timeoutMs: 60_000 });
+    await run.driver.wait_for({ selector: "role=textbox", timeoutMs: 10_000 });
     const live = () => run.driver.query("id=stream-live") !== null;
     run.driver.type("show the prompt builder");
     run.driver.press("Enter");
@@ -426,26 +431,22 @@ describe("smooth streaming E2E: code block", () => {
           .trim();
         if (!CODE_LINES.some((l) => l.trim().startsWith(shown))) bad.push(`garbled row ${JSON.stringify(shown)}`);
       }
-      // The live reply is everything below the last visible prompt row (the
-      // whole screen once the prompt has scrolled off).
-      let promptRow = -1;
-      rows.forEach((r, i) => {
-        if (r.includes("show the prompt builder")) promptRow = i;
-      });
-      const liveRows = rows.slice(promptRow + 1);
-      if (liveRows.some((r) => r.includes(PROSE_AFTER[0]!))) {
+      if (rows.some((r) => r.includes(PROSE_AFTER[0]!))) {
         checked++;
-        const missing = CODE_LINES.filter((l) => !liveRows.some((r) => r.includes(l)));
+        const missing = CODE_LINES.filter((l) => !rows.some((r) => r.includes(l)));
         if (missing.length > 0) bad.push(`missing ${JSON.stringify(missing)} in:\n${screen}`);
       }
       await new Promise((r) => setTimeout(r, 30));
     }
+    // Zero here means render_visual() never showed the prose after the block
+    // while it streamed, i.e. the visual frames went stale mid-stream.
     expect(checked).toBeGreaterThan(3);
     expect(bad.slice(0, 1)).toEqual([]);
 
-    // Saved message: the same block on 5 rows.
+    // Saved message: the same block on 5 rows, and the prompt sent once.
     await run.driver.wait_for({ idle: true, timeoutMs: 30_000 });
     const rows = run.driver.render_visual().split("\n");
     for (const l of CODE_LINES) expect(rows.some((r) => r.includes(l))).toBe(true);
-  }, 120_000);
+    expect(rows.filter((r) => r.includes("show the prompt builder"))).toHaveLength(1);
+  }, 180_000);
 });

@@ -1768,7 +1768,16 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
                     )}
                     {/* Streaming assistant content */}
                     {streamContent && (
-                      <Semantic id="stream-live" role="log" name="Streaming reply">
+                      // `chars` makes every released line a semantic change. The harness
+                      // only samples the visual grid for 1s after one (VISUAL_SETTLE_MS,
+                      // agent-harness-opentui install.ts), so without it render_visual()
+                      // froze mid-stream once the reply stopped changing the layout.
+                      <Semantic
+                        id="stream-live"
+                        role="log"
+                        name="Streaming reply"
+                        props={{ chars: streamContent.length }}
+                      >
                         <box paddingLeft={3} marginTop={1} flexShrink={0}>
                           <Markdown content={streamContent} t={t} />
                         </box>
