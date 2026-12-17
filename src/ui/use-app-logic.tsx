@@ -3263,10 +3263,11 @@ export function useAppLogic(props: AppLogicProps) {
     () =>
       makeTranscriptAppender({
         update: setMessages,
+        afterWrite: noteStreamGrowth,
         build: (content: string) => buildAssistantEntry(content),
         isForeign: (entry) => HEARTBEAT_RE.test((entry.content ?? "").trim()),
       }),
-    [],
+    [noteStreamGrowth],
   );
 
   const applyTelegramAssistantPreview = useCallback(

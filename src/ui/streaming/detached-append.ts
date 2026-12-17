@@ -129,9 +129,12 @@ export function applyDetachedTail<T extends { type: string; content?: string }>(
 /**
  * `makeDetachedAppender` bound to a transcript: each write goes through
  * `applyDetachedTail` via `update` (a React `setMessages`). One per loop.
+ * `afterWrite` runs after every `update` (the TUI passes noteStreamGrowth so the
+ * jump-to-latest pill appears when the reader has scrolled away).
  */
 export function makeTranscriptAppender<T extends { type: string; content?: string }>(opts: {
   update: (fn: (prev: T[]) => T[]) => void;
+  afterWrite?: () => void;
   build: (content: string) => T;
   isForeign?: (entry: T) => boolean;
   now?: () => number;
@@ -148,6 +151,7 @@ export function makeTranscriptAppender<T extends { type: string; content?: strin
       written = final ? "" : text;
       if (final && text === prevWritten) return;
       opts.update((prev) => applyDetachedTail(prev, prevWritten, text, opts.build, opts.isForeign));
+      opts.afterWrite?.();
     },
   });
 }

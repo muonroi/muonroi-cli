@@ -228,3 +228,61 @@ describe("makeTranscriptAppender with smoothing off (kill-switch parity)", () =>
     expect(state.map((e) => e.content)).toEqual(["pre W1", "tg msg", " W2 W3"]);
   });
 });
+
+describe("makeTranscriptAppender afterWrite", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  // The detached /ideal and /council loops pass noteStreamGrowth here so the
+  // jump-to-latest pill appears when the user has scrolled away mid-output.
+  it("runs after every transcript update, in order, on the smooth path", () => {
+    const calls: string[] = [];
+    let state: Entry[] = [];
+    const appender = makeTranscriptAppender<Entry>({
+      update: (fn) => {
+        state = fn(state);
+        calls.push(`update:${state.map((e) => e.content).join("|")}`);
+      },
+      afterWrite: () => calls.push("afterWrite"),
+      build,
+      now: () => Date.now(),
+      smooth: true,
+      preview: false,
+    });
+    appender.push("one\ntwo\n");
+    vi.advanceTimersByTime(STREAM_TICK_MS * 4);
+    appender.finish();
+    appender.dispose();
+    expect(calls.length).toBeGreaterThan(0);
+    for (let i = 0; i < calls.length; i += 2) {
+      expect(calls[i]).toMatch(/^update:/);
+      expect(calls[i + 1]).toBe("afterWrite");
+    }
+    expect(state.map((e) => e.content)).toEqual(["one\ntwo\n"]);
+  });
+
+  it("runs after every write with smoothing off, and not for a skipped final write", () => {
+    let updates = 0;
+    let after = 0;
+    const appender = makeTranscriptAppender<Entry>({
+      update: () => {
+        updates++;
+      },
+      afterWrite: () => {
+        after++;
+      },
+      build,
+      smooth: false,
+    });
+    appender.push("a");
+    appender.push("b");
+    appender.finish(); // same text as the last write: no update, no afterWrite
+    expect(updates).toBe(2);
+    expect(after).toBe(2);
+  });
+});
