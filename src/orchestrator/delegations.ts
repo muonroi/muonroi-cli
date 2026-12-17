@@ -7,7 +7,7 @@ import { formatCouncilCostLine } from "../council/cost.js";
 import { degradingSteps, formatDegradedLine } from "../council/degraded.js";
 import { getBlockedModel, isModelBlocked } from "../council/model-blocklist.js";
 import { getModelInfo } from "../models/registry.js";
-import { currentAccountRejections, currentAuthMode, recordModelRejection } from "../providers/model-rejections.js";
+import { currentAuthMode, recordModelRejection } from "../providers/model-rejections.js";
 import {
   isRateLimitError,
   isRateLimitFailureText,
@@ -63,6 +63,7 @@ import { DELEGATION_ID_WORDS } from "./internal-ids.js";
 import {
   hostWorkerModel,
   unsupportedModelFromError,
+  unsupportedModelRejection,
   validateWorkerSelection,
   workerMcpGrantError,
 } from "./orchestration-policy.js";
@@ -636,11 +637,9 @@ export class DelegationManager {
       // session's council blocklist (401/403) and HTTP 400 "model is not supported" rejections
       // already recorded on this owner's delegations. Skip those instead of dispatching into them.
       const rejected = await this.rejectedWorkerModels();
-      // Rejections from earlier sessions (persisted per provider + credential kind).
-      const mainProvider = getModelInfo(options.model)?.provider as ProviderId | undefined;
-      if (mainProvider)
-        for (const entry of await currentAccountRejections([mainProvider]))
-          if (!rejected.has(entry.modelId)) rejected.set(entry.modelId, `${entry.reason} (recorded ${entry.at})`);
+      // hostWorkerModel itself consults the persisted cross-session rejections; this session scan
+      // only adds 400s recorded on this owner's jobs that the persistent store does not hold
+      // (failures from before the store existed, a different credential kind, or a failed write).
       const owner = this.getOwnerId();
       try {
         modelId = await hostWorkerModel(options.model, {
@@ -2352,6 +2351,7 @@ export async function failDelegation(
   output = "",
   opts: { failureKind?: DelegationFailureKind; cancelled?: boolean } = {},
 ): Promise<void> {
+  let failed = undefined as Pick<StoredDelegation, "id" | "modelId" | "error"> | undefined;
   await withFileLock(jobPath, async () => {
     const record = await loadDelegation(jobPath);
     if (record.status !== "running") return;
@@ -2385,8 +2385,10 @@ export async function failDelegation(
     await fs.writeFile(record.outputPath, rendered, "utf8");
     await writeRecord(jobPath, record);
     // Only the running -> error transition reaches here, so a failure is recorded once.
-    if (record.status === "error") await recordUnsupportedModel(record);
+    if (record.status === "error") failed = { id: record.id, modelId: record.modelId, error: record.error };
   });
+  // Outside the job lock: the rejection store takes its own lock and must not nest inside this one.
+  if (failed) await recordUnsupportedModel(failed);
 }
 
 /**
@@ -2395,8 +2397,9 @@ export async function failDelegation(
  * offering it. Never throws into the failure path.
  */
 async function recordUnsupportedModel(job: Pick<StoredDelegation, "id" | "modelId" | "error">): Promise<void> {
-  const refused = unsupportedModelFromError(job.error);
-  if (!refused || refused !== job.modelId) return;
+  const rejection = unsupportedModelRejection(job.error);
+  if (!rejection || rejection.modelId !== job.modelId) return;
+  const refused = rejection.modelId;
   const provider = getModelInfo(refused)?.provider as ProviderId | undefined;
   if (!provider) {
     logger.debug("orchestrator", "Model rejection not recorded: model is not in the catalog", {
@@ -2410,7 +2413,7 @@ async function recordUnsupportedModel(job: Pick<StoredDelegation, "id" | "modelI
       provider,
       authMode: await currentAuthMode(provider),
       modelId: refused,
-      reason: `HTTP 400 on job ${job.id}: ${job.error!.slice(0, 160)}`,
+      reason: rejection.sentence,
     });
   } catch (err) {
     logger.warn("orchestrator", "Model rejection could not be recorded", {

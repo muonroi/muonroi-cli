@@ -1356,8 +1356,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             | "heavy"
             | undefined) ??
           "standard";
-        // task/delegate modelId enum = the live worker inventory (stable within a
-        // session, so the tool schema stays cache-stable across steps).
+        // task/delegate modelId enum = the live worker inventory. Stable across steps unless a
+        // worker model is refused mid-session (recordModelRejection), which drops that id from the
+        // enum: one deliberate schema change per refusal, so the model stops choosing it.
         const workerModelIds =
           deps.executionRole === "orchestrator" ? await liveWorkerModelIds(deps.providerId, deps.modelId) : undefined;
         const baseToolsRaw = createBuiltinTools(deps.bash, deps.mode, {

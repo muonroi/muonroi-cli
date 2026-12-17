@@ -341,6 +341,24 @@ describe("orchestrator runtime integration", () => {
       );
     });
 
+    it("never falls back to the premium orchestrator when every cheaper model is rejected", async () => {
+      const { premium, provider } = pick();
+      const { currentAuthMode, recordModelRejection } = await import("../providers/model-rejections.js");
+      const eligible = MODELS.filter((row) => row.provider && row.tier && isWorkerModelEligible(row));
+      const ceiling = workerCostCeiling(premium.id, eligible)!;
+      const cheaper = eligible.filter((row) => row.provider === provider && row.id !== premium.id && ceiling(row));
+      expect(cheaper.length).toBeGreaterThan(0);
+      const authMode = await currentAuthMode(provider);
+      for (const row of cheaper)
+        await recordModelRejection({ provider, authMode, modelId: row.id, reason: "HTTP 400 fixture" });
+
+      expect(await workerModelInventory(provider, premium.id)).toEqual([]);
+      await expect(validateWorkerSelection({ ...request, modelId: premium.id }, provider, premium.id)).rejects.toThrow(
+        "worker_models_exhausted",
+      );
+      await expect(hostWorkerModel(premium.id)).rejects.toThrow("worker_model_unusable");
+    });
+
     it("hostWorkerModel skips a rejected model and reports it as skipped", async () => {
       const parent = "gpt-6.3-astra"; // same catalog fixture the host-worker tests above use
       const provider = getModelInfo(parent)!.provider as ProviderId;

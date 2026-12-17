@@ -878,10 +878,13 @@ describe("durable nonblocking root Flow plan review", () => {
       await failDelegation(jobPath(1), refusal, refusal); // already terminal: must not re-record
       const entries = await recordedFor(job.modelId!);
       expect([...entries.keys()]).toEqual([job.modelId]);
-      expect(entries.get(job.modelId!)!.reason).toContain("HTTP 400");
+      // The matched refusal sentence, not the whole "Task failed: ..." error.
+      expect(entries.get(job.modelId!)!.reason).toBe(
+        `HTTP 400: The '${job.modelId}' model is not supported when using Codex with a ChatGPT account.`,
+      );
     });
 
-    it("records nothing for an unrelated error or a refusal naming a different model", async () => {
+    it("records nothing for an error that is not a model refusal", async () => {
       const { root, input } = await staleCouncil("gpt-6-astra");
       await root.flow_plan_review!.execute!(input, context);
       const job = await loadDelegation(jobPath(1));

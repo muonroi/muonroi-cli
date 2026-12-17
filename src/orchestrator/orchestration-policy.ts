@@ -121,23 +121,31 @@ async function accountRejections(providers: Iterable<ProviderId>): Promise<Map<s
   return new Map((await currentAccountRejections(providers)).map((e) => [rejectionKey(e.provider, e.modelId), e]));
 }
 
+/**
+ * `rejections` defaults to the persisted ones; pass a map to reuse one read (or an empty map to
+ * keep rejected models, as hostWorkerModel does so it can report them as skipped).
+ *
+ * The cost ceiling is computed from the UNFILTERED eligible list and rejected models are dropped
+ * afterwards: filtering first would leave no cheaper candidate, collapsing the ceiling to "the
+ * orchestrator's own model" and offering the premium parent the ceiling exists to prevent.
+ */
 async function eligibleWorkerModels(
   currentProvider?: ProviderId,
   orchestratorModelId?: string,
-  opts: { includeRejected?: boolean } = {},
+  opts: { rejections?: ReadonlyMap<string, ModelRejection> } = {},
 ): Promise<ModelInfo[]> {
   const providers = await configuredWorkerProviders(currentProvider);
-  const rejected = opts.includeRejected ? new Map<string, ModelRejection>() : await accountRejections(providers);
+  const rejected = opts.rejections ?? (await accountRejections(providers));
   const candidates = MODELS.filter(
     (row) =>
       row.provider &&
       providers.has(row.provider as ProviderId) &&
       !isModelDisabled(row.id) &&
-      isWorkerModelEligible(row) &&
-      !rejected.has(rejectionKey(row.provider, row.id)),
+      isWorkerModelEligible(row),
   );
   const ceiling = workerCostCeiling(orchestratorModelId, candidates);
-  return ceiling ? candidates.filter(ceiling) : candidates;
+  const capped = ceiling ? candidates.filter(ceiling) : candidates;
+  return capped.filter((row) => !rejected.has(rejectionKey(row.provider!, row.id)));
 }
 
 /**
@@ -161,10 +169,10 @@ export async function hostWorkerModel(
   if (!provider) return orchestratorModelId;
   // Persistently rejected models stay in the candidate list so they surface in `skipped` with
   // their reason, exactly like the caller's own signals.
-  const allowed = (await eligibleWorkerModels(provider, orchestratorModelId, { includeRejected: true })).filter(
+  const persisted = await accountRejections([provider]);
+  const allowed = (await eligibleWorkerModels(provider, orchestratorModelId, { rejections: new Map() })).filter(
     (m) => m.provider === provider,
   );
-  const persisted = await accountRejections([provider]);
   allowed.sort(
     (a, b) =>
       Number(a.tierRouting === false) - Number(b.tierRouting === false) ||
@@ -184,8 +192,15 @@ export async function hostWorkerModel(
 }
 
 /** A provider's own "this account cannot use this model" 400, e.g. a ChatGPT-subscription account. */
+export function unsupportedModelRejection(
+  error: string | undefined,
+): { modelId: string; sentence: string } | undefined {
+  const match = /HTTP 400: The '([^']+)' model is not supported when using [\w .-]+/.exec(error ?? "");
+  return match ? { modelId: match[1]!, sentence: match[0] } : undefined;
+}
+
 export function unsupportedModelFromError(error: string | undefined): string | undefined {
-  return /HTTP 400: The '([^']+)' model is not supported when using [\w .-]+/.exec(error ?? "")?.[1];
+  return unsupportedModelRejection(error)?.modelId;
 }
 
 export async function workerModelInventory(
@@ -265,15 +280,19 @@ export async function validateWorkerSelection(
       `worker_provider_unconfigured: authenticate provider "${model.provider}" before selecting "${model.id}".`,
     );
   }
-  const refused = (await accountRejections([model.provider as ProviderId])).get(
-    rejectionKey(model.provider!, model.id),
-  );
+  const rejections = await accountRejections(providers);
+  const refused = rejections.get(rejectionKey(model.provider!, model.id));
   if (refused) {
     throw new Error(
       `worker_model_rejected: "${model.id}" was refused by ${refused.provider} for this account (${refused.reason}, at ${refused.at}). Choose another model from worker_models.`,
     );
   }
-  const allowed = await eligibleWorkerModels(currentProvider, orchestratorModelId);
+  const allowed = await eligibleWorkerModels(currentProvider, orchestratorModelId, { rejections });
+  if (allowed.length === 0 && rejections.size > 0) {
+    throw new Error(
+      `worker_models_exhausted: no worker model is available for this account (every model under the orchestrator "${orchestratorModelId}" was refused or is disabled). No worker was started. Choose a different provider or fix the account's model access.`,
+    );
+  }
   if (!allowed.some((row) => row.id === model.id)) {
     throw new Error(
       `worker_model_above_orchestrator: "${model.id}" (${model.tier ?? "no tier"}) does not cost less than the orchestrator model "${orchestratorModelId}". No worker was started. Choose one of: ${allowed.map((row) => `${row.id} (${row.tier})`).join(", ")}.`,
