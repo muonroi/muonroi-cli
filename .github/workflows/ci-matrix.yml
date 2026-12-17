@@ -56,6 +56,8 @@ jobs:
         run: bunx tsc --noEmit
       - name: Zero Hardcode Rule (model/provider ID literals)
         run: bun tests/fixtures/with-catalog.ts scripts/check-hardcoded-ids.ts --strict
+      - name: No Silent Catch ratchet
+        run: bun run lint:silent-catch
       - name: Test
         run: bunx vitest run
       - name: Boot smoke (headless)
