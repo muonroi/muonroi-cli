@@ -2229,10 +2229,16 @@ export function useAppLogic(props: AppLogicProps) {
   modeInfoRef.current = modeInfo;
   const modelInfo = getModelInfo(model);
   // History stats (system prompt + full tokenization) only when the transcript,
-  // mode, agent or window change; the live stream adds a cheap estimate.
+  // mode, agent, model or window change; the live stream adds a cheap estimate.
   const contextStatsReaderRef = useRef<ReturnType<typeof createContextStatsReader> | null>(null);
   contextStatsReaderRef.current ??= createContextStatsReader();
-  const contextStats = contextStatsReaderRef.current(agent, modelInfo?.contextWindow, [messages, mode], streamContent);
+  const contextStats = contextStatsReaderRef.current(
+    agent,
+    model,
+    modelInfo?.contextWindow,
+    [messages, mode],
+    streamContent,
+  );
 
   // UI Loading logic for dynamic models — restrict to providers that have API keys configured
   // and have not been explicitly disabled by the user. Catalog entries lacking a provider are

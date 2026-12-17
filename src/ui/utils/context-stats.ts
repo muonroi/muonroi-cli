@@ -32,31 +32,36 @@ export function withInFlightTokens(history: ContextStats, inFlightText: string):
 /**
  * `getContextStats` rebuilds the system prompt and tokenizes the whole history.
  * The stream view now updates up to ~60 times a second, so the history part is
- * computed only when one of `historyKeys` (or the agent / window) changes, and
- * the streaming text is added with the cheap estimate above.
+ * computed only when one of `historyKeys` (or the agent, model id or window)
+ * changes, and the streaming text is added with the cheap estimate above. The
+ * model id is a key of its own: the system prompt and tokenizer follow the
+ * model, and a switch between models with the same window must recompute.
  */
 export function createContextStatsReader(): (
   agent: ContextStatsSource,
+  modelId: string,
   contextWindow: number | undefined,
   historyKeys: readonly unknown[],
   inFlightText: string,
 ) => ContextStats | null {
   let cached: {
     agent: ContextStatsSource;
+    modelId: string;
     contextWindow: number;
     historyKeys: readonly unknown[];
     stats: ContextStats;
   } | null = null;
-  return (agent, contextWindow, historyKeys, inFlightText) => {
+  return (agent, modelId, contextWindow, historyKeys, inFlightText) => {
     if (!contextWindow) return null;
     const stale =
       cached === null ||
       cached.agent !== agent ||
+      cached.modelId !== modelId ||
       cached.contextWindow !== contextWindow ||
       cached.historyKeys.length !== historyKeys.length ||
       historyKeys.some((key, i) => key !== cached!.historyKeys[i]);
     if (stale) {
-      cached = { agent, contextWindow, historyKeys, stats: agent.getContextStats(contextWindow) };
+      cached = { agent, modelId, contextWindow, historyKeys, stats: agent.getContextStats(contextWindow) };
     }
     return withInFlightTokens(cached!.stats, inFlightText);
   };
