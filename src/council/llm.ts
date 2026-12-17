@@ -506,9 +506,11 @@ function maxOutSpread(runtime: ResolvedModelRuntime, n: number): { maxOutputToke
 
 /**
  * F4 — prompt-cache seed for every council call of one model in one session:
- * `council:<sessionId>:<modelId>`. The session id IS the council's run id
- * (index.ts passes `runId: sessionId` to runDebate); a detached council runs in
- * its own session. One seed per model because a provider cache is per model.
+ * `council:<sessionId>:<modelId>`. For an attached council the session id is the
+ * council's run id (index.ts passes `runId: sessionId` to runDebate). A detached
+ * council runs with `persistSession: false` and has NO session id: the host passes
+ * its `cacheSessionId` (getPromptCacheSessionId()) as the seed instead — used for
+ * the cache seed only, never for usage or interaction rows. One seed per model because a provider cache is per model.
  *
  * Measured (task-F4F5-report.md, real prompt builders + gpt-tokenizer): a
  * leader's evaluate r1→r2 share 2,494 prefix tokens and a member's follow-up
