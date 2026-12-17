@@ -164,6 +164,38 @@ const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const ORDERED = /^(\s*)(\d+)[.)]\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 
+/** True when `line` closes a fence opened with `marker` (same char, at least as long). */
+function closesFence(marker: string, line: string): boolean {
+  return new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(line);
+}
+
+/**
+ * Split `content` into the source text of each block exactly as `parseBlocks`
+ * sees them: one line per block, except a fenced code block which is kept whole
+ * from its opener through its closer (an unclosed fence runs to the end). Every
+ * element parses to exactly one block, so a block can be rendered and memoized
+ * on its own without changing the output of `renderMarkdown`.
+ */
+export function splitBlockSources(content: string): string[] {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const fence = FENCE.exec(lines[i]);
+    if (!fence) {
+      out.push(lines[i]);
+      i++;
+      continue;
+    }
+    const start = i;
+    i++;
+    while (i < lines.length && !closesFence(fence[1], lines[i])) i++;
+    out.push(lines.slice(start, Math.min(i + 1, lines.length)).join("\n"));
+    i++; // consume closing fence (or run off the end)
+  }
+  return out;
+}
+
 function parseBlocks(content: string, t: Theme): Block[] {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: Block[] = [];
@@ -176,7 +208,7 @@ function parseBlocks(content: string, t: Theme): Block[] {
       const lang = fence[2] ?? "";
       const body: string[] = [];
       i++;
-      while (i < lines.length && !new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(lines[i])) {
+      while (i < lines.length && !closesFence(marker, lines[i])) {
         body.push(lines[i]);
         i++;
       }
@@ -245,6 +277,89 @@ function Spans({ segs }: { segs: InlineSegment[] }) {
   );
 }
 
+function renderBlock(blk: Block, key: string, t: Theme, first: boolean): ReactNode {
+  switch (blk.kind) {
+    case "blank":
+      return <box key={key} height={1} />;
+    case "hr":
+      return (
+        <text key={key} fg={t.mdHr}>
+          {"─".repeat(40)}
+        </text>
+      );
+    case "heading":
+      return (
+        <text key={key} marginTop={first ? 0 : 1}>
+          <Spans segs={blk.segs} />
+        </text>
+      );
+    case "quote":
+      return (
+        <text key={key}>
+          <span style={{ fg: t.mdHr }}>{"▏ "}</span>
+          <Spans segs={blk.segs} />
+        </text>
+      );
+    case "bullet":
+      return (
+        <text key={key}>
+          <span style={{ fg: t.text }}>{" ".repeat(blk.indent)}</span>
+          <span style={{ fg: t.mdListBullet }}>{"• "}</span>
+          <Spans segs={blk.segs} />
+        </text>
+      );
+    case "ordered":
+      return (
+        <text key={key}>
+          <span style={{ fg: t.text }}>{" ".repeat(blk.indent)}</span>
+          <span style={{ fg: t.mdListBullet }}>{`${blk.marker} `}</span>
+          <Spans segs={blk.segs} />
+        </text>
+      );
+    case "code": {
+      const lang = detectLang(`x.${blk.lang || "txt"}`);
+      return (
+        <box key={key} backgroundColor={t.mdCodeBlockBg} paddingLeft={1} paddingRight={1} flexDirection="column">
+          {blk.lines.map((ln, j) => {
+            const toks = lang === "plain" ? [] : tokenize(ln, lang, t);
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: code lines are positional
+              <text key={`c${j}`}>
+                {toks.length === 0 ? (
+                  <span style={{ fg: t.mdCodeBlockFg }}>{ln || " "}</span>
+                ) : (
+                  toks.map((tok, k) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: token positions are stable per render
+                    <span key={`t${k}`} style={{ fg: tok.fg }}>
+                      {tok.text}
+                    </span>
+                  ))
+                )}
+              </text>
+            );
+          })}
+        </box>
+      );
+    }
+    default:
+      return (
+        <text key={key}>
+          <Spans segs={blk.segs} />
+        </text>
+      );
+  }
+}
+
+/**
+ * Render one block's source (a single element of `splitBlockSources`). `first`
+ * is false for every block but the document's first so headings keep the top
+ * margin `renderMarkdown` gives them.
+ */
+export function renderMarkdownBlock(src: string, t: Theme, first: boolean): ReactNode {
+  const blk = parseBlocks(src, t)[0];
+  return blk ? renderBlock(blk, "b0", t, first) : null;
+}
+
 /**
  * Render markdown `content` into themed opentui nodes with all syntax markers
  * concealed. Returns a column box; safe to embed inside any flex container.
@@ -253,80 +368,7 @@ export function renderMarkdown(content: string, t: Theme) {
   const blocks = parseBlocks(content, t);
   return (
     <box flexDirection="column" flexShrink={0}>
-      {blocks.map((blk, idx) => {
-        // biome-ignore lint/suspicious/noArrayIndexKey: blocks are positional and re-rendered wholesale
-        const key = `b${idx}`;
-        switch (blk.kind) {
-          case "blank":
-            return <box key={key} height={1} />;
-          case "hr":
-            return (
-              <text key={key} fg={t.mdHr}>
-                {"─".repeat(40)}
-              </text>
-            );
-          case "heading":
-            return (
-              <text key={key} marginTop={idx === 0 ? 0 : 1}>
-                <Spans segs={blk.segs} />
-              </text>
-            );
-          case "quote":
-            return (
-              <text key={key}>
-                <span style={{ fg: t.mdHr }}>{"▏ "}</span>
-                <Spans segs={blk.segs} />
-              </text>
-            );
-          case "bullet":
-            return (
-              <text key={key}>
-                <span style={{ fg: t.text }}>{" ".repeat(blk.indent)}</span>
-                <span style={{ fg: t.mdListBullet }}>{"• "}</span>
-                <Spans segs={blk.segs} />
-              </text>
-            );
-          case "ordered":
-            return (
-              <text key={key}>
-                <span style={{ fg: t.text }}>{" ".repeat(blk.indent)}</span>
-                <span style={{ fg: t.mdListBullet }}>{`${blk.marker} `}</span>
-                <Spans segs={blk.segs} />
-              </text>
-            );
-          case "code": {
-            const lang = detectLang(`x.${blk.lang || "txt"}`);
-            return (
-              <box key={key} backgroundColor={t.mdCodeBlockBg} paddingLeft={1} paddingRight={1} flexDirection="column">
-                {blk.lines.map((ln, j) => {
-                  const toks = lang === "plain" ? [] : tokenize(ln, lang, t);
-                  return (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: code lines are positional
-                    <text key={`c${j}`}>
-                      {toks.length === 0 ? (
-                        <span style={{ fg: t.mdCodeBlockFg }}>{ln || " "}</span>
-                      ) : (
-                        toks.map((tok, k) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: token positions are stable per render
-                          <span key={`t${k}`} style={{ fg: tok.fg }}>
-                            {tok.text}
-                          </span>
-                        ))
-                      )}
-                    </text>
-                  );
-                })}
-              </box>
-            );
-          }
-          default:
-            return (
-              <text key={key}>
-                <Spans segs={blk.segs} />
-              </text>
-            );
-        }
-      })}
+      {blocks.map((blk, idx) => renderBlock(blk, `b${idx}`, t, idx === 0))}
     </box>
   );
 }
