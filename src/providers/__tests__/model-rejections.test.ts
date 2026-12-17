@@ -17,8 +17,11 @@ import {
   MODEL_REJECTION_TTL_MS,
   recordModelRejection,
   rejectedModelEntries,
-  rejectedModels,
 } from "../model-rejections.js";
+
+/** modelId -> reason for one provider + auth mode, through the same read the dispatch path uses. */
+const rejectedModels = async (provider: string, authMode: "subscription" | "api-key", now?: number) =>
+  new Map([...(await rejectedModelEntries(provider, authMode, now))].map(([id, e]) => [id, e.reason]));
 
 let home: string;
 beforeEach(() => {

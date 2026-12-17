@@ -184,22 +184,17 @@ function filterActive(
   return out;
 }
 
-/** Unexpired rejections for one provider + auth mode, modelId -> entry. */
+/**
+ * Unexpired rejections for one provider + auth mode, modelId -> entry, with an injectable clock.
+ * @testonly Production reads through currentAccountRejections (one read for all providers, auth
+ * mode resolved from the login probe); tests need the explicit provider/authMode/now slice.
+ */
 export async function rejectedModelEntries(
   provider: string,
   authMode: RejectionAuthMode,
   now: number = Date.now(),
 ): Promise<Map<string, ModelRejection>> {
   return filterActive(await loadEntries(), provider, authMode, now);
-}
-
-/** Unexpired rejections for one provider + auth mode, modelId -> reason. */
-export async function rejectedModels(
-  provider: string,
-  authMode: RejectionAuthMode,
-  now?: number,
-): Promise<Map<string, string>> {
-  return new Map([...(await rejectedModelEntries(provider, authMode, now))].map(([id, e]) => [id, e.reason]));
 }
 
 /** The credential kind the provider is currently used with: a subscription login wins over a key. */
