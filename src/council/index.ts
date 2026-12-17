@@ -1042,6 +1042,9 @@ export async function* runCouncil(
   // Non-empty caps the record's confidence at "low", adds a visible DEGRADED
   // line, and keeps a plan review from treating the verdict as admission.
   const degraded: import("./types.js").CouncilDegradedStep[] = [];
+  // F3b — live view for callers of a run that bails before the record is built (they read
+  // `councilStats` only); replaced by a stable copy when the record is built below.
+  stats.degraded = degraded;
   const onDegraded = (step: import("./types.js").CouncilDegradedStep): void => {
     degraded.push(step);
   };
@@ -3210,7 +3213,14 @@ export async function* runCouncil(
 
       // C2: Persist decisions.lock.md to the run directory so sprint-runner
       // can inject locked decisions into the implementation prompt.
-      if (options?.runDir) {
+      // I1 — a degraded council's synthesis must not become the locked decisions the sprint
+      // implements against (or overwrite a healthy lock a resumed sprint would reuse).
+      if (options?.runDir && hasDegradingStep(degraded)) {
+        console.error(
+          `[council] decisions.lock.md NOT written: council degraded (${degradedPhases(degraded).join(", ")}) — rerun required`,
+        );
+        idealTrace("council.persist.writeDecisionsLock.skippedDegraded", { sessionId, runDir: options.runDir });
+      } else if (options?.runDir) {
         const rejectedProposals = detectOutOfStackProposals(synthesisText, spec);
         idealTrace("council.persist.writeDecisionsLock.before", { sessionId, runDir: options.runDir });
         await writeDecisionsLock({

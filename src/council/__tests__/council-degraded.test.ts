@@ -127,7 +127,7 @@ type Chunk = {
 
 async function runOnce(
   llm: ReturnType<typeof buildLLM>,
-  opts: { postDebate?: boolean; answer?: string; councilStats?: CouncilStats } = {},
+  opts: { postDebate?: boolean; answer?: string; councilStats?: CouncilStats; sprintRunDir?: string } = {},
 ) {
   const { runCouncil } = await import("../index.js");
   const onCouncilRecord = vi.fn(async (_record: CouncilMemoryRecord) => {});
@@ -140,7 +140,7 @@ async function runOnce(
     "Should we use gRPC internally?",
     "mock-model",
     [],
-    opts.postDebate ? "f3-session" : undefined,
+    opts.postDebate || opts.sprintRunDir ? "f3-session" : undefined,
     llm,
     vi.fn(async () => {
       callsAtCard = paidCalls();
@@ -150,15 +150,27 @@ async function runOnce(
     async function* () {
       yield { type: "done" };
     },
-    opts.postDebate
-      ? { skipClarification: true, suppressPreDebateCards: true, onCouncilRecord, onPostDebateAction }
-      : {
+    opts.sprintRunDir
+      ? {
           skipClarification: true,
           suppressPreDebateCards: true,
           suppressPostDebate: true,
+          sprintPlanningMode: true,
+          autoApprovePreflight: true,
+          skipResearch: true,
+          runDir: opts.sprintRunDir,
           onCouncilRecord,
           ...(opts.councilStats ? { councilStats: opts.councilStats } : {}),
-        },
+        }
+      : opts.postDebate
+        ? { skipClarification: true, suppressPreDebateCards: true, onCouncilRecord, onPostDebateAction }
+        : {
+            skipClarification: true,
+            suppressPreDebateCards: true,
+            suppressPostDebate: true,
+            onCouncilRecord,
+            ...(opts.councilStats ? { councilStats: opts.councilStats } : {}),
+          },
   );
   let step = await gen.next();
   while (!step.done) {
@@ -231,6 +243,66 @@ describe("F3 — degraded council record", () => {
     const councilStats: CouncilStats = { calls: 0, startMs: Date.now(), phases: [] };
     await runOnce(buildLLM(), { councilStats });
     expect(councilStats.degraded ?? []).toEqual([]);
+  });
+
+  it("I1: a degraded council leaves an existing decisions.lock.md untouched; a healthy one writes it", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "f3-lock-"));
+    try {
+      const lock = join(dir, "decisions.lock.md");
+      writeFileSync(lock, "PRIOR HEALTHY LOCK", "utf8");
+      await runOnce(buildLLM({ panelSelectError: new Error("insufficient_quota") }), { sprintRunDir: dir });
+      expect(readFileSync(lock, "utf8")).toBe("PRIOR HEALTHY LOCK");
+
+      rmSync(lock);
+      await runOnce(buildLLM({ panelSelectError: new Error("insufficient_quota") }), { sprintRunDir: dir });
+      expect(existsSync(lock)).toBe(false);
+
+      await runOnce(buildLLM(), { sprintRunDir: dir });
+      expect(readFileSync(lock, "utf8")).toContain("Council");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("M5: a council that bails after a degrading step still reports it on stats.degraded", async () => {
+    const councilStats: CouncilStats = { calls: 0, startMs: Date.now(), phases: [] };
+    const { runCouncil } = await import("../index.js");
+    const controller = new AbortController();
+    const llm = buildLLM({ panelSelectError: new Error("insufficient_quota") });
+    // Abort once the leader's round evaluation starts: panel_select has already degraded by then.
+    llm.generate.mockImplementation(async (_m: string, system: string) => {
+      if (system.includes("assembling a debate panel")) throw new Error("insufficient_quota");
+      if (system.includes("deciding whether a codebase research phase is needed")) return RESEARCH_NEED_JSON;
+      controller.abort();
+      return SYNTHESIS_JSON;
+    });
+    const gen = runCouncil(
+      "Should we use gRPC internally?",
+      "mock-model",
+      [],
+      undefined,
+      llm,
+      vi.fn(async () => "save_exit"),
+      vi.fn(async () => true),
+      async function* () {
+        yield { type: "done" };
+      },
+      {
+        skipClarification: true,
+        suppressPreDebateCards: true,
+        suppressPostDebate: true,
+        signal: controller.signal,
+        councilStats,
+      },
+    );
+    let step = await gen.next();
+    while (!step.done) step = await gen.next();
+    expect(step.value).toBeNull();
+    expect(councilStats.bailReason?.kind).toBe("aborted");
+    expect(councilStats.degraded?.map((d) => d.phase)).toEqual(["panel_select"]);
   });
 
   it("an old record without `degraded` renders no DEGRADED line", async () => {
