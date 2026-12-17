@@ -189,7 +189,8 @@ export async function runKeysList(): Promise<void> {
   for (const p of oauthIds) {
     try {
       const tokens = await loadTokens(p);
-      if (tokens && Date.now() < tokens.expiresAt) {
+      // Expired rows stay visible ([EXPIRED]): the key policy still counts the login.
+      if (tokens) {
         const cfg = await getOAuthProviderConfig(p as any);
         const display = cfg?.displayName ?? p;
         oauthRows.push({ provider: p, display, email: tokens.email, expiresAt: tokens.expiresAt });

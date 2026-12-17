@@ -67,9 +67,10 @@ async function main(): Promise<void> {
   let splitSystem: (system: string) => string[] = (system) => [system];
   try {
     const brief = (await import("../../src/council/council-brief.js")) as {
-      buildCouncilSharedBlock?: (s: unknown) => string;
+      buildCouncilSharedParts?: (s: unknown) => string[];
     };
-    sharedBlockOf = brief.buildCouncilSharedBlock;
+    const parts = brief.buildCouncilSharedParts;
+    sharedBlockOf = parts ? (spec) => parts(spec).join("") : undefined;
     const split = (brief as { splitCouncilSystem?: (s: string) => string[] }).splitCouncilSystem;
     if (split) splitSystem = split;
   } catch (err) {

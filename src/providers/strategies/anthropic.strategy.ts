@@ -13,7 +13,7 @@ import { loadUserSettings } from "../../utils/settings.js";
 import { getProviderCapabilities, type ProviderCapabilities } from "../capabilities.js";
 import type { ProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
-import { BaseProviderStrategy, type CreateFactoryOpts } from "./base.strategy.js";
+import { BaseProviderStrategy, type CreateFactoryOpts, NO_API_KEY_PLACEHOLDER } from "./base.strategy.js";
 
 const PREFIX_MISMATCH = "The block is bound to a different conversation";
 
@@ -86,7 +86,7 @@ export class AnthropicStrategy extends BaseProviderStrategy {
       headers.set(workspaceHeader, workspaceId);
     }
     const p = createAnthropic({
-      apiKey: opts.apiKey,
+      apiKey: opts.apiKey ?? NO_API_KEY_PLACEHOLDER,
       baseURL: opts.baseURL,
       headers: Object.fromEntries(headers),
       fetch: recoverThinkingPrefix,

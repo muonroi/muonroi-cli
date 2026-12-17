@@ -3672,7 +3672,11 @@ export function useAppLogic(props: AppLogicProps) {
         return existing;
       }
 
-      const apiKey = getApiKey();
+      // F0: the key src/index.ts already resolved under the subscription-first
+      // policy (the "oauth" sentinel when a subscription login exists). Never
+      // re-read the ambient MUONROI_API_KEY here — it would become the Telegram
+      // Agent's silent subscription-fallback backup.
+      const apiKey: string | undefined = startupConfig.apiKey || undefined;
       if (!apiKey) {
         throw new Error("API key required. Set MUONROI_API_KEY or add via CLI.");
       }

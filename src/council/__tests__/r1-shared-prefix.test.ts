@@ -14,7 +14,7 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { describe, expect, it } from "vitest";
 import type { StreamChunk } from "../../types/index.js";
-import { buildCouncilSharedBlock, renderCouncilBriefHead, splitCouncilSystem } from "../council-brief.js";
+import { buildCouncilSharedParts, renderCouncilBriefHead, splitCouncilSystem } from "../council-brief.js";
 import { evaluateResearchNeed } from "../debate.js";
 import { selectTaskAwarePanel } from "../panel-select.js";
 import {
@@ -28,6 +28,10 @@ import {
 } from "../prompts.js";
 import type { ClarifiedSpec, CouncilLLM } from "../types.js";
 import { bareSpec, fullSpec, GUARDED_SHAPE, PLAN, STANCE_A, STANCE_B, STANCE_C } from "./fixtures/r1-prompt-cases.js";
+
+/** The shared block as one text (head + rest) — the production parts joined. */
+const buildCouncilSharedBlock = (spec: Parameters<typeof buildCouncilSharedParts>[0]): string =>
+  buildCouncilSharedParts(spec).join("");
 
 type Rendered = { system: string; prompt: string };
 // Char view of the text a provider sees: the system messages' text in order

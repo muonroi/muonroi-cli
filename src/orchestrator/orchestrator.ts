@@ -6780,10 +6780,28 @@ export class Agent {
           this.baseURL !== (await import("../providers/endpoints.js").then((m) => m.apiBaseFor("anthropic")))
             ? this.baseURL
             : undefined;
+        // F0: with a subscription login, the backup key comes ONLY from the
+        // policy-checked store (CLI-stored keys). A held this.apiKey may be an
+        // ambient MUONROI_API_KEY / env value (e.g. the Telegram Agent) and must
+        // never become the silent subscription-fallback backup.
+        let backupKey: string | undefined;
+        if (hasOAuthTokens) {
+          backupKey = await loadKeyForProvider(this.providerId).catch((error: unknown) => {
+            logger.file("debug", "orchestrator", `[auth] no policy-approved backup key: ${(error as Error).message}`);
+            return undefined;
+          });
+          if (!backupKey) backupKey = undefined;
+        } else if (this.apiKey && this.apiKey !== "oauth") {
+          backupKey = this.apiKey;
+        }
         const result = await createProviderFactoryAsync(this.providerId, {
           baseURL: effectiveBaseURL ?? undefined,
-          apiKey: this.apiKey && this.apiKey !== "oauth" ? this.apiKey : undefined,
+          apiKey: backupKey,
         });
+        if (hasOAuthTokens && !keyIsSentinelOrEmpty) {
+          // Drop a held non-policy key so nothing downstream re-uses it.
+          this.apiKey = backupKey ?? "oauth";
+        }
         if (keyIsSentinelOrEmpty) {
           try {
             this.apiKey = await loadKeyForProvider(this.providerId);

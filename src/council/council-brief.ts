@@ -103,11 +103,6 @@ export function buildCouncilSharedParts(spec: ClarifiedSpec): [head: string, res
   ];
 }
 
-/** The shared block as one text (head + rest), e.g. for measuring. */
-export function buildCouncilSharedBlock(spec: ClarifiedSpec): string {
-  return buildCouncilSharedParts(spec).join("");
-}
-
 /**
  * R1 fix round 1 — boundary between a council call's system MESSAGES.
  *

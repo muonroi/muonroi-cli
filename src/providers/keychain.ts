@@ -87,23 +87,54 @@ interface KeyInspection {
 /** Providers whose ignored ambient key was already logged this process. */
 const loggedIgnoredAmbient = new Set<ProviderId>();
 
-/** True when the user has a stored subscription (OAuth) login for `provider`. */
+/** How long a login probe result is reused. Short: a /login in another process must show up quickly. */
+const LOGIN_PROBE_TTL_MS = 2000;
+const loginProbeCache = new Map<ProviderId, { at: number; value: boolean }>();
+const warnedUnreadableLogin = new Set<ProviderId>();
+
+/**
+ * True when a subscription (OAuth) login may exist for `provider`.
+ *
+ * FAIL-CLOSED: the policy exists so an ambient key can never silently take over
+ * for a subscription user, so every doubt reads as "login exists". Only a token
+ * file that is definitely absent (ENOENT) means "no login" — headless/CI users
+ * without a token file are unaffected. Deliberately independent of the OAuth
+ * registry (a registry module that failed to load must not drop the login) and
+ * of the token CONTENTS (a corrupt / half-written / locked file is still a login).
+ */
 async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
+  const hit = loginProbeCache.get(provider);
+  if (hit && Date.now() - hit.at < LOGIN_PROBE_TTL_MS) return hit.value;
+  let value: boolean;
   try {
-    const { listOAuthProviderIds } = await import("./auth/registry.js");
-    if (!(await listOAuthProviderIds()).includes(provider)) return false;
-    const { loadTokens } = await import("./auth/token-store.js");
-    return !!(await loadTokens(provider))?.accessToken;
+    const { tokenFileState } = await import("./auth/token-store.js");
+    const state = await tokenFileState(provider);
+    value = state !== "absent";
+    if (state === "unreadable" && !warnedUnreadableLogin.has(provider)) {
+      warnedUnreadableLogin.add(provider);
+      logger.warn("cli", "subscription token file unreadable — treating the provider as logged in", { provider });
+    }
   } catch (err) {
-    // Cannot tell. Keep the pre-policy behaviour (key usable) rather than lock
-    // a headless user out, but say so — this is the one path that can let an
-    // ambient key through for a subscription provider.
-    logger.warn("cli", "subscription-login probe failed — ambient env key policy not applied", {
-      provider,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return false;
+    value = true;
+    if (!warnedUnreadableLogin.has(provider)) {
+      warnedUnreadableLogin.add(provider);
+      logger.warn("cli", "subscription-login probe failed — treating the provider as logged in", {
+        provider,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
+  loginProbeCache.set(provider, { at: Date.now(), value });
+  return value;
+}
+
+/** Providers (API-key capable) with a subscription login on this machine. */
+export async function listSubscriptionLogins(): Promise<ProviderId[]> {
+  const out: ProviderId[] = [];
+  for (const p of ALL_PROVIDER_IDS) {
+    if (await hasSubscriptionLogin(p)) out.push(p);
+  }
+  return out;
 }
 
 /**
@@ -115,22 +146,27 @@ async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
  *
  * "CLI-stored" = the value in process.env equals what the CLI wrote to its own
  * `.env` store (this also covers the Windows registry mirror and a child that
- * inherited the value). Stateless, so detached children apply the same rule.
+ * inherited the value). When process.env holds a DIFFERENT (ambient) value for a
+ * provider with a login, the explicitly stored key — if any — is used instead.
+ * Stateless apart from a short probe cache, so detached children apply the
+ * same rule.
  */
 async function inspectProviderKey(provider: ProviderId): Promise<KeyInspection | null> {
   const envName = ENV_BY_PROVIDER[provider];
   const key = process.env[envName];
   if (!key || key.length < 20) return null;
-  const source: KeySource = readCliStoredEnvValue(envName) === key ? "cli-store" : "env";
-  const ignored = source === "env" && (await hasSubscriptionLogin(provider));
-  if (ignored && !loggedIgnoredAmbient.has(provider)) {
+  const stored = readCliStoredEnvValue(envName);
+  if (stored === key) return { provider, envName, key, source: "cli-store", ignored: false };
+  if (!(await hasSubscriptionLogin(provider))) return { provider, envName, key, source: "env", ignored: false };
+  if (stored && stored.length >= 20) return { provider, envName, key: stored, source: "cli-store", ignored: false };
+  if (!loggedIgnoredAmbient.has(provider)) {
     loggedIgnoredAmbient.add(provider);
     logger.debug("cli", `ambient ${envName} ignored: ${provider} has a subscription login (value not logged)`, {
       provider,
       envName,
     });
   }
-  return { provider, envName, key, source, ignored };
+  return { provider, envName, key, source: "env", ignored: true };
 }
 
 /**

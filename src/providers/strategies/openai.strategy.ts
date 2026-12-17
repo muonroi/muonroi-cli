@@ -18,7 +18,7 @@ import { getProviderCapabilities, type ProviderCapabilities } from "../capabilit
 import { oauthSessionHeaderEnabled, withOAuthSessionHeaders } from "../oauth-session-headers.js";
 import type { ProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
-import { BaseProviderStrategy, type CreateFactoryOpts } from "./base.strategy.js";
+import { BaseProviderStrategy, type CreateFactoryOpts, NO_API_KEY_PLACEHOLDER } from "./base.strategy.js";
 
 export class OpenAIStrategy extends BaseProviderStrategy {
   readonly id: ProviderId = "openai";
@@ -42,7 +42,7 @@ export class OpenAIStrategy extends BaseProviderStrategy {
             ? { fetch: withOAuthSessionHeaders((input, init) => globalThis.fetch(input, init)) }
             : {}),
         })
-      : createOpenAI({ apiKey: opts.apiKey, baseURL: opts.baseURL });
+      : createOpenAI({ apiKey: opts.apiKey ?? NO_API_KEY_PLACEHOLDER, baseURL: opts.baseURL });
 
     const factory: ProviderFactory = isOAuth
       ? // biome-ignore lint/suspicious/noExplicitAny: ai-sdk responses() typed any

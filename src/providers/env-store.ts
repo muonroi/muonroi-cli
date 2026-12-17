@@ -177,6 +177,8 @@ export function persistEnvVar(name: string, value: string): void {
   mirrorToWindowsRegistry(name, value);
 }
 
+const warnedUnreadableStore = new Set<string>();
+
 /**
  * Value the CLI itself stored for `name` (`/login`, `keys set` → persistEnvVar),
  * read straight from the `.env` store — never from process.env — so a caller can
@@ -192,7 +194,11 @@ export function readCliStoredEnvValue(name: string): string | undefined {
       if (parsed?.key === name) return parsed.value;
     }
   } catch (err) {
-    logger.file("warn", "cli", `[env-store] cannot tell if ${name} was CLI-stored: ${(err as Error).message}`);
+    // Once per name per process: this runs on every key lookup.
+    if (!warnedUnreadableStore.has(name)) {
+      warnedUnreadableStore.add(name);
+      logger.file("warn", "cli", `[env-store] cannot tell if ${name} was CLI-stored: ${(err as Error).message}`);
+    }
   }
   return undefined;
 }

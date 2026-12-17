@@ -38,6 +38,16 @@ export function toWireModelId(modelId: string): string {
   return modelId.startsWith("opencode/") ? modelId.slice("opencode/".length) : modelId;
 }
 
+/**
+ * Placeholder for "no API key was supplied". `@ai-sdk/openai` and
+ * `@ai-sdk/anthropic` fall back to process.env.<PROVIDER>_API_KEY when given
+ * `apiKey: undefined`, which would silently re-introduce an ambient key that
+ * the subscription-first policy (providers/keychain.ts) just refused. Passing
+ * this instead makes a keyless factory fail with the provider's 401, never
+ * authenticate with an environment variable the CLI did not approve.
+ */
+export const NO_API_KEY_PLACEHOLDER = "missing-api-key";
+
 export interface CreateFactoryOpts {
   apiKey?: string;
   baseURL?: string;

@@ -15,7 +15,7 @@ import os from "os";
 import path from "path";
 import type { EEHealthResult } from "../ee/health.js";
 import { healthDetailed } from "../ee/health.js";
-import { describeIgnoredAmbientKeys, listStoredProviders } from "../providers/keychain.js";
+import { describeIgnoredAmbientKeys, listStoredProviders, listSubscriptionLogins } from "../providers/keychain.js";
 import { getDatabase } from "../storage/db.js";
 import { integrationHealth } from "../utils/integration-health.js";
 import { logger, readDiagnosticEvents } from "../utils/logger.js";
@@ -80,6 +80,20 @@ async function checkKeyPresence(): Promise<CheckResult> {
       status: "pass",
       detail: "MUONROI_API_KEY set via env var",
     };
+  }
+  try {
+    const logins = await listSubscriptionLogins();
+    if (logins.length > 0) {
+      return {
+        name: "key_presence",
+        status: "pass",
+        detail: `Subscription login (primary): ${logins.join(", ")}`,
+      };
+    }
+  } catch (err) {
+    logger.warn("cli", "doctor: subscription login probe failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
   try {
     const stored = await listStoredProviders();

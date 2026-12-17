@@ -8,7 +8,7 @@
  * All token fields are enrolled in the redactor immediately after load.
  */
 
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { logger } from "../../utils/logger.js";
 import { muonroiHome } from "../../utils/muonroi-home.js";
@@ -79,14 +79,42 @@ export async function loadTokens(provider: string): Promise<OAuthTokens | null> 
     enrollTokensInRedactor(tokens);
     return tokens;
   } catch (err) {
-    // Missing/unreadable file → no tokens stored. Logs the errno code or the
-    // error NAME only: a JSON parse message can echo token text from the file.
+    // Missing file is the normal "not logged in" case — no log, it would fire on
+    // every key lookup. Anything else (locked, permissions, half-written JSON)
+    // is logged. Logs the errno code or the error NAME only: a JSON parse
+    // message can echo token text from the file.
     const code = (err as NodeJS.ErrnoException)?.code;
-    logger.debug("storage", "OAuth token load failed — treating as not stored", {
+    if (code !== "ENOENT") {
+      logger.debug("storage", "OAuth token load failed — treating as not stored", {
+        provider,
+        error: code ?? (err instanceof Error ? err.name : typeof err),
+      });
+    }
+    return null;
+  }
+}
+
+export type TokenFileState = "absent" | "present" | "unreadable";
+
+/**
+ * Whether a token file exists for `provider`, WITHOUT reading its contents.
+ * Only ENOENT means "absent". Any other failure (EBUSY/EACCES/ENOTDIR…) is
+ * "unreadable": the file may well exist, so callers deciding "is there a
+ * subscription login?" must not read it as "no". A half-written or corrupt
+ * file is "present" here, because the contents are never parsed.
+ */
+export async function tokenFileState(provider: string): Promise<TokenFileState> {
+  try {
+    await stat(fallbackPath(provider));
+    return "present";
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT") return "absent";
+    logger.debug("storage", "OAuth token file state unreadable", {
       provider,
       error: code ?? (err instanceof Error ? err.name : typeof err),
     });
-    return null;
+    return "unreadable";
   }
 }
 

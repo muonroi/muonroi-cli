@@ -18,7 +18,6 @@
 import { describe, expect, it } from "vitest";
 import type { StreamChunk } from "../../types/index.js";
 import {
-  buildCouncilSharedBlock,
   buildCouncilSharedParts,
   COUNCIL_SYSTEM_BOUNDARY,
   contextBeyondBrief,
@@ -88,7 +87,7 @@ describe("council-brief — system message boundary", () => {
     const spec = fullSpec();
     const [head, rest] = buildCouncilSharedParts(spec);
     expect(head).toBe(renderCouncilBriefHead(spec.problemStatement));
-    expect(head + rest).toBe(buildCouncilSharedBlock(spec));
+    expect(head + rest).toBe(buildCouncilSharedParts(spec).join(""));
     for (const [name, c] of Object.entries(calls(spec))) {
       const parts = splitCouncilSystem(c.system);
       expect(parts, name).toHaveLength(3);
@@ -172,7 +171,7 @@ describe("council-brief — system message boundary", () => {
 describe("D — the shared block is data-only", () => {
   it("carries the parent context but not the ongoing-context instruction", () => {
     const spec = fullSpec();
-    const block = buildCouncilSharedBlock(spec);
+    const block = buildCouncilSharedParts(spec).join("");
     expect(block).toContain(spec.parentContext!);
     expect(block).not.toContain(INSTRUCTION_HEAD);
   });
