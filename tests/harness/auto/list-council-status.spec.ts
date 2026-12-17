@@ -30,7 +30,6 @@ describe.skipIf(process.platform === "win32" && process.env["MUONROI_SKIP_NAMED_
 
     it("Navigate list around 'council-status'", async () => {
       const { driver } = ctx;
-      await driver.wait_for({ idle: true, timeoutMs: 10000 });
       driver.press_sequence(["Down", "Down", "Up"]);
       await driver.wait_for({ idle: true, timeoutMs: 3000 });
 

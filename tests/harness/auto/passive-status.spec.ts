@@ -30,7 +30,6 @@ describe.skipIf(process.platform === "win32" && process.env["MUONROI_SKIP_NAMED_
 
     it("Verify passive surface 'status' renders without error", async () => {
       const { driver } = ctx;
-      await driver.wait_for({ idle: true, timeoutMs: 10000 });
       await driver.wait_for({ selector: "id=status", timeoutMs: 5000 });
 
       // expect: no error toast

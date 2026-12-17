@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emitSpec } from "../spec-emitter.js";
 import type { JudgeResult, Scenario } from "../types.js";
@@ -63,5 +63,61 @@ describe("spec-emitter", () => {
     expect(src).toContain("src/ui/x.tsx");
     expect(src).toContain("composer");
     expect(src).toContain("2026-05-21T00:00:00.000Z");
+  });
+
+  // The driver's idle wait is edge-triggered: it resolves only on an idle event
+  // that arrives after the call, and the TUI emits one only after activity (a
+  // frame, an input command or a stream delta). beforeAll already consumed the
+  // boot idle, so an idle wait at the start of the test body, before any action,
+  // can wait for an event that never comes (G-1, list-council-phases).
+  function itBody(src: string): string {
+    return src.slice(src.indexOf("const { driver } = ctx;"));
+  }
+
+  it("drops a leading idle wait from the test body: beforeAll already waited for idle", () => {
+    const dir = mkdtempSync(join(tmpdir(), "self-qa-emit-"));
+    const src = readFileSync(emitSpec(scenario, passResult, { outDir: dir }), "utf8");
+    expect(src).toContain("await ctx.driver.wait_for({ idle: true, timeoutMs: 15_000 });");
+    expect(itBody(src)).not.toContain('"idle":true');
+    expect(itBody(src)).toContain('driver.type("hello")');
+  });
+
+  it("keeps an idle wait that follows an action", () => {
+    const dir = mkdtempSync(join(tmpdir(), "self-qa-emit-"));
+    const scn: Scenario = {
+      ...scenario,
+      steps: [
+        { op: "wait_for", idle: true, timeoutMs: 10_000 },
+        { op: "press_sequence", keys: ["Down", "Up"] },
+        { op: "wait_for", idle: true, timeoutMs: 3_000 },
+      ],
+    };
+    const body = itBody(readFileSync(emitSpec(scn, passResult, { outDir: dir }), "utf8"));
+    expect(body).not.toContain('{"idle":true,"timeoutMs":10000}');
+    expect(body).toContain('driver.press_sequence(["Down","Up"]);');
+    expect(body).toContain('await driver.wait_for({"idle":true,"timeoutMs":3000});');
+  });
+
+  it("keeps a leading wait that also names a selector or event", () => {
+    const dir = mkdtempSync(join(tmpdir(), "self-qa-emit-"));
+    const scn: Scenario = { ...scenario, steps: [{ op: "wait_for", selector: "id=log", timeoutMs: 5_000 }] };
+    const body = itBody(readFileSync(emitSpec(scn, passResult, { outDir: dir }), "utf8"));
+    expect(body).toContain('await driver.wait_for({"selector":"id=log","timeoutMs":5000});');
+  });
+
+  it("no committed auto spec waits for idle before its first action", () => {
+    const autoDir = resolve("tests/harness/auto");
+    const specs = readdirSync(autoDir).filter((f) => f.endsWith(".spec.ts"));
+    expect(specs.length).toBeGreaterThan(0);
+    const offenders = specs.filter((f) => {
+      const lines = itBody(readFileSync(join(autoDir, f), "utf8"))
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l !== "" && !l.startsWith("//") && l !== "const { driver } = ctx;");
+      return /^await driver\.wait_for\(\{\s*"?idle"?\s*:\s*true\s*,\s*"?timeoutMs"?\s*:\s*[\d_]+\s*\}\);$/.test(
+        lines[0] ?? "",
+      );
+    });
+    expect(offenders).toEqual([]);
   });
 });

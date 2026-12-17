@@ -72,8 +72,31 @@ function banner(scenario: Scenario, result: JudgeResult, now: Date): string {
   ].join("\n");
 }
 
+/** A bare `wait_for idle` step: no selector, no event. */
+function isBareIdleWait(step: ScenarioStep): boolean {
+  return step.op === "wait_for" && step.idle === true && !step.selector && !step.event;
+}
+
+/**
+ * Steps for the emitted `it` body. Leading bare idle waits are dropped: beforeAll
+ * already waited for the boot idle, and the driver's idle wait resolves only on an
+ * idle event that arrives AFTER the call. The TUI emits one only after activity (a
+ * frame, an input command or a stream delta), so a settled TUI never sends another
+ * and the wait times out. Whether it passed used to depend on boot timing: two boot
+ * idles (one per boot frame) let it pass, one (the 50 ms quiescence timer delayed
+ * past the second frame) failed it (G-1, list-council-phases). Waits after an action
+ * stay: the action itself produces the activity that ends in a fresh idle.
+ */
+function bodySteps(steps: readonly ScenarioStep[]): readonly ScenarioStep[] {
+  let first = 0;
+  while (first < steps.length && isBareIdleWait(steps[first]!)) first++;
+  return steps.slice(first);
+}
+
 function buildTestBody(scenario: Scenario): string {
-  const stepLines = scenario.steps.map(stepToCode).filter((l) => l.length > 0);
+  const stepLines = bodySteps(scenario.steps)
+    .map(stepToCode)
+    .filter((l) => l.length > 0);
   const expectLines = scenario.expectations.flatMap(expectationToCode);
   const body = [...stepLines, "", ...expectLines].join("\n      ");
   const safeDesc = escapeForString(scenario.description);
@@ -153,9 +176,9 @@ function expectationToCode(exp: Expectation): string[] {
         `expect(driver.queryAll(${JSON.stringify(exp.selector)}).length).toBe(0);`,
       ];
     case "idleReached":
-      // Already enforced by the trailing wait_for inside scenario steps;
-      // no extra runtime assertion needed — vitest test timeout covers it.
-      return [`// expect: idle reached within budget (enforced by test timeout)`];
+      // Enforced by beforeAll's boot wait_for idle and by any idle wait that
+      // follows an action; the hook / test timeouts cover the budget.
+      return [`// expect: idle reached within budget (enforced by beforeAll + timeouts)`];
   }
 }
 
