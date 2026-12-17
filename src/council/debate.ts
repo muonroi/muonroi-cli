@@ -9,7 +9,6 @@ import {
   setActiveCouncilRun,
   shouldCouncilConverge,
 } from "../state/council-steer.js";
-import { logInteraction } from "../storage/index.js";
 import type { CouncilPanelLedgerEntry, CouncilQuestionOption, CouncilStanceRow, StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
@@ -34,6 +33,7 @@ import {
 } from "./debate-checkpoint.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import { reportDegraded } from "./degraded.js";
+import { logCouncilInteraction } from "./interaction-sink.js";
 import { pickCouncilTaskModel } from "./leader.js";
 import { councilStreamLivenessReader, tracedAsync, tracedGenerate } from "./llm.js";
 import { createPanelLedger, LEADER_LEDGER_ROLE } from "./panel-ledger.js";
@@ -463,7 +463,7 @@ async function openingWithRetry(
   // is gated behind MUONROI_COUNCIL_DEBUG_LOG (off by default), so diagnosing
   // e74e820c6417 required re-running the provider by hand to recover the error
   // string. logInteraction is fail-open.
-  logInteraction(runId ?? "unknown", "council", {
+  logCouncilInteraction(runId, "council", {
     eventSubtype: "opening_failed",
     data: { model, attempts: MAX_OPENING_ATTEMPTS, error: lastError ?? "unknown" },
   });
@@ -1298,7 +1298,7 @@ export async function* runDebate(
     if (stanceRecallPromise) {
       const seededRoles = stanceSeeds ? [...stanceSeeds.keys()] : [];
       const seedChars = stanceSeeds ? [...stanceSeeds.values()].reduce((n, s) => n + s.length, 0) : 0;
-      logInteraction(config.runId ?? "unknown", "council", {
+      logCouncilInteraction(config.runId, "council", {
         eventSubtype: "stance_recall",
         data: { uniqueRoles: new Set(participants.map((p) => p.role)).size, seededRoles, seedChars },
       });

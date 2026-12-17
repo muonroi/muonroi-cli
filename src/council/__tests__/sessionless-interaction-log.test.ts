@@ -1,0 +1,71 @@
+/**
+ * F7 — a detached/sessionless council must not insert interaction_logs rows
+ * under a fake session id ("unknown": FOREIGN KEY constraint failed) and must
+ * not lose the row either: it goes to the JSONL application log (the sink the
+ * detached workers already use), tagged with parentSessionId / delegationId.
+ */
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { logInteraction } = vi.hoisted(() => ({ logInteraction: vi.fn() }));
+vi.mock("../../storage/index.js", () => ({ logInteraction }));
+
+import { readFileSync as readSrc } from "node:fs";
+import { setLogHostContext } from "../../utils/log-context.js";
+import { readReportEvents } from "../../utils/logger.js";
+import { logCouncilInteraction } from "../interaction-sink.js";
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "council-sink-"));
+  logInteraction.mockReset();
+});
+afterEach(() => {
+  setLogHostContext({ parentSessionId: undefined, delegationId: undefined });
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+const day = () => new Date().toISOString().slice(0, 10);
+
+describe("F7 — logCouncilInteraction", () => {
+  it("sessionless: no DB insert, row lands in the JSONL sink findable by delegationId", () => {
+    setLogHostContext({ parentSessionId: "parent-1", delegationId: "brisk-amber-fox" });
+    logCouncilInteraction(
+      undefined,
+      "council",
+      { eventSubtype: "debate_complete", durationMs: 12, data: { topic: "t", roundCount: 2 } },
+      { home },
+    );
+    expect(logInteraction).not.toHaveBeenCalled();
+    const rows = readReportEvents<Record<string, unknown>>("usage", "council_interaction", day(), home);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      delegationId: "brisk-amber-fox",
+      parentSessionId: "parent-1",
+      eventType: "council",
+      eventSubtype: "debate_complete",
+      durationMs: 12,
+      data: { topic: "t", roundCount: 2 },
+    });
+    expect(readdirSync(join(home, "logs")).length).toBeGreaterThan(0);
+  });
+
+  it("session-scoped: writes the DB row exactly as before, no JSONL duplicate", () => {
+    logCouncilInteraction("sess-1", "error", { eventSubtype: "x", data: { a: 1 } }, { home });
+    expect(logInteraction).toHaveBeenCalledWith("sess-1", "error", { eventSubtype: "x", data: { a: 1 } });
+    expect(readReportEvents("usage", "council_interaction", day(), home)).toHaveLength(0);
+  });
+
+  it("no council production file still logs under a fabricated 'unknown' session id", () => {
+    const files = ["index.ts", "llm.ts", "debate.ts", "plan-execution.ts", "plan-phase.ts"].map(
+      (f) => [f, readSrc(join(__dirname, "..", f), "utf8")] as const,
+    );
+    for (const [f, text] of files) {
+      expect(text, `${f} still passes "unknown" as a session id`).not.toMatch(
+        /logInteraction\(\s*[\w.]+\s*\?\?\s*"unknown"/,
+      );
+    }
+  });
+});

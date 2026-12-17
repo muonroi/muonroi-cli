@@ -44,6 +44,7 @@ import {
   reportDegraded,
 } from "./degraded.js";
 import { INTENT_COPY, parseIntentAnswer } from "./intent-card.js";
+import { logCouncilInteraction } from "./interaction-sink.js";
 import { buildLaunchCard, cheapRunShape, EDIT_SPEC_OPTION_VALUE } from "./launch-card.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "./leader.js";
 import { enforceMemberTierPolicy, pinnedMemberModels, selectTaskAwarePanel } from "./panel-select.js";
@@ -994,6 +995,10 @@ export async function* runCouncil(
   options?: RunCouncilOptions,
 ): AsyncGenerator<StreamChunk, string | null, unknown> {
   const stats: CouncilStats = options?.councilStats ?? { calls: 0, startMs: Date.now(), phases: [] };
+  // F7 — sprint-planning passes the product-RUN id as sessionId (no session row:
+  // interaction_logs FK-reference sessions(id)); route those rows like a sessionless
+  // council instead of inserting under an id that has no row.
+  const interactionSessionId = options?.sprintPlanningMode ? undefined : sessionId;
   // FC3 — this council's spend: the stats object its LLM bills into (the same object
   // as `stats` on the orchestrator path), measured from here so a stats object shared
   // with other councils still yields a per-council figure. The budget guard counts
@@ -1825,11 +1830,16 @@ export async function* runCouncil(
   }
 
   // Log interaction: debate complete
-  logInteraction(sessionId ?? "unknown", "council", {
-    eventSubtype: "debate_complete",
-    durationMs: Date.now() - debateStart,
-    data: { topic, roundCount: debateState.roundCount },
-  });
+  logCouncilInteraction(
+    interactionSessionId,
+    "council",
+    {
+      eventSubtype: "debate_complete",
+      durationMs: Date.now() - debateStart,
+      data: { topic, roundCount: debateState.roundCount },
+    },
+    { runId: sessionId },
+  );
 
   if (userAborted()) {
     stats.bailReason = { kind: "aborted", detail: "Council cancelled by user before synthesis." };
@@ -1864,10 +1874,15 @@ export async function* runCouncil(
         `and nothing to synthesize. Synthesizing from the brief alone would be a fabricated verdict, not a council decision.${detail}\n\n` +
         `This is usually a transient provider/network fault — re-run the council, or switch providers if it repeats.\n`,
     };
-    logInteraction(sessionId ?? "unknown", "council", {
-      eventSubtype: "aborted_no_openings",
-      data: { topic, failures: reasons },
-    });
+    logCouncilInteraction(
+      interactionSessionId,
+      "council",
+      {
+        eventSubtype: "aborted_no_openings",
+        data: { topic, failures: reasons },
+      },
+      { runId: sessionId },
+    );
     yield* terminalDone();
     return null;
   }
@@ -2034,12 +2049,17 @@ export async function* runCouncil(
   stats.phases.push({ name: "planning", durationMs: Date.now() - planStart });
 
   // Log interaction: synthesis
-  logInteraction(sessionId ?? "unknown", "council", {
-    eventSubtype: "synthesis",
-    model: leaderModelId,
-    durationMs: Date.now() - planStart,
-    data: { topic, roundCount: debateState.roundCount, participantCount: debateState.active.length },
-  });
+  logCouncilInteraction(
+    interactionSessionId,
+    "council",
+    {
+      eventSubtype: "synthesis",
+      model: leaderModelId,
+      durationMs: Date.now() - planStart,
+      data: { topic, roundCount: debateState.roundCount, participantCount: debateState.active.length },
+    },
+    { runId: sessionId },
+  );
 
   // ── Post-Debate AskCard: What next? ─────────────────────────────────────────
   // `suppressPostDebate` skips this ENTIRE interactive block (recommendation,

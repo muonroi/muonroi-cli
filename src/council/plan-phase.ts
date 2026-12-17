@@ -14,7 +14,6 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { logInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
@@ -24,6 +23,7 @@ import type { PerspectiveVerdict } from "../workflow/plan-council.js";
 import { extractStructuredVerdict, VERDICT_OUTPUT_CONTRACT } from "../workflow/verdict-schema.js";
 import { advancePhase, setStateField } from "../workflow/workflow-engine.js";
 import { degradedPhases, degradingSteps, hasDegradingStep } from "./degraded.js";
+import { logCouncilInteraction } from "./interaction-sink.js";
 import { tracedGenerate } from "./llm.js";
 import { phaseDone, phaseError, phaseStart } from "./phase-events.js";
 import { type PlanPhase, renderPlanMarkdown } from "./plan-artifact.js";
@@ -56,7 +56,7 @@ function recordPlanPhaseFailure(args: {
   data?: Record<string, unknown>;
 }): void {
   try {
-    logInteraction(args.sessionId ?? "unknown", "error", {
+    logCouncilInteraction(args.sessionId, "error", {
       eventSubtype: args.eventSubtype,
       data: { message: args.message.slice(0, 500), ...args.data },
     });

@@ -28,7 +28,7 @@ import {
 import type { ProviderId } from "../providers/types.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { addRunSpend, statusBarStore } from "../state/status-bar-store.js";
-import { logInteraction, recordUsageEvent } from "../storage/index.js";
+import { recordUsageEvent } from "../storage/index.js";
 import type { BashTool } from "../tools/bash.js";
 import { createBuiltinTools as createTools } from "../tools/registry.js";
 import type { AgentMode, CouncilStatusPhase, StreamChunk } from "../types/index.js";
@@ -43,6 +43,7 @@ import { withVisibleRetry } from "../utils/visible-retry.js";
 import { addCouncilCallCost, councilCallCostUsd } from "./cost.js";
 import { splitCouncilSystem } from "./council-brief.js";
 import { beginCouncilCall, breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
+import { logCouncilInteraction } from "./interaction-sink.js";
 import {
   blockModel,
   consumeBlockNotification,
@@ -848,7 +849,7 @@ function recordCouncilProviderFailure(args: {
   const message = described.message;
   try {
     const authError = isAuthenticationError(err) || forensics?.statusCode === 401 || forensics?.statusCode === 403;
-    logInteraction(sessionId ?? "unknown", "error", {
+    logCouncilInteraction(sessionId, "error", {
       eventSubtype: `council_${kind}_${authError ? "auth" : "api"}`,
       model: modelId,
       durationMs,

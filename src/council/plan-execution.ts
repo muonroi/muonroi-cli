@@ -19,9 +19,9 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { COUNCIL_PLAN_EXECUTION_MARKER } from "../pil/layer6-output.js";
-import { logInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index.js";
 import { logger } from "../utils/logger.js";
+import { logCouncilInteraction } from "./interaction-sink.js";
 import { markPhaseDone, type PlanPhase, parsePlanMarkdown } from "./plan-artifact.js";
 
 /**
@@ -41,7 +41,7 @@ function recordPlanExecutionHalt(args: {
   data?: Record<string, unknown>;
 }): void {
   try {
-    logInteraction(args.sessionId ?? "unknown", "error", {
+    logCouncilInteraction(args.sessionId, "error", {
       eventSubtype: args.eventSubtype,
       data: { message: args.message.slice(0, 500), ...args.data },
     });
