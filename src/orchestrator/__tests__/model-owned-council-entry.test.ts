@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as settings from "../../utils/settings.js";
-import { executeToolEngine } from "../tool-engine.js";
+import { executeToolEngine, type MessageProcessorDeps } from "../tool-engine.js";
 
 vi.mock("../../council/leader.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../council/leader.js")>()),
@@ -47,7 +47,8 @@ describe("leader owns council entry", () => {
       },
     };
     for await (const _chunk of executeToolEngine({
-      deps,
+      // A partial stub: only the members this early-exit path reads.
+      deps: deps as unknown as MessageProcessorDeps,
       ownsController: false,
       signal: controller.signal,
       userMessage: "Review the architecture",

@@ -106,8 +106,7 @@ function makeAgent() {
   const conversation: ModelMessage[] = [];
   for (let i = 0; i < 40; i++) conversation.push(...turn(i));
   const seqs = appendMessages(a.session.id, conversation);
-  a.messages = [...conversation];
-  a.messageSeqs = [...seqs];
+  a.getConversationForTest().restore([...conversation], [...seqs]);
   return a;
 }
 
@@ -129,8 +128,8 @@ describe("a reloaded session holds the same bounded history as the live compacte
     const rawTokens = estimateConversationTokens("sys", raw);
 
     expect(await compact(a)).toBe(true);
-    const live = a.messages as ModelMessage[];
-    const liveSeqs = a.messageSeqs as Array<number | null>;
+    const live = a.getConversationForTest().view() as ModelMessage[];
+    const liveSeqs = a.getConversationForTest().seqs() as Array<number | null>;
     const liveTokens = estimateConversationTokens("sys", live);
     expect(liveTokens).toBeLessThan(rawTokens);
 

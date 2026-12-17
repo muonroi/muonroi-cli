@@ -28,11 +28,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelMessage } from "ai";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerTestProviderFactories } from "../../__test-helpers__/catalog-fixtures.js";
 import { loadCatalog } from "../../models/registry.js";
 import type { CompactionSettings } from "../../orchestrator/compaction";
+import { ConversationState } from "../../orchestrator/conversation-state.js";
 import type { CouncilManager } from "../../orchestrator/council-manager.js";
 import { MessageProcessor, type MessageProcessorDeps } from "../../orchestrator/message-processor.js";
 import type { BashTool } from "../../tools/bash";
@@ -185,11 +185,12 @@ function makeAgentAbortHolder() {
 function makeRealProcessMessageFn(holder: ReturnType<typeof makeAgentAbortHolder>, prompts: string[]) {
   return (prompt: string) => {
     prompts.push(prompt);
-    const messages: ModelMessage[] = [];
-    const messageSeqs: Array<number | null> = [];
+    const conversation = new ConversationState();
     const deps: MessageProcessorDeps = {
-      messages,
-      messageSeqs,
+      get messages() {
+        return conversation.view();
+      },
+      conversation,
       session: null,
       sessionStore: null,
       bash: makeBashStub(),

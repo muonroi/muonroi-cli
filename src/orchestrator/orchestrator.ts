@@ -219,6 +219,7 @@ import {
   markCompactionModelCooldown,
 } from "./compaction-model-cooldown.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
+import { ConversationState } from "./conversation-state.js";
 import { getCouncilContinuationWatchdogMs } from "./council-continuation-budget.js";
 import { CouncilManager } from "./council-manager.js";
 import { CrossTurnDedup, isCrossTurnDedupEnabled } from "./cross-turn-dedup.js";
@@ -533,8 +534,8 @@ export class Agent {
   private sessionStore: SessionStore | null = null;
   private workspace: WorkspaceInfo | null = null;
   private session: SessionInfo | null = null;
-  private messages: ModelMessage[] = [];
-  private messageSeqs: Array<number | null> = [];
+  /** Every message with its SQLite seq, kept aligned by construction (conversation-state.ts). */
+  private conversation = new ConversationState();
   private abortController: AbortController | null = null;
   /** UI-registered live-queue steer drain; see Agent.setSteerDrain. */
   private steerDrain: (() => { text: string }[]) | null = null;
@@ -841,7 +842,7 @@ export class Agent {
       getModelId: () => this.modelId,
       getSessionId: () => this.session?.id ?? null,
       hasSessionStore: () => this.sessionStore !== null,
-      getMessages: () => this.messages,
+      getMessages: () => this.conversation.view(),
       getBash: () => this.bash,
       getMode: () => this.mode,
     });
@@ -930,8 +931,7 @@ export class Agent {
         }
       }
       const transcript = loadSessionChainTranscriptState(this.session.id);
-      this.messages = transcript.messages;
-      this.messageSeqs = transcript.seqs;
+      this.conversation.restore(transcript.messages, transcript.seqs);
       // --session / session-picker relaunch: background workers outlive this
       // process (durable job records), but the ledger did not survive it.
       this._delegationLedgerRestorePending = options.session !== undefined;
@@ -1211,13 +1211,17 @@ export class Agent {
     this._pendingCwdNote = `(system: working directory has been changed to ${dir} — subsequent shell commands run from there; do NOT cd to that path again)`;
   }
 
-  getMessages(): ModelMessage[] {
-    return this.messages;
+  getMessages(): ReadonlyArray<ModelMessage> {
+    return this.conversation.view();
+  }
+
+  /** @testonly Direct access to the conversation state; production code uses the Agent's methods. */
+  getConversationForTest(): ConversationState {
+    return this.conversation;
   }
 
   setMessages(messages: ModelMessage[]): void {
-    this.messages = messages;
-    this.messageSeqs = messages.map(() => null);
+    this.conversation.replaceAll(messages);
     // Manual compaction (/compact) or /clear replaces the conversation; reset
     // the per-turn auto-compact latch so future tool loops can compact again.
     this._compactedThisTurn = false;
@@ -1257,7 +1261,10 @@ export class Agent {
       undefined,
       { permissionMode: this.permissionMode, executionRole: this.executionRole },
     );
-    const usedTokens = Math.min(contextWindow, estimateConversationTokens(system, this.messages, inFlightText));
+    const usedTokens = Math.min(
+      contextWindow,
+      estimateConversationTokens(system, this.conversation.view(), inFlightText),
+    );
     const remainingTokens = Math.max(0, contextWindow - usedTokens);
 
     return {
@@ -1291,8 +1298,8 @@ export class Agent {
 
     const contextParts: string[] = [];
     let charBudget = 2000;
-    for (let i = this.messages.length - 1; i >= 0 && charBudget > 0; i--) {
-      const msg = this.messages[i];
+    for (let i = this.conversation.length - 1; i >= 0 && charBudget > 0; i--) {
+      const msg = this.conversation.view()[i];
       if (msg.role !== "user" && msg.role !== "assistant") continue;
       const text =
         typeof msg.content === "string"
@@ -1326,7 +1333,7 @@ export class Agent {
     // Slow-path sidecar — write transcript to disk SYNCHRONOUSLY before
     // racing the async HTTP extract. Survives X-close + EE-offline.
     try {
-      emitTranscriptToDisk(this.messages, this.getSessionId(), "cli-exit", this.bash.getCwd());
+      emitTranscriptToDisk(this.conversation.view(), this.getSessionId(), "cli-exit", this.bash.getCwd());
     } catch (err) {
       // fail-open: the HTTP extract below still runs.
       logger.warn("orchestrator", `cleanup: transcript sidecar write failed: ${(err as Error)?.message}`);
@@ -1338,7 +1345,7 @@ export class Agent {
     await runCleanupSteps([
       ["bash", () => this.bash.cleanup()],
       ["lsp", () => shutdownWorkspaceLspManager(cwd)],
-      ["ee-extract", () => extractSession(this.messages, cwd, "cli-exit", this.getSessionId())],
+      ["ee-extract", () => extractSession(this.conversation.view(), cwd, "cli-exit", this.getSessionId())],
       // Tear down pooled MCP clients (client-pool.ts). They persist across turns
       // by design (no per-turn cold-spawn), so the only real teardown is here at
       // session end. Stdio children would die with the process anyway, but close
@@ -1417,11 +1424,13 @@ export class Agent {
   async clearHistory(): Promise<void> {
     // D-09: Extract messages accumulated since last clear BEFORE reset
     try {
-      emitTranscriptToDisk(this.messages, this.getSessionId(), "cli-clear", this.bash.getCwd());
+      emitTranscriptToDisk(this.conversation.view(), this.getSessionId(), "cli-clear", this.bash.getCwd());
     } catch {
       /* fail-open */
     }
-    await extractSession(this.messages, this.bash.getCwd(), "cli-clear", this.getSessionId()).catch(() => {}); // D-05: redundant safety — extractSession already swallows
+    await extractSession(this.conversation.view(), this.bash.getCwd(), "cli-clear", this.getSessionId()).catch(
+      () => {},
+    ); // D-05: redundant safety — extractSession already swallows
     this.startNewSession();
   }
 
@@ -1491,8 +1500,7 @@ export class Agent {
     this._readBudget?.clear();
 
     if (!this.sessionStore) {
-      this.messages = [];
-      this.messageSeqs = [];
+      this.conversation.clear();
       return null;
     }
 
@@ -1505,17 +1513,16 @@ export class Agent {
     // path calls clearHistory() — which already starts a new session — and then
     // resetToNewSession(), which started ANOTHER. The first session never
     // received any work and was left title-less and empty. The first call here
-    // still sees the prior conversation in `this.messages` (non-empty → new
+    // still sees the prior conversation in `this.conversation` (non-empty → new
     // row, correct); the immediate second call sees the just-cleared empty
     // session and reuses it instead of creating a twin.
     const cur = this.session;
-    if (cur && this.messages.length === 0 && !cur.title) {
-      this.messageSeqs = [];
+    if (cur && this.conversation.length === 0 && !cur.title) {
+      this.conversation.clear();
       return this.getSessionSnapshot();
     }
     this.session = this.sessionStore.createSession(this.modelId, this.mode, this.bash.getCwd());
-    this.messages = [];
-    this.messageSeqs = [];
+    this.conversation.clear();
     return this.getSessionSnapshot();
   }
 
@@ -1546,18 +1553,19 @@ export class Agent {
    * Returns true if the message was found, is a user message, and got pinned.
    */
   pinMessageBySeq(seq: number): boolean {
-    const idx = this.messageSeqs.indexOf(seq);
+    const idx = this.conversation.indexOfSeq(seq);
     if (idx < 0) return false;
-    if (this.messages[idx]?.role !== "user") return false;
+    if (this.conversation.view()[idx]?.role !== "user") return false;
     this._pinnedSeqs.add(seq);
     return true;
   }
 
   /** Pin the most recent user message in the live conversation. Returns its seq, or null. */
   pinLastUserMessage(): number | null {
-    for (let i = this.messages.length - 1; i >= 0; i--) {
-      if (this.messages[i]?.role !== "user") continue;
-      const seq = this.messageSeqs[i];
+    const messages = this.conversation.view();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role !== "user") continue;
+      const seq = this.conversation.seqAt(i);
       if (typeof seq === "number") {
         this._pinnedSeqs.add(seq);
         return seq;
@@ -1648,14 +1656,14 @@ export class Agent {
   }
 
   private discardAbortedTurn(userMessage: ModelMessage): void {
-    const idx = this.messages.lastIndexOf(userMessage);
+    const idx = this.conversation.lastIndexOf(userMessage);
     if (idx >= 0) {
       // Keep the user message but add a stub assistant response so the
       // conversation remains valid for follow-up messages after ESC.
-      const alreadyHasResponse = idx < this.messages.length - 1 && this.messages[idx + 1]?.role === "assistant";
+      const messages = this.conversation.view();
+      const alreadyHasResponse = idx < messages.length - 1 && messages[idx + 1]?.role === "assistant";
       if (!alreadyHasResponse) {
-        this.messages.splice(idx + 1, 0, { role: "assistant", content: "[Interrupted]" });
-        this.messageSeqs.splice(idx + 1, 0, null);
+        this.conversation.insertAt(idx + 1, { role: "assistant", content: "[Interrupted]" }, null);
       }
     }
   }
@@ -1687,7 +1695,7 @@ export class Agent {
       const enrichmentDelta = source === "message" ? this._pilEnrichmentDelta : 0;
       // Attribute usage to the most recent persisted message — this lets
       // per-prompt cost analysis work (was null hardcoded → impossible).
-      const lastSeq = lastPersistedSeq(this.messageSeqs);
+      const lastSeq = lastPersistedSeq(this.conversation.seqs());
       // Phase O1 — providerOptions shape (types only, no values) attached
       // to every usage event so post-mortem can answer "what provider
       // options did this billed call carry?". Prefer the explicitly-threaded
@@ -1711,7 +1719,7 @@ export class Agent {
         | { emitEvent?: (e: unknown) => void }
         | undefined;
       if (rt?.emitEvent) {
-        const lastSeqForEvent = this.session ? lastPersistedSeq(this.messageSeqs) : null;
+        const lastSeqForEvent = this.session ? lastPersistedSeq(this.conversation.seqs()) : null;
         rt.emitEvent({
           t: "event",
           kind: "usage",
@@ -1889,7 +1897,7 @@ export class Agent {
             : completionKey
               ? delegationNoticeIdentity(m.content) === completionKey
               : m.content === notification.message);
-        const existing = this.messages.findIndex(matches);
+        const existing = this.conversation.view().findIndex(matches);
         let seq: number | null = null;
         if (this.session) {
           // The process can stop after SQLite commits but before the job claim
@@ -1897,17 +1905,17 @@ export class Agent {
           const persisted = loadRawTranscript(this.session.id).some(matches);
           if (!persisted) seq = appendSystemMessage(this.session.id, notification.message);
         }
+        const existingMessage = existing < 0 ? undefined : this.conversation.view()[existing];
         if (existing < 0) {
-          this.messages.push({ role: "system", content: notification.message });
-          this.messageSeqs.push(seq);
+          this.conversation.append({ role: "system", content: notification.message }, seq);
         } else if (
           completionKey &&
-          typeof this.messages[existing]?.content === "string" &&
-          (this.messages[existing]!.content as string).includes(HOST_COMPACTION_STUB_PREFIX) &&
+          typeof existingMessage?.content === "string" &&
+          existingMessage.content.includes(HOST_COMPACTION_STUB_PREFIX) &&
           !notification.message.includes(HOST_COMPACTION_STUB_PREFIX)
         ) {
-          this.messages[existing] = { role: "system", content: notification.message };
-          if (seq !== null) this.messageSeqs[existing] = seq;
+          // No new row (seq null): the stub keeps its seq, as before.
+          this.conversation.replaceAt(existing, { role: "system", content: notification.message }, seq ?? undefined);
         }
       };
       const delegationNotices = await this.delegations.consumeNotifications(persistNotification);
@@ -2103,7 +2111,7 @@ export class Agent {
       import("./completion-scope.js"),
     ]);
     const cwd = this.bash.getCwd();
-    const ledger = new WorkingContext(sessionId, cwd, this.messages).snapshot();
+    const ledger = new WorkingContext(sessionId, cwd, this.conversation.view()).snapshot();
     const facts = ownedCompletionScope(cwd, sessionId, "orchestrator", false);
     const verification = facts?.implementationVerification ?? null;
     const rootClosed = ledger.root_goal.trim() !== "" && ledger.root_status === "complete";
@@ -2136,7 +2144,7 @@ export class Agent {
       } catch (err) {
         logger.warn("orchestrator", "deliverable gate: /ideal run record unreadable", { error: String(err) });
       }
-      const ledger = new WorkingContext(sessionId, cwd, this.messages).snapshot();
+      const ledger = new WorkingContext(sessionId, cwd, this.conversation.view()).snapshot();
       const goalTexts = [run?.goal, ledger.root_goal, ...ledger.constraints, ...ledger.open_items].filter(
         (t): t is string => typeof t === "string" && t.trim() !== "",
       );
@@ -3166,14 +3174,17 @@ export class Agent {
   private async getContextProtection(): Promise<import("./working-context.js").ContextProtection> {
     const { WORKING_CONTEXT_TAG } = await import("./working-context.js");
     const jobs = await this.delegations.list();
+    const seqs = this.conversation.seqs();
     return {
-      pinned: this.messages.filter(
-        (m, i) =>
-          (this.messageSeqs[i] !== null && this._pinnedSeqs.has(this.messageSeqs[i]!)) ||
-          (m.role === "system" &&
-            !isCompactionSummaryMessage(m) &&
-            !(typeof m.content === "string" && m.content.startsWith(`${WORKING_CONTEXT_TAG}\n`))),
-      ),
+      pinned: this.conversation
+        .view()
+        .filter(
+          (m, i) =>
+            (seqs[i] !== null && this._pinnedSeqs.has(seqs[i]!)) ||
+            (m.role === "system" &&
+              !isCompactionSummaryMessage(m) &&
+              !(typeof m.content === "string" && m.content.startsWith(`${WORKING_CONTEXT_TAG}\n`))),
+        ),
       pendingJobIds: jobs
         .filter((j) => j.status === "running" || !j.resultVersion || j.deliveryStatus !== "acknowledged")
         .map((j) => j.id),
@@ -3213,13 +3224,15 @@ export class Agent {
         .filter((entry) => entry.acknowledged && entry.resultVersion)
         .map((entry) => `${entry.id}:${entry.resultVersion}`),
     );
-    const keep = this.messages.map(
-      (m) =>
-        !isDelegationLedgerMessage(m) &&
-        !(m.role === "system" && acknowledged.has(delegationNoticeIdentity(m.content) ?? "")),
-    );
-    const messages = this.messages.filter((_, i) => keep[i]);
-    const seqs = this.messageSeqs.filter((_, i) => keep[i]);
+    const keep = this.conversation
+      .view()
+      .map(
+        (m) =>
+          !isDelegationLedgerMessage(m) &&
+          !(m.role === "system" && acknowledged.has(delegationNoticeIdentity(m.content) ?? "")),
+      );
+    const messages = this.conversation.view().filter((_, i) => keep[i]);
+    const seqs = this.conversation.seqs().filter((_, i) => keep[i]);
     if (isCompactionSummaryMessage(messages[0]) && this.session) {
       const cwd = this.bash.getCwd();
       const { WorkingContext, retainWorkingContext } = await import("./working-context.js");
@@ -3254,8 +3267,7 @@ export class Agent {
       messages.splice(at, 0, createDelegationLedgerMessage(ledger));
       seqs.splice(at, 0, null);
     }
-    this.messages = messages;
-    this.messageSeqs = seqs;
+    this.conversation.restore(messages, seqs);
   }
 
   /**
@@ -3289,18 +3301,20 @@ export class Agent {
     const { WorkingContext, WORKING_CONTEXT_TAG, retainWorkingContext } = await import("./working-context.js");
     const isWorkingContextReceiptMessage = (m: ModelMessage): boolean =>
       m.role === "system" && typeof m.content === "string" && m.content.startsWith(`${WORKING_CONTEXT_TAG}\n`);
-    const working = new WorkingContext(this.session.id, this.bash.getCwd(), this.messages);
+    const working = new WorkingContext(this.session.id, this.bash.getCwd(), this.conversation.view());
     try {
       working.setProtection(await this.getContextProtection());
     } catch (err) {
       logger.file("warn", "orchestrator", "Compaction pruning protections unavailable", { error: String(err) });
       working.setProtection({ unavailable: true });
     }
+    // The protection lookup above awaited: read the conversation as it is now.
+    working.setSource(this.conversation.view());
     const pruningEnabled = process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0" && working.active();
-    const projectedHistory = pruningEnabled ? working.project(this.messages) : this.messages;
+    const projectedHistory = pruningEnabled ? working.project(this.conversation.view()) : this.conversation.view();
     const workingReceipt =
       process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0"
-        ? retainWorkingContext(this.messages, this.session.id, this.bash.getCwd())
+        ? retainWorkingContext(this.conversation.view(), this.session.id, this.bash.getCwd())
         : null;
     const sourceMessages = workingReceipt ? [workingReceipt, ...projectedHistory] : projectedHistory;
     // A final prepared request also includes tool schemas and output reserve.
@@ -3333,7 +3347,10 @@ export class Agent {
       }
     } else {
       // Proposer unavailable — fall back to heuristic token-threshold check
-      if (!force && !shouldCompactContext(estimateConversationTokens(system, this.messages), contextWindow, settings)) {
+      if (
+        !force &&
+        !shouldCompactContext(estimateConversationTokens(system, this.conversation.view()), contextWindow, settings)
+      ) {
         return false;
       }
     }
@@ -3392,7 +3409,7 @@ export class Agent {
       if (preparation.previousSummary)
         preparation.previousSummary = reconcileCheckpointSummary(preparation.previousSummary, ledger);
     }
-    const originalRequest = retainOriginalUserRequest(this.messages, preparation.keptMessages);
+    const originalRequest = retainOriginalUserRequest(this.conversation.view(), preparation.keptMessages);
 
     const trigger = force ? "manual" : "auto";
 
@@ -3415,7 +3432,7 @@ export class Agent {
 
     // Emit pre-compact transcript snapshot so lessons survive the rewrite.
     try {
-      emitTranscriptToDisk(this.messages, this.session?.id ?? null, "cli-compact", this.bash.getCwd());
+      emitTranscriptToDisk(this.conversation.view(), this.session?.id ?? null, "cli-compact", this.bash.getCwd());
     } catch (err) {
       // Fail-open: the snapshot is for lesson extraction; compaction proceeds without it.
       logger.warn("orchestrator", "[compactForContext] pre-compact transcript snapshot failed", {
@@ -3437,7 +3454,7 @@ export class Agent {
       });
     });
 
-    const keptSeqs = preparation.keptMessages.map((m) => this.messageSeqs[this.messages.indexOf(m)] ?? null);
+    const keptSeqs = preparation.keptMessages.map((m) => this.conversation.seqAt(this.conversation.indexOf(m)));
     const firstKeptSeq = keptSeqs.find((seq): seq is number => seq !== null) ?? getNextMessageSequence(this.session.id);
     const compactStartedAt = Date.now();
     const isSubSession = await (async () => {
@@ -3665,9 +3682,9 @@ export class Agent {
     // Highest seq the live view knew about; rows appended later (the working
     // receipt below, the next turns) are outside the persisted shrink spec.
     const throughSeq = getNextMessageSequence(this.session.id) - 1;
-    const seqsBeforeCompaction = this.messageSeqs.filter((seq): seq is number => seq !== null);
+    const seqsBeforeCompaction = this.conversation.seqs().filter((seq): seq is number => seq !== null);
     const tailSeqs = [...verbatimTail]
-      .map((m) => this.messageSeqs[this.messages.indexOf(m)] ?? null)
+      .map((m) => this.conversation.seqAt(this.conversation.indexOf(m)))
       .filter((seq): seq is number => seq !== null);
     appendCompaction(
       this.session.id,
@@ -3684,13 +3701,13 @@ export class Agent {
     const pinnedReinjectionSeqs: Array<number | null> = [];
     for (const seq of [...this._pinnedSeqs].sort((a, b) => a - b)) {
       if (keptSeqSet.has(seq)) continue;
-      const idx = this.messageSeqs.indexOf(seq);
+      const idx = this.conversation.indexOfSeq(seq);
       if (idx < 0) {
         // Pinned seq no longer present (shouldn't happen, but stay defensive).
         this._pinnedSeqs.delete(seq);
         continue;
       }
-      const original = this.messages[idx];
+      const original = this.conversation.view()[idx];
       if (!original || original.role !== "user") continue;
       const text = extractUserContent(original.content).trim();
       if (!text) continue;
@@ -3717,7 +3734,7 @@ export class Agent {
     // compaction summary — see `reinjectTaggedSessionStartAcrossCompaction`'s
     // doc comment for the "already in the kept tail" no-duplicate case.
     const taggedSessionStartReinjection = reinjectTaggedSessionStartAcrossCompaction(
-      this.messages,
+      this.conversation.view(),
       preparation.keptMessages,
     );
 
@@ -3727,38 +3744,40 @@ export class Agent {
     const ledgerText = formatDelegationLedger(await this.loadCompactionDelegations());
     const delegationLedger = ledgerText ? createDelegationLedgerMessage(ledgerText) : null;
 
-    this.messages = [
-      createCompactionSummaryMessage(summary),
-      ...(delegationLedger ? [delegationLedger] : []),
-      ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
-      ...(originalRequest ? [originalRequest] : []),
-      ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
-      ...pinnedReinjections,
-      ...preparation.keptMessages,
-    ];
-    this.messageSeqs = [
-      null,
-      ...(delegationLedger ? [null] : []),
-      ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [null] : []),
-      ...(originalRequest ? [null] : []),
-      ...(taggedSessionStartReinjection ? [null] : []),
-      ...pinnedReinjectionSeqs,
-      ...keptSeqs,
-    ];
+    this.conversation.restore(
+      [
+        createCompactionSummaryMessage(summary),
+        ...(delegationLedger ? [delegationLedger] : []),
+        ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
+        ...(originalRequest ? [originalRequest] : []),
+        ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
+        ...pinnedReinjections,
+        ...preparation.keptMessages,
+      ],
+      [
+        null,
+        ...(delegationLedger ? [null] : []),
+        ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [null] : []),
+        ...(originalRequest ? [null] : []),
+        ...(taggedSessionStartReinjection ? [null] : []),
+        ...pinnedReinjectionSeqs,
+        ...keptSeqs,
+      ],
+    );
 
     // Size guarantee, independent of whether a summarizer worked: protections
     // choose which turns stay, never that their bulk stays (compaction-budget.ts
     // has the session c2fda568be6b evidence: 41 compactions, nearly all saved 0).
-    const headCount = this.messages.length - preparation.keptMessages.length;
+    const headCount = this.conversation.length - preparation.keptMessages.length;
     const windowRoom = contextWindow - settings.reserveTokens;
     const tailBudget = settings.keepRecentTokens * 3;
     const pinnedKept = new Set<ModelMessage>(
-      this.messages.filter((_, i) => {
-        const seq = this.messageSeqs[i];
+      this.conversation.view().filter((_, i) => {
+        const seq = this.conversation.seqAt(i);
         return seq !== null && seq !== undefined && this._pinnedSeqs.has(seq);
       }),
     );
-    const budget = enforceCompactionBudget(this.messages, {
+    const budget = enforceCompactionBudget(this.conversation.view(), {
       systemPrompt: system,
       softBudgetTokens: windowRoom > 0 ? Math.min(Math.floor(windowRoom * 0.5), tailBudget) : tailBudget,
       hardBudgetTokens: windowRoom > 0 ? Math.floor(windowRoom * 0.8) : 0,
@@ -3768,9 +3787,7 @@ export class Agent {
       persistArtifact: (toolCallId, toolName, fullContent) => recordArtifact(toolCallId, toolName, fullContent),
     });
     if (budget.level > 0) {
-      const seqsBefore = this.messageSeqs;
-      this.messages = budget.messages;
-      this.messageSeqs = budget.sourceIndices.map((i) => seqsBefore[i] ?? null);
+      this.conversation.rebuild(budget.messages, budget.sourceIndices);
       logger.file("info", "orchestrator", "[compaction] host budget pass shrank retained history", {
         level: budget.level,
         tokensBefore: budget.tokensBefore,
@@ -3788,13 +3805,17 @@ export class Agent {
     // tokens). The spec records which rows this view no longer holds and which
     // level of shrink applied; the canonical message rows stay untouched.
     try {
-      const retainedSeqs = new Set(this.messageSeqs.filter((seq): seq is number => seq !== null));
+      const retainedSeqs = new Set(this.conversation.seqs().filter((seq): seq is number => seq !== null));
       const droppedSeqs = seqsBeforeCompaction.filter(
         (seq) => seq >= firstKeptSeq && !retainedSeqs.has(seq) && !this._pinnedSeqs.has(seq),
       );
       if (budget.level > 0 || droppedSeqs.length > 0) {
-        const currentTurnIndex = this.messages.map((m) => m.role).lastIndexOf("user");
-        const currentTurnSeqs = this.messageSeqs
+        const currentTurnIndex = this.conversation
+          .view()
+          .map((m) => m.role)
+          .lastIndexOf("user");
+        const currentTurnSeqs = this.conversation
+          .seqs()
           .slice(Math.max(0, currentTurnIndex))
           .filter((seq): seq is number => seq !== null);
         const spec: PersistedShrinkSpec = {
@@ -3851,7 +3872,7 @@ export class Agent {
     // "0 saved" because compactCost >= grossSaved (the compact prompt is the full conversation).
     // grossSaved tells the user how many context tokens were reclaimed — a real benefit that
     // reduces subsequent turn costs.
-    const tokensAfter = estimateConversationTokens(system, this.messages);
+    const tokensAfter = estimateConversationTokens(system, this.conversation.view());
     this._lastCompactionTokensAfter = tokensAfter;
     const saved = Math.max(0, preparation.tokensBefore - tokensAfter);
     const pct = preparation.tokensBefore > 0 ? ((saved / preparation.tokensBefore) * 100).toFixed(1) : "0.0";
@@ -3862,7 +3883,7 @@ export class Agent {
     // Update status bar with current context size and compaction summary
     const fmtCompact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
     const modelSuffix = summaryModelId !== this.modelId ? ` via ${summaryModelId}` : "";
-    const userMsgCount = this.messages.filter((m) => m.role === "user").length;
+    const userMsgCount = this.conversation.view().filter((m) => m.role === "user").length;
     const isLongSession = this._compactionStats.count >= 3 || userMsgCount >= 200;
     const sessionHint = isLongSession ? " ⚠ long session — consider /clear" : "";
     const compactLabel = `${this._compactionStats.count} cmp, ${fmtCompact(this._compactionStats.totalSaved)} saved${modelSuffix}${sessionHint}`;
@@ -3937,7 +3958,7 @@ export class Agent {
 
     if (this._compactedThisTurn) return log(false, "already-compacted-this-turn");
     if (!isAutoCompactAfterTurnEnabled()) return log(false, "feature-disabled");
-    const tokens = estimateConversationTokens(system, this.messages);
+    const tokens = estimateConversationTokens(system, this.conversation.view());
     const thresholdPct = getAutoCompactThresholdPct();
     // Window-relative floor, then bound it by an absolute-token cap so a
     // large-window model (256K/1M) can't carry 80K+ of uncached tool-history
@@ -4155,7 +4176,7 @@ export class Agent {
       const gen = runCouncil(
         topic,
         this.modelId,
-        this.messages as Array<{ role: string; content: string | unknown }>,
+        this.conversation.view(),
         this.session?.id,
         llm,
         this.councilManager.createQuestionResponder(),
@@ -5279,7 +5300,7 @@ export class Agent {
         return self.getReasoningEffort();
       },
       get messages() {
-        return self.messages;
+        return self.conversation.view();
       },
       get bash() {
         return self.bash;
@@ -5358,13 +5379,11 @@ export class Agent {
   private appendMidTurnMessages(newMessages: ModelMessage[]): void {
     if (newMessages.length === 0) return;
     if (!this.sessionStore || !this.session) {
-      this.messages.push(...newMessages);
-      this.messageSeqs.push(...newMessages.map(() => null));
+      this.conversation.appendMany(newMessages);
       return;
     }
     const insertedSeqs = appendMessages(this.session.id, newMessages);
-    this.messages.push(...newMessages);
-    this.messageSeqs.push(...insertedSeqs);
+    this.conversation.appendMany(newMessages, insertedSeqs);
     this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
     this.session = this.sessionStore.getRequiredSession(this.session.id);
   }
@@ -5372,13 +5391,9 @@ export class Agent {
   private appendCompletedTurn(userMessage: ModelMessage, newMessages: ModelMessage[]): void {
     if (newMessages.length === 0) return;
 
-    const userIndex = this.messages.lastIndexOf(userMessage);
+    const userIndex = this.conversation.lastIndexOf(userMessage);
     if (!this.sessionStore || !this.session) {
-      if (userIndex >= 0 && this.messageSeqs[userIndex] == null) {
-        this.messageSeqs[userIndex] = null;
-      }
-      this.messages.push(...newMessages);
-      this.messageSeqs.push(...newMessages.map(() => null));
+      this.conversation.appendMany(newMessages);
       return;
     }
 
@@ -5388,7 +5403,7 @@ export class Agent {
     // call that sees it via ON CONFLICT, but here we only need to insert
     // the *new* assistant/tool messages so they get fresh sequence
     // numbers contiguous with the user row.
-    const existingUserSeq = userIndex >= 0 ? this.messageSeqs[userIndex] : null;
+    const existingUserSeq = userIndex >= 0 ? this.conversation.seqAt(userIndex) : null;
     if (typeof existingUserSeq === "number") {
       // User row is already persisted (write-ahead). Insert only the new
       // assistant/tool messages so they get fresh sequence numbers
@@ -5397,8 +5412,7 @@ export class Agent {
       // tell the turn settled cleanly.
       const insertedSeqs = appendMessages(this.session.id, newMessages);
       markMessageCompleted(this.session.id, existingUserSeq);
-      this.messages.push(...newMessages);
-      this.messageSeqs.push(...insertedSeqs);
+      this.conversation.appendMany(newMessages, insertedSeqs);
       this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
       this.session = this.sessionStore.getRequiredSession(this.session.id);
       return;
@@ -5406,10 +5420,9 @@ export class Agent {
 
     const insertedSeqs = appendMessages(this.session.id, [userMessage, ...newMessages]);
     if (userIndex >= 0) {
-      this.messageSeqs[userIndex] = insertedSeqs[0] ?? this.messageSeqs[userIndex];
+      this.conversation.setSeqAt(userIndex, insertedSeqs[0] ?? this.conversation.seqAt(userIndex));
     }
-    this.messages.push(...newMessages);
-    this.messageSeqs.push(...insertedSeqs.slice(1));
+    this.conversation.appendMany(newMessages, insertedSeqs.slice(1));
     this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
     this.session = this.sessionStore.getRequiredSession(this.session.id);
   }
@@ -5433,7 +5446,7 @@ export class Agent {
 
   private estimateConversationChars(): number {
     let count = 0;
-    for (const m of this.messages) {
+    for (const m of this.conversation.view()) {
       if (typeof m.content === "string") {
         count += m.content.length;
       } else if (Array.isArray(m.content)) {
@@ -5626,7 +5639,7 @@ export class Agent {
         const { getDatabase } = await import("../storage/db.js");
         const { appendCompaction, getNextMessageSequence } = await import("../storage/transcript.js");
 
-        const cr = await deliberateCompact(flowDir, this.messages, "", 4096, this.modelId);
+        const cr = await deliberateCompact(flowDir, this.conversation.view(), "", 4096, this.modelId);
         if (!cr.summary.trim()) {
           throw new Error("Compaction returned an empty summary; retaining the main session and history");
         }
@@ -5641,8 +5654,7 @@ export class Agent {
 
         this.session = this.sessionStore.getRequiredSession(newSession.id);
         updateLogContext({ sessionId: newSession.id, parentSessionId });
-        this.messages = [summaryMessage];
-        this.messageSeqs = [null];
+        this.conversation.restore([summaryMessage], [null]);
 
         this.sessionStore.touchSession(newSession.id, this.bash.getCwd());
         logger.info("orchestrator", "Silent session rotation completed successfully", {
@@ -5664,7 +5676,7 @@ export class Agent {
     let parentCarriedDelegationLedger = false;
     // Round 9 (G13): `this.bash` is ONE shared BashTool instance for the
     // whole Agent lifetime — forking a sub-session swaps `this.session` /
-    // `this.messages` but NEVER creates a new BashTool, so a `cd` the child
+    // the conversation but NEVER creates a new BashTool, so a `cd` the child
     // runs (into a challenge/repo subdirectory, say) mutates the SAME cwd
     // the parent will resume into. Measured live: debug.log's
     // "[flow/run-root] flow-state dir re-anchored to the run root (tool cwd
@@ -5704,7 +5716,7 @@ export class Agent {
       breadcrumb("pre-stream.subSessionSpawn.start", { sessionId: parentSessionId });
       // Defect B fix: snapshot the pre-fork state BEFORE any of the writes
       // below, so a throw mid-fork (this.session/this.modelId — and, in the
-      // resume branch, this.messages/this.messageSeqs too — already switched
+      // resume branch, this.conversation too — already switched
       // to the CHILD's values, but before `isSubSessionForked` is set true)
       // can be rolled back exactly in the catch, instead of relying on that
       // flag: the flag is set AFTER the two throw-capable calls
@@ -5715,11 +5727,10 @@ export class Agent {
       // never fires, silently leaking the child's model/session/messages
       // onto every subsequent turn of this Agent instance.
       parentCarriedDelegationLedger =
-        this._delegationLedgerRestorePending || this.messages.some((m) => isDelegationLedgerMessage(m));
+        this._delegationLedgerRestorePending || this.conversation.view().some((m) => isDelegationLedgerMessage(m));
       const sessionBeforeFork = this.session;
       const modelIdBeforeFork = this.modelId;
-      const messagesBeforeFork = this.messages;
-      const messageSeqsBeforeFork = this.messageSeqs;
+      const conversationBeforeFork = this.conversation.snapshot();
       try {
         const { loadLatestCompaction, getNextMessageSequence, appendCompaction } = await import(
           "../storage/transcript.js"
@@ -5798,8 +5809,7 @@ export class Agent {
           this.modelId = this.session.model;
           updateLogContext({ sessionId: subSessionId, parentSessionId, model: this.modelId });
           const childState = loadSessionChainTranscriptState(subSessionId);
-          this.messages = refreshSubSessionToolContract(childState.messages);
-          this.messageSeqs = childState.seqs;
+          this.conversation.restore(refreshSubSessionToolContract(childState.messages), childState.seqs);
           this.sessionStore.touchSession(subSessionId, this.bash.getCwd());
           isSubSessionForked = true;
           this._helperParentSessionId = previousHelperOwner ?? parentSessionId;
@@ -5845,8 +5855,8 @@ export class Agent {
           // recent discussion the user pointed at ("debate THESE parts"), and
           // drifted off-topic. Keep the tail; just guarantee the summary is
           // present and persist the compaction row for the child's continuity.
-          const seedMessages: ModelMessage[] = refreshSubSessionToolContract(this.messages);
-          const seedSeqs: Array<number | null> = [...this.messageSeqs];
+          const seedMessages: ModelMessage[] = refreshSubSessionToolContract(this.conversation.view());
+          const seedSeqs: Array<number | null> = [...this.conversation.seqs()];
           if (latest?.summary) {
             if (!isCompactionSummaryMessage(seedMessages[0])) {
               seedMessages.unshift(createCompactionSummaryMessage(latest.summary));
@@ -5874,8 +5884,7 @@ export class Agent {
           seedSeqs.push(null);
 
           this.session = this.sessionStore.getRequiredSession(subSessionId);
-          this.messages = seedMessages;
-          this.messageSeqs = seedSeqs;
+          this.conversation.restore(seedMessages, seedSeqs);
           this.sessionStore.touchSession(subSessionId, this.bash.getCwd());
           // Round 9 (HR8): keep `this.modelId` in sync with the child's own
           // `sessions.model` row — this is the field MessageProcessorDeps
@@ -5902,15 +5911,14 @@ export class Agent {
         this.session = sessionBeforeFork;
         this.modelId = modelIdBeforeFork;
         updateLogContext({ sessionId: this.session.id, parentSessionId: previousLogParent, model: this.modelId });
-        this.messages = messagesBeforeFork;
-        this.messageSeqs = messageSeqsBeforeFork;
+        this.conversation.restoreSnapshot(conversationBeforeFork);
       }
       breadcrumb("pre-stream.subSessionSpawn.end", { sessionId: subSessionId ?? parentSessionId });
     }
 
     let processor = new MessageProcessor(this._buildMessageProcessorDeps());
     // Persisted boundary for THIS helper turn. Sequence numbers survive the
-    // compaction that can replace/shrink this.messages before handoff. They also
+    // compaction that can replace/shrink the conversation before handoff. They also
     // exclude earlier answers when a resumed child produces no new deliverable.
     const preTurnFirstSeq = isSubSessionForked && subSessionId ? getNextMessageSequence(subSessionId) : undefined;
     const autoCommitOn = this.executionRole !== "orchestrator" && isAutoCommitEnabled();
@@ -5950,8 +5958,7 @@ export class Agent {
     try {
       let attempts = 0;
       const maxAttempts = 3;
-      const messagesSnapshot = [...this.messages];
-      const seqsSnapshot = [...this.messageSeqs];
+      const conversationSnapshot = this.conversation.snapshot();
 
       while (attempts < maxAttempts) {
         try {
@@ -6092,8 +6099,7 @@ export class Agent {
               type: "content",
               content: `\n⚠️ Có lỗi mạng hoặc rate limit xảy ra trong sub-session (lần thử ${attempts}/${maxAttempts}). Đang thử lại...\n`,
             };
-            this.messages = [...messagesSnapshot];
-            this.messageSeqs = [...seqsSnapshot];
+            this.conversation.restoreSnapshot(conversationSnapshot);
             processor = new MessageProcessor(this._buildMessageProcessorDeps());
           } else if (isSubSessionForked && !helperController?.signal.aborted) {
             helperFailure = err instanceof Error ? err.message : String(err);
@@ -6162,8 +6168,7 @@ export class Agent {
             }
 
             const parentState = loadTranscriptState(parentSessionId);
-            this.messages = parentState.messages;
-            this.messageSeqs = parentState.seqs;
+            this.conversation.restore(parentState.messages, parentState.seqs);
             // Re-arm only when main carried one: a ledger appearing where none
             // was would shift main's whole cached message prefix.
             if (parentCarriedDelegationLedger) this._delegationLedgerRestorePending = true;
@@ -6181,8 +6186,7 @@ export class Agent {
               helperReceipt = buildHelperReceipt(subSessionId!, finalMessages, helperFailure);
               const receiptMessage: ModelMessage = { role: "system", content: helperReceipt };
               const receiptSeqs = appendMessages(parentSessionId, [receiptMessage]);
-              this.messages.push(receiptMessage);
-              this.messageSeqs.push(...receiptSeqs);
+              this.conversation.appendMany([receiptMessage], receiptSeqs);
               // Child reads become owner delivery only once their evidence has
               // actually been persisted into main's receipt. An interrupted
               // helper must not consume the owner's only completion notice.
@@ -6296,7 +6300,8 @@ export class Agent {
   /**
    * Build the DI surface MessageProcessor (Phase 12.4) needs to reach back
    * into Agent state without holding a circular reference. Exposes array
-   * references for in-place mutation (messages/messageSeqs) and bound
+   * the conversation state (every write goes through its methods; `messages`
+   * is its read-only view, read at use time) and bound
    * callbacks for behavior. Built per call — allocation cost is negligible
    * against the streamText spend.
    */
@@ -6305,10 +6310,10 @@ export class Agent {
     return {
       requestHistory: self._requestHistory,
       get messages() {
-        return self.messages;
+        return self.conversation.view();
       },
-      get messageSeqs() {
-        return self.messageSeqs;
+      get conversation() {
+        return self.conversation;
       },
       get session() {
         return self.session;
@@ -6474,8 +6479,21 @@ export class Agent {
       setPriorWarningIdsInSession: (s) => {
         self._priorWarningIdsInSession = s;
       },
+      // Vision strip/proxy (message-processor.ts) rewrites each message one-to-one. Each
+      // rewrite keeps the seq of the persisted original it stands for (ruling R6).
       setMessages: (m) => {
-        self.messages = m;
+        if (m.length === self.conversation.length) {
+          self.conversation.rebuild(
+            m,
+            m.map((_, i) => i),
+          );
+          return;
+        }
+        logger.warn("orchestrator", "setMessages: rewrite changed the message count; seqs cleared", {
+          before: self.conversation.length,
+          after: m.length,
+        });
+        self.conversation.replaceAll(m);
       },
       requireProvider: () => self.requireProvider(),
       emitSubagentStatus: (s) => self.emitSubagentStatus(s),
@@ -6656,8 +6674,8 @@ export class Agent {
   // ========================================================================
 
   private _buildRecentTurnsSummary(): string | null {
-    if (this.messages.length < 2) return null;
-    const recent = this.messages.slice(-6);
+    if (this.conversation.length < 2) return null;
+    const recent = this.conversation.view().slice(-6);
     const parts: string[] = [];
     for (const msg of recent) {
       if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "tool") continue;
@@ -6716,7 +6734,7 @@ export class Agent {
 
   private _countFilesTouched(): number {
     let count = 0;
-    for (const msg of this.messages) {
+    for (const msg of this.conversation.view()) {
       if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
       for (const part of msg.content) {
         if ((part as { type: string }).type === "tool-call") {
@@ -6988,8 +7006,7 @@ export class Agent {
     this.abortController = new AbortController();
     const signal = abortSignal ?? this.abortController.signal;
     const userModelMessage: ModelMessage = { role: "user", content: "/verify" };
-    this.messages.push(userModelMessage);
-    this.messageSeqs.push(null);
+    this.conversation.append(userModelMessage, null);
 
     try {
       await this.consumeBackgroundNotifications();

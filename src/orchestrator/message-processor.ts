@@ -267,6 +267,7 @@ function computeEnvelopeChars(system: unknown, tools: unknown): number {
   return n;
 }
 
+import type { ConversationState } from "./conversation-state.js";
 import {
   combineAbortSignals,
   getFinishReason,
@@ -674,16 +675,16 @@ export function preStreamPhase<T>(name: string, sessionId: string | undefined, f
 
 /**
  * Dependency surface the MessageProcessor needs to reach back into Agent
- * state without holding a circular reference. Properties expose array
- * references (mutating push() must affect the same array the Agent reads on
- * subsequent turns). Method callbacks delegate to Agent private methods.
+ * state without holding a circular reference. `messages` is a read-only view;
+ * writes go through `conversation` so messages and seqs stay aligned. Method
+ * callbacks delegate to Agent private methods.
  */
 export interface MessageProcessorDeps extends TurnRunnerDepsBase {
   readonly isSubSession?: boolean;
   // ---- Read/write state references --------------------------------------
   // (messages, bash, mode, maxToolRounds, schedules, sendTelegramFile inherited)
-  /** Live messageSeqs array (mutated by push; parallel to messages). */
-  readonly messageSeqs: Array<number | null>;
+  /** The conversation (messages + seqs). Every write goes through its methods. */
+  readonly conversation: ConversationState;
   /** Session bookkeeping. */
   readonly session: SessionInfo | null;
   readonly sessionStore: SessionStore | null;
@@ -1102,20 +1103,20 @@ export class MessageProcessor {
         // Round 2 (G1 HIGH): REPLACE, don't append — a `--resume` process
         // rehydrates the persisted transcript first, so a tagged message
         // from a PRIOR process may already be sitting in `deps.messages`.
-        // Remove it before pushing the fresh one, keeping `deps.messages`/
-        // `deps.messageSeqs` in lockstep (parallel arrays, same index).
+        // Remove it (with its seq) before appending the fresh one.
         const _priorTaggedIdx = deps.messages.findIndex(
           (m) => m.role === "system" && typeof m.content === "string" && m.content.startsWith(SESSION_START_SYSTEM_TAG),
         );
         if (_priorTaggedIdx !== -1) {
-          deps.messages.splice(_priorTaggedIdx, 1);
-          deps.messageSeqs.splice(_priorTaggedIdx, 1);
+          deps.conversation.removeAt(_priorTaggedIdx);
         }
-        deps.messages.push({
-          role: "system",
-          content: `${SESSION_START_SYSTEM_TAG} — already shown to the user verbatim above; do not re-run it or repeat it\n${_sessionStartNotice.slice(SESSION_START_SYSTEM_TAG.length + 1)}`,
-        });
-        deps.messageSeqs.push(null);
+        deps.conversation.append(
+          {
+            role: "system",
+            content: `${SESSION_START_SYSTEM_TAG} — already shown to the user verbatim above; do not re-run it or repeat it\n${_sessionStartNotice.slice(SESSION_START_SYSTEM_TAG.length + 1)}`,
+          },
+          null,
+        );
       }
     }
 
@@ -1587,7 +1588,7 @@ export class MessageProcessor {
       // `image_url`" once history contains an image from a prior turn.
       if (needsVisionProxy(turnModelId) && (turnHasImages || historyHasImages)) {
         breadcrumb("pre-stream.visionProxy.start", { sessionId: _sessionIdForBreadcrumbs });
-        const stripImagesFromMessages = (msgs: ModelMessage[]): ModelMessage[] =>
+        const stripImagesFromMessages = (msgs: ReadonlyArray<ModelMessage>): ModelMessage[] =>
           msgs.map((m) => {
             if (!Array.isArray(m.content)) return m;
             const textParts = (m.content as Array<{ type: string; text?: string }>).filter((p) => p.type === "text");
@@ -1621,7 +1622,7 @@ export class MessageProcessor {
         } else {
           try {
             if (historyHasImages) {
-              const historyResult = await proxyVision(deps.messages, turnModelId, signal, deps.session?.id);
+              const historyResult = await proxyVision([...deps.messages], turnModelId, signal, deps.session?.id);
               if (historyResult.proxied) {
                 deps.setMessages(historyResult.messages);
                 yield {
@@ -1670,7 +1671,6 @@ export class MessageProcessor {
           message.providerOptions = { ...message.providerOptions, muonroi: { internalActivity: true } };
         }
       }
-      deps.messages.push(userModelMessage);
       // Phase A5 — write-ahead the user row so `recordUsage` mid-stream can
       // attribute usage to a real `message_seq` instead of falling back to
       // NULL (or to the previous turn's assistant seq for a session that has
@@ -1699,7 +1699,8 @@ export class MessageProcessor {
           userWriteAheadSeq = null;
         }
       }
-      deps.messageSeqs.push(userWriteAheadSeq);
+      // Appended once the write-ahead settled, so it carries its seq (null = not persisted).
+      deps.conversation.append(userModelMessage, userWriteAheadSeq);
 
       // Inject accumulated EE session guidance as a system message so the model
       // is informed of past warnings before making tool decisions this turn.
@@ -1712,7 +1713,7 @@ export class MessageProcessor {
         });
         guidanceContent = `[EE Session Guidance — avoid these patterns when using tools]\n${lines.join("\n")}`;
       }
-      refreshSessionGuidance(deps.messages, deps.messageSeqs, guidanceContent);
+      refreshSessionGuidance(deps.conversation, guidanceContent);
 
       // Fix 3: inject pending recall-feedback nudge as a system message the
       // model can actually see. Previously recall reminders were yield-content
@@ -1747,7 +1748,7 @@ export class MessageProcessor {
       } catch (err) {
         logger.file("debug", "orchestrator", "Recall feedback reminder unavailable", { error: String(err) });
       }
-      refreshRecallNag(deps.messages, deps.messageSeqs, recallContent);
+      refreshRecallNag(deps.conversation, recallContent);
 
       const provider = turnProvider;
       const subagents = loadValidSubAgents();

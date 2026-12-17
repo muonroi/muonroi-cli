@@ -201,7 +201,7 @@ describe("Agent: /ideal status and abort after a restart", () => {
       (await drain(a.runProductLoopV1({ subcommand: "status", flags: { doneThreshold: 90 } }) as never))[0]!.content,
     ).toContain(`Goal: ${GOAL}`);
     // startNewSession reuses an empty untitled session, so give the run's session content first.
-    (a as any).messages = [{ role: "user", content: "hello" }];
+    a.getConversationForTest().replaceAll([{ role: "user", content: "hello" }]);
     a.startNewSession();
     expect(a.getSessionId()).not.toBe(idA);
     const afterNew = await drain(a.runProductLoopV1({ subcommand: "status", flags: { doneThreshold: 90 } }) as never);

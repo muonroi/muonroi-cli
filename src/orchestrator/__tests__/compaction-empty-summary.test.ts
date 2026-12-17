@@ -87,8 +87,10 @@ function makeAgent() {
     out.push({ role: "user", content: `Question ${i}: ${"detail ".repeat(2000)}` });
     out.push({ role: "assistant", content: `Answer ${i}: ${"context ".repeat(2000)}` });
   }
-  a.messages = out;
-  a.messageSeqs = out.map((_, i) => i + 1);
+  a.getConversationForTest().restore(
+    out,
+    out.map((_, i) => i + 1),
+  );
   return { agent, a };
 }
 
@@ -182,8 +184,10 @@ describe("compactForContext rejects unusable summaries through the existing fall
       out.push({ role: "user", content: `Question ${i}: ${"detail ".repeat(2000)}` });
       out.push({ role: "assistant", content: `Answer ${i}: ${"context ".repeat(2000)}` });
     }
-    a.messages = out;
-    a.messageSeqs = out.map((_, i) => i + 1);
+    a.getConversationForTest().restore(
+      out,
+      out.map((_, i) => i + 1),
+    );
     await a.compactForContext(
       "deepseek",
       "You are a helpful assistant.",

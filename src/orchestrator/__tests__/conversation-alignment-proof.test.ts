@@ -1,18 +1,19 @@
 /**
- * Proof tests for the suspected `messages` / `messageSeqs` misalignment sites
- * (D-list in tool-engine.ts and `deps.setMessages`, see
+ * Proof tests for the suspected message/seq misalignment sites (D-list in
+ * tool-engine.ts and `deps.setMessages`, see
  * docs/superpowers/specs/2026-12-17-conversation-state-design.md).
  *
  * Each site runs ONE real turn in `beforeAll` (real SQLite, mocked model) and is
  * checked by two tests:
  *  - "reaches the site": evidence that the trigger really fired (a normal test,
  *    so a scenario that silently stops reaching the site turns red);
- *  - the alignment check: `it.fails` where the misalignment was observed on the
- *    current code (proven bug), plain `it` where the site is harmless today (guard).
+ *  - the alignment check. The four proven misalignments (2143, 4096, 4267, 5354)
+ *    were `it.fails` until ConversationState routed those writes through
+ *    `append(m, null)`; they are plain `it` now.
  *
- * Set ALIGNMENT_PROOF_STRICT=1 to run the `it.fails` checks as plain tests and see
- * the real failure output. When a fix lands, its `it.fails` starts failing: flip it
- * to `it`.
+ * `it.fails` remains only for a proven bug that is not fixed yet (SAMR phase-1
+ * history loss, backlog). Set ALIGNMENT_PROOF_STRICT=1 to run it as a plain test
+ * and see the real failure output.
  *
  * Sites not covered here (see the task report for the evidence):
  *  - tool-engine.ts:4526/4563 (convene graft): unreachable from an Agent turn. Both
@@ -65,7 +66,7 @@ vi.mock("../../providers/vision-proxy.js", async (original) => ({
   },
 }));
 
-/** Proven misalignment on the current code (observed failing, output in the task report). */
+/** Proven bug, not fixed yet (observed failing, output in the task report). */
 const STRICT = process.env.ALIGNMENT_PROOF_STRICT === "1";
 const provenBug = STRICT ? it : it.fails;
 
@@ -127,20 +128,6 @@ async function turn(opts: Parameters<typeof createHarness>[0], message = "please
   }
 }
 
-/**
- * The alignment check of a proven bug, pinned to its observed failure mode.
- * `it.fails` passes on ANY throw, so an unrelated error would look like the known
- * bug. Here the check only runs (and throws) when the arrays differ by exactly the
- * observed count of seq-less pushes; any other shape (bug fixed, or a different
- * bug) returns normally, so `it.fails` turns red and forces a look.
- * In ALIGNMENT_PROOF_STRICT mode it always runs, to show the real output.
- */
-function expectProvenMisalignment(h: Harness, missingSeqs: number): void {
-  const { messages, messageSeqs } = internals(h.agent);
-  if (!STRICT && messages.length - messageSeqs.length !== missingSeqs) return;
-  expectAligned(h.agent);
-}
-
 const retryEvents = (h: Harness) => interactionEvents(h.agent).filter((e) => e.type === "stream_retry");
 
 describe("D-list tool-engine.ts:2143 — pattern-loop warning", () => {
@@ -153,9 +140,8 @@ describe("D-list tool-engine.ts:2143 — pattern-loop warning", () => {
     );
     expect(warning, describeArrays(s.h!.agent)).toBeDefined();
   });
-  provenBug("keeps messages and messageSeqs aligned", () => {
-    // Observed: 1 message(s) pushed without a seq.
-    expectProvenMisalignment(s.h!, 1);
+  it("keeps messages and seqs aligned (was 1 message pushed without a seq)", () => {
+    expectAligned(s.h!.agent);
   });
 });
 
@@ -167,9 +153,8 @@ describe("D-list tool-engine.ts:4096 — error-part continuation graft", () => {
     );
     expect(resumed, JSON.stringify(interactionEvents(s.h!.agent))).toHaveLength(1);
   });
-  provenBug("keeps messages and messageSeqs aligned", () => {
-    // Observed: 2 message(s) pushed without a seq.
-    expectProvenMisalignment(s.h!, 2);
+  it("keeps messages and seqs aligned (was 2 messages pushed without a seq)", () => {
+    expectAligned(s.h!.agent);
   });
 });
 
@@ -185,9 +170,8 @@ describe("D-list tool-engine.ts:4267 — mid-loop stall continuation graft", () 
     const resumed = retryEvents(s.h!).filter((e) => e.meta.includes("no byte on inter-step request"));
     expect(resumed, JSON.stringify(interactionEvents(s.h!.agent))).toHaveLength(1);
   });
-  provenBug("keeps messages and messageSeqs aligned", () => {
-    // Observed: 2 message(s) pushed without a seq.
-    expectProvenMisalignment(s.h!, 2);
+  it("keeps messages and seqs aligned (was 2 messages pushed without a seq)", () => {
+    expectAligned(s.h!.agent);
   });
 });
 
@@ -208,7 +192,7 @@ describe("D-list tool-engine.ts:4590 — SAMR phase-1 graft", () => {
     const models = new Set(calls.map((e) => e.model));
     expect(models.size, JSON.stringify(calls.map((e) => e.model))).toBeGreaterThanOrEqual(2);
   });
-  it("keeps messages and messageSeqs aligned", () => {
+  it("keeps messages and seqs aligned", () => {
     expectAligned(s.h!.agent);
   });
   // Concern C3: `phase1Response.messages.slice(deps.messages.length)` slices the
@@ -232,9 +216,8 @@ describe("D-list tool-engine.ts:5354 — text-tool re-steer", () => {
   it("reaches the site", () => {
     expect(interactionEvents(s.h!.agent).filter((e) => e.type === "text_tool_resteer")).toHaveLength(1);
   });
-  provenBug("keeps messages and messageSeqs aligned", () => {
-    // Observed: 1 message(s) pushed without a seq.
-    expectProvenMisalignment(s.h!, 1);
+  it("keeps messages and seqs aligned (was 1 message pushed without a seq)", () => {
+    expectAligned(s.h!.agent);
   });
 });
 
@@ -279,10 +262,10 @@ describe("deps.setMessages (orchestrator.ts:6477) — vision-unavailable strip r
     });
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
   });
-  // Design decision (ruling R6, still to be confirmed in the migration): the seq
-  // identifies the PERSISTED ORIGINAL. The in-memory rewrite is model-facing only,
-  // so the row keeps the pre-rewrite message and the seq stays on its index.
-  it("R6 (pending design decision): seqs stay per-index and each row keeps the persisted original", () => {
+  // Ruling R6: the seq identifies the PERSISTED ORIGINAL. The in-memory rewrite is
+  // model-facing only, so the row keeps the pre-rewrite message and the seq stays
+  // on its index.
+  it("R6: seqs stay per-index and each row keeps the persisted original", () => {
     const { messages, messageSeqs } = internals(s.h!.agent);
     const rows = new Map(persistedRows(s.h!.agent).map((r) => [r.seq, r]));
     expect(originals.length).toBe(2);
@@ -290,7 +273,11 @@ describe("deps.setMessages (orchestrator.ts:6477) — vision-unavailable strip r
       const seq = messageSeqs[i];
       expect(seq, `index ${i} keeps its seq`).toEqual(expect.any(Number));
       expect(JSON.parse(rows.get(seq!)!.message_json), `row ${seq} is the original`).toEqual(original);
-      expect(JSON.stringify(messages[i]), `index ${i} is the rewritten view`).not.toBe(JSON.stringify(original));
     });
+    // Only the user message carried the image, so only it is certain to be rewritten.
+    expect(originals[0]!.role).toBe("user");
+    expect(JSON.stringify(messages[0]), "index 0 (the image message) is the rewritten view").not.toBe(
+      JSON.stringify(originals[0]),
+    );
   });
 });

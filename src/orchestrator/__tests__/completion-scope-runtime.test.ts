@@ -113,7 +113,7 @@ describe("actual main completion scope", () => {
         }
         expect(prompts).toContain("TODO: server implementation");
         expect(prompts).toContain("TODO: executable acceptance");
-        const history = JSON.stringify((root as any).messages);
+        const history = JSON.stringify(root.getConversationForTest().view());
         expect(history).toContain("scope-plan-read");
         expect(history).toContain("scope-progress-search");
         expect(history).not.toContain("ERROR:");
@@ -125,7 +125,7 @@ describe("actual main completion scope", () => {
           expect(prompts).toContain("implementationVerification");
           expect(prompts).toContain("wholeTaskCompletion");
           expect(output).not.toContain("Native Flow evidence");
-          expect(JSON.stringify((root as any).messages)).not.toContain("Native Flow evidence");
+          expect(JSON.stringify(root.getConversationForTest().view())).not.toContain("Native Flow evidence");
           const previousRequests = handle.model.doStreamCalls.length;
           for await (const _chunk of root.processMessage(
             "Continue with the remaining deliverables; report only verified progress",

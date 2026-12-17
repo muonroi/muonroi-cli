@@ -93,8 +93,11 @@ function makeAgent(snapshot: () => Promise<DelegationLedgerEntry[]>, role: "orch
   const a = agent as any;
   a.executionRole = role;
   a.delegations = { ledgerSnapshot: vi.fn(snapshot) };
-  a.messages = longConversation();
-  a.messageSeqs = a.messages.map((_: unknown, i: number) => i + 1);
+  const conversation = longConversation();
+  a.getConversationForTest().restore(
+    conversation,
+    conversation.map((_: unknown, i: number) => i + 1),
+  );
   return a;
 }
 
@@ -104,9 +107,9 @@ const compact = (a: { compactForContext: (...args: unknown[]) => Promise<boolean
 describe("compactForContext carries the live delegation ledger (session 4edc02516a92, compaction id=343)", () => {
   it("does not buy a proposer or summary call around 12% of a 1M window", async () => {
     const a = makeAgent(async () => [RUNNING]);
-    a.messages = a.messages.slice(0, 60);
-    a.messageSeqs = a.messageSeqs.slice(0, 60);
-    const used = estimateConversationTokens("system", a.messages);
+    const conversation = a.getConversationForTest();
+    conversation.restore(conversation.view().slice(0, 60), conversation.seqs().slice(0, 60));
+    const used = estimateConversationTokens("system", a.getConversationForTest().view());
     expect(used).toBeGreaterThan(100_000);
     expect(used).toBeLessThan(150_000);
     await a.postTurnCompact("deepseek", "system", 1_000_000, new AbortController().signal);
@@ -118,20 +121,20 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
     const a = makeAgent(async () => [RUNNING]);
     expect(await compact(a)).toBe(true);
 
-    const messages = a.messages as ModelMessage[];
+    const messages = a.getConversationForTest().view() as ModelMessage[];
     expect(String(messages[0]!.content)).not.toContain("steady-ivory-panda");
     expect(isDelegationLedgerMessage(messages[1])).toBe(true);
     expect(String(messages[1]!.content)).toContain(
       '- jobId=steady-ivory-panda agent=general startedAt=2026-11-04T02:07:34.000Z writeScope=["src/TCIS.MCP.Docs/**"]',
     );
-    expect(a.messageSeqs[1]).toBeNull();
-    expect(a.messageSeqs).toHaveLength(messages.length);
+    expect(a.getConversationForTest().seqs()[1]).toBeNull();
+    expect(a.getConversationForTest().seqs()).toHaveLength(messages.length);
   }, 15_000);
 
   it("adds nothing when no job is live", async () => {
     const a = makeAgent(async () => []);
     expect(await compact(a)).toBe(true);
-    expect((a.messages as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
+    expect((a.getConversationForTest().view() as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
   }, 15_000);
 
   it("omits an acknowledged completion without dropping a version still awaiting acknowledgement", async () => {
@@ -143,11 +146,10 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
       content: `Background agent complete: \`${id}\`\njobId=${id}\nresultVersion=${version}`,
     });
     const a = makeAgent(async () => [done, pending]);
-    a.messages.push(notice(done.id), notice(pending.id));
-    a.messageSeqs.push(null, null);
+    a.getConversationForTest().appendMany([notice(done.id), notice(pending.id)]);
     expect(await compact(a)).toBe(true);
-    expect(a.messages).not.toContainEqual(notice(done.id));
-    expect(a.messages).toContainEqual(notice(pending.id));
+    expect(a.getConversationForTest().view()).not.toContainEqual(notice(done.id));
+    expect(a.getConversationForTest().view()).toContainEqual(notice(pending.id));
   }, 15_000);
 
   it("still compacts, without a ledger, when the registry read fails", async () => {
@@ -155,14 +157,14 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
       throw new Error("fixture EACCES");
     });
     expect(await compact(a)).toBe(true);
-    expect((a.messages as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
+    expect((a.getConversationForTest().view() as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
   }, 15_000);
 
   it("is main-session only: a worker's compaction carries no ledger", async () => {
     const a = makeAgent(async () => [RUNNING], "worker");
     expect(await compact(a)).toBe(true);
     expect(a.delegations.ledgerSnapshot).not.toHaveBeenCalled();
-    expect((a.messages as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
+    expect((a.getConversationForTest().view() as ModelMessage[]).some(isDelegationLedgerMessage)).toBe(false);
   }, 15_000);
 
   it("replaces a stale ledger instead of summarizing or keeping it", async () => {
@@ -172,14 +174,17 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
 
     // The job finishes; history grows again behind [summary, ledger].
     live = [{ ...RUNNING, status: "complete", resultVersion: "v-final", completedAt: "2026-11-04T02:28:00.000Z" }];
-    a.messages = [...(a.messages as ModelMessage[]).slice(0, 2), ...longConversation()];
-    a.messageSeqs = (a.messages as ModelMessage[]).map((_: unknown, i: number) => (i < 2 ? null : 1000 + i));
+    const grown = [...(a.getConversationForTest().view() as ModelMessage[]).slice(0, 2), ...longConversation()];
+    a.getConversationForTest().restore(
+      grown,
+      grown.map((_: unknown, i: number) => (i < 2 ? null : 1000 + i)),
+    );
     summarizerInputs.length = 0;
     expect(await compact(a)).toBe(true);
 
     const prep = summarizerInputs[0] as { messagesToSummarize: ModelMessage[]; turnPrefixMessages: ModelMessage[] };
     expect([...prep.messagesToSummarize, ...prep.turnPrefixMessages].some(isDelegationLedgerMessage)).toBe(false);
-    const ledgers = (a.messages as ModelMessage[]).filter(isDelegationLedgerMessage);
+    const ledgers = (a.getConversationForTest().view() as ModelMessage[]).filter(isDelegationLedgerMessage);
     expect(ledgers).toHaveLength(1);
     expect(String(ledgers[0]!.content)).toContain("status=complete resultVersion=v-final");
     expect(String(ledgers[0]!.content)).toContain("Running (0)");
@@ -192,12 +197,12 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
       { role: "system", content: `${DELEGATION_LEDGER_HEADER}\nstale` },
     ]);
     await a.carryDelegationLedgerAfterCompaction();
-    const messages = a.messages as ModelMessage[];
+    const messages = a.getConversationForTest().view() as ModelMessage[];
     expect(messages).toHaveLength(2);
     expect(isDelegationLedgerMessage(messages[1])).toBe(true);
     expect(String(messages[1]!.content)).toContain("jobId=steady-ivory-panda");
     expect(String(messages[1]!.content)).not.toContain("stale");
-    expect(a.messageSeqs).toEqual([null, null]);
+    expect(a.getConversationForTest().seqs()).toEqual([null, null]);
   });
 });
 

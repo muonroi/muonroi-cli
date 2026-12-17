@@ -135,7 +135,7 @@ describe("delegation ledger is regenerated on --session resume (0ce416b0 gap, se
       '- jobId=steady-ivory-panda agent=general startedAt=2026-11-04T02:07:34.000Z writeScope=["src/TCIS.MCP.Docs/**"]',
     );
     // Message region (never persisted), seqs kept in lockstep.
-    const seqs = (agent as unknown as { messageSeqs: Array<number | null> }).messageSeqs;
+    const seqs = agent.getConversationForTest().seqs();
     expect(seqs[0]).toBeNull();
     expect(seqs).toHaveLength(messages.length);
     expect(messages.slice(1).map((m) => m.content)).toEqual([

@@ -110,7 +110,8 @@ let helperReadObservation: { deliveredVersion?: string; ackChannel?: boolean } =
 vi.mock("../message-processor.js", () => ({
   MessageProcessor: class {
     private deps: {
-      messages: unknown[];
+      messages: readonly unknown[];
+      conversation: { appendMany(messages: never[]): void };
       session?: { id: string };
       reportTurnToolLoad?: (n: number) => void;
       modelId?: string;
@@ -120,7 +121,8 @@ vi.mock("../message-processor.js", () => ({
       acknowledgeDelegation?: (id: string, version: string) => Promise<{ success: boolean }>;
     };
     constructor(deps: {
-      messages: unknown[];
+      messages: readonly unknown[];
+      conversation: { appendMany(messages: never[]): void };
       session?: { id: string };
       reportTurnToolLoad?: (n: number) => void;
       modelId?: string;
@@ -147,7 +149,7 @@ vi.mock("../message-processor.js", () => ({
       if (this.deps.messages.some((m: any) => m.role === "system" && String(m.content).startsWith("[Helper receipt"))) {
         const answer = { role: "assistant", content: "MAIN accepted the evidence and produced the final answer" };
         appendMessages(this.deps.session!.id, [answer] as never);
-        this.deps.messages.push(answer);
+        this.deps.conversation.appendMany([answer] as never[]);
         yield { type: "content", content: answer.content };
         yield { type: "done" };
         return;
@@ -193,7 +195,7 @@ vi.mock("../message-processor.js", () => ({
           { role: "assistant", content: "Worker evidence returned to main for acceptance." },
         ];
         appendMessages(this.deps.session!.id, output as never);
-        this.deps.messages.push(...output);
+        this.deps.conversation.appendMany(output as never[]);
         if (fixture.abortAfterRead) this.deps.getAbortController?.()?.abort();
         yield { type: "done" };
         return;
@@ -212,12 +214,12 @@ vi.mock("../message-processor.js", () => ({
         ] as never);
       }
       // In-memory working set the salvage step reads: clutter + final outcome.
-      this.deps.messages.push(
+      this.deps.conversation.appendMany([
         { role: "assistant", content: "intermediate analysis step" },
         { role: "tool", content: CLUTTER },
         { role: "assistant", content: FINAL_OUTCOME },
         { role: "tool", content: "final tool result (small)" },
-      );
+      ] as never[]);
       yield { type: "content", content: "done" };
     }
   },
@@ -769,7 +771,7 @@ describe("sub-session SPAWN on real SQLite — labeling + absorption + parent le
       /* drain */
     }
     expect(capturedTurnModelIds).toHaveLength(2);
-    expect(JSON.stringify((agent as any).messages)).toContain("Status: failed");
+    expect(JSON.stringify(agent.getConversationForTest().view())).toContain("Status: failed");
     expect((agent as any).abortController).toBeNull();
   });
 
@@ -1641,8 +1643,10 @@ describe("sub-session resume vs. fork — round 4 (G9)", () => {
     });
     const a = agent as any;
     if (carried) {
-      a.messages.push({ role: "system", content: `${DELEGATION_LEDGER_HEADER}\nstale pre-fork snapshot` });
-      a.messageSeqs.push(null);
+      a.getConversationForTest().append(
+        { role: "system", content: `${DELEGATION_LEDGER_HEADER}\nstale pre-fork snapshot` },
+        null,
+      );
     }
     for await (const _ of agent.processMessage("Collect runtime evidence for main")) {
       /* drain */

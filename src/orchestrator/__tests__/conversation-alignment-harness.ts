@@ -1,11 +1,11 @@
 /**
  * Shared harness for the message/seq alignment characterization tests.
  *
- * `Agent` keeps `messages` and `messageSeqs` as two parallel arrays. These
- * helpers drive REAL `processMessage` turns (real SQLite under a temp HOME, a
- * mocked language model) and then check that the two arrays still line up:
- * same length, and every non-null seq names a persisted row that holds that
- * exact message. Pattern: user-write-ahead-failure.test.ts.
+ * `Agent` keeps its messages and their SQLite seqs in one `ConversationState`.
+ * These helpers drive REAL `processMessage` turns (real SQLite under a temp
+ * HOME, a mocked language model) and then check that both still line up: same
+ * length, and every non-null seq names a persisted row that holds that exact
+ * message. Pattern: user-write-ahead-failure.test.ts.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,12 +21,14 @@ import { Agent } from "../orchestrator.js";
 export type StreamChunk = { type: string; content?: string };
 
 interface AgentInternals {
-  messages: ModelMessage[];
-  messageSeqs: Array<number | null>;
+  messages: ReadonlyArray<ModelMessage>;
+  messageSeqs: ReadonlyArray<number | null>;
 }
 
+/** The agent's conversation read now: messages and seqs as two read-only arrays. */
 export function internals(agent: Agent): AgentInternals {
-  return agent as unknown as AgentInternals;
+  const conversation = agent.getConversationForTest();
+  return { messages: conversation.view(), messageSeqs: conversation.seqs() };
 }
 
 /** First non-Claude catalog model that matches `filter` (never a hardcoded id). */
@@ -65,7 +67,7 @@ const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
  * fetches; the catalog fixture server and the dead EE URL are on 127.0.0.1. A real
  * provider call from a test (the vision proxy did this once) fails loudly instead.
  */
-function blockRemoteFetch(): void {
+export function blockRemoteFetch(): void {
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

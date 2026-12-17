@@ -98,9 +98,7 @@ it.each([
       },
       { role: "assistant", content: `Closed historical task ${n}` },
     );
-  const state = agent as unknown as { messages: ModelMessage[]; messageSeqs: number[] };
-  state.messages = source;
-  state.messageSeqs = appendMessages(agent.getSessionId()!, source);
+  agent.getConversationForTest().restore(source, appendMessages(agent.getSessionId()!, source));
   try {
     for await (const chunk of agent.processMessage("Inspect eligible models and summarize this completed audit"))
       expect(chunk.type).not.toBe("error");
@@ -121,7 +119,8 @@ it.each([
       step.splice(1, 0, ...textOnlyStream(directive).slice(1, -1));
       streams.splice(2, 1, step, textOnlyStream("PRESERVATION_DONE"));
     }
-    if (scenario === "invalidate") state.messages[0] = { role: "user", content: "Changed historical request" };
+    if (scenario === "invalidate")
+      agent.getConversationForTest().replaceAt(0, { role: "user", content: "Changed historical request" });
     for await (const chunk of agent.processMessage("Continue coordinating the completed audit"))
       expect(chunk.type).not.toBe("error");
     const calls = handle.model.doStreamCalls.filter((call) => call.tools?.some((t) => t.name === "worker_models"));
@@ -148,7 +147,7 @@ it.each([
         JSON.stringify({ rawChars, compactChars, nextChars, stablePrefixMessages: boundary }),
       );
     expect(JSON.stringify(loadRawTranscript(agent.getSessionId()!))).toContain("HISTORICAL_PAYLOAD_0");
-    expect(JSON.stringify(state.messages)).toContain("HISTORICAL_PAYLOAD_0");
+    expect(JSON.stringify(agent.getConversationForTest().view())).toContain("HISTORICAL_PAYLOAD_0");
   } finally {
     await agent.cleanup();
     handle.uninstall();

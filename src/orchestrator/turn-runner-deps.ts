@@ -39,8 +39,11 @@ export interface TurnRunnerDepsBase {
   readonly hasWakePoll?: boolean;
   readonly reasoningEffort?: import("../types/index").ReasoningEffort;
   // ---- Read-only state references ---------------------------------------
-  /** Live messages array (mutated by push). */
-  readonly messages: ModelMessage[];
+  /**
+   * The conversation's current messages, read-only. Read it at use time: the
+   * array is a frozen view that a later write replaces, never updates.
+   */
+  readonly messages: ReadonlyArray<ModelMessage>;
   getContextProtection?(): Promise<import("./working-context.js").ContextProtection>;
   readonly bash: BashTool;
   readonly mode: AgentMode;

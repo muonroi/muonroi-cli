@@ -108,8 +108,11 @@ function makeAgent() {
   });
   // biome-ignore lint/suspicious/noExplicitAny: reaching private state directly is the pragmatic seam for this test
   const a = agent as any;
-  a.messages = makeLongConversation();
-  a.messageSeqs = a.messages.map((_: unknown, i: number) => i + 1);
+  const conversation = makeLongConversation();
+  a.getConversationForTest().restore(
+    conversation,
+    conversation.map((_: unknown, i: number) => i + 1),
+  );
   return { agent, a };
 }
 
@@ -158,7 +161,7 @@ describe("Agent.compactForContext — round 10 (G8 HIGH A): a persistent summari
     // this fix prevents. this.messages is now [stub, ...keptMessages], far
     // shorter than the 120-message conversation compactForContext started
     // with.
-    expect(a.messages.length).toBeLessThan(120);
+    expect(a.getConversationForTest().view().length).toBeLessThan(120);
   }, 15_000);
 
   it("no per-turn doomed call after the first: a SECOND compaction attempt this session does not re-invoke either cooling-down model", async () => {
@@ -171,8 +174,11 @@ describe("Agent.compactForContext — round 10 (G8 HIGH A): a persistent summari
 
     // Rebuild a long conversation again (compaction shrank it) so the second
     // attempt has real work to do, not an early !preparation bail-out.
-    a.messages = makeLongConversation();
-    a.messageSeqs = a.messages.map((_: unknown, i: number) => i + 1);
+    const again = makeLongConversation();
+    a.getConversationForTest().restore(
+      again,
+      again.map((_: unknown, i: number) => i + 1),
+    );
 
     const second = await runCompaction(a);
 

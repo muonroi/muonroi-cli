@@ -121,8 +121,7 @@ async function fixture(archiveHistory = true) {
       ],
     },
   );
-  a.messages = source;
-  a.messageSeqs = appendMessages(agent.getSessionId()!, source);
+  a.getConversationForTest().restore(source, appendMessages(agent.getSessionId()!, source));
   return { agent, a, source, receipt };
 }
 
@@ -163,7 +162,12 @@ describe("pruning before narrative compaction", () => {
       expect(checkpoint).toContain("report:findings.json");
       const first = source[0]!.content;
       const original = `[Original user request — verbatim historical text]\n${first}`;
-      expect(a.messages.filter((message: ModelMessage) => message.content === original)).toHaveLength(1);
+      expect(
+        a
+          .getConversationForTest()
+          .view()
+          .filter((message: ModelMessage) => message.content === original),
+      ).toHaveLength(1);
       closeDatabase();
       const reloaded = loadTranscriptState(id);
       expect(reloaded.messages.filter((message) => message.content === original)).toHaveLength(1);
@@ -192,7 +196,7 @@ describe("pruning before narrative compaction", () => {
     });
     vi.spyOn(a, "getCompactionSettings").mockReturnValue({ reserveTokens: 1000, keepRecentTokens: 200 });
     const compact = vi.spyOn(a, "compactForContext");
-    if (protectedHistory) for (const seq of a.messageSeqs) a._pinnedSeqs.add(seq);
+    if (protectedHistory) for (const seq of a.getConversationForTest().seqs()) a._pinnedSeqs.add(seq);
     const handle = installMockModel({
       fixture: { autoClassify: true, stream: textOnlyStream("RECOVERED_CONTEXT_FINAL") },
     });
@@ -270,8 +274,8 @@ describe("pruning before narrative compaction", () => {
         true,
       );
       expect(captured.summary).toHaveBeenCalledOnce();
-      expect(JSON.stringify(a.messages)).toContain("CURRENT_TASK");
-      expect(JSON.stringify(a.messages)).toContain("UNRESOLVED_CURRENT_FAILURE");
+      expect(JSON.stringify(a.getConversationForTest().view())).toContain("CURRENT_TASK");
+      expect(JSON.stringify(a.getConversationForTest().view())).toContain("UNRESOLVED_CURRENT_FAILURE");
     } finally {
       await agent.cleanup();
     }
@@ -305,11 +309,11 @@ describe("pruning before narrative compaction", () => {
       expect(data.summaryModel).toBeNull(); // mechanical stub
       expect(data.budgetLevel).toBeGreaterThanOrEqual(1);
       expect(data.saved).toBeGreaterThan(data.tokensBefore / 2);
-      const after = JSON.stringify(a.messages);
+      const after = JSON.stringify(a.getConversationForTest().view());
       expect(after).toContain("Mechanical compaction");
       for (let i = 0; i < 12; i++) expect(after).toContain(`Closed task ${i}`); // protected turns still visible
       expect(after).toContain("CURRENT_TASK");
-      expect(a.messages.length).toBe(a.messageSeqs.length);
+      expect(a.getConversationForTest().view().length).toBe(a.getConversationForTest().seqs().length);
     } finally {
       __resetCompactionModelCooldownForTests();
       await agent.cleanup();
@@ -335,7 +339,7 @@ describe("pruning before narrative compaction", () => {
         { reserveTokens: 1000, keepRecentTokens: 400 },
         true,
       );
-      const liveTokens = estimateConversationTokens("system", a.messages);
+      const liveTokens = estimateConversationTokens("system", a.getConversationForTest().view());
       expect(liveTokens).toBeLessThan(rawTokens / 2);
 
       // What the row used to be: first_kept_seq at the earliest protected turn, so the
@@ -422,15 +426,17 @@ describe("pruning before narrative compaction", () => {
       ).toBe(true);
       expect(captured.proposer).not.toHaveBeenCalled();
       expect(captured.summary).not.toHaveBeenCalled();
-      expect(JSON.stringify(a.messages)).toBe(original);
+      expect(JSON.stringify(a.getConversationForTest().view())).toBe(original);
     } finally {
       await agent.cleanup();
     }
   });
   it("sends only the selected history to emergency summary and retains the owned working-set receipt", async () => {
     const { agent, a, receipt } = await fixture();
-    a.messages.push({ role: "assistant", content: `ACTIVE_LONG_EVIDENCE ${"current evidence ".repeat(3000)}` });
-    a.messageSeqs.push(a.messageSeqs.length + 1);
+    a.getConversationForTest().append(
+      { role: "assistant", content: `ACTIVE_LONG_EVIDENCE ${"current evidence ".repeat(3000)}` },
+      a.getConversationForTest().length + 1,
+    );
     try {
       await a.compactForContext(
         "fixture",
@@ -444,8 +450,10 @@ describe("pruning before narrative compaction", () => {
       const preparation = captured.summary.mock.calls[0]![1];
       expect(JSON.stringify(preparation)).not.toContain("STALE_TASK_");
       expect(JSON.stringify(preparation)).toContain("UNRESOLVED_CURRENT_FAILURE");
-      expect(new WorkingContext(agent.getSessionId()!, home, a.messages).snapshot()).toEqual(receipt);
-      expect(a.messages.length).toBe(a.messageSeqs.length);
+      expect(new WorkingContext(agent.getSessionId()!, home, a.getConversationForTest().view()).snapshot()).toEqual(
+        receipt,
+      );
+      expect(a.getConversationForTest().view().length).toBe(a.getConversationForTest().seqs().length);
       closeDatabase();
       const resumed = loadTranscriptState(agent.getSessionId()!);
       expect(new WorkingContext(agent.getSessionId()!, home, resumed.messages).snapshot()).toEqual(receipt);
@@ -480,7 +488,7 @@ describe("pruning before narrative compaction", () => {
     try {
       const protection = await a.getContextProtection();
       expect(protection.pendingJobIds).toEqual(["waiting-worker"]);
-      expect(protection.pinned).toContain(a.messages[0]);
+      expect(protection.pinned).toContain(a.getConversationForTest().view()[0]);
       vi.mocked(a.delegations.list).mockRejectedValue(new Error("fixture job store unavailable"));
       await a.compactForContext(
         "fixture",
@@ -492,7 +500,7 @@ describe("pruning before narrative compaction", () => {
       );
       expect(captured.proposer).not.toHaveBeenCalled();
       expect(captured.summary).not.toHaveBeenCalled();
-      expect(JSON.stringify(a.messages)).toContain("STALE_TASK_0");
+      expect(JSON.stringify(a.getConversationForTest().view())).toContain("STALE_TASK_0");
     } finally {
       await agent.cleanup();
     }

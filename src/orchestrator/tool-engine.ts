@@ -422,6 +422,7 @@ function logTelemetryFailure(event: string, err: unknown): void {
   });
 }
 
+import type { ConversationState } from "./conversation-state.js";
 import {
   combineAbortSignals,
   getFinishReason,
@@ -444,16 +445,16 @@ const _injectedGuidanceSha = new Map<string, string>();
 
 /**
  * Dependency surface the MessageProcessor needs to reach back into Agent
- * state without holding a circular reference. Properties expose array
- * references (mutating push() must affect the same array the Agent reads on
- * subsequent turns). Method callbacks delegate to Agent private methods.
+ * state without holding a circular reference. `messages` is a read-only view;
+ * writes go through `conversation` so messages and seqs stay aligned. Method
+ * callbacks delegate to Agent private methods.
  */
 export interface MessageProcessorDeps extends TurnRunnerDepsBase {
   readonly isSubSession?: boolean;
   // ---- Read/write state references --------------------------------------
   // (messages, bash, mode, maxToolRounds, schedules, sendTelegramFile inherited)
-  /** Live messageSeqs array (mutated by push; parallel to messages). */
-  readonly messageSeqs: Array<number | null>;
+  /** The conversation (messages + seqs). Every write goes through its methods. */
+  readonly conversation: ConversationState;
   /** Session bookkeeping. */
   readonly session: SessionInfo | null;
   readonly sessionStore: SessionStore | null;
@@ -985,6 +986,8 @@ export function selectRawToolSet(opts: {
 
 // Additional types
 export interface ToolEngineArgs {
+  /** Typed so a write to the read-only `deps.messages` view fails tsc; writes go through `deps.conversation`. */
+  deps: MessageProcessorDeps;
   [key: string]: any;
 }
 
@@ -1310,7 +1313,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
       try {
         const { getDatabase } = await import("../storage/db.js");
         const db = getDatabase();
-        const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(deps.session.id) as
+        // Session-less turns throw here, as before deps were typed (known; stability backlog).
+        const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(deps.session!.id) as
           | { parent_session_id: string | null }
           | undefined;
         const isSubSession = !!row?.parent_session_id;
@@ -1346,7 +1350,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           userMessage,
           messages: deps.messages as unknown[],
           cachedImageCount: listCachedImages().length,
-          priorTurnHadTools: (deps.messages as Array<{ role?: string }>).some((m) => m?.role === "tool"),
+          priorTurnHadTools: (deps.messages as ReadonlyArray<{ role?: string }>).some((m) => m?.role === "tool"),
         });
         const depthTier =
           (pilCtx as { modelDepthTier?: "quick" | "standard" | "heavy" | null }).modelDepthTier ??
@@ -1427,7 +1431,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // case. The 1.5K token saving for true greetings (no prior tool
         // history) is preserved.
         const turnCaps = getProviderCapabilities(requireRuntimeProvider(runtime));
-        const _priorTurnHadTools = (deps.messages as Array<{ role?: string }>).some((m) => m?.role === "tool");
+        const _priorTurnHadTools = (deps.messages as ReadonlyArray<{ role?: string }>).some((m) => m?.role === "tool");
         // Direct-answer mode: purely informational Q&A (no code changes).
         // Strip write tools (bash, edit_file, write_file) AND skip MCP;
         // only readonly tools remain (read_file, grep, ee_query, etc.).
@@ -1459,7 +1463,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // `.muonroi-cli/settings.json` `firstTurnTools: true`, mirroring
         // `isModelPinnedByProject()`'s pattern — instead of firing on the
         // mere presence of AGENTS.md/CLAUDE.md.
-        const _userTurnCount = (deps.messages as Array<{ role?: string }>).filter((m) => m?.role === "user").length;
+        const _userTurnCount = (deps.messages as ReadonlyArray<{ role?: string }>).filter(
+          (m) => m?.role === "user",
+        ).length;
         const _isFirstTurn = _userTurnCount <= 1;
         const _firstTurnToolsEnabled = _isFirstTurn && isFirstTurnToolsEnabledByProject();
         let rawToolSet: ToolSet =
@@ -2140,10 +2146,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               if (patternLoopInjectCount < 1) {
                 patternLoopInjectCount++;
                 patternLoopForceHalt = true;
-                deps.messages.push({
-                  role: "user",
-                  content: `[System Warning: You have called tool '${info.toolName}' ${info.count} times with similar arguments in this turn. If you are stuck in a loop, please re-evaluate your plan, change your approach, or explain the blocker. Do not repeat the same unsuccessful tool call.]`,
-                });
+                // Host-built, not persisted: seq null keeps the later seqs on their own messages.
+                deps.conversation.append(
+                  {
+                    role: "user",
+                    content: `[System Warning: You have called tool '${info.toolName}' ${info.count} times with similar arguments in this turn. If you are stuck in a loop, please re-evaluate your plan, change your approach, or explain the blocker. Do not repeat the same unsuccessful tool call.]`,
+                  },
+                  null,
+                );
                 return "stop";
               }
             }
@@ -4093,7 +4103,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     ) as { messages: ModelMessage[] };
                     const _gen = sanitizeModelMessages(scrubImagePayloadsInMessages(_resp.messages)) as ModelMessage[];
                     for (const _m of _gen) {
-                      deps.messages.push(_m);
+                      // Grafted, not persisted (persisting grafts: backlog): seq null keeps alignment.
+                      deps.conversation.append(_m, null);
                       _appended++;
                     }
                   } catch (respErr) {
@@ -4264,7 +4275,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     ) as { messages: ModelMessage[] };
                     const _gen = sanitizeModelMessages(scrubImagePayloadsInMessages(_resp.messages)) as ModelMessage[];
                     for (const _m of _gen) {
-                      deps.messages.push(_m);
+                      // Grafted, not persisted (persisting grafts: backlog): seq null keeps alignment.
+                      deps.conversation.append(_m, null);
                       _appended++;
                     }
                   } catch (respErr) {
@@ -4523,7 +4535,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   });
                 }
                 const guardNewMsgs = guardSpliced.slice(deps.messages.length);
-                for (const msg of guardNewMsgs) deps.messages.push(msg as ModelMessage);
+                for (const msg of guardNewMsgs) deps.conversation.append(msg as ModelMessage, null);
                 continue; // re-enter with the suggestion as the tool result
               }
               conveneRunsThisTurn++;
@@ -4560,7 +4572,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // into deps.messages, then restart the step so the model reads the
               // synthesis as the convene tool's result (SAMR restart precedent).
               const newMsgs = spliced.slice(deps.messages.length);
-              for (const msg of newMsgs) deps.messages.push(msg as ModelMessage);
+              for (const msg of newMsgs) deps.conversation.append(msg as ModelMessage, null);
               continue; // re-enter the loop with the spliced history
             }
           }
@@ -4587,7 +4599,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             const newMsgs = phase1Response.messages.slice(deps.messages.length);
             for (const msg of newMsgs) {
               if (msg.role === "assistant") {
-                deps.messages.push(msg);
+                deps.conversation.append(msg, null);
               }
             }
           } catch {
@@ -5127,17 +5139,19 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           emptyFinalRecoveries++;
           textToolReSteerCount++;
           emptyFinalSpentSteps += stepNumber + 1;
-          deps.messages.push({
-            role: "user",
-            content:
-              "[Final answer recovery] Your last attempt ended without a usable answer and its text-only synthesis emitted invalid tool markup. " +
-              "Continue the original request from the completed tool evidence above. Do not repeat completed actions. " +
-              "If further work is required, use the actual tool interface subject to its normal approvals; never write tool-call XML as text. " +
-              "Otherwise give the user the verified result and remaining blockers." +
-              suppressedMarkupIntent,
-          });
+          deps.conversation.append(
+            {
+              role: "user",
+              content:
+                "[Final answer recovery] Your last attempt ended without a usable answer and its text-only synthesis emitted invalid tool markup. " +
+                "Continue the original request from the completed tool evidence above. Do not repeat completed actions. " +
+                "If further work is required, use the actual tool interface subject to its normal approvals; never write tool-call XML as text. " +
+                "Otherwise give the user the verified result and remaining blockers." +
+                suppressedMarkupIntent,
+            },
+            null,
+          );
           suppressedMarkupIntent = "";
-          deps.messageSeqs.push(null);
           if (deps.session)
             logInteraction(deps.session.id, "final_answer_recovery", {
               model: turnModelId,
@@ -5303,8 +5317,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // finalize path appends a visible cut-off notice instead.
         if (_outputLimitAction === "continue" && streamOk && !signal.aborted) {
           outputLimitContinuations++;
-          deps.messages.push({ role: "user", content: buildOutputLimitContinuationPrompt(assistantText) });
-          deps.messageSeqs.push(null);
+          deps.conversation.append({ role: "user", content: buildOutputLimitContinuationPrompt(assistantText) }, null);
           if (deps.session) {
             try {
               logInteraction(deps.session.id, "output_limit", {
@@ -5351,10 +5364,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // Recover the model's INTENT from the leaked markup (DeepSeek-native
           // DSML carries the tool + args) so the corrective restates the exact
           // call — far more effective than a generic "use the tool" nudge.
-          deps.messages.push({
-            role: "user",
-            content: buildTextToolResteerMessage(_textToolCall.tool, assistantText),
-          });
+          // Host-built, not persisted: seq null keeps the next reply's seq on the next reply.
+          deps.conversation.append(
+            {
+              role: "user",
+              content: buildTextToolResteerMessage(_textToolCall.tool, assistantText),
+            },
+            null,
+          );
           if (deps.session) {
             try {
               logInteraction(deps.session.id, "text_tool_resteer", {
@@ -5395,10 +5412,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     .join(", ")})`,
               )
               .join("; ");
-            deps.messages.push({
-              role: "user",
-              content: `[DSML intent: ${_intentStr} — re-issue via the tool interface now.]`,
-            });
+            deps.conversation.append(
+              {
+                role: "user",
+                content: `[DSML intent: ${_intentStr} — re-issue via the tool interface now.]`,
+              },
+              null,
+            );
             await closeMcp?.().catch(() => {});
             continue;
           }

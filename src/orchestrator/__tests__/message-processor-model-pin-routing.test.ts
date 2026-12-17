@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConversationState } from "../conversation-state.js";
 
 const decideSpy = vi.fn(
   async (_prompt: string, _opts: { forcedModel?: string; routingMode?: string; forcedReason?: string }) => ({
@@ -49,11 +50,13 @@ describe("MessageProcessor — project model pin skips per-turn downgrade routin
     MessageProcessor = mpMod.MessageProcessor;
 
     makeDeps = (overrides = {}) => {
-      const messages: import("ai").ModelMessage[] = [];
+      const conversation = new ConversationState();
       let abortCtrl: AbortController | null = null;
       return {
-        messages,
-        messageSeqs: [],
+        get messages() {
+          return conversation.view();
+        },
+        conversation,
         session: null,
         sessionStore: null,
         bash: {

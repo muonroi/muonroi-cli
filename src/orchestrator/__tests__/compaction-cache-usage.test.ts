@@ -72,8 +72,10 @@ async function compact(): Promise<Agent> {
     out.push({ role: "user", content: `Question ${i}: ${"detail ".repeat(2000)}` });
     out.push({ role: "assistant", content: `Answer ${i}: ${"context ".repeat(2000)}` });
   }
-  a.messages = out;
-  a.messageSeqs = out.map((_, i) => i + 1);
+  a.getConversationForTest().restore(
+    out,
+    out.map((_, i) => i + 1),
+  );
   await a.compactForContext(
     "deepseek",
     "You are a helpful assistant.",

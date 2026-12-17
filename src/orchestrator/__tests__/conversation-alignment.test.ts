@@ -1,7 +1,7 @@
 /**
- * Characterization tests for the paths that keep `Agent.messages` and
- * `Agent.messageSeqs` aligned today. They must pass on the current code and
- * keep passing after the ConversationState refactor
+ * Characterization tests for the paths that keep the Agent's messages and their
+ * seqs aligned. Written against the pre-refactor parallel arrays; they keep
+ * passing on ConversationState
  * (docs/superpowers/specs/2026-12-17-conversation-state-design.md).
  *
  * Every test drives real `processMessage` turns on real SQLite with a mocked

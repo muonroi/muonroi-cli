@@ -153,9 +153,7 @@ async function runTurn(sticky: "default" | "off", opts: { recompactEveryStep?: b
       },
       { role: "assistant", content: `Closed historical task ${n}` },
     );
-  const state = agent as unknown as { messages: ModelMessage[]; messageSeqs: number[] };
-  state.messages = source;
-  state.messageSeqs = appendMessages(agent.getSessionId()!, source);
+  agent.getConversationForTest().restore(source, appendMessages(agent.getSessionId()!, source));
   try {
     for await (const chunk of agent.processMessage("Inspect eligible models twice and summarize"))
       expect(chunk.type).not.toBe("error");

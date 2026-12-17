@@ -1,5 +1,5 @@
 /**
- * Characterization: compaction keeps `messages` / `messageSeqs` aligned.
+ * Characterization: compaction keeps messages and their seqs aligned.
  *
  * Runs the real `Agent.compactForContext` against real SQLite (pattern:
  * compaction-shrink-reload.test.ts). Only the summarizer model call is mocked.
@@ -36,7 +36,7 @@ vi.mock("../compaction.js", async (importOriginal) => {
 
 import { __resetCompactionModelCooldownForTests } from "../compaction-model-cooldown.js";
 import { Agent } from "../orchestrator.js";
-import { expectAligned, internals } from "./conversation-alignment-harness.js";
+import { blockRemoteFetch, expectAligned, internals } from "./conversation-alignment-harness.js";
 
 let tmpHome: string;
 let prevHome: string | undefined;
@@ -48,6 +48,8 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  // Only the summarizer is mocked: any other path that reaches the network fails loudly.
+  blockRemoteFetch();
   __resetCompactionModelCooldownForTests();
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "conversation-alignment-compaction-"));
   prevHome = process.env.HOME;
@@ -64,6 +66,7 @@ afterEach(async () => {
   // Let the fire-and-forget EE writes land before the directory goes away.
   await new Promise((resolve) => setTimeout(resolve, 300));
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   closeDatabase();
   if (prevHome === undefined) delete process.env.HOME;
   else process.env.HOME = prevHome;
@@ -113,8 +116,7 @@ function seededAgent(turns: number, payloadWords: number): { agent: Agent; a: Co
   const conversation: ModelMessage[] = [];
   for (let i = 0; i < turns; i++) conversation.push(...turn(i, payloadWords));
   const seqs = appendMessages(a.session.id, conversation);
-  internals(agent).messages = [...conversation];
-  internals(agent).messageSeqs = [...seqs];
+  agent.getConversationForTest().restore([...conversation], [...seqs]);
   expectAligned(agent);
   return { agent, a, modelId };
 }

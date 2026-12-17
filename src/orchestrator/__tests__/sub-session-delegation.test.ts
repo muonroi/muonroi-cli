@@ -179,7 +179,7 @@ vi.mock("../message-processor.js", () => {
         this.deps = deps;
       }
       private appendOutput(...messages: any[]) {
-        this.deps.messages.push(...messages);
+        this.deps.conversation.appendMany(messages);
         // The real processor persists its output. Handoff now reads that
         // transcript by sequence number, rather than a mutable working array.
         if (this.deps.session?.id === "session-child") {
@@ -319,7 +319,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Clear initial messages
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("What is 2+2?");
     const chunks = [];
@@ -346,7 +346,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("Implement auth and write tests");
     const chunks = [];
@@ -367,13 +367,18 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     // It should NOT contain:
     // - intermediate assistant: "Intermediate assistant prompt analysis"
     // Tool previews remain bounded evidence; intermediate assistant prose is excluded.
-    expect((agent as any).messages).toHaveLength(3); // Parent history + helper receipt + main answer
-    expect((agent as any).messages[1].role).toBe("system");
-    expect((agent as any).messages[1].content).toContain("Sub-session final structured response");
-    expect((agent as any).messages[1].content).toContain("Final tool outcome (should be copied)");
-    expect((agent as any).messages[2]).toEqual({ role: "assistant", content: "Main accepted helper evidence" });
-    expect(JSON.stringify((agent as any).messages)).not.toContain("Intermediate assistant prompt analysis");
-    expect((agent as any).messages[1].content).toContain("Intermediate tool result");
+    expect(agent.getConversationForTest().view()).toHaveLength(3); // Parent history + helper receipt + main answer
+    expect(agent.getConversationForTest().view()[1].role).toBe("system");
+    expect(agent.getConversationForTest().view()[1].content).toContain("Sub-session final structured response");
+    expect(agent.getConversationForTest().view()[1].content).toContain("Final tool outcome (should be copied)");
+    expect(agent.getConversationForTest().view()[2]).toEqual({
+      role: "assistant",
+      content: "Main accepted helper evidence",
+    });
+    expect(JSON.stringify(agent.getConversationForTest().view())).not.toContain(
+      "Intermediate assistant prompt analysis",
+    );
+    expect(agent.getConversationForTest().view()[1].content).toContain("Intermediate tool result");
     expect(chunks.filter((c) => c.type === "done")).toHaveLength(1);
 
     // 4. Verify appendMessages was called to persist the absorbed turn in the parent
@@ -405,11 +410,15 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Post-compaction parent shape: summary followed by the kept raw tail.
-    (agent as any).messages = [
-      createCompactionSummaryMessage("PARENT SUMMARY"),
-      { role: "user", content: "KEPT TAIL: the PIL pipeline analysis to debate" },
-    ];
-    (agent as any).messageSeqs = [null, 42];
+    agent
+      .getConversationForTest()
+      .restore(
+        [
+          createCompactionSummaryMessage("PARENT SUMMARY"),
+          { role: "user", content: "KEPT TAIL: the PIL pipeline analysis to debate" },
+        ],
+        [null, 42],
+      );
 
     delete (globalThis as any).__capturedSeed;
     const generator = agent.processMessage("capture seed");
@@ -439,7 +448,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     // Run a turn that will crash
     let threw = false;
@@ -454,7 +463,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     }
 
     expect(threw).toBe(false); // Main receives a failed helper receipt and decides next steps.
-    expect(JSON.stringify((agent as any).messages)).toContain("Simulated MessageProcessor crash");
+    expect(JSON.stringify(agent.getConversationForTest().view())).toContain("Simulated MessageProcessor crash");
 
     // Verify parent session is restored even after crash
     expect(agent.getSessionId()).toBe("session-parent");
@@ -512,7 +521,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("Implement auth and write tests");
     const chunks = [];
@@ -543,12 +552,12 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
       executionRole: "infrastructure",
       session: "session-parent",
     });
-    (agent as any).messages = [{ role: "user", content: "Implement the approved migration plan" }];
+    agent.getConversationForTest().replaceAll([{ role: "user", content: "Implement the approved migration plan" }]);
     for await (const _chunk of agent.processMessage("continue")) {
       /* drain */
     }
     expect(agent.getSessionId()).toBe("session-parent");
-    expect(JSON.stringify((agent as any).messages)).toContain("Implement the approved migration plan");
+    expect(JSON.stringify(agent.getConversationForTest().view())).toContain("Implement the approved migration plan");
     expect(mockAppendCompaction).not.toHaveBeenCalled();
   });
 
@@ -565,7 +574,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
       session: "session-parent",
     });
 
-    (agent as any).messages = [{ role: "user", content: "Switch topics" }];
+    agent.getConversationForTest().replaceAll([{ role: "user", content: "Switch topics" }]);
 
     const generator = agent.processMessage("switch topic");
     const chunks = [];
@@ -593,7 +602,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
       session: "session-parent",
     });
 
-    (agent as any).messages = [{ role: "user", content: "A".repeat(250) }];
+    agent.getConversationForTest().replaceAll([{ role: "user", content: "A".repeat(250) }]);
 
     try {
       const generator = agent.processMessage("short message");
@@ -643,7 +652,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("Implement auth and write tests");
     const chunks = [];
@@ -709,7 +718,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("test consult");
     const chunks = [];
@@ -728,8 +737,8 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
 
     // The parent's final messages should have absorbed the assistant message which
     // contains the Advice streamed from the sub-session consult.
-    expect((agent as any).messages).toHaveLength(3); // Hello parent + absorbed assistant (advice) + absorbed tool
-    expect((agent as any).messages[1].content).toContain("Advice: ignored mock stream");
+    expect(agent.getConversationForTest().view()).toHaveLength(3); // Hello parent + absorbed assistant (advice) + absorbed tool
+    expect(agent.getConversationForTest().view()[1].content).toContain("Advice: ignored mock stream");
   });
 
   it("automatically retries transient errors in sub-session before succeeding", async () => {
@@ -746,7 +755,7 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     });
 
     // Start with empty messages in parent
-    (agent as any).messages = [];
+    agent.getConversationForTest().clear();
 
     const generator = agent.processMessage("trigger transient error");
     const chunks = [];
@@ -757,11 +766,13 @@ describe("Agent - Sub-Session Delegation & Absorption", () => {
     // Verify parent session is restored
     expect(agent.getSessionId()).toBe("session-parent");
 
-    console.log("TEST MESSAGES: ", JSON.stringify((agent as any).messages, null, 2));
+    console.log("TEST MESSAGES: ", JSON.stringify(agent.getConversationForTest().view(), null, 2));
 
     // The sub-session should have succeeded on the 3rd attempt and its output should be absorbed
-    expect((agent as any).messages).toHaveLength(3); // Hello parent + absorbed assistant (after retry) + absorbed tool
-    expect((agent as any).messages[1].content).toContain("Sub-session final structured response after retry");
+    expect(agent.getConversationForTest().view()).toHaveLength(3); // Hello parent + absorbed assistant (after retry) + absorbed tool
+    expect(agent.getConversationForTest().view()[1].content).toContain(
+      "Sub-session final structured response after retry",
+    );
 
     // Verify warning chunks were emitted
     const warningChunks = chunks.filter(

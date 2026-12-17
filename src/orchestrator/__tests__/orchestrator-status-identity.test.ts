@@ -3,6 +3,7 @@ import { loadCatalog, MODELS } from "../../models/registry.js";
 import { __resetStatusBarStoreForTests, statusBarStore } from "../../state/status-bar-store.js";
 import { recordUsageEvent } from "../../storage/index.js";
 import { appendCostLog } from "../../usage/cost-log.js";
+import { ConversationState } from "../conversation-state.js";
 import { selectOrchestratorModel } from "../orchestration-policy.js";
 import { Agent } from "../orchestrator.js";
 
@@ -45,7 +46,7 @@ describe("orchestrator status identity and usage attribution", () => {
       modelId: leader.id,
       providerId: leader.provider,
       session: { id: "fixture-owner" },
-      messageSeqs: [],
+      conversation: new ConversationState(),
     };
     statusBarStore.setState({ provider: leader.provider, model: leader.id });
     record.recordUsage.call(owner, { inputTokens: 100, outputTokens: 10 }, source, helper.id);

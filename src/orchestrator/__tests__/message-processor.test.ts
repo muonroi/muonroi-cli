@@ -13,6 +13,7 @@ import { loadCatalog } from "../../models/registry.js";
 import type { BashTool } from "../../tools/bash";
 import type { ProcessMessageObserver } from "../agent-options";
 import type { CompactionSettings } from "../compaction";
+import { ConversationState } from "../conversation-state.js";
 import type { CouncilManager } from "../council-manager.js";
 import {
   MessageProcessor,
@@ -50,13 +51,21 @@ function makeCouncilStub(extra: Partial<CouncilManager> = {}): CouncilManager {
   } as unknown as CouncilManager;
 }
 
-function makeDeps(overrides: Partial<MessageProcessorDeps> = {}): MessageProcessorDeps {
-  const messages: ModelMessage[] = [];
-  const messageSeqs: Array<number | null> = [];
+function makeDeps(
+  overrides: Partial<MessageProcessorDeps> & {
+    /** Prior history the conversation starts with (messages + their seqs). */
+    history?: { messages: ModelMessage[]; seqs: Array<number | null> };
+  } = {},
+): MessageProcessorDeps {
+  const { history, ...rest } = overrides;
+  const conversation = new ConversationState();
+  if (history) conversation.restore(history.messages, history.seqs);
   let abortCtrl: AbortController | null = null;
   return {
-    messages,
-    messageSeqs,
+    get messages() {
+      return conversation.view();
+    },
+    conversation,
     session: null,
     sessionStore: null,
     bash: makeBashStub(),
@@ -139,7 +148,7 @@ function makeDeps(overrides: Partial<MessageProcessorDeps> = {}): MessageProcess
     processMessageBatchTurn: async function* () {
       /* no-op */
     },
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -165,12 +174,14 @@ describe("MessageProcessor — DI surface invariants", () => {
     expect(processor).toBeInstanceOf(MessageProcessor);
   });
 
-  it("uses deps.messages as the mutable array reference (not a copy)", () => {
-    const messages: ModelMessage[] = [];
-    const deps = makeDeps({ messages });
-    // The same reference must be observable externally so Agent.messages
-    // mutations from inside run() surface to the host class.
-    expect(deps.messages).toBe(messages);
+  it("deps.messages is the conversation's current read-only view", () => {
+    const deps = makeDeps();
+    const message: ModelMessage = { role: "user", content: "hello" };
+    // Writes go through deps.conversation; deps.messages reads it at use time.
+    deps.conversation.append(message, 7);
+    expect(deps.messages).toEqual([message]);
+    expect(deps.messages[0]).toBe(message);
+    expect(Object.isFrozen(deps.messages)).toBe(true);
   });
 
   it("delegates to deps.processMessageBatchTurn when batchApi is true", async () => {
@@ -364,8 +375,7 @@ describe("MessageProcessor — DI surface invariants", () => {
     const messageSeqs: Array<number | null> = [null, 1, 2];
 
     const deps = makeDeps({
-      messages,
-      messageSeqs,
+      history: { messages, seqs: messageSeqs },
       batchApi: true,
       getSessionStartHookFired: () => false, // fresh process — resume re-fires the hook
       fireHook: async (input: unknown) => {
@@ -404,8 +414,10 @@ describe("MessageProcessor — DI surface invariants", () => {
     expect(taggedMessages).toHaveLength(1);
     expect(taggedMessages[0]?.content).toContain("=== NEW BRIEFING (resumed process) ===");
     expect(taggedMessages[0]?.content).not.toContain("OLD BRIEFING");
-    // messages/messageSeqs must stay parallel (same length, same indices).
-    expect(deps.messages.length).toBe(deps.messageSeqs.length);
+    // Seqs stay with their messages: the removal took the tagged message's seq with it.
+    expect(deps.conversation.seqs()).toHaveLength(deps.messages.length);
+    expect(deps.conversation.seqAt(deps.conversation.indexOf(priorUser))).toBe(1);
+    expect(deps.conversation.seqAt(deps.conversation.indexOf(priorAssistant))).toBe(2);
     // Prior unrelated history (not tagged) must survive untouched.
     expect(deps.messages).toContainEqual(priorUser);
     expect(deps.messages).toContainEqual(priorAssistant);
@@ -453,8 +465,7 @@ describe("MessageProcessor — DI surface invariants", () => {
     // Now resume: a fresh process rehydrates this post-compaction history
     // and re-fires the SessionStart hook.
     const deps = makeDeps({
-      messages: postCompactionMessages,
-      messageSeqs: postCompactionSeqs,
+      history: { messages: postCompactionMessages, seqs: postCompactionSeqs },
       batchApi: true,
       getSessionStartHookFired: () => false,
       fireHook: async (input: unknown) => {
