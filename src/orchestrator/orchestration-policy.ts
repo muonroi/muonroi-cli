@@ -1,6 +1,7 @@
 import { canServeTextRequests, getModelInfo, MODELS } from "../models/registry.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
+import { currentAccountRejections, type ModelRejection } from "../providers/model-rejections.js";
 import type { ProviderId } from "../providers/types.js";
 import type { ModelInfo, ReasoningEffort, TaskRequest } from "../types/index.js";
 import { logger } from "../utils/logger.js";
@@ -110,14 +111,30 @@ export function workerCostCeiling(
   return (m) => m.id === parent.id;
 }
 
-async function eligibleWorkerModels(currentProvider?: ProviderId, orchestratorModelId?: string): Promise<ModelInfo[]> {
+const rejectionKey = (provider: string, modelId: string) => `${provider}\0${modelId}`;
+
+/**
+ * Models this account's providers refused (persisted by recordModelRejection), for each
+ * provider under the credential kind it is used with now. Keyed by provider + model id.
+ */
+async function accountRejections(providers: Iterable<ProviderId>): Promise<Map<string, ModelRejection>> {
+  return new Map((await currentAccountRejections(providers)).map((e) => [rejectionKey(e.provider, e.modelId), e]));
+}
+
+async function eligibleWorkerModels(
+  currentProvider?: ProviderId,
+  orchestratorModelId?: string,
+  opts: { includeRejected?: boolean } = {},
+): Promise<ModelInfo[]> {
   const providers = await configuredWorkerProviders(currentProvider);
+  const rejected = opts.includeRejected ? new Map<string, ModelRejection>() : await accountRejections(providers);
   const candidates = MODELS.filter(
     (row) =>
       row.provider &&
       providers.has(row.provider as ProviderId) &&
       !isModelDisabled(row.id) &&
-      isWorkerModelEligible(row),
+      isWorkerModelEligible(row) &&
+      !rejected.has(rejectionKey(row.provider, row.id)),
   );
   const ceiling = workerCostCeiling(orchestratorModelId, candidates);
   return ceiling ? candidates.filter(ceiling) : candidates;
@@ -142,7 +159,12 @@ export async function hostWorkerModel(
 ): Promise<string> {
   const provider = getModelInfo(orchestratorModelId)?.provider as ProviderId | undefined;
   if (!provider) return orchestratorModelId;
-  const allowed = (await eligibleWorkerModels(provider, orchestratorModelId)).filter((m) => m.provider === provider);
+  // Persistently rejected models stay in the candidate list so they surface in `skipped` with
+  // their reason, exactly like the caller's own signals.
+  const allowed = (await eligibleWorkerModels(provider, orchestratorModelId, { includeRejected: true })).filter(
+    (m) => m.provider === provider,
+  );
+  const persisted = await accountRejections([provider]);
   allowed.sort(
     (a, b) =>
       Number(a.tierRouting === false) - Number(b.tierRouting === false) ||
@@ -152,7 +174,7 @@ export async function hostWorkerModel(
   );
   const candidates = allowed.length ? allowed.map((m) => m.id) : [orchestratorModelId];
   for (const id of candidates) {
-    const reason = entitlement?.unusableReason(id);
+    const reason = entitlement?.unusableReason(id) ?? persisted.get(rejectionKey(provider, id))?.reason;
     if (!reason) return id;
     entitlement?.skipped?.push({ modelId: id, reason });
   }
@@ -241,6 +263,14 @@ export async function validateWorkerSelection(
   if (!providers.has(model.provider as ProviderId)) {
     throw new Error(
       `worker_provider_unconfigured: authenticate provider "${model.provider}" before selecting "${model.id}".`,
+    );
+  }
+  const refused = (await accountRejections([model.provider as ProviderId])).get(
+    rejectionKey(model.provider!, model.id),
+  );
+  if (refused) {
+    throw new Error(
+      `worker_model_rejected: "${model.id}" was refused by ${refused.provider} for this account (${refused.reason}, at ${refused.at}). Choose another model from worker_models.`,
     );
   }
   const allowed = await eligibleWorkerModels(currentProvider, orchestratorModelId);

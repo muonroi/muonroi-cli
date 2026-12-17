@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asSchema } from "ai";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerTestProviderFactories } from "../__test-helpers__/catalog-fixtures.js";
 import { getModelInfo, loadCatalog, MODELS } from "../models/registry.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
@@ -270,6 +270,95 @@ describe("orchestrator runtime integration", () => {
     await expect(hostWorkerModel(parent, { unusableReason: () => "all rejected" })).rejects.toThrow(
       "worker_model_unusable",
     );
+  });
+
+  describe("persistent model rejections", () => {
+    const request = { agent: "general", description: "Bounded work", prompt: "Inspect assigned scope", writeScope: [] };
+    let home: string;
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), "worker-rejections-"));
+      vi.stubEnv("MUONROI_CLI_HOME", home);
+      vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
+      vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
+      vi.spyOn(keychain, "getConfiguredProviders").mockResolvedValue([]);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    });
+
+    const pick = () => {
+      const rank = { fast: 0, balanced: 1, premium: 2 } as const;
+      const eligible = MODELS.filter((row) => row.provider && row.tier && isWorkerModelEligible(row));
+      const premium = eligible.find(
+        (parent) =>
+          parent.tier === "premium" &&
+          eligible.filter(
+            (row) =>
+              row.provider === parent.provider &&
+              rank[row.tier!] < rank[parent.tier!] &&
+              row.inputPrice <= parent.inputPrice &&
+              row.outputPrice <= parent.outputPrice,
+          ).length > 0,
+      )!;
+      const cheap = eligible.find(
+        (row) =>
+          row.provider === premium.provider &&
+          rank[row.tier!] < rank.premium &&
+          row.inputPrice <= premium.inputPrice &&
+          row.outputPrice <= premium.outputPrice,
+      )!;
+      return { premium, cheap, provider: premium.provider as ProviderId };
+    };
+
+    it("drops a rejected model from the inventory for that auth mode only", async () => {
+      const { premium, cheap, provider } = pick();
+      const { currentAuthMode, recordModelRejection } = await import("../providers/model-rejections.js");
+      const mode = await currentAuthMode(provider);
+      const other = mode === "subscription" ? "api-key" : "subscription";
+      const ids = async () => (await workerModelInventory(provider, premium.id)).map((row) => String(row.modelId));
+      expect(await ids()).toContain(cheap.id);
+
+      await recordModelRejection({ provider, authMode: other, modelId: cheap.id, reason: "other mode" });
+      expect(await ids()).toContain(cheap.id);
+
+      await recordModelRejection({ provider, authMode: mode, modelId: cheap.id, reason: "HTTP 400 fixture" });
+      expect(await ids()).not.toContain(cheap.id);
+    });
+
+    it("validateWorkerSelection refuses a rejected id with the provider, reason and time", async () => {
+      const { premium, cheap, provider } = pick();
+      const { currentAuthMode, recordModelRejection } = await import("../providers/model-rejections.js");
+      await recordModelRejection({
+        provider,
+        authMode: await currentAuthMode(provider),
+        modelId: cheap.id,
+        reason: "HTTP 400 fixture",
+        at: "2026-12-17T07:26:11.000Z",
+      });
+      await expect(validateWorkerSelection({ ...request, modelId: cheap.id }, provider, premium.id)).rejects.toThrow(
+        `worker_model_rejected: "${cheap.id}" was refused by ${provider} for this account (HTTP 400 fixture, at 2026-12-17T07:26:11.000Z). Choose another model from worker_models.`,
+      );
+    });
+
+    it("hostWorkerModel skips a rejected model and reports it as skipped", async () => {
+      const parent = "gpt-6.3-astra"; // same catalog fixture the host-worker tests above use
+      const provider = getModelInfo(parent)!.provider as ProviderId;
+      const premium = { id: parent };
+      const { currentAuthMode, recordModelRejection } = await import("../providers/model-rejections.js");
+      const natural = await hostWorkerModel(premium.id);
+      await recordModelRejection({
+        provider,
+        authMode: await currentAuthMode(provider),
+        modelId: natural,
+        reason: "HTTP 400 fixture",
+      });
+      const skipped: Array<{ modelId: string; reason: string }> = [];
+      const next = await hostWorkerModel(premium.id, { unusableReason: () => undefined, skipped });
+      expect(next).not.toBe(natural);
+      expect(skipped).toEqual([{ modelId: natural, reason: "HTTP 400 fixture" }]);
+      expect(await hostWorkerModel(premium.id)).not.toBe(natural);
+    });
   });
 
   it("workers cost less than the orchestrator: lower tier, no higher price, else only main's own model", async () => {
