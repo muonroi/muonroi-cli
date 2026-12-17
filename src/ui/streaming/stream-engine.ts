@@ -32,13 +32,22 @@ export class StreamEngine {
   private releasedText = "";
   /** Preview as of the last tick/finish/reset, i.e. what the UI was last told about. */
   private shownPreview = "";
+  /** Set by finish(); cleared by reset(). */
+  private finished = false;
 
   constructor(opts: { now: () => number; preview: boolean }) {
     this.now = opts.now;
     this.previewEnabled = opts.preview;
   }
 
+  /**
+   * Append a delta. Throws after finish() until reset(): the finished tail has
+   * no newline, so a later delta would be glued onto it. This is a programming
+   * error; the UI driver (`createSmoothStream`) resets right after finish(), so
+   * production code never reaches the throw.
+   */
   push(delta: string): void {
+    if (this.finished) throw new Error("StreamEngine.push() after finish() without reset()");
     const lines = this.collector.push(delta);
     if (lines.length === 0) return;
     const at = this.now();
@@ -69,6 +78,7 @@ export class StreamEngine {
 
   /** Release the whole queue and the pending tail (no trailing newline for the tail). */
   finish(): void {
+    this.finished = true;
     for (const line of this.queue) this.releasedText += `${line.text}\n`;
     this.queue = [];
     this.releasedText += this.collector.takePending();
@@ -85,11 +95,15 @@ export class StreamEngine {
     return !this.previewEnabled || this.currentPreview() === this.shownPreview;
   }
 
-  /** Everything received so far in arrival order, CRLF normalised to LF. */
+  /**
+   * Everything received so far in arrival order, CRLF normalised to LF. A
+   * trailing lone `\r` (half of a CRLF split across deltas) is left out, as
+   * finish() does, so fullText() before and after finish() agree.
+   */
   fullText(): string {
     let out = this.releasedText;
     for (const line of this.queue) out += `${line.text}\n`;
-    return out + this.collector.pending();
+    return out + pendingWithoutLoneCr(this.collector.pending());
   }
 
   reset(): void {
@@ -98,13 +112,24 @@ export class StreamEngine {
     this.queue = [];
     this.releasedText = "";
     this.shownPreview = "";
+    this.finished = false;
   }
 
   private currentPreview(): string {
     if (!this.previewEnabled || this.queue.length > 0) return "";
-    const pending = this.collector.pending();
-    return pending.length > MAX_PREVIEW_BYTES ? pending.slice(pending.length - MAX_PREVIEW_BYTES) : pending;
+    const pending = pendingWithoutLoneCr(this.collector.pending());
+    if (pending.length <= MAX_PREVIEW_BYTES) return pending;
+    let start = pending.length - MAX_PREVIEW_BYTES;
+    // Never start on the low half of a surrogate pair (it would render as U+FFFD).
+    const code = pending.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+    return pending.slice(start);
   }
+}
+
+/** Drop one trailing `\r`: until its `\n` arrives it is half of a CRLF, not content. */
+function pendingWithoutLoneCr(pending: string): string {
+  return pending.endsWith("\r") ? pending.slice(0, -1) : pending;
 }
 
 /** Live preview of the unfinished line; disabled only by `MUONROI_STREAM_PREVIEW=0`. */

@@ -329,6 +329,9 @@ import {
   defaultLspSetupConfirmDeps,
   toggleLspLanguage,
 } from "./lsp-setup-controller.js";
+import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
+import { streamSmoothEnabled } from "./streaming/stream-engine.js";
+import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 import { sanitizeContent } from "./utils/text.js";
 import { dominantVerb, toolArgs, toolLabel, tryParseArg } from "./utils/tools.js";
 import { buildAskcardAnswerEntry } from "./askcard-transcript.js";
@@ -1703,6 +1706,17 @@ export function useAppLogic(props: AppLogicProps) {
   const { width, height } = useTerminalDimensions();
   const processedInitial = useRef(false);
   const contentAccRef = useRef("");
+  // Codex-style release of streamed assistant text (src/ui/streaming): committed
+  // lines are released one per 16 ms tick (catch-up when backlogged) plus a
+  // preview of the unfinished line. contentAccRef stays updated in parallel —
+  // the Telegram path and MUONROI_STREAM_SMOOTH=0 read it.
+  const smoothStream = useSmoothStream({
+    onView: (view) => {
+      const text = streamDisplayText(view.released + view.preview);
+      setStreamContent(isStructuredStream(text) ? "" : text);
+      setTimeout(scrollToBottom, 10);
+    },
+  });
   const startTimeRef = useRef(0);
   // Plan 23-02 — Capture the most recent `/ideal "..."` idea so the init-new
   // form can route it through designBBPackages() for EE-driven template + pkg
@@ -3050,10 +3064,11 @@ export function useAppLogic(props: AppLogicProps) {
     setActiveSubagent(null);
     setLiveTurnSourceLabel(null);
     contentAccRef.current = "";
+    smoothStream.reset();
     // Collapse the ephemeral council transcript to the persisted [Council
     // Decision] message on every turn end. Covers auto-council + slash paths.
     collapseCouncilUi();
-  }, [collapseCouncilUi]);
+  }, [collapseCouncilUi, smoothStream]);
 
   const finishTurnProcessing = useCallback(() => {
     const nextQueued = queuedMessagesRef.current.shift();
@@ -3092,7 +3107,11 @@ export function useAppLogic(props: AppLogicProps) {
     const activeTurn = activeTurnRef.current;
     if (!activeTurn) return;
 
-    const cleaned = sanitizeContent(contentAccRef.current);
+    // Smooth path: save everything the engine received (queued lines + pending
+    // tail) and stop its tick. finish() also resets it for the next segment.
+    // contentAccRef holds the same text (CRLF not normalised).
+    const raw = streamSmoothEnabled() && activeTurn.kind !== "telegram" ? smoothStream.finish() : contentAccRef.current;
+    const cleaned = sanitizeContent(raw);
     if (!cleaned) {
       contentAccRef.current = "";
       setStreamContent("");
@@ -3121,7 +3140,7 @@ export function useAppLogic(props: AppLogicProps) {
     setStreamReasoning("");
     reasoningAccRef.current = "";
     lastReasoningRenderTimeRef.current = 0;
-  }, []);
+  }, [smoothStream]);
 
   // Close the in-progress ToolGroup (if any) and stamp it as done / failed.
   // Declared before applyLocalAssistantDelta so the latter can use it.
@@ -3166,6 +3185,10 @@ export function useAppLogic(props: AppLogicProps) {
         closeCurrentToolGroup();
       }
       contentAccRef.current += delta;
+      if (streamSmoothEnabled()) {
+        smoothStream.push(delta);
+        return;
+      }
 
       const now = Date.now();
       if (now - lastFlushRef.current > 32) {
@@ -3174,7 +3197,22 @@ export function useAppLogic(props: AppLogicProps) {
         flushTimerRef.current = setTimeout(flushContent, 32);
       }
     },
-    [closeCurrentToolGroup, flushContent],
+    [closeCurrentToolGroup, flushContent, smoothStream],
+  );
+
+  // Out-of-band text appended to the live local reply (error lines). With the
+  // engine on it goes through the engine too: otherwise its next tick would
+  // repaint the stream without the error, and finish() would not save it.
+  const appendLiveLocalText = useCallback(
+    (text: string) => {
+      contentAccRef.current += text;
+      if (streamSmoothEnabled()) {
+        smoothStream.push(text);
+        return;
+      }
+      setStreamContent(contentAccRef.current);
+    },
+    [smoothStream],
   );
 
   // Two-pane council surface: strip the streamed preamble noise (convene line,
@@ -4239,13 +4277,19 @@ export function useAppLogic(props: AppLogicProps) {
 
       // Stage 2: queue empty → abort current process
       interruptedRunIdRef.current = activeRunIdRef.current;
+      // Smooth path: keep what was received (queued lines + pending tail) as
+      // the reply instead of dropping it, and stop the tick — same as the
+      // tool-call flush. MUONROI_STREAM_SMOOTH=0 keeps today's discard.
+      if (streamSmoothEnabled() && activeTurnRef.current?.kind === "local") {
+        flushPendingAssistantMessage();
+      }
       const activeAgent = activeTurnRef.current?.agent ?? agent;
       activeTurnRef.current = null;
       clearLiveTurnUi();
       activeAgent.abort();
       return true;
     },
-    [agent, clearLiveTurnUi],
+    [agent, clearLiveTurnUi, flushPendingAssistantMessage],
   );
 
   useEffect(() => {
@@ -4699,8 +4743,7 @@ export function useAppLogic(props: AppLogicProps) {
                 if (chunk.isAuthError) {
                   turnHadAuthError = true;
                 }
-                contentAccRef.current += `\n${chunk.content || "Unknown error"}`;
-                setStreamContent(contentAccRef.current);
+                appendLiveLocalText(`\n${chunk.content || "Unknown error"}`);
                 agentRuntime?.emitEvent({
                   t: "event",
                   kind: "toast",
@@ -4788,8 +4831,7 @@ export function useAppLogic(props: AppLogicProps) {
           });
           if (!isStale()) {
             const shown = `An unexpected error occurred: ${turnErrMessage.slice(0, 200)}`;
-            contentAccRef.current += `\n${shown}`;
-            setStreamContent(contentAccRef.current);
+            appendLiveLocalText(`\n${shown}`);
             agentRuntime?.emitEvent({
               t: "event",
               kind: "toast",
@@ -4888,6 +4930,7 @@ export function useAppLogic(props: AppLogicProps) {
     [
       agent,
       appendLiveToolResult,
+      appendLiveLocalText,
       applyLocalAssistantDelta,
       beginLiveTurn,
       closeCurrentToolGroup,

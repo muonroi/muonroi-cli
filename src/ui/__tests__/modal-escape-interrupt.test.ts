@@ -13,9 +13,16 @@ const body = ts.transpileModule(source.slice(start, end) + "\nreturn interruptAc
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
-function fixture(modal: string | null, queued = false, slashMenu = false) {
+function fixture(
+  modal: string | null,
+  queued = false,
+  slashMenu = false,
+  stream: { smooth: boolean; kind: "local" | "telegram" } = { smooth: true, kind: "local" },
+) {
   const abort = vi.fn();
-  const clearLiveTurnUi = vi.fn();
+  const calls: string[] = [];
+  const clearLiveTurnUi = vi.fn(() => calls.push("clearLiveTurnUi"));
+  const flushPendingAssistantMessage = vi.fn(() => calls.push("flushPendingAssistantMessage"));
   const setQueuedMessages = vi.fn();
   const queue = { current: queued ? ["follow-up"] : [] };
   const context = {
@@ -34,12 +41,14 @@ function fixture(modal: string | null, queued = false, slashMenu = false) {
     setQueuedMessages,
     interruptedRunIdRef: { current: null },
     activeRunIdRef: { current: "active-run" },
-    activeTurnRef: { current: { agent: { abort } } },
+    activeTurnRef: { current: { agent: { abort }, kind: stream.kind } },
     agent: { abort },
     clearLiveTurnUi,
+    flushPendingAssistantMessage,
+    streamSmoothEnabled: () => stream.smooth,
   };
   const interrupt = new Function(...Object.keys(context), body)(...Object.values(context));
-  return { interrupt, abort, clearLiveTurnUi, setQueuedMessages, queue };
+  return { interrupt, abort, clearLiveTurnUi, flushPendingAssistantMessage, calls, setQueuedMessages, queue };
 }
 
 describe("modal Escape ownership across shared interrupt paths", () => {
@@ -48,6 +57,7 @@ describe("modal Escape ownership across shared interrupt paths", () => {
     expect(f.interrupt()).toBe(false);
     expect(f.abort).not.toHaveBeenCalled();
     expect(f.clearLiveTurnUi).not.toHaveBeenCalled();
+    expect(f.flushPendingAssistantMessage).not.toHaveBeenCalled();
     expect(f.queue.current).toEqual(["follow-up"]);
     expect(f.setQueuedMessages).not.toHaveBeenCalled();
   });
@@ -62,6 +72,21 @@ describe("modal Escape ownership across shared interrupt paths", () => {
     const f = fixture(null);
     expect(f.interrupt()).toBe(true);
     expect(f.abort).toHaveBeenCalledOnce();
+  });
+
+  it("saves the streamed reply before clearing the live turn when smooth streaming is on", () => {
+    const f = fixture(null);
+    expect(f.interrupt()).toBe(true);
+    expect(f.calls).toEqual(["flushPendingAssistantMessage", "clearLiveTurnUi"]);
+  });
+
+  it("keeps the old discard on Esc with MUONROI_STREAM_SMOOTH=0 and for Telegram turns", () => {
+    const off = fixture(null, false, false, { smooth: false, kind: "local" });
+    expect(off.interrupt()).toBe(true);
+    expect(off.flushPendingAssistantMessage).not.toHaveBeenCalled();
+    const telegram = fixture(null, false, false, { smooth: true, kind: "telegram" });
+    expect(telegram.interrupt()).toBe(true);
+    expect(telegram.flushPendingAssistantMessage).not.toHaveBeenCalled();
   });
 
   it("still clears queued input before aborting with no modal", () => {

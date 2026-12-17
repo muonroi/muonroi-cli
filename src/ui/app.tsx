@@ -1753,9 +1753,11 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
                     )}
                     {/* Streaming assistant content */}
                     {streamContent && (
-                      <box paddingLeft={3} marginTop={1} flexShrink={0}>
-                        <Markdown content={streamContent} t={t} />
-                      </box>
+                      <Semantic id="stream-live" role="log" name="Streaming reply">
+                        <box paddingLeft={3} marginTop={1} flexShrink={0}>
+                          <Markdown content={streamContent} t={t} />
+                        </box>
+                      </Semantic>
                     )}
                     {/* Waiting indicator */}
                     {isProcessing &&
