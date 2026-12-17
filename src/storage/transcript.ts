@@ -725,7 +725,9 @@ export function persistToolCallWriteAhead(
  * constraint is satisfied; the post-stream UPDATE overwrites it.
  *
  * Fail-open: callers are inside the orchestrator hot path, so a SQL
- * exception here MUST NOT propagate. Returns whether the row INSERT ran.
+ * exception here MUST NOT propagate. Returns whether THIS call inserted the
+ * row. `INSERT OR IGNORE` changing nothing (another writer already holds that
+ * seq) is `false` too: the seq names someone else's row.
  * On `false` the caller MUST drop the seq, so the post-stream
  * `appendCompletedTurn(...)` inserts the message itself; keeping the seq
  * makes it assume the row exists and persist only the reply.
@@ -735,11 +737,21 @@ export function persistMessageWriteAhead(sessionId: string, seq: number, role: s
   let inserted = false;
   try {
     const db = getDatabase();
-    db.prepare(`
+    const result = db
+      .prepare(`
         INSERT OR IGNORE INTO messages (
           session_id, seq, role, message_json, created_at, status
         ) VALUES (?, ?, ?, ?, ?, 'pending')
-      `).run(sessionId, seq, role, messageJson, now);
+      `)
+      .run(sessionId, seq, role, messageJson, now) as { changes?: number } | undefined;
+    if (result?.changes === 0) {
+      logger.warn("storage", "[transcript] persistMessageWriteAhead: seq already taken; caller inserts the row later", {
+        sessionId,
+        seq,
+        role,
+      });
+      return false;
+    }
     inserted = true;
     indexMessageInFts(db, sessionId, seq, role, messageJson);
   } catch (err) {

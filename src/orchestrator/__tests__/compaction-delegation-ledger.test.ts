@@ -128,7 +128,6 @@ describe("compactForContext carries the live delegation ledger (session 4edc0251
       '- jobId=steady-ivory-panda agent=general startedAt=2026-11-04T02:07:34.000Z writeScope=["src/TCIS.MCP.Docs/**"]',
     );
     expect(a.getConversationForTest().seqs()[1]).toBeNull();
-    expect(a.getConversationForTest().seqs()).toHaveLength(messages.length);
   }, 15_000);
 
   it("adds nothing when no job is live", async () => {

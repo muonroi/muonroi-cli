@@ -313,7 +313,6 @@ describe("pruning before narrative compaction", () => {
       expect(after).toContain("Mechanical compaction");
       for (let i = 0; i < 12; i++) expect(after).toContain(`Closed task ${i}`); // protected turns still visible
       expect(after).toContain("CURRENT_TASK");
-      expect(a.getConversationForTest().view().length).toBe(a.getConversationForTest().seqs().length);
     } finally {
       __resetCompactionModelCooldownForTests();
       await agent.cleanup();
@@ -453,7 +452,6 @@ describe("pruning before narrative compaction", () => {
       expect(new WorkingContext(agent.getSessionId()!, home, a.getConversationForTest().view()).snapshot()).toEqual(
         receipt,
       );
-      expect(a.getConversationForTest().view().length).toBe(a.getConversationForTest().seqs().length);
       closeDatabase();
       const resumed = loadTranscriptState(agent.getSessionId()!);
       expect(new WorkingContext(agent.getSessionId()!, home, resumed.messages).snapshot()).toEqual(receipt);

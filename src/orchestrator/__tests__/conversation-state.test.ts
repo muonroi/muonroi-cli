@@ -241,4 +241,51 @@ describe("ConversationState", () => {
     expect(() => s.insertAt(1, u("x"))).not.toThrow();
     expect(s.seqAt(10)).toBeNull();
   });
+
+  describe("dev-mode invariant (assertAligned after every mutation)", () => {
+    /** A cached view one entry short: what a mutation that forgot to invalidate would leave behind. */
+    function withStaleMessagesView(): ConversationState {
+      const s = new ConversationState();
+      s.appendMany([u("1"), a("2")], [1, 2]);
+      (s as unknown as { messagesView: ReadonlyArray<ModelMessage> }).messagesView = Object.freeze([u("1")]);
+      return s;
+    }
+
+    it("throws when a cached view no longer matches the entries", () => {
+      const s = withStaleMessagesView();
+      // setSeqAt keeps the messages view cached, so the stale one survives the mutation.
+      expect(() => s.setSeqAt(0, 7)).toThrow(/messages view has 1 entries, expected 2/);
+    });
+
+    it("is skipped when NODE_ENV is production", () => {
+      const previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+      try {
+        const s = withStaleMessagesView();
+        expect(() => s.setSeqAt(0, 7)).not.toThrow();
+      } finally {
+        if (previous === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = previous;
+      }
+    });
+
+    it("holds across every public mutation", () => {
+      const s = new ConversationState();
+      const m = u("m");
+      s.append(m, 1);
+      s.view();
+      s.seqs();
+      expect(() => {
+        s.appendMany([a("a"), u("b")], [2, null]);
+        s.insertAt(0, a("i"), null);
+        s.replaceAt(1, u("r"));
+        s.setSeqAt(1, 9);
+        s.removeAt(0);
+        s.rebuild([u("x"), u("y")], [0, 5]);
+        s.restoreSnapshot(s.snapshot());
+        s.replaceAll([u("z")]);
+        s.clear();
+      }).not.toThrow();
+    });
+  });
 });

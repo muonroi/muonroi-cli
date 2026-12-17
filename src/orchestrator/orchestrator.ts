@@ -5376,6 +5376,13 @@ export class Agent {
     };
   }
 
+  /**
+   * Persists mid-turn messages (steers) right away. When the user write-ahead
+   * failed, the user row does not exist yet: appendCompletedTurn writes it with
+   * the reply at turn end, so the DB order is steer, user, reply while memory
+   * keeps user, steer, reply. Each seq still names its own row; only resume
+   * order differs (pinned by conversation-seq-ownership.test.ts).
+   */
   private appendMidTurnMessages(newMessages: ModelMessage[]): void {
     if (newMessages.length === 0) return;
     if (!this.sessionStore || !this.session) {
@@ -5418,6 +5425,8 @@ export class Agent {
       return;
     }
 
+    // No write-ahead row (it failed or was refused): the user row is written now,
+    // AFTER any steer appendMidTurnMessages already persisted this turn.
     const insertedSeqs = appendMessages(this.session.id, [userMessage, ...newMessages]);
     if (userIndex >= 0) {
       this.conversation.setSeqAt(userIndex, insertedSeqs[0] ?? this.conversation.seqAt(userIndex));
@@ -6489,11 +6498,10 @@ export class Agent {
           );
           return;
         }
-        logger.warn("orchestrator", "setMessages: rewrite changed the message count; seqs cleared", {
-          before: self.conversation.length,
-          after: m.length,
-        });
-        self.conversation.replaceAll(m);
+        // Unreachable today (strip and proxyVision are 1:1 maps). Nulling the seqs
+        // instead would silently break resume: the next compaction's firstKeptSeq
+        // comes from them, and the pre-turn tail would vanish on reload.
+        throw new Error(`setMessages: rewrite has ${m.length} messages, expected ${self.conversation.length}`);
       },
       requireProvider: () => self.requireProvider(),
       emitSubagentStatus: (s) => self.emitSubagentStatus(s),

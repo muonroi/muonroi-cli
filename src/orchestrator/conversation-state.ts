@@ -167,5 +167,23 @@ export class ConversationState {
   private invalidate(messages: boolean, seqs: boolean): void {
     if (messages) this.messagesView = null;
     if (seqs) this.seqsView = null;
+    this.assertAligned();
+  }
+
+  /**
+   * Dev-mode invariant, run after every mutation (each one ends in `invalidate`):
+   * a view still cached after the mutation must match the entries. A mutation
+   * that forgot to invalidate would otherwise hand out a stale view whose
+   * indexes no longer line up with the seqs. O(1): length checks only.
+   */
+  private assertAligned(): void {
+    if (process.env.NODE_ENV === "production") return;
+    const n = this.entries.length;
+    if (this.messagesView !== null && this.messagesView.length !== n) {
+      throw new Error(`ConversationState: messages view has ${this.messagesView.length} entries, expected ${n}`);
+    }
+    if (this.seqsView !== null && this.seqsView.length !== n) {
+      throw new Error(`ConversationState: seqs view has ${this.seqsView.length} entries, expected ${n}`);
+    }
   }
 }

@@ -55,38 +55,45 @@ it("keeps the user row when the write-ahead INSERT fails", async () => {
     MUONROI_EE_BASE_URL: "http://127.0.0.1:1",
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
-  process.chdir(home);
-  closeDatabase();
-  mkdirSync(join(home, ".muonroi-cli"), { recursive: true });
-  writeFileSync(
-    join(home, ".muonroi-cli/settings.json"),
-    JSON.stringify({ routerSubSessions: false, peakHourPolicy: { enabled: false } }),
-  );
-  vi.spyOn(settings, "isModelDisabled").mockImplementation((id) => id !== chosen.id);
-  vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
-  const handle = installMockModel({ fixture: { autoClassify: true, stream: [textOnlyStream("ANSWER_ROW")] } });
-  const agent = new Agent("fixture-key", undefined, chosen.id, 5, {
-    executionRole: "orchestrator",
-    persistSession: true,
-    permissionMode: "yolo",
-  });
-  const db = getDatabase();
-  const realPrepare = db.prepare.bind(db);
-  let injected = 0;
-  (db as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
-    if (injected === 0 && /INSERT OR IGNORE INTO messages/.test(sql) && /'pending'/.test(sql)) {
-      injected++;
-      throw new Error("SQLITE_BUSY: simulated write-ahead failure");
-    }
-    return realPrepare(sql);
-  }) as typeof db.prepare;
+  // Everything after the env snapshot runs inside the try, so a setup failure
+  // still restores cwd and env (and whatever else was set up) in the finally.
+  let handle: ReturnType<typeof installMockModel> | undefined;
+  let agent: Agent | undefined;
+  let db: ReturnType<typeof getDatabase> | undefined;
+  let realPrepare: ReturnType<typeof getDatabase>["prepare"] | undefined;
   try {
+    Object.assign(process.env, env);
+    process.chdir(home);
+    closeDatabase();
+    mkdirSync(join(home, ".muonroi-cli"), { recursive: true });
+    writeFileSync(
+      join(home, ".muonroi-cli/settings.json"),
+      JSON.stringify({ routerSubSessions: false, peakHourPolicy: { enabled: false } }),
+    );
+    vi.spyOn(settings, "isModelDisabled").mockImplementation((id) => id !== chosen.id);
+    vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
+    handle = installMockModel({ fixture: { autoClassify: true, stream: [textOnlyStream("ANSWER_ROW")] } });
+    agent = new Agent("fixture-key", undefined, chosen.id, 5, {
+      executionRole: "orchestrator",
+      persistSession: true,
+      permissionMode: "yolo",
+    });
+    db = getDatabase();
+    const unwrapped = db.prepare.bind(db);
+    realPrepare = unwrapped;
+    let injected = 0;
+    (db as { prepare: typeof unwrapped }).prepare = ((sql: string) => {
+      if (injected === 0 && /INSERT OR IGNORE INTO messages/.test(sql) && /'pending'/.test(sql)) {
+        injected++;
+        throw new Error("SQLITE_BUSY: simulated write-ahead failure");
+      }
+      return unwrapped(sql);
+    }) as typeof unwrapped;
     for await (const chunk of agent.processMessage("QUESTION_ROW what is two plus two")) {
       expect(chunk.type).not.toBe("error");
     }
     expect(injected).toBe(1);
-    const rows = realPrepare(
+    const rows = unwrapped(
       "SELECT seq, role, status, message_json FROM messages WHERE session_id = ? ORDER BY seq",
     ).all(agent.getSessionId()!) as Array<{ seq: number; role: string; status: string; message_json: string }>;
     const userIdx = rows.findIndex((r) => r.role === "user" && r.message_json.includes("QUESTION_ROW"));
@@ -97,9 +104,15 @@ it("keeps the user row when the write-ahead INSERT fails", async () => {
     expect(rows[answerIdx]!.seq).toBe(rows[userIdx]!.seq + 1);
     expect(rows[userIdx]!.status).toBe("completed");
   } finally {
-    (db as { prepare: typeof db.prepare }).prepare = realPrepare;
-    await agent.cleanup();
-    handle.uninstall();
+    if (db && realPrepare) (db as { prepare: typeof realPrepare }).prepare = realPrepare;
+    if (agent) {
+      try {
+        await agent.cleanup();
+      } catch (err) {
+        console.error(`[user-write-ahead-failure] agent cleanup failed: ${(err as Error)?.message}`);
+      }
+    }
+    handle?.uninstall();
     closeDatabase();
     vi.restoreAllMocks();
     process.chdir(cwd);
