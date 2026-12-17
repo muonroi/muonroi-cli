@@ -52,4 +52,27 @@ describe("StreamCollector", () => {
     const c = new StreamCollector();
     expect(c.push("")).toEqual([]);
   });
+
+  it("takePending strips one trailing \\r left by a stream ending after CR", () => {
+    const c = new StreamCollector();
+    c.push("a\nb\r");
+    expect(c.takePending()).toBe("b");
+    expect(c.pending()).toBe("");
+  });
+
+  it("stays fast on a long newline-free stream", () => {
+    const c = new StreamCollector();
+    const start = performance.now();
+    for (let i = 0; i < 100_000; i++) c.push("z");
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(c.pending().length).toBe(100_000);
+    expect(c.push("\n")).toEqual(["z".repeat(100_000)]);
+  });
+
+  it("joins pending with the head of a delta that contains a newline", () => {
+    const c = new StreamCollector();
+    c.push("ab");
+    expect(c.push("c\nd\ne")).toEqual(["abc", "d"]);
+    expect(c.pending()).toBe("e");
+  });
 });

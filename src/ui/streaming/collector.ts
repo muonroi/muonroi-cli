@@ -1,7 +1,8 @@
 /**
  * Newline-gated stream collector. Accumulates text deltas and releases only
  * completed lines; the unfinished tail stays pending. Cost per push is
- * O(delta) because only the pending tail plus the new delta is scanned.
+ * O(delta): the old pending text is never rescanned, only the new delta is
+ * searched for a newline.
  */
 export class StreamCollector {
   private pendingBuf = "";
@@ -9,17 +10,14 @@ export class StreamCollector {
   /** Append a delta; return newly completed lines (no `\n`, trailing `\r` removed). */
   push(delta: string): string[] {
     if (delta === "") return [];
-    const text = this.pendingBuf + delta;
-    const lastNl = text.lastIndexOf("\n");
+    const lastNl = delta.lastIndexOf("\n");
     if (lastNl === -1) {
-      this.pendingBuf = text;
+      this.pendingBuf += delta;
       return [];
     }
-    this.pendingBuf = text.slice(lastNl + 1);
-    return text
-      .slice(0, lastNl)
-      .split("\n")
-      .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+    const completed = this.pendingBuf + delta.slice(0, lastNl);
+    this.pendingBuf = delta.slice(lastNl + 1);
+    return completed.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   }
 
   /** The unfinished (no newline yet) text. */
@@ -27,9 +25,9 @@ export class StreamCollector {
     return this.pendingBuf;
   }
 
-  /** Return the pending text and clear it. */
+  /** Return the pending text (one trailing lone `\r` removed) and clear it. */
   takePending(): string {
-    const out = this.pendingBuf;
+    const out = this.pendingBuf.endsWith("\r") ? this.pendingBuf.slice(0, -1) : this.pendingBuf;
     this.pendingBuf = "";
     return out;
   }
