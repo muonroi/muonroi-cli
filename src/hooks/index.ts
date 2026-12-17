@@ -62,15 +62,10 @@ let _cachedScope: Scope | null = null;
 // Follows the _cachedScope module-level variable pattern.
 let _lastWarningResponse: InterceptResponse | null = null;
 
-// Fix 2: throttle recall-feedback reminder to once per unique pending-set.
-// Tracks the sha of pending IDs so identical reminders don't repeat on every tool call.
-let _lastRecallReminderSha: string | null = null;
-
 /** Reset hook module state — for test teardown only. */
 export function resetHookState(): void {
   _lastWarningResponse = null;
   _cachedScope = null;
-  _lastRecallReminderSha = null;
 }
 
 function emptyResult(): AggregatedHookResult {
@@ -257,55 +252,17 @@ export async function executeEventHooks(
         confidence: m.confidence,
       }));
 
-      // Hard EE recall-feedback gate: inject mandatory reminder when there are
-      // pending unrated hints. The agent MUST clear all pending ee_feedback before
-      // proceeding with the task — system prompt in message-processor.ts enforces
-      // this as a first-before-anything directive.
-      //
-      // Fix 2: throttle to once per unique pending-set. The same 9 hints repeating
-      // after each of 10+ tool calls is pure UI noise — the model can't even see
-      // yield-content, and the user must scroll past identical blocks. Show the
-      // reminder ONCE when the set first appears or changes (e.g. after ee_feedback
-      // clears some entries), then stay silent until the set changes again.
-      let recallReminder: string | null = null;
-      try {
-        const { sessionRecallLedger, isRecallLedgerEnabled, isRecallNagSuppressed, formatPendingReminder } =
-          await import("../ee/recall-ledger.js");
-        // `isRecallNagSuppressed()` — the caller declared this turn's content
-        // stream MACHINE-READ (see recall-ledger.ts). additionalContexts are
-        // yielded as `content` chunks by the tool engine, so a nag built here
-        // lands inside whatever payload that stream is concatenated into.
-        if (isRecallLedgerEnabled() && !isRecallNagSuppressed()) {
-          const pending = sessionRecallLedger.pending();
-          if (pending.length > 0) {
-            const pendingSha = pending
-              .map((p) => p.id)
-              .sort()
-              .join(",");
-            if (pendingSha !== _lastRecallReminderSha) {
-              _lastRecallReminderSha = pendingSha;
-              recallReminder = `↳ ${pending.length} unrated EE recall(s) — rate the one(s) you acted on when convenient (does not block the task; queued if the brain is down).\n${formatPendingReminder(pending, { max: 5 })}`;
-            }
-          } else {
-            // All cleared — reset so next batch shows fresh
-            _lastRecallReminderSha = null;
-          }
-        }
-      } catch {
-        /* fail-open */
-      }
-
+      // No EE recall-feedback nag here: additionalContexts are yielded to the UI
+      // as transcript content (tool-engine.ts), so it rendered as if the
+      // assistant wrote it. The model gets its own nag via refreshRecallNag
+      // (message-processor.ts).
       if (r.decision === "block") {
         return {
           blocked: true,
           blockingErrors: [{ command: "ee:intercept", stderr: r.reason ?? "ee-blocked" }],
           preventContinuation: true,
           stopReason: r.reason ?? "ee-blocked",
-          additionalContexts: [
-            ...capturedWarnings,
-            ...(r.suggestions ?? []),
-            ...(recallReminder ? [recallReminder] : []),
-          ],
+          additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
           decision: "block",
           results: [],
           eeMatches,
@@ -315,11 +272,7 @@ export async function executeEventHooks(
         blocked: false,
         blockingErrors: [],
         preventContinuation: false,
-        additionalContexts: [
-          ...capturedWarnings,
-          ...(r.suggestions ?? []),
-          ...(recallReminder ? [recallReminder] : []),
-        ],
+        additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
         decision: "approve",
         results: [],
         eeMatches,

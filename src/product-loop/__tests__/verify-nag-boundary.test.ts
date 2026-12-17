@@ -103,9 +103,11 @@ describe("hooks/index.ts emitter — the nag is not BUILT on a machine-read turn
     return res.additionalContexts ?? [];
   }
 
-  it("emits the nag on an ordinary turn", async () => {
+  it("emits no nag on an ordinary turn either (hook contexts render in the transcript)", async () => {
+    // The hook copy only ever reached the UI as transcript content; the model gets
+    // its own nag through message-processor's refreshRecallNag.
     const contexts = await fire();
-    expect(contexts.join("\n")).toContain(RECALL_NAG_SENTINEL);
+    expect(contexts.join("\n")).not.toContain(RECALL_NAG_SENTINEL);
   });
 
   it("emits NO nag while a machine-read scope is open", async () => {
