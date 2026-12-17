@@ -67,7 +67,7 @@ async function readEntries(): Promise<ModelRejection[]> {
     raw = await fs.readFile(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-    logger.warn("providers", "model-rejections: store unreadable, treating as empty", {
+    logger.warn("storage", "model-rejections: store unreadable, treating as empty", {
       operation: "read",
       file,
       error: err instanceof Error ? err.message : String(err),
@@ -78,7 +78,7 @@ async function readEntries(): Promise<ModelRejection[]> {
     const parsed = JSON.parse(raw) as { entries?: unknown };
     return Array.isArray(parsed?.entries) ? parsed.entries.filter(isRejection) : [];
   } catch (err) {
-    logger.warn("providers", "model-rejections: store corrupt, treating as empty", {
+    logger.warn("storage", "model-rejections: store corrupt, treating as empty", {
       operation: "parse",
       file,
       error: err instanceof Error ? err.message : String(err),
@@ -106,7 +106,7 @@ export async function recordModelRejection(entry: Omit<ModelRejection, "at"> & {
       await atomicWriteJSON(file, { entries: [...kept, next] });
     });
   } catch (err) {
-    logger.warn("providers", "model-rejections: could not persist rejection", {
+    logger.warn("storage", "model-rejections: could not persist rejection", {
       operation: "record",
       file,
       provider: next.provider,
@@ -146,7 +146,7 @@ export async function currentAuthMode(provider: ProviderId): Promise<RejectionAu
   try {
     return (await providerHasSubscriptionLogin(provider)) ? "subscription" : "api-key";
   } catch (err) {
-    logger.warn("providers", "model-rejections: login probe failed, assuming api-key", {
+    logger.warn("storage", "model-rejections: login probe failed, assuming api-key", {
       operation: "currentAuthMode",
       provider,
       error: err instanceof Error ? err.message : String(err),

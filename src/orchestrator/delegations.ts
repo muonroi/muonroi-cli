@@ -7,6 +7,7 @@ import { formatCouncilCostLine } from "../council/cost.js";
 import { degradingSteps, formatDegradedLine } from "../council/degraded.js";
 import { getBlockedModel, isModelBlocked } from "../council/model-blocklist.js";
 import { getModelInfo } from "../models/registry.js";
+import { currentAccountRejections, currentAuthMode, recordModelRejection } from "../providers/model-rejections.js";
 import {
   isRateLimitError,
   isRateLimitFailureText,
@@ -635,6 +636,11 @@ export class DelegationManager {
       // session's council blocklist (401/403) and HTTP 400 "model is not supported" rejections
       // already recorded on this owner's delegations. Skip those instead of dispatching into them.
       const rejected = await this.rejectedWorkerModels();
+      // Rejections from earlier sessions (persisted per provider + credential kind).
+      const mainProvider = getModelInfo(options.model)?.provider as ProviderId | undefined;
+      if (mainProvider)
+        for (const entry of await currentAccountRejections([mainProvider]))
+          if (!rejected.has(entry.modelId)) rejected.set(entry.modelId, `${entry.reason} (recorded ${entry.at})`);
       const owner = this.getOwnerId();
       try {
         modelId = await hostWorkerModel(options.model, {
@@ -2378,7 +2384,41 @@ export async function failDelegation(
     record.resultVersion = resultVersion(rendered);
     await fs.writeFile(record.outputPath, rendered, "utf8");
     await writeRecord(jobPath, record);
+    // Only the running -> error transition reaches here, so a failure is recorded once.
+    if (record.status === "error") await recordUnsupportedModel(record);
   });
+}
+
+/**
+ * The provider told this account it cannot use the job's model (HTTP 400 "not supported"): remember it
+ * across sessions, keyed by the credential kind the provider is used with, so worker_models stops
+ * offering it. Never throws into the failure path.
+ */
+async function recordUnsupportedModel(job: Pick<StoredDelegation, "id" | "modelId" | "error">): Promise<void> {
+  const refused = unsupportedModelFromError(job.error);
+  if (!refused || refused !== job.modelId) return;
+  const provider = getModelInfo(refused)?.provider as ProviderId | undefined;
+  if (!provider) {
+    logger.debug("orchestrator", "Model rejection not recorded: model is not in the catalog", {
+      jobId: job.id,
+      modelId: refused,
+    });
+    return;
+  }
+  try {
+    await recordModelRejection({
+      provider,
+      authMode: await currentAuthMode(provider),
+      modelId: refused,
+      reason: `HTTP 400 on job ${job.id}: ${job.error!.slice(0, 160)}`,
+    });
+  } catch (err) {
+    logger.warn("orchestrator", "Model rejection could not be recorded", {
+      jobId: job.id,
+      modelId: refused,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 async function ensureDelegationsDir(cwd: string): Promise<string> {

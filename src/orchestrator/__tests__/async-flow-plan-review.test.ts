@@ -861,6 +861,44 @@ describe("durable nonblocking root Flow plan review", () => {
     });
   });
 
+  describe("persistent model rejection record", () => {
+    const recordedFor = async (modelId: string) => {
+      const { getModelInfo } = await import("../../models/registry.js");
+      const { currentAuthMode, rejectedModelEntries } = await import("../../providers/model-rejections.js");
+      const provider = getModelInfo(modelId)!.provider as import("../../providers/types.js").ProviderId;
+      return rejectedModelEntries(provider, await currentAuthMode(provider));
+    };
+
+    it("records exactly one rejection when the job's own model was refused with the HTTP 400 text", async () => {
+      const { root, input } = await staleCouncil("gpt-6-astra");
+      await root.flow_plan_review!.execute!(input, context);
+      const job = await loadDelegation(jobPath(1));
+      const refusal = `Task failed: HTTP 400: The '${job.modelId}' model is not supported when using Codex with a ChatGPT account.`;
+      await failDelegation(jobPath(1), refusal, refusal);
+      await failDelegation(jobPath(1), refusal, refusal); // already terminal: must not re-record
+      const entries = await recordedFor(job.modelId!);
+      expect([...entries.keys()]).toEqual([job.modelId]);
+      expect(entries.get(job.modelId!)!.reason).toContain("HTTP 400");
+    });
+
+    it("records nothing for an unrelated error or a refusal naming a different model", async () => {
+      const { root, input } = await staleCouncil("gpt-6-astra");
+      await root.flow_plan_review!.execute!(input, context);
+      const job = await loadDelegation(jobPath(1));
+      await failDelegation(jobPath(1), "Task failed: Fixture worker output limit");
+      expect((await recordedFor(job.modelId!)).size).toBe(0);
+    });
+
+    it("records nothing when the 400 names a model other than the job's", async () => {
+      const { root, input } = await staleCouncil("gpt-6-astra");
+      await root.flow_plan_review!.execute!(input, context);
+      const job = await loadDelegation(jobPath(1));
+      const other = `Task failed: HTTP 400: The 'some-other-model' model is not supported when using Codex with a ChatGPT account.`;
+      await failDelegation(jobPath(1), other, other);
+      expect((await recordedFor(job.modelId!)).size).toBe(0);
+    });
+  });
+
   it("retries a provider-rejected reviewer once on a different eligible model without approving the plan", async () => {
     const { root, input, budget } = await staleCouncil("gpt-6-astra");
     const verify = async (modelId?: string) =>
