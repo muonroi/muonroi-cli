@@ -2534,8 +2534,11 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         content: "\n> [decisions.lock.md] Locked decisions prepended to implementation prompt.\n",
       };
     }
-  } catch {
-    /* fail-open — lock read failure must not block implementation */
+  } catch (err) {
+    // Fail-open: a lock read failure must not block implementation; surface it.
+    logger.warn("orchestrator", "[sprint-runner] decisions lock read failed — implementing without it", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // Wave 3 (2026-07-08): the impl turn was blind to files a prior sprint/run had

@@ -411,6 +411,17 @@ function postTurnCompactFailed(sessionId: string | undefined): (err: unknown) =>
   };
 }
 
+/**
+ * Telemetry writes (logInteraction / harness events) are best-effort and must
+ * never break a turn, but a failing write must not vanish either: log it at
+ * debug with the event name so a missing telemetry row is diagnosable.
+ */
+function logTelemetryFailure(event: string, err: unknown): void {
+  logger.debug("orchestrator", `[tool-engine] telemetry write failed: ${event}`, {
+    error: err instanceof Error ? err.message : String(err),
+  });
+}
+
 import {
   combineAbortSignals,
   getFinishReason,
@@ -1551,8 +1562,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   model: turnModelId,
                   data: { droppedRedundantFsMcp: _droppedFsMcp },
                 });
-              } catch {
-                /* telemetry best-effort */
+              } catch (err) {
+                // Intentional ignore: telemetry must never break the turn; logged at debug.
+                logTelemetryFailure("routing", err);
               }
             }
             if (mcpBundle.errors.length > 0) {
@@ -2321,8 +2333,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   },
                 });
               }
-            } catch {
-              /* telemetry only */
+            } catch (err) {
+              // Intentional ignore: telemetry must never break the turn; logged at debug.
+              logTelemetryFailure("f6_synthesis", err);
             }
           }
           return false;
@@ -2372,8 +2385,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               priorTurnHadTools: (_topMessagesForCall as Array<{ role?: string }>).some((m) => m?.role === "tool"),
             },
           });
-        } catch {
-          /* telemetry only */
+        } catch (err) {
+          // Intentional ignore: telemetry must never break the turn; logged at debug.
+          logTelemetryFailure("stream_start", err);
         }
         // Forward progress for the TOP-LEVEL turn watchdog (not the stall guard
         // below): a request is going out to the provider right now. Without this
@@ -3365,8 +3379,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         eventSubtype: "response_tool_spam_abort",
                         data: { emitted: _responseToolEmitCount, keptChars: _pendingStructuredResponseLen },
                       });
-                    } catch {
-                      /* telemetry best-effort */
+                    } catch (err) {
+                      // Intentional ignore: telemetry must never break the turn; logged at debug.
+                      logTelemetryFailure("f6_synthesis", err);
                     }
                   }
                   // Persist a clean turn (user + the single buffered answer)
@@ -4012,8 +4027,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       errorMessage: errMsg,
                       nextDelayMs,
                     });
-                  } catch {
-                    /* best-effort telemetry */
+                  } catch (err) {
+                    // Intentional ignore: telemetry must never break the turn; logged at debug.
+                    logTelemetryFailure("stream_retry", err);
                   }
                   try {
                     if (deps.session) {
@@ -4101,8 +4117,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         level: "warning",
                         text: `Transient error mid-task — resuming (attempt ${midLoopStallRetryCount}/${maxStallRetries})…`,
                       });
-                    } catch {
-                      /* best-effort telemetry */
+                    } catch (err) {
+                      // Intentional ignore: telemetry must never break the turn; logged at debug.
+                      logTelemetryFailure("toast", err);
                     }
                     try {
                       if (deps.session) {
@@ -4378,8 +4395,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         },
                       });
                     }
-                  } catch {
-                    /* telemetry is best-effort */
+                  } catch (err) {
+                    // Intentional ignore: telemetry must never break the turn; logged at debug.
+                    logTelemetryFailure("stall_rescue", err);
                   }
                 }
                 if (_rescued) {
@@ -4622,8 +4640,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 eventSubtype: "response_tool_deduped",
                 data: { emitted: _responseToolEmitCount, keptChars: _pendingStructuredResponseLen },
               });
-            } catch {
-              /* telemetry best-effort */
+            } catch (err) {
+              // Intentional ignore: telemetry must never break the turn; logged at debug.
+              logTelemetryFailure("f6_synthesis", err);
             }
           }
         }
@@ -4832,8 +4851,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   },
                 });
               }
-            } catch {
-              /* telemetry is best-effort */
+            } catch (err) {
+              // Intentional ignore: telemetry must never break the turn; logged at debug.
+              logTelemetryFailure("f6_synthesis", err);
             }
 
             // Output limit: the final step stopped on finishReason "length"
@@ -4898,8 +4918,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         logInteraction(deps.session.id, "grounding_flag", {
                           data: { claims: _claimTexts, count: _claims.length },
                         });
-                      } catch {
-                        /* telemetry is best-effort */
+                      } catch (err) {
+                        // Intentional ignore: telemetry must never break the turn; logged at debug.
+                        logTelemetryFailure("grounding_flag", err);
                       }
                     }
                   }
@@ -5030,8 +5051,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     },
                   });
                 }
-              } catch {
-                /* telemetry is best-effort */
+              } catch (err) {
+                // Intentional ignore: telemetry must never break the turn; logged at debug.
+                logTelemetryFailure("output_limit", err);
               }
             }
             deps.appendCompletedTurn(userModelMessage, _finalMessages);
@@ -5286,8 +5308,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens ?? null,
                 },
               });
-            } catch {
-              /* telemetry best-effort */
+            } catch (err) {
+              // Intentional ignore: telemetry must never break the turn; logged at debug.
+              logTelemetryFailure("output_limit", err);
             }
           }
           try {
@@ -5330,8 +5353,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 model: turnModelId,
                 data: { tool: _textToolCall.tool, attempt: textToolReSteerCount },
               });
-            } catch {
-              /* telemetry best-effort */
+            } catch (err) {
+              // Intentional ignore: telemetry must never break the turn; logged at debug.
+              logTelemetryFailure("text_tool_resteer", err);
             }
           }
           {

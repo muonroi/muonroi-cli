@@ -1042,7 +1042,15 @@ export class MessageProcessor {
     );
 
     // Upgrade to OAuth-backed provider on first turn if tokens are available.
-    await preStreamPhase("initOAuthProvider", _sessionIdForBreadcrumbs, () => deps.initOAuthProvider().catch(() => {}));
+    await preStreamPhase("initOAuthProvider", _sessionIdForBreadcrumbs, () =>
+      deps.initOAuthProvider().catch((err: unknown) => {
+        // Fail-open: the turn proceeds on the constructor provider (it then fails
+        // locally with the normal missing-key error if there is none).
+        logger.debug("orchestrator", "[message-processor] initOAuthProvider failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
 
     if (!deps.getSessionStartHookFired()) {
       deps.setSessionStartHookFired(true);
@@ -1476,7 +1484,17 @@ export class MessageProcessor {
       if (turnProviderId !== deps.providerId) {
         const disabled = isProviderDisabled(turnProviderId as ProviderId);
         // Even if the key is reachable, skip disabled providers
-        const turnKey = !disabled ? await loadKeyForProvider(turnProviderId).catch(() => null) : null;
+        const turnKey = !disabled
+          ? await loadKeyForProvider(turnProviderId).catch((err: unknown) => {
+              // No usable key for the re-detected provider is a normal outcome (it may
+              // still run over OAuth below); log at debug so the reason is diagnosable.
+              logger.debug("orchestrator", "[message-processor] no API key for re-detected provider", {
+                providerId: turnProviderId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+              return null;
+            })
+          : null;
         // An OAuth-capable provider may be authenticated by subscription tokens
         // (no env API key). Detect that so the turn can still run over OAuth.
         let hasOAuth = false;
@@ -1484,10 +1502,26 @@ export class MessageProcessor {
           try {
             const { getOAuthProviderConfig } = await import("../providers/auth/registry.js");
             const cfg = await getOAuthProviderConfig(turnProviderId as ProviderId);
-            const tokens = cfg ? await cfg.loadTokensWithRefresh().catch(() => null) : null;
+            const tokens = cfg
+              ? await cfg.loadTokensWithRefresh().catch((err: unknown) => {
+                  logger.debug(
+                    "orchestrator",
+                    "[message-processor] OAuth token refresh failed for re-detected provider",
+                    {
+                      providerId: turnProviderId,
+                      error: err instanceof Error ? err.message : String(err),
+                    },
+                  );
+                  return null;
+                })
+              : null;
             hasOAuth = !!tokens?.accessToken;
-          } catch {
+          } catch (err) {
             hasOAuth = false;
+            logger.debug("orchestrator", "[message-processor] OAuth probe for re-detected provider failed", {
+              providerId: turnProviderId,
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
         }
         if (turnKey || hasOAuth) {
