@@ -434,6 +434,12 @@ force live). Engine emit: verify a live `/council` still completes and emits a
 (baked): `MUONROI_SCROLL_LOCK`, `MUONROI_CONTEXT_RAIL`, `MUONROI_ROUND_GROUPS`
 (opt out with `=0`).
 
+Related transcript streaming knobs (default ON, opt out with `=0`; see
+`docs/superpowers/specs/2026-12-17-smooth-streaming-render-design.md`):
+
+- `MUONROI_STREAM_SMOOTH` — Codex-style line-gated release of streamed text (main, /ideal and /council output); `=0` restores the previous unsmoothed flush of every delta.
+- `MUONROI_STREAM_PREVIEW` — live preview of the unfinished streamed line; `=0` shows only completed lines.
+
 ## 14. Upgrade pass (session 2026-07-05, from live-council feedback on `dd34c59c63e9`)
 
 Evidence-driven fixes after driving real councils (`kimi-k2.7-code`/`glm-5.2` via

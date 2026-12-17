@@ -48,8 +48,9 @@ export function createSmoothStream(opts: {
       stopTimer();
       engine.finish();
       const text = engine.fullText();
-      // Reset at once so a later push can never be glued onto the finished,
-      // unterminated tail (StreamEngine.push throws in that case).
+      // Reset at once so a later push starts a new message instead of being glued
+      // onto the finished, unterminated tail (StreamEngine.push would log a
+      // warning and reset in that case).
       engine.reset();
       return text;
     },
