@@ -60,27 +60,71 @@ function isRejection(value: unknown): value is ModelRejection {
   );
 }
 
-async function readEntries(): Promise<ModelRejection[]> {
+/** Parsed store keyed by path, tagged with the file signature it was parsed from. */
+interface CachedStore {
+  mtimeMs: number;
+  size: number;
+  entries: ModelRejection[];
+}
+const cache = new Map<string, CachedStore>();
+
+function parseEntries(raw: string): ModelRejection[] {
+  const parsed = JSON.parse(raw) as { entries?: unknown };
+  return Array.isArray(parsed?.entries) ? parsed.entries.filter(isRejection) : [];
+}
+
+/**
+ * The stored entries for the read path (dispatch decisions). A missing file is empty. A read or
+ * parse failure keeps serving the last good parse for this file (no flapping on a transient
+ * EBUSY/AV lock), or empty when there is none. The file is only re-read when its mtime or size
+ * changed; callers share one parse.
+ */
+async function loadEntries(): Promise<ModelRejection[]> {
   const file = storePath();
+  const last = cache.get(file);
+  try {
+    const st = await fs.stat(file);
+    if (last && last.mtimeMs === st.mtimeMs && last.size === st.size) return last.entries;
+    const entries = parseEntries(await fs.readFile(file, "utf8"));
+    cache.set(file, { mtimeMs: st.mtimeMs, size: st.size, entries });
+    return entries;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      cache.delete(file);
+      return [];
+    }
+    logger.warn("storage", "model-rejections: store unreadable, using the last good read", {
+      operation: "read",
+      file,
+      hadLastGood: last !== undefined,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return last?.entries ?? [];
+  }
+}
+
+/**
+ * The stored entries for the write path. Unlike loadEntries it never invents an empty store from a
+ * failure: a non-ENOENT read error throws (the caller aborts the write rather than overwrite the
+ * other entries), and an unparseable file is moved aside to `<file>.corrupt-<ts>` first.
+ */
+async function loadEntriesForWrite(file: string): Promise<ModelRejection[]> {
   let raw: string;
   try {
     raw = await fs.readFile(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-    logger.warn("storage", "model-rejections: store unreadable, treating as empty", {
-      operation: "read",
-      file,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return [];
+    throw err;
   }
   try {
-    const parsed = JSON.parse(raw) as { entries?: unknown };
-    return Array.isArray(parsed?.entries) ? parsed.entries.filter(isRejection) : [];
+    return parseEntries(raw);
   } catch (err) {
-    logger.warn("storage", "model-rejections: store corrupt, treating as empty", {
+    const aside = `${file}.corrupt-${Date.now()}`;
+    await fs.rename(file, aside);
+    logger.warn("storage", "model-rejections: store corrupt, moved aside and starting fresh", {
       operation: "parse",
       file,
+      movedTo: aside,
       error: err instanceof Error ? err.message : String(err),
     });
     return [];
@@ -100,13 +144,21 @@ export async function recordModelRejection(entry: Omit<ModelRejection, "at"> & {
   try {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await withFileLock(file, async () => {
-      const kept = (await readEntries()).filter(
-        (e) => !(e.provider === next.provider && e.authMode === next.authMode && e.modelId === next.modelId),
+      const now = Date.now();
+      const ttl = ttlMs();
+      const kept = (await loadEntriesForWrite(file)).filter(
+        (e) =>
+          now - Date.parse(e.at) <= ttl &&
+          !(e.provider === next.provider && e.authMode === next.authMode && e.modelId === next.modelId),
       );
-      await atomicWriteJSON(file, { entries: [...kept, next] });
+      const entries = [...kept, next];
+      await atomicWriteJSON(file, { entries });
+      // Refresh the cache from what was just written: two writes in one mtime tick must not read stale.
+      const st = await fs.stat(file);
+      cache.set(file, { mtimeMs: st.mtimeMs, size: st.size, entries });
     });
   } catch (err) {
-    logger.warn("storage", "model-rejections: could not persist rejection", {
+    logger.warn("storage", "model-rejections: could not persist rejection, store left untouched", {
       operation: "record",
       file,
       provider: next.provider,
@@ -116,20 +168,29 @@ export async function recordModelRejection(entry: Omit<ModelRejection, "at"> & {
   }
 }
 
+function filterActive(
+  entries: readonly ModelRejection[],
+  provider: string,
+  authMode: RejectionAuthMode,
+  now: number,
+): Map<string, ModelRejection> {
+  const ttl = ttlMs();
+  const out = new Map<string, ModelRejection>();
+  for (const e of entries) {
+    if (e.provider !== provider || e.authMode !== authMode) continue;
+    if (now - Date.parse(e.at) > ttl) continue;
+    out.set(e.modelId, e);
+  }
+  return out;
+}
+
 /** Unexpired rejections for one provider + auth mode, modelId -> entry. */
 export async function rejectedModelEntries(
   provider: string,
   authMode: RejectionAuthMode,
   now: number = Date.now(),
 ): Promise<Map<string, ModelRejection>> {
-  const ttl = ttlMs();
-  const out = new Map<string, ModelRejection>();
-  for (const e of await readEntries()) {
-    if (e.provider !== provider || e.authMode !== authMode) continue;
-    if (now - Date.parse(e.at) > ttl) continue;
-    out.set(e.modelId, e);
-  }
-  return out;
+  return filterActive(await loadEntries(), provider, authMode, now);
 }
 
 /** Unexpired rejections for one provider + auth mode, modelId -> reason. */
@@ -160,10 +221,11 @@ export async function currentAccountRejections(
   providers: Iterable<ProviderId>,
   now?: number,
 ): Promise<ModelRejection[]> {
+  const stored = await loadEntries(); // one read for every provider
+  const at = now ?? Date.now();
   const out: ModelRejection[] = [];
   for (const provider of providers) {
-    const entries = await rejectedModelEntries(provider, await currentAuthMode(provider), now);
-    out.push(...entries.values());
+    out.push(...filterActive(stored, provider, await currentAuthMode(provider), at).values());
   }
   return out;
 }

@@ -1,8 +1,19 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  promises as fsp,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  currentAccountRejections,
   MODEL_REJECTION_TTL_MS,
   recordModelRejection,
   rejectedModelEntries,
@@ -16,6 +27,7 @@ beforeEach(() => {
   vi.stubEnv("MUONROI_MODEL_REJECTION_TTL_HOURS", "");
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
@@ -94,5 +106,62 @@ describe("model rejection store", () => {
     expect(entries.size).toBe(1);
     expect(entries.get("fixture-model")!.reason).toBe("second");
     expect(Date.parse(entries.get("fixture-model")!.at)).toBeGreaterThan(Date.parse(first.at));
+  });
+
+  describe("durability", () => {
+    const busy = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    const file = () => join(home, "model-rejections.json");
+
+    it("aborts a write when the store cannot be read, instead of wiping the other entries", async () => {
+      await recordModelRejection(entry({ modelId: "model-a" }));
+      const read = vi.spyOn(fsp, "readFile").mockRejectedValueOnce(busy());
+      await expect(recordModelRejection(entry({ modelId: "model-b" }))).resolves.toBeUndefined();
+      read.mockRestore();
+      const ids = [...(await rejectedModels("fixture-provider", "subscription")).keys()];
+      expect(ids).toEqual(["model-a"]);
+    });
+
+    it("moves a corrupt store aside before writing a fresh one", async () => {
+      writeFileSync(file(), "{not json");
+      await recordModelRejection(entry());
+      expect(readdirSync(home).some((f) => f.startsWith("model-rejections.json.corrupt-"))).toBe(true);
+      expect([...(await rejectedModels("fixture-provider", "subscription")).keys()]).toEqual(["fixture-model"]);
+    });
+
+    it("reads the file once for all providers and not again while it is unchanged", async () => {
+      await recordModelRejection(entry());
+      await recordModelRejection(entry({ provider: "other-provider", modelId: "other-model" }));
+      const read = vi.spyOn(fsp, "readFile");
+      read.mockClear();
+      const first = await currentAccountRejections(["fixture-provider", "other-provider"] as never);
+      const second = await currentAccountRejections(["fixture-provider", "other-provider"] as never);
+      expect(first.map((e) => e.modelId).sort()).toEqual(second.map((e) => e.modelId).sort());
+      expect(read.mock.calls.length).toBeLessThanOrEqual(1);
+    });
+
+    it("sees a rejection recorded after it cached the file", async () => {
+      await recordModelRejection(entry({ modelId: "model-a" }));
+      expect((await rejectedModels("fixture-provider", "subscription")).size).toBe(1);
+      await recordModelRejection(entry({ modelId: "model-b" }));
+      expect((await rejectedModels("fixture-provider", "subscription")).size).toBe(2);
+    });
+
+    it("keeps serving the last good read when a later read fails", async () => {
+      await recordModelRejection(entry());
+      expect((await rejectedModels("fixture-provider", "subscription")).size).toBe(1);
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(file(), later, later); // make the cache stale so the next read hits the disk
+      vi.spyOn(fsp, "readFile").mockRejectedValue(busy());
+      expect((await rejectedModels("fixture-provider", "subscription")).size).toBe(1);
+    });
+
+    it("prunes expired entries when it writes", async () => {
+      const old = new Date(Date.now() - MODEL_REJECTION_TTL_MS - 3600_000).toISOString();
+      await recordModelRejection(entry({ modelId: "stale-model", at: old }));
+      await recordModelRejection(entry({ modelId: "fresh-model" }));
+      const stored = JSON.parse(readFileSync(file(), "utf8")) as { entries: Array<{ modelId: string }> };
+      expect(stored.entries.map((e) => e.modelId)).toEqual(["fresh-model"]);
+      expect(existsSync(file())).toBe(true);
+    });
   });
 });
