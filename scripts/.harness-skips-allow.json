@@ -31,13 +31,13 @@
   },
   {
     "path": "tests/harness/plan-resume-halt.spec.ts",
-    "line": 60,
+    "line": 80,
     "reason": "obsolete flow: build/plan prompts now route to a scaffolding dialog (init-new / point-to-existing) via isGreenfieldBuildTask before any LLM call, so the mock APPROVED PLAN fixture never fires and no chat listitem renders",
     "issue": "rewrite the halt→'tiếp tục' resume-without-re-ask contract around the current scaffolding UX (src/pil/layer1-intent.ts:1080)"
   },
   {
     "path": "tests/harness/plan-resume-halt.spec.ts",
-    "line": 71,
+    "line": 91,
     "reason": "obsolete flow: depends on the quarantined plan-emit step above; resume-after-halt cannot surface plan text because the prompt is intercepted by scaffolding routing",
     "issue": "rewrite the halt→'tiếp tục' resume-without-re-ask contract around the current scaffolding UX (src/pil/layer1-intent.ts:1080)"
   }
