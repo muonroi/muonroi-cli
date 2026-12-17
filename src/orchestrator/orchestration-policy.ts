@@ -131,7 +131,15 @@ async function eligibleWorkerModels(currentProvider?: ProviderId, orchestratorMo
  * in the 2026-11 delegation records ran step-5-preview (premium). Main's provider only, because
  * the host hands main's credential to the worker (StartDelegationOptions.workerApiKey).
  */
-export async function hostWorkerModel(orchestratorModelId: string): Promise<string> {
+export async function hostWorkerModel(
+  orchestratorModelId: string,
+  entitlement?: {
+    /** Why the active account cannot use `modelId`, or undefined when no signal says so. */
+    unusableReason: (modelId: string) => string | undefined;
+    /** Receives every higher-ranked model skipped for that reason, in rank order. */
+    skipped?: Array<{ modelId: string; reason: string }>;
+  },
+): Promise<string> {
   const provider = getModelInfo(orchestratorModelId)?.provider as ProviderId | undefined;
   if (!provider) return orchestratorModelId;
   const allowed = (await eligibleWorkerModels(provider, orchestratorModelId)).filter((m) => m.provider === provider);
@@ -142,7 +150,20 @@ export async function hostWorkerModel(orchestratorModelId: string): Promise<stri
       a.outputPrice - b.outputPrice ||
       a.inputPrice - b.inputPrice,
   );
-  return allowed[0]?.id ?? orchestratorModelId;
+  const candidates = allowed.length ? allowed.map((m) => m.id) : [orchestratorModelId];
+  for (const id of candidates) {
+    const reason = entitlement?.unusableReason(id);
+    if (!reason) return id;
+    entitlement?.skipped?.push({ modelId: id, reason });
+  }
+  throw new Error(
+    `worker_model_unusable: every eligible model on provider "${provider}" was rejected for the active account (${candidates.join(", ")}).`,
+  );
+}
+
+/** A provider's own "this account cannot use this model" 400, e.g. a ChatGPT-subscription account. */
+export function unsupportedModelFromError(error: string | undefined): string | undefined {
+  return /HTTP 400: The '([^']+)' model is not supported when using [\w .-]+/.exec(error ?? "")?.[1];
 }
 
 export async function workerModelInventory(

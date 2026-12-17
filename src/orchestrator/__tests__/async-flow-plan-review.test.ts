@@ -813,6 +813,47 @@ describe("durable nonblocking root Flow plan review", () => {
     expect(canExecute(cwd, "heavy").allowed).toBe(false);
   });
 
+  // F8 — the host picks the revalidation model when the orchestrator names none. Morning run:
+  // it dispatched to a model the active ChatGPT-subscription account is not entitled to (HTTP 400
+  // "The '<model>' model is not supported when using Codex with a ChatGPT account"). The catalog
+  // carries no entitlement field, so the signals are the session's council blocklist and 400
+  // rejections already recorded on this owner's delegations.
+  describe("F8 — host-chosen revalidation model skips models the account cannot use", () => {
+    it("skips a model on the session blocklist, dispatches the next eligible one and records the skip", async () => {
+      const { root, input } = await staleCouncil("gpt-6-astra");
+      const { hostWorkerModel } = await import("../orchestration-policy.js");
+      const { blockModel, clearModelBlocklist } = await import("../../council/model-blocklist.js");
+      const natural = await hostWorkerModel("gpt-6-astra");
+      blockModel("owner", natural, { statusCode: 403, reason: "not entitled" });
+      try {
+        const started = JSON.parse((await root.flow_plan_review!.execute!(input, context)) as string);
+        expect(started).toMatchObject({ ok: true, pending: true });
+        const job = await loadDelegation(jobPath(1));
+        expect(job.modelId).not.toBe(natural);
+        expect(job.planRevalidation?.skippedModels).toEqual([
+          expect.objectContaining({ modelId: natural, reason: expect.stringContaining("blocklist") }),
+        ]);
+      } finally {
+        clearModelBlocklist("owner");
+      }
+    });
+
+    it("learns from a prior HTTP 400 'not supported' rejection and never re-dispatches that model", async () => {
+      const { root, input } = await staleCouncil("gpt-6-astra");
+      await root.flow_plan_review!.execute!(input, context);
+      const first = await loadDelegation(jobPath(1));
+      const rejected = `Task failed: HTTP 400: The '${first.modelId}' model is not supported when using Codex with a ChatGPT account.`;
+      await failDelegation(jobPath(1), rejected, rejected);
+      const retried = JSON.parse((await root.flow_plan_review!.execute!(input, context)) as string);
+      expect(retried).toMatchObject({ ok: true, pending: true });
+      const second = await loadDelegation(jobPath(2));
+      expect(second.modelId).not.toBe(first.modelId);
+      expect(second.planRevalidation?.skippedModels).toEqual([
+        expect.objectContaining({ modelId: first.modelId, reason: expect.stringContaining("HTTP 400") }),
+      ]);
+    });
+  });
+
   it("retries a provider-rejected reviewer once on a different eligible model without approving the plan", async () => {
     const { root, input, budget } = await staleCouncil("gpt-6-astra");
     const verify = async (modelId?: string) =>

@@ -254,6 +254,24 @@ describe("orchestrator runtime integration", () => {
     expect(await hostWorkerModel(parent)).toBe(legacy);
   });
 
+  it("hostWorkerModel skips accounts-unusable models in rank order and refuses when none remain", async () => {
+    vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
+    vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
+    vi.spyOn(keychain, "getConfiguredProviders").mockResolvedValue([]);
+    const parent = "gpt-6.3-astra";
+    const natural = await hostWorkerModel(parent);
+    const skipped: Array<{ modelId: string; reason: string }> = [];
+    const next = await hostWorkerModel(parent, {
+      unusableReason: (id) => (id === natural ? "rejected for fixture account" : undefined),
+      skipped,
+    });
+    expect(next).not.toBe(natural);
+    expect(skipped).toEqual([{ modelId: natural, reason: "rejected for fixture account" }]);
+    await expect(hostWorkerModel(parent, { unusableReason: () => "all rejected" })).rejects.toThrow(
+      "worker_model_unusable",
+    );
+  });
+
   it("workers cost less than the orchestrator: lower tier, no higher price, else only main's own model", async () => {
     vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);

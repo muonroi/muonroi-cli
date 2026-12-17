@@ -5,6 +5,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { formatCouncilCostLine } from "../council/cost.js";
 import { degradingSteps, formatDegradedLine } from "../council/degraded.js";
+import { getBlockedModel, isModelBlocked } from "../council/model-blocklist.js";
 import { getModelInfo } from "../models/registry.js";
 import {
   isRateLimitError,
@@ -58,7 +59,12 @@ import {
 } from "./delegation-mailbox.js";
 import { beginBoundedWorkerWait, endBoundedWorkerWait } from "./interactive-pause.js";
 import { DELEGATION_ID_WORDS } from "./internal-ids.js";
-import { hostWorkerModel, validateWorkerSelection, workerMcpGrantError } from "./orchestration-policy.js";
+import {
+  hostWorkerModel,
+  unsupportedModelFromError,
+  validateWorkerSelection,
+  workerMcpGrantError,
+} from "./orchestration-policy.js";
 import {
   assertPlanRevalidationEvidence,
   parsePlanRevalidationVerdict,
@@ -144,7 +150,13 @@ export interface StoredDelegation {
   };
   planReview?: PlanReviewBinding;
   /** Host-only independent revalidation, never accepted by task/delegate schemas. */
-  planRevalidation?: { sourceJobId: string; sourceResultVersion: string; reason: string };
+  planRevalidation?: {
+    sourceJobId: string;
+    sourceResultVersion: string;
+    reason: string;
+    /** Host-chosen models skipped because the active account cannot use them (F8). */
+    skippedModels?: Array<{ modelId: string; reason: string }>;
+  };
   planReviewReadVersion?: string;
   reviewOf?: { jobId: string; resultVersion: string };
   hostReview?: {
@@ -609,8 +621,32 @@ export class DelegationManager {
     const { source, synthesis } = readRevalidationSource(targetPath, this.getOwnerId(), cwd, input);
     // Validate before amending the plan. The verifier inherits main's credentials.
     let modelId: string;
+    const skippedModels: Array<{ modelId: string; reason: string }> = [];
     if (input.modelId === undefined) {
-      modelId = await hostWorkerModel(options.model);
+      // F8: no catalog field says which models the active account may use, so the signals are the
+      // session's council blocklist (401/403) and HTTP 400 "model is not supported" rejections
+      // already recorded on this owner's delegations. Skip those instead of dispatching into them.
+      const rejected = await this.rejectedWorkerModels();
+      const owner = this.getOwnerId();
+      try {
+        modelId = await hostWorkerModel(options.model, {
+          unusableReason: (id) =>
+            rejected.get(id) ??
+            (isModelBlocked(owner, id)
+              ? `session blocklist: ${getBlockedModel(owner, id)?.reason ?? "provider refused the model"}`
+              : undefined),
+          skipped: skippedModels,
+        });
+      } catch (err) {
+        throw new Error(
+          `plan_revalidation_refused: ${err instanceof Error ? err.message : String(err)} Choose a different provider or fix the account's model access.`,
+        );
+      }
+      if (skippedModels.length)
+        logger.warn("orchestrator", "Plan revalidation skipped models the active account cannot use", {
+          chosen: modelId,
+          skipped: skippedModels,
+        });
     } else {
       const provider = getModelInfo(options.model)?.provider as ProviderId | undefined;
       if (
@@ -758,8 +794,25 @@ export class DelegationManager {
       undefined,
       undefined,
       binding,
-      { sourceJobId: source.id, sourceResultVersion: input.resultVersion, reason: input.reason.trim() },
+      {
+        sourceJobId: source.id,
+        sourceResultVersion: input.resultVersion,
+        reason: input.reason.trim(),
+        ...(skippedModels.length ? { skippedModels } : {}),
+      },
     );
+  }
+
+  /** Models this owner's own workers were refused with an HTTP 400 "not supported" (modelId -> reason). */
+  private async rejectedWorkerModels(): Promise<Map<string, string>> {
+    const rejected = new Map<string, string>();
+    for (const jobPath of await this.jobPaths()) {
+      const job = await this.reconcile(jobPath);
+      if (!job || job.parentSessionId !== this.getOwnerId() || job.status !== "error") continue;
+      const model = unsupportedModelFromError(job.error);
+      if (model && model === job.modelId) rejected.set(model, `HTTP 400 on job ${job.id}: ${job.error!.slice(0, 160)}`);
+    }
+    return rejected;
   }
 
   async readPlanReview(input: PlanReviewRead): Promise<CompletedPlanReview> {
