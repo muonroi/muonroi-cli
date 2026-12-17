@@ -190,6 +190,37 @@ describe("validateGroundingCitations", () => {
     expect(v.dropped[0]!.reason).toContain("outside the file");
   });
 
+  // A target that already carries a line spec must not get a SECOND spec appended:
+  // `file:10 (line 999999)` used to become `file:10:999999` (read as a column, fail-open).
+  it.each([
+    "src/council/debate.ts:10 (line 999999)",
+    "src/council/debate.ts:10 (lines 90000-90010)",
+    "src/council/debate.ts#L10 (line 500)",
+    "src/council/debate.ts:10-12 (lines 20-25)",
+  ])("drops a citation whose two line specs disagree: %s", (target) => {
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.verifiedRows).toEqual([]);
+    expect(v.dropped).toHaveLength(1);
+  });
+
+  it.each([
+    ["src/council/debate.ts:10 (line 10)", "src/council/debate.ts:10"],
+    ["src/council/debate.ts:10-12 (lines 10-12)", "src/council/debate.ts:10-12"],
+  ])("keeps a citation whose parenthetical repeats the same spec: %s", (target, normalized) => {
+    expect(normalizeCitationTarget(target)).toBe(normalized);
+    const v = validateGroundingCitations(`- claim [CONFIRMED via ${target}]`, cwd);
+    expect(v.dropped).toEqual([]);
+    expect(v.verifiedRows).toHaveLength(1);
+  });
+
+  it("strips one unmatched trailing ')' instead of dropping a real citation", () => {
+    expect(normalizeCitationTarget("src/council/debate.ts:10)")).toBe("src/council/debate.ts:10");
+    expect(normalizeCitationTarget("src/council/debate.ts:10 (read_file)")).toBe("src/council/debate.ts:10");
+    const v = validateGroundingCitations("- claim [CONFIRMED via src/council/debate.ts:10)]", cwd);
+    expect(v.dropped).toEqual([]);
+    expect(v.verifiedRows).toHaveLength(1);
+  });
+
   it("an unrecognised parenthetical with digits is not stripped (citation dropped)", () => {
     expect(normalizeCitationTarget("src/council/debate.ts (rev 2)")).toBe("src/council/debate.ts (rev 2)");
     const v = validateGroundingCitations("- claim [CONFIRMED via src/council/debate.ts (rev 2)]", cwd);

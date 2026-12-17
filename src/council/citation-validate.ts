@@ -61,6 +61,8 @@ const TARGET_RE =
 // existence alone). Only a digit-free note like "(read_file)" is stripped.
 const PAREN_LINE_SPEC_RE =
   /\s*\(\s*(?:(?:lines?|L)\s*(\d+)(?:\s*[-–]\s*L?\s*(\d+))?|:\s*(\d+)(?:\s*[-–]\s*(\d+))?)\s*\)\s*$/i;
+// A target that already ends in a line spec: ":N", ":N-M", ":N:C", "#LN[-LM]" or " line(s) N[-M]".
+const HAS_LINE_SPEC_RE = /(?::\d+(?:\s*[-–]\s*\d+|:\d+)?|#L\d+(?:-L?\d+)?|\s+(?:lines?|L)\s*\d+(?:\s*[-–]\s*\d+)?)$/i;
 // A leading tool name: `read_file:`, `grep:`, `web_fetch:`. Not a drive letter, not a URL scheme.
 const TOOL_PREFIX_RE = /^([A-Za-z_][\w-]*):(?!\/\/)(.+)$/;
 
@@ -88,11 +90,26 @@ export function normalizeCitationTarget(raw: string): string {
   let t = raw.replace(/`/g, "").trim();
   for (;;) {
     let next = t;
+    // One unmatched trailing ")" ("src/a.ts:10)") is prose punctuation, not part of the path.
+    if (next.endsWith(")") && (next.match(/\(/g)?.length ?? 0) < (next.match(/\)/g)?.length ?? 0)) {
+      next = next.slice(0, -1).trimEnd();
+    }
     const spec = PAREN_LINE_SPEC_RE.exec(next);
     if (spec) {
       const start = spec[1] ?? spec[3];
       const end = spec[2] ?? spec[4];
-      next = `${next.slice(0, spec.index)}:${start}${end ? `-${end}` : ""}`;
+      const head = next.slice(0, spec.index);
+      const rewritten = `:${start}${end ? `-${end}` : ""}`;
+      if (HAS_LINE_SPEC_RE.test(head)) {
+        // The target already carries a line spec. A second one must never be appended
+        // (`file:10 (line 999999)` -> `file:10:999999` was read as a column and passed).
+        // Identical spec: the parenthetical is redundant, drop it. Disagreeing specs:
+        // leave the parenthetical in place so the target no longer resolves and the
+        // citation is dropped.
+        if (head.endsWith(rewritten)) next = head;
+      } else {
+        next = `${head}${rewritten}`;
+      }
     } else {
       next = next.replace(/\s*\([^()\d]*\)\s*$/, "");
     }
