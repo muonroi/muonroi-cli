@@ -18,7 +18,7 @@ import { getProviderCapabilities, type ProviderCapabilities } from "../capabilit
 import { oauthSessionHeaderEnabled, withOAuthSessionHeaders } from "../oauth-session-headers.js";
 import type { ProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
-import { BaseProviderStrategy, type CreateFactoryOpts, NO_API_KEY_PLACEHOLDER } from "./base.strategy.js";
+import { BaseProviderStrategy, type CreateFactoryOpts, keylessFactory } from "./base.strategy.js";
 
 export class OpenAIStrategy extends BaseProviderStrategy {
   readonly id: ProviderId = "openai";
@@ -29,6 +29,7 @@ export class OpenAIStrategy extends BaseProviderStrategy {
     // ChatGPT's backend (https://chatgpt.com/backend-api/codex) using the
     // Responses API, not Chat Completions.
     const isOAuth = !!opts.headers;
+    if (!isOAuth && !opts.apiKey) return keylessFactory(this.id);
     const p = isOAuth
       ? createOpenAI({
           apiKey: opts.apiKey ?? "oauth",
@@ -42,7 +43,7 @@ export class OpenAIStrategy extends BaseProviderStrategy {
             ? { fetch: withOAuthSessionHeaders((input, init) => globalThis.fetch(input, init)) }
             : {}),
         })
-      : createOpenAI({ apiKey: opts.apiKey ?? NO_API_KEY_PLACEHOLDER, baseURL: opts.baseURL });
+      : createOpenAI({ apiKey: opts.apiKey, baseURL: opts.baseURL });
 
     const factory: ProviderFactory = isOAuth
       ? // biome-ignore lint/suspicious/noExplicitAny: ai-sdk responses() typed any

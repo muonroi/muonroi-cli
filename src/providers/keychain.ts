@@ -11,6 +11,7 @@
 
 import { logger } from "../utils/logger.js";
 import { redactor } from "../utils/redactor.js";
+import { isOAuthCapableProvider } from "./auth/oauth-capable.js";
 import { clearEnvVar, persistEnvVar, readCliStoredEnvValue } from "./env-store.js";
 import type { ProviderId } from "./types.js";
 import { ALL_PROVIDER_IDS } from "./types.js";
@@ -87,36 +88,48 @@ interface KeyInspection {
 /** Providers whose ignored ambient key was already logged this process. */
 const loggedIgnoredAmbient = new Set<ProviderId>();
 
-/** How long a login probe result is reused. Short: a /login in another process must show up quickly. */
+/**
+ * How long a POSITIVE login probe is reused. Only `true` is cached: a stale
+ * "no login" would bake the wrong answer into a factory rebuilt right after a
+ * login, while a stale "login" only keeps an ambient key ignored a little
+ * longer (the safe direction).
+ */
 const LOGIN_PROBE_TTL_MS = 2000;
-const loginProbeCache = new Map<ProviderId, { at: number; value: boolean }>();
+const loginProbeCache = new Map<ProviderId, number>();
 const warnedUnreadableLogin = new Set<ProviderId>();
 
 /**
  * True when a subscription (OAuth) login may exist for `provider`.
  *
- * FAIL-CLOSED: the policy exists so an ambient key can never silently take over
- * for a subscription user, so every doubt reads as "login exists". Only a token
- * file that is definitely absent (ENOENT) means "no login" — headless/CI users
- * without a token file are unaffected. Deliberately independent of the OAuth
- * registry (a registry module that failed to load must not drop the login) and
- * of the token CONTENTS (a corrupt / half-written / locked file is still a login).
+ * FAIL-CLOSED for providers that CAN have a login (static list — see
+ * auth/oauth-capable.ts): the policy exists so an ambient key can never silently
+ * take over for a subscription user, so every doubt reads as "login exists".
+ * Only a token file that is definitely absent (ENOENT) means "no login" —
+ * headless/CI users without a token file are unaffected. Independent of the
+ * OAuth registry (a module that failed to load must not drop the login) and of
+ * the token CONTENTS (a corrupt / half-written / locked file is still a login).
+ * Providers that can never have a login keep env-var support even when the auth
+ * dir is broken (R40).
+ *
+ * Callers that decide the PRIMARY credential (startup resolution, the
+ * orchestrator's auth init) use this too, not "did the tokens parse".
  */
-async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
-  const hit = loginProbeCache.get(provider);
-  if (hit && Date.now() - hit.at < LOGIN_PROBE_TTL_MS) return hit.value;
+export async function providerHasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
+  const hitAt = loginProbeCache.get(provider);
+  if (hitAt !== undefined && Date.now() - hitAt < LOGIN_PROBE_TTL_MS) return true;
+  const capable = isOAuthCapableProvider(provider);
   let value: boolean;
   try {
     const { tokenFileState } = await import("./auth/token-store.js");
     const state = await tokenFileState(provider);
-    value = state !== "absent";
-    if (state === "unreadable" && !warnedUnreadableLogin.has(provider)) {
+    value = state === "present" || (state === "unreadable" && capable);
+    if (state === "unreadable" && capable && !warnedUnreadableLogin.has(provider)) {
       warnedUnreadableLogin.add(provider);
       logger.warn("cli", "subscription token file unreadable — treating the provider as logged in", { provider });
     }
   } catch (err) {
-    value = true;
-    if (!warnedUnreadableLogin.has(provider)) {
+    value = capable;
+    if (capable && !warnedUnreadableLogin.has(provider)) {
       warnedUnreadableLogin.add(provider);
       logger.warn("cli", "subscription-login probe failed — treating the provider as logged in", {
         provider,
@@ -124,7 +137,7 @@ async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
       });
     }
   }
-  loginProbeCache.set(provider, { at: Date.now(), value });
+  if (value) loginProbeCache.set(provider, Date.now());
   return value;
 }
 
@@ -132,7 +145,7 @@ async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
 export async function listSubscriptionLogins(): Promise<ProviderId[]> {
   const out: ProviderId[] = [];
   for (const p of ALL_PROVIDER_IDS) {
-    if (await hasSubscriptionLogin(p)) out.push(p);
+    if (await providerHasSubscriptionLogin(p)) out.push(p);
   }
   return out;
 }
@@ -157,7 +170,7 @@ async function inspectProviderKey(provider: ProviderId): Promise<KeyInspection |
   if (!key || key.length < 20) return null;
   const stored = readCliStoredEnvValue(envName);
   if (stored === key) return { provider, envName, key, source: "cli-store", ignored: false };
-  if (!(await hasSubscriptionLogin(provider))) return { provider, envName, key, source: "env", ignored: false };
+  if (!(await providerHasSubscriptionLogin(provider))) return { provider, envName, key, source: "env", ignored: false };
   if (stored && stored.length >= 20) return { provider, envName, key: stored, source: "cli-store", ignored: false };
   if (!loggedIgnoredAmbient.has(provider)) {
     loggedIgnoredAmbient.add(provider);

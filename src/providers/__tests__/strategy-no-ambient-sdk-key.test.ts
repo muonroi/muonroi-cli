@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTestModelForProvider } from "../../__test-helpers__/catalog-fixtures.js";
 import { loadCatalog } from "../../models/registry.js";
+import { ProviderKeyMissingError } from "../keychain.js";
 import { getProviderStrategy } from "../strategies/registry.js";
 
 const AMBIENT = `sk-ambient-sdk-${"z".repeat(24)}`;
@@ -22,20 +23,15 @@ describe.each([
   ["openai", "OPENAI_API_KEY"],
   ["anthropic", "ANTHROPIC_API_KEY"],
 ] as const)("%s strategy without an explicit key", (provider, envName) => {
-  it("never sends the ambient env key", async () => {
+  it("fails locally with ProviderKeyMissingError: no request, no ambient env key, no placeholder on the wire", async () => {
     vi.stubEnv(envName, AMBIENT);
-    const seen: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-      const h = new Headers(init?.headers);
-      seen.push(`${h.get("authorization") ?? ""} ${h.get("x-api-key") ?? ""}`);
-      return Response.json({ error: { message: "fixture" } }, { status: 400 });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      throw new Error("a keyless factory must never reach the wire");
     });
     const modelId = getTestModelForProvider(provider, "fast");
     const factory = getProviderStrategy(provider).createFactory({});
-    await factory(modelId)
-      .doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "ping" }] }] })
-      .catch(() => undefined);
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.join("\n")).not.toContain(AMBIENT);
+    expect(() => factory(modelId)).toThrow(ProviderKeyMissingError);
+    expect(() => factory.responses?.(modelId)).toThrow(ProviderKeyMissingError);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

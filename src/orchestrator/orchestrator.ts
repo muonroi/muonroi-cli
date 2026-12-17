@@ -31,9 +31,10 @@ import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
+import { isOAuthCapableProvider } from "../providers/auth/oauth-capable.js";
 import { getProviderCapabilities, minimalReasoningProviderOptions } from "../providers/capabilities.js";
 import { apiBaseFor, isProviderDefaultApiBase } from "../providers/endpoints.js";
-import { loadKeyForProvider } from "../providers/keychain.js";
+import { loadKeyForProvider, providerHasSubscriptionLogin } from "../providers/keychain.js";
 import {
   authModeForModel,
   createProviderFactory,
@@ -6767,6 +6768,36 @@ export class Agent {
         }
       }
 
+      // Login exists but its tokens would not load (corrupt / half-written /
+      // locked token file, or the OAuth module failed to load): the held key
+      // was never policy-checked and must not stay primary. Re-resolve it from
+      // the policy store; with none, drop the provider so the next call fails
+      // loudly instead of authenticating with an ambient key.
+      if (
+        !hasOAuthTokens &&
+        !keyIsSentinelOrEmpty &&
+        isOAuthCapableProvider(this.providerId) &&
+        (await providerHasSubscriptionLogin(this.providerId))
+      ) {
+        logger.file(
+          "warn",
+          "orchestrator",
+          `[auth] ${this.providerId}: subscription login present but its tokens did not load; ignoring the held key`,
+        );
+        const policyKey = await loadKeyForProvider(this.providerId).catch((error: unknown) => {
+          logger.file("debug", "orchestrator", `[auth] no policy-approved key: ${(error as Error).message}`);
+          return undefined;
+        });
+        if (policyKey) {
+          this.apiKey = policyKey;
+          this.provider = createProvider(this.providerId, policyKey, this.baseURL ?? undefined, this.authMode);
+        } else {
+          this.apiKey = "oauth";
+          this.provider = null;
+        }
+        return;
+      }
+
       // Nothing to do only when: no OAuth token, a real key is held, and the
       // provider was not deferred by a model switch.
       if (!hasOAuthTokens && !providerDeferred && !keyIsSentinelOrEmpty) return;
@@ -6784,6 +6815,8 @@ export class Agent {
         // policy-checked store (CLI-stored keys). A held this.apiKey may be an
         // ambient MUONROI_API_KEY / env value (e.g. the Telegram Agent) and must
         // never become the silent subscription-fallback backup.
+        // (Without tokens, this path is only reached with no real key held, so
+        // there is no held key to forward either way.)
         let backupKey: string | undefined;
         if (hasOAuthTokens) {
           backupKey = await loadKeyForProvider(this.providerId).catch((error: unknown) => {
@@ -6791,8 +6824,6 @@ export class Agent {
             return undefined;
           });
           if (!backupKey) backupKey = undefined;
-        } else if (this.apiKey && this.apiKey !== "oauth") {
-          backupKey = this.apiKey;
         }
         const result = await createProviderFactoryAsync(this.providerId, {
           baseURL: effectiveBaseURL ?? undefined,

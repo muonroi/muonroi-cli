@@ -16,6 +16,7 @@
 
 import type { ModelInfo } from "../../types/index.js";
 import type { ProviderCapabilities } from "../capabilities.js";
+import { ProviderKeyMissingError } from "../keychain.js";
 import type { ProviderFactory, ResolvedModelRuntime } from "../runtime.js";
 import type { ProviderId } from "../types.js";
 
@@ -39,14 +40,21 @@ export function toWireModelId(modelId: string): string {
 }
 
 /**
- * Placeholder for "no API key was supplied". `@ai-sdk/openai` and
+ * Factory for a provider that was handed no credential. `@ai-sdk/openai` and
  * `@ai-sdk/anthropic` fall back to process.env.<PROVIDER>_API_KEY when given
  * `apiKey: undefined`, which would silently re-introduce an ambient key that
- * the subscription-first policy (providers/keychain.ts) just refused. Passing
- * this instead makes a keyless factory fail with the provider's 401, never
- * authenticate with an environment variable the CLI did not approve.
+ * the subscription-first policy (providers/keychain.ts) just refused — and a
+ * placeholder key would reach the wire as a bogus Bearer and 401. Instead the
+ * keyless factory fails LOCALLY (no request) the moment a model is requested.
  */
-export const NO_API_KEY_PLACEHOLDER = "missing-api-key";
+export function keylessFactory(provider: ProviderId): ProviderFactory {
+  const fail = (): never => {
+    throw new ProviderKeyMissingError(provider);
+  };
+  const factory: ProviderFactory = () => fail();
+  factory.responses = () => fail();
+  return factory;
+}
 
 export interface CreateFactoryOpts {
   apiKey?: string;

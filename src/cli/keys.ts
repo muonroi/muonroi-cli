@@ -195,8 +195,9 @@ export async function runKeysList(): Promise<void> {
         const display = cfg?.displayName ?? p;
         oauthRows.push({ provider: p, display, email: tokens.email, expiresAt: tokens.expiresAt });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      // A provider whose login row cannot be read is skipped, not fatal — but say so.
+      console.error(`[keys] could not read the ${p} subscription login: ${(err as Error).message}`);
     }
   }
 

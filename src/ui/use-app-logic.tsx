@@ -115,7 +115,6 @@ import { logger } from "../utils/logger.js";
 import { signInMcpOAuth } from "../mcp/oauth-signin.js";
 import {
   type CustomSubagentConfig,
-  getApiKey,
   getCatalogDefaultModel,
   getCurrentModel,
   getSteerInjectionEnabled,
@@ -3676,7 +3675,10 @@ export function useAppLogic(props: AppLogicProps) {
       // policy (the "oauth" sentinel when a subscription login exists). Never
       // re-read the ambient MUONROI_API_KEY here — it would become the Telegram
       // Agent's silent subscription-fallback backup.
-      const apiKey: string | undefined = startupConfig.apiKey || undefined;
+      // Same gate as the Telegram bridge: when no key was resolved at startup but
+      // one was added since (hasApiKeyRef), the "oauth" sentinel lets the Agent's
+      // own auth init resolve it from the policy store.
+      const apiKey: string | undefined = startupConfig.apiKey || (hasApiKeyRef.current ? "oauth" : undefined);
       if (!apiKey) {
         throw new Error("API key required. Set MUONROI_API_KEY or add via CLI.");
       }
@@ -3785,7 +3787,7 @@ export function useAppLogic(props: AppLogicProps) {
 
   const startTelegramBridge = useCallback(() => {
     const token = getTelegramBotToken();
-    if (!token || !getApiKey()) return;
+    if (!token || !hasApiKeyRef.current) return;
     if (bridgeRef.current) return;
 
     const bridge = createTelegramBridge({
@@ -4086,7 +4088,7 @@ export function useAppLogic(props: AppLogicProps) {
       setTelegramTokenError("Paste your bot token from @BotFather.");
       return;
     }
-    if (!getApiKey()) {
+    if (!hasApiKeyRef.current) {
       setTelegramTokenError("Add an API key first.");
       return;
     }
@@ -4141,7 +4143,7 @@ export function useAppLogic(props: AppLogicProps) {
 
   const beginTelegramFromConnect = useCallback(() => {
     setShowConnectModal(false);
-    if (!getApiKey()) {
+    if (!hasApiKeyRef.current) {
       setMessages((p) => [...p, { type: "assistant", content: "Add an API key first.", timestamp: new Date() }]);
       openApiKeyModal();
       return;

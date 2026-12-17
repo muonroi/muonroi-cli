@@ -51,6 +51,7 @@ import { createPendingCallsLog } from "./orchestrator/pending-calls.js";
 import { withStreamRetry } from "./orchestrator/retry-stream.js";
 import { resolveWorkerCacheSeedMode, workerPromptCacheSeed } from "./orchestrator/worker-cache-seed.js";
 import { loadKeyForProvider, setKeyForProvider } from "./providers/keychain.js";
+import { hasOAuthForModel, resolveKeyForModel, resolveStartupApiKey } from "./providers/model-auth.js";
 import { detectProviderForModel } from "./providers/runtime.js";
 import type { ProviderId } from "./providers/types.js";
 import { loadConfig } from "./storage/config.js";
@@ -308,47 +309,6 @@ setRenderSink((lineOrChunk) => {
  * Returns the trimmed key or null if user cancels / stdin is not a TTY.
  */
 // Provider console URLs are sourced from providers/capabilities.ts via ProviderCapabilities.consoleSignupURL().
-
-/**
- * Try to find an API key for the model the CLI is about to run with.
- * Resolution: per-provider env var (env-store), else OAuth sentinel.
- * Returns null if nothing usable is configured anywhere.
- */
-async function resolveKeyForModel(modelId: string): Promise<string | null> {
-  // Test escape hatch: harness specs that need to assert the API-key modal
-  // appearance (api-key.spec.ts) set MUONROI_TEST_NO_KEYCHAIN=1 to suppress
-  // the dev machine's real keychain entry from masking the unauthenticated
-  // boot path. Honoured ONLY in tests — never read in production flows.
-  if (process.env.MUONROI_TEST_NO_KEYCHAIN === "1") return null;
-  const provider = detectProviderForModel(modelId);
-  try {
-    const k = await loadKeyForProvider(provider);
-    if (k) return k;
-  } catch {
-    /* fall through to wizard */
-  }
-  return null;
-}
-
-/**
- * True when the active model's provider is authenticated via OAuth tokens
- * (subscription login) instead of an API key. Lets the boot flow skip the
- * first-run wizard for OAuth-only setups like a freshly logged-in ChatGPT
- * subscription.
- */
-async function hasOAuthForModel(modelId: string): Promise<boolean> {
-  if (process.env.MUONROI_TEST_NO_KEYCHAIN === "1") return false;
-  const provider = detectProviderForModel(modelId);
-  try {
-    const { getOAuthProviderConfig } = await import("./providers/auth/registry.js");
-    const cfg = await getOAuthProviderConfig(provider);
-    if (!cfg) return false;
-    const tokens = await cfg.loadTokensWithRefresh();
-    return !!tokens?.accessToken;
-  } catch {
-    return false;
-  }
-}
 
 async function startInteractive(
   apiKey: string | undefined,
@@ -1364,12 +1324,8 @@ program
     // apiKey); the runtime injects Bearer headers.
     {
       const modelForResolve = config.model ?? getCurrentModel("agent");
-      if (await hasOAuthForModel(modelForResolve)) {
-        config.apiKey = "oauth";
-      } else if (!config.apiKey) {
-        const envKey = await resolveKeyForModel(modelForResolve);
-        if (envKey) config.apiKey = envKey;
-      }
+      const startupKey = await resolveStartupApiKey(modelForResolve, config.apiKey);
+      if (startupKey) config.apiKey = startupKey;
     }
 
     // First run with no credentials does NOT block: boot straight into the TUI.

@@ -210,19 +210,21 @@ describe("fail-closed: doubt about the login means the ambient key stays ignored
     expect(await kc.loadKeyForProvider("openai")).toBe(FIXTURE_KEY);
   });
 
-  it("memoizes the login probe for a short TTL, then notices a new login", async () => {
+  it("never caches a stale 'no login': a login made right after the first probe is noticed at once", async () => {
     process.env.OPENAI_API_KEY = FIXTURE_KEY;
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const kc = await fresh();
-      expect(await kc.loadKeyForProvider("openai")).toBe(FIXTURE_KEY);
-      writeTokenFile("openai"); // logged in elsewhere, inside the TTL
-      expect(await kc.loadKeyForProvider("openai")).toBe(FIXTURE_KEY);
-      vi.setSystemTime(Date.now() + 10_000);
-      await expect(kc.loadKeyForProvider("openai")).rejects.toThrow(kc.ProviderKeyMissingError);
-    } finally {
-      vi.useRealTimers();
-    }
+    const kc = await fresh();
+    expect(await kc.loadKeyForProvider("openai")).toBe(FIXTURE_KEY);
+    writeTokenFile("openai"); // /login finished, well inside the 2 s window
+    await expect(kc.loadKeyForProvider("openai")).rejects.toThrow(kc.ProviderKeyMissingError);
+  });
+
+  it("a broken auth dir only fails closed for providers that CAN have a login (R40)", async () => {
+    lockStat("EACCES");
+    process.env.OPENAI_API_KEY = FIXTURE_KEY;
+    process.env.DEEPSEEK_API_KEY = DEEPSEEK_FIXTURE_KEY;
+    const kc = await fresh();
+    await expect(kc.loadKeyForProvider("openai")).rejects.toThrow(kc.ProviderKeyMissingError);
+    expect(await kc.loadKeyForProvider("deepseek")).toBe(DEEPSEEK_FIXTURE_KEY);
   });
 
   it("lists the providers that have a subscription login", async () => {

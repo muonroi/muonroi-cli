@@ -8,7 +8,8 @@
  * All token fields are enrolled in the redactor immediately after load.
  */
 
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { logger } from "../../utils/logger.js";
 import { muonroiHome } from "../../utils/muonroi-home.js";
@@ -65,7 +66,35 @@ export async function saveTokens(provider: string, tokens: OAuthTokens): Promise
   enrollTokensInRedactor(tokens);
   const json = JSON.stringify(tokens);
   await mkdir(fallbackDir(), { recursive: true });
-  await writeFile(fallbackPath(provider), json, { mode: 0o600, encoding: "utf8" });
+  // Atomic: write a sibling temp file, then rename over the target. A plain
+  // writeFile truncates first, so a concurrent reader (a parent refreshing while
+  // a detached child starts) could see an empty / half-written file.
+  const target = fallbackPath(provider);
+  const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, json, { mode: 0o600, encoding: "utf8" });
+    // Windows can refuse a rename onto a target another writer is replacing at
+    // that instant (EPERM/EBUSY/EACCES); the contention is momentary, so retry.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(tmp, target);
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (attempt >= 8 || !(code === "EPERM" || code === "EBUSY" || code === "EACCES")) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1)));
+      }
+    }
+  } catch (err) {
+    await unlink(tmp).catch((cleanupErr: unknown) => {
+      // The temp file may never have been created; the original error is the one that matters.
+      logger.debug("storage", "OAuth token temp cleanup failed", {
+        provider,
+        error: (cleanupErr as NodeJS.ErrnoException)?.code ?? String(cleanupErr),
+      });
+    });
+    throw err;
+  }
 }
 
 /**

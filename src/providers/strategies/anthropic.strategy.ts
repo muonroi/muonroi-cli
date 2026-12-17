@@ -13,7 +13,7 @@ import { loadUserSettings } from "../../utils/settings.js";
 import { getProviderCapabilities, type ProviderCapabilities } from "../capabilities.js";
 import type { ProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
-import { BaseProviderStrategy, type CreateFactoryOpts, NO_API_KEY_PLACEHOLDER } from "./base.strategy.js";
+import { BaseProviderStrategy, type CreateFactoryOpts, keylessFactory } from "./base.strategy.js";
 
 const PREFIX_MISMATCH = "The block is bound to a different conversation";
 
@@ -79,6 +79,9 @@ export class AnthropicStrategy extends BaseProviderStrategy {
   readonly capabilities: ProviderCapabilities = getProviderCapabilities("anthropic");
 
   createFactory(opts: CreateFactoryOpts): ProviderFactory {
+    // No credential: fail locally rather than let the SDK read ANTHROPIC_API_KEY
+    // from the environment (Anthropic has no subscription/OAuth path here).
+    if (!opts.apiKey) return keylessFactory(this.id);
     const workspaceId = loadUserSettings()?.providers?.[this.id]?.workspaceId?.trim();
     const headers = new Headers(opts.headers);
     const workspaceHeader = this.capabilities.workspaceSetup()?.header;
@@ -86,7 +89,7 @@ export class AnthropicStrategy extends BaseProviderStrategy {
       headers.set(workspaceHeader, workspaceId);
     }
     const p = createAnthropic({
-      apiKey: opts.apiKey ?? NO_API_KEY_PLACEHOLDER,
+      apiKey: opts.apiKey,
       baseURL: opts.baseURL,
       headers: Object.fromEntries(headers),
       fetch: recoverThinkingPrefix,
