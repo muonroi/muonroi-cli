@@ -7,9 +7,9 @@
  */
 
 import type { ModelMessage } from "ai";
-import { generateTextStreamed } from "../../providers/streamed-generate.js";
 import { serializeConversation } from "../../orchestrator/compaction.js";
 import { resolveModelRuntime, resolveTemperatureParam } from "../../providers/runtime.js";
+import { generateTextStreamed } from "../../providers/streamed-generate.js";
 import { logger } from "../../utils/logger.js";
 import { capCompactionInput } from "./input-guard.js";
 import { extractPreservedBlocks } from "./preserve.js";
@@ -42,7 +42,7 @@ function matchAll(text: string, re: RegExp): string[] {
  * given, it asks the LLM to intelligently extract them.
  */
 export async function extractDecisions(
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   modelId?: string,
   customInstructions?: string,
 ): Promise<ExtractedDecisions> {

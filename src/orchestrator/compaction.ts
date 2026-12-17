@@ -82,7 +82,7 @@ const PROPOSER_MAX_ATTEMPTS = 2;
  */
 export async function proposeCompaction(
   modelId: string,
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   signal?: AbortSignal,
   /** Prompt-cache affinity id (resolveModelRuntime `cacheSessionId`); metering unchanged. */
   cacheSessionId?: string,
@@ -697,7 +697,11 @@ export function estimateMessageTokens(message: ModelMessage): number {
   return countTokens(JSON.stringify(parts));
 }
 
-export function estimateConversationTokens(systemPrompt: string, messages: ModelMessage[], inFlightText = ""): number {
+export function estimateConversationTokens(
+  systemPrompt: string,
+  messages: readonly ModelMessage[],
+  inFlightText = "",
+): number {
   const systemTokens = countTokens(systemPrompt) + (inFlightText ? countTokens(inFlightText) : 0);
   return systemTokens + messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
 }
@@ -821,7 +825,7 @@ export function relaxCompactionSettings(settings: CompactionSettings): Compactio
   };
 }
 
-export function serializeConversation(messages: ModelMessage[]): string {
+export function serializeConversation(messages: readonly ModelMessage[]): string {
   const parts: string[] = [];
 
   for (const message of messages) {

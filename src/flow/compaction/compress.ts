@@ -27,7 +27,7 @@ export interface CompressResult {
  * 4. If over budget, compress via LLM (if modelId given) or truncate, and restore blocks.
  */
 export async function compressChat(
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   _systemPrompt: string,
   tokenBudget: number,
   modelId?: string,

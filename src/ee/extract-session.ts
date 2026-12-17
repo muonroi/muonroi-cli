@@ -12,7 +12,7 @@ const TOOL_OUTPUT_MAX_CHARS = 500;
  * Uses serializeConversation() as base (per D-01), then truncates
  * tool result bodies > 500 chars while keeping tool name + status (per D-02).
  */
-export function buildExtractTranscript(messages: ModelMessage[]): string {
+export function buildExtractTranscript(messages: readonly ModelMessage[]): string {
   const serialized = serializeConversation(messages);
   // Truncate [Tool result] entries that exceed TOOL_OUTPUT_MAX_CHARS
   return serialized.replace(
@@ -31,7 +31,7 @@ export function buildExtractTranscript(messages: ModelMessage[]): string {
  * - D-11: Debug logging only (console.debug)
  */
 export async function extractSession(
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   projectPath: string,
   source: "cli-exit" | "cli-clear",
   sessionId?: string | null,

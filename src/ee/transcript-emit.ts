@@ -127,7 +127,7 @@ function toJsonlEntry(msg: ModelMessage, reason: ClaudeJsonlEntry["reason"]): Cl
  * Failures produce a diagnostic and never block shutdown.
  */
 export function emitTranscriptToDisk(
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   sessionId: string | null | undefined,
   reason: ClaudeJsonlEntry["reason"],
   cwd?: string | null,

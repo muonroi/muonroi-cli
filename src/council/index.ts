@@ -994,7 +994,7 @@ export async function* collectSpecEdit(
 export async function* runCouncil(
   topic: string,
   sessionModelId: string,
-  messages: Array<{ role: string; content: string | unknown }>,
+  messages: ReadonlyArray<{ role: string; content: string | unknown }>,
   sessionId: string | undefined,
   rawLlm: CouncilLLM,
   respondToQuestion: QuestionResponder,

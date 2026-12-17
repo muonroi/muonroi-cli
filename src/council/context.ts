@@ -145,7 +145,7 @@ function isAnalyticalAssistant(content: string | unknown): boolean {
  *  only 5 user-message snippets. */
 const MAX_CONTEXT_CHARS = 32_000;
 
-export function buildCouncilContext(messages: MessageLike[]): string {
+export function buildCouncilContext(messages: readonly MessageLike[]): string {
   const parts: string[] = [];
 
   // 1. Compaction summary (first message if it's a system compaction)

@@ -29,7 +29,7 @@ import { type CompactProgressFn, type CompactStage, stageProgress } from "./prog
  * and fire a best-effort EE extract so cross-session rehydrate also survives.
  * Fail-open: a cache/EE hiccup never blocks the compaction.
  */
-export function recordToolArtifactsForRehydrate(messages: ModelMessage[], projectPath: string): number {
+export function recordToolArtifactsForRehydrate(messages: readonly ModelMessage[], projectPath: string): number {
   let recorded = 0;
   for (const msg of messages) {
     if (msg.role !== "tool" || !Array.isArray(msg.content)) continue;
@@ -95,7 +95,7 @@ export interface CompactionResult {
  */
 export async function deliberateCompact(
   flowDir: string,
-  messages: ModelMessage[],
+  messages: readonly ModelMessage[],
   systemPrompt: string,
   tokenBudget: number,
   modelId?: string,

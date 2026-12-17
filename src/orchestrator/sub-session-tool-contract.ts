@@ -14,7 +14,7 @@ const LEGACY_COMPLETION_RULE =
 
 // Project legacy host instructions into the current working set on resume.
 // Historical DB evidence, user content and unrelated system policies stay intact.
-export function refreshSubSessionToolContract(messages: ModelMessage[]): ModelMessage[] {
+export function refreshSubSessionToolContract(messages: readonly ModelMessage[]): ModelMessage[] {
   return messages.map((message) => {
     if (
       message.role !== "system" ||
