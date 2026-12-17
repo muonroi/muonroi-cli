@@ -21,8 +21,10 @@ import { type McpKeyId, setMcpKey } from "../mcp/mcp-keychain.js";
 import { promptProviderCredentials, saveProviderCredentials } from "../providers/credential-setup.js";
 import {
   deleteKeyForProvider,
+  describeIgnoredAmbientKeys,
   KEYCHAIN_PROVIDER_IDS,
-  listStoredProviders,
+  type KeySource,
+  listKeySources,
   loadKeyForProvider,
   setKeyForProvider,
 } from "../providers/keychain.js";
@@ -172,7 +174,11 @@ export async function runMcpKeysSet(id: string, _options: KeysSetOptions = {}): 
 }
 
 export async function runKeysList(): Promise<void> {
-  const stored = await listStoredProviders();
+  // Only keys the CLI will actually use; ambient keys shadowed by a subscription
+  // login are reported separately below, never listed as usable.
+  const keySources = await listKeySources();
+  const stored = keySources.filter((k) => k.active);
+  const ignoredNotices = await describeIgnoredAmbientKeys();
   const chatStored = await listChatSecrets();
 
   // Load OAuth tokens for supported providers
@@ -195,6 +201,7 @@ export async function runKeysList(): Promise<void> {
 
   const hasAnything = stored.length > 0 || chatStored.length > 0 || oauthRows.length > 0;
   if (!hasAnything) {
+    for (const line of ignoredNotices) console.log(line);
     console.log("No keys stored in OS keychain.");
     console.log("Run 'muonroi-cli keys set <provider>' to add some.");
     console.log("Run 'muonroi-cli keys login openai' to log in with your OpenAI subscription.");
@@ -217,18 +224,24 @@ export async function runKeysList(): Promise<void> {
   }
 
   if (stored.length > 0) {
-    console.log("API Keys");
-    console.log("Provider     Key");
-    console.log("-----------  --------");
-    const { loadKeyForProvider } = await import("../providers/keychain.js");
-    for (const p of stored) {
+    const sourceLabel: Record<KeySource, string> = { "cli-store": "CLI store", env: "environment" };
+    console.log("API Keys (secondary; subscription login is primary)");
+    console.log("Provider     Key              Source");
+    console.log("-----------  ---------------  -----------");
+    for (const { provider: p, source } of stored) {
       try {
         const k = await loadKeyForProvider(p);
-        console.log(`${p.padEnd(12)} ${maskKey(k)}`);
-      } catch {
+        console.log(`${p.padEnd(12)} ${maskKey(k).padEnd(16)} ${sourceLabel[source]}`);
+      } catch (err) {
+        console.error(`[keys] could not read ${p} key: ${(err as Error).message}`);
         console.log(`${p.padEnd(12)} <unreadable>`);
       }
     }
+  }
+
+  if (ignoredNotices.length > 0) {
+    console.log("");
+    for (const line of ignoredNotices) console.log(line);
   }
 
   if (chatStored.length > 0) {

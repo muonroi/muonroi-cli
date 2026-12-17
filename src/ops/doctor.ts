@@ -15,7 +15,7 @@ import os from "os";
 import path from "path";
 import type { EEHealthResult } from "../ee/health.js";
 import { healthDetailed } from "../ee/health.js";
-import { listStoredProviders } from "../providers/keychain.js";
+import { describeIgnoredAmbientKeys, listStoredProviders } from "../providers/keychain.js";
 import { getDatabase } from "../storage/db.js";
 import { integrationHealth } from "../utils/integration-health.js";
 import { logger, readDiagnosticEvents } from "../utils/logger.js";
@@ -111,6 +111,27 @@ async function checkKeyPresence(): Promise<CheckResult> {
     status: "fail",
     detail: "No API key found (run 'muonroi-cli keys set <provider>' or set MUONROI_API_KEY)",
   };
+}
+
+/** F0: surface ambient env keys that the subscription-first policy is ignoring. */
+async function checkAmbientKeyPolicy(): Promise<CheckResult> {
+  try {
+    const notices = await describeIgnoredAmbientKeys();
+    if (notices.length === 0) {
+      return {
+        name: "ambient_keys",
+        status: "pass",
+        detail: "No ambient provider keys shadowing a subscription login",
+      };
+    }
+    return { name: "ambient_keys", status: "warn", detail: notices.join(" ") };
+  } catch (err) {
+    return {
+      name: "ambient_keys",
+      status: "warn",
+      detail: `Could not inspect ambient provider keys: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 async function checkOllamaHealth(): Promise<CheckResult> {
@@ -429,6 +450,7 @@ export async function runDoctor(): Promise<CheckResult[]> {
     checkBunVersion(),
     checkOS(),
     checkKeyPresence(),
+    checkAmbientKeyPolicy(),
     checkOllamaHealth(),
     checkDotnet(), // NEW — VERIFY F1: BB/.NET scaffold preflight
     checkEEDetailed(), // replaces checkEE() — CQ-16c

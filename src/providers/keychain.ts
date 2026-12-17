@@ -11,7 +11,7 @@
 
 import { logger } from "../utils/logger.js";
 import { redactor } from "../utils/redactor.js";
-import { clearEnvVar, persistEnvVar } from "./env-store.js";
+import { clearEnvVar, persistEnvVar, readCliStoredEnvValue } from "./env-store.js";
 import type { ProviderId } from "./types.js";
 import { ALL_PROVIDER_IDS } from "./types.js";
 
@@ -72,27 +72,120 @@ export async function deleteKeyForProvider(provider: string | ProviderId): Promi
   return had;
 }
 
-/**
- * List provider IDs that currently have a key set in the environment.
- */
-export async function listStoredProviders(): Promise<ProviderId[]> {
-  return KEYCHAIN_PROVIDER_IDS.filter((p) => {
-    const v = process.env[ENV_BY_PROVIDER[p]];
-    return !!v && v.length >= 20;
-  });
+/** Where a provider API key came from. */
+export type KeySource = "cli-store" | "env";
+
+interface KeyInspection {
+  provider: ProviderId;
+  envName: string;
+  key: string;
+  source: KeySource;
+  /** True when an ambient env key is ignored because the provider has a subscription login. */
+  ignored: boolean;
+}
+
+/** Providers whose ignored ambient key was already logged this process. */
+const loggedIgnoredAmbient = new Set<ProviderId>();
+
+/** True when the user has a stored subscription (OAuth) login for `provider`. */
+async function hasSubscriptionLogin(provider: ProviderId): Promise<boolean> {
+  try {
+    const { listOAuthProviderIds } = await import("./auth/registry.js");
+    if (!(await listOAuthProviderIds()).includes(provider)) return false;
+    const { loadTokens } = await import("./auth/token-store.js");
+    return !!(await loadTokens(provider))?.accessToken;
+  } catch (err) {
+    // Cannot tell. Keep the pre-policy behaviour (key usable) rather than lock
+    // a headless user out, but say so — this is the one path that can let an
+    // ambient key through for a subscription provider.
+    logger.warn("cli", "subscription-login probe failed — ambient env key policy not applied", {
+      provider,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }
 
 /**
- * Load the API key for a given provider from the environment.
+ * Policy (F0): a subscription login is primary; an API key is a secondary path
+ * the user opts into by having the CLI store it (wizard / `keys set`). An
+ * ambient process/User-scope env var is never an opt-in, so for a provider
+ * with a subscription login it is ignored — never primary, never a silent
+ * backup. Providers without a subscription login keep env-var support.
+ *
+ * "CLI-stored" = the value in process.env equals what the CLI wrote to its own
+ * `.env` store (this also covers the Windows registry mirror and a child that
+ * inherited the value). Stateless, so detached children apply the same rule.
+ */
+async function inspectProviderKey(provider: ProviderId): Promise<KeyInspection | null> {
+  const envName = ENV_BY_PROVIDER[provider];
+  const key = process.env[envName];
+  if (!key || key.length < 20) return null;
+  const source: KeySource = readCliStoredEnvValue(envName) === key ? "cli-store" : "env";
+  const ignored = source === "env" && (await hasSubscriptionLogin(provider));
+  if (ignored && !loggedIgnoredAmbient.has(provider)) {
+    loggedIgnoredAmbient.add(provider);
+    logger.debug("cli", `ambient ${envName} ignored: ${provider} has a subscription login (value not logged)`, {
+      provider,
+      envName,
+    });
+  }
+  return { provider, envName, key, source, ignored };
+}
+
+/**
+ * List provider IDs that currently have a usable API key (ambient keys that
+ * the subscription policy ignores are not listed — see {@link listIgnoredAmbientKeys}).
+ */
+export async function listStoredProviders(): Promise<ProviderId[]> {
+  const out: ProviderId[] = [];
+  for (const p of KEYCHAIN_PROVIDER_IDS) {
+    const k = await inspectProviderKey(p);
+    if (k && !k.ignored) out.push(p);
+  }
+  return out;
+}
+
+/** Every provider that has an API key in the environment, with its source and whether it is in use. */
+export async function listKeySources(): Promise<Array<{ provider: ProviderId; source: KeySource; active: boolean }>> {
+  const out: Array<{ provider: ProviderId; source: KeySource; active: boolean }> = [];
+  for (const p of KEYCHAIN_PROVIDER_IDS) {
+    const k = await inspectProviderKey(p);
+    if (k) out.push({ provider: p, source: k.source, active: !k.ignored });
+  }
+  return out;
+}
+
+/** Ambient env keys present but ignored because the provider has a subscription login. */
+export async function listIgnoredAmbientKeys(): Promise<Array<{ provider: ProviderId; envName: string }>> {
+  const out: Array<{ provider: ProviderId; envName: string }> = [];
+  for (const p of KEYCHAIN_PROVIDER_IDS) {
+    const k = await inspectProviderKey(p);
+    if (k?.ignored) out.push({ provider: p, envName: k.envName });
+  }
+  return out;
+}
+
+/** One visible line per ignored ambient key (for `keys list` / doctor). Never contains the key value. */
+export async function describeIgnoredAmbientKeys(): Promise<string[]> {
+  return (await listIgnoredAmbientKeys()).map(
+    ({ provider, envName }) =>
+      `${envName} in your environment is ignored; subscription login is primary. Opt in with \`muonroi-cli keys set ${provider}\`.`,
+  );
+}
+
+/**
+ * Load the API key for a given provider (CLI store, or env var for providers
+ * without a subscription login — see the policy on {@link inspectProviderKey}).
  * Ollama returns '' when no key is found (keyless).
  *
- * @throws {ProviderKeyMissingError} when no key found for non-ollama providers.
+ * @throws {ProviderKeyMissingError} when no usable key found for non-ollama providers.
  */
 export async function loadKeyForProvider(provider: ProviderId): Promise<string> {
-  const envKey = process.env[ENV_BY_PROVIDER[provider]];
-  if (envKey && envKey.length >= 20) {
-    redactor.enrollSecret(envKey);
-    return envKey;
+  const found = await inspectProviderKey(provider);
+  if (found && !found.ignored) {
+    redactor.enrollSecret(found.key);
+    return found.key;
   }
 
   // Ollama may be keyless

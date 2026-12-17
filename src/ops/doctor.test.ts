@@ -49,8 +49,9 @@ describe("doctor — environment and recorded runtime checks", () => {
 
   it("includes the recorded runtime integration check", async () => {
     const results = await runDoctor();
-    expect(results).toHaveLength(11);
+    expect(results).toHaveLength(12);
     expect(results.some((result) => result.name === "integrations.runtime")).toBe(true);
+    expect(results.some((result) => result.name === "ambient_keys")).toBe(true);
   });
 
   it("each CheckResult has valid name, status, and detail fields", async () => {

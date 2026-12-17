@@ -177,6 +177,26 @@ export function persistEnvVar(name: string, value: string): void {
   mirrorToWindowsRegistry(name, value);
 }
 
+/**
+ * Value the CLI itself stored for `name` (`/login`, `keys set` → persistEnvVar),
+ * read straight from the `.env` store — never from process.env — so a caller can
+ * tell a CLI-written key from an ambient process/User-scope variable. Stateless
+ * on purpose: a detached child that never ran loadEnvFileIntoProcess still gets
+ * the same answer. Returns undefined when absent or when the store is unreadable
+ * (logged; "not stored" is the safe reading for an ambient-vs-opt-in check).
+ */
+export function readCliStoredEnvValue(name: string): string | undefined {
+  try {
+    for (const line of readLines()) {
+      const parsed = parseLine(line);
+      if (parsed?.key === name) return parsed.value;
+    }
+  } catch (err) {
+    logger.file("warn", "cli", `[env-store] cannot tell if ${name} was CLI-stored: ${(err as Error).message}`);
+  }
+  return undefined;
+}
+
 /** Remove `name` from the `.env` store, `process.env`, and Windows registry. */
 export function clearEnvVar(name: string): void {
   const lines = readLines();
