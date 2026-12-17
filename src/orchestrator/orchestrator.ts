@@ -3698,7 +3698,6 @@ export class Agent {
     // Pinned seqs that are still inside keptMessages don't need re-injection.
     const keptSeqSet = new Set(keptSeqs.filter((s): s is number => s !== null));
     const pinnedReinjections: ModelMessage[] = [];
-    const pinnedReinjectionSeqs: Array<number | null> = [];
     for (const seq of [...this._pinnedSeqs].sort((a, b) => a - b)) {
       if (keptSeqSet.has(seq)) continue;
       const idx = this.conversation.indexOfSeq(seq);
@@ -3715,7 +3714,6 @@ export class Agent {
         role: "system",
         content: `[Pinned user message — kept verbatim across compaction]\n${text}`,
       });
-      pinnedReinjectionSeqs.push(null);
     }
 
     // Round 3 (MEDIUM, G1-adjacent): the tagged SessionStart system message
@@ -3744,25 +3742,24 @@ export class Agent {
     const ledgerText = formatDelegationLedger(await this.loadCompactionDelegations());
     const delegationLedger = ledgerText ? createDelegationLedgerMessage(ledgerText) : null;
 
+    // Host-built head messages are not persisted rows (seq null); kept messages keep
+    // their seqs. Built as [message, seq] pairs and unzipped once, so a reorder of
+    // the head cannot shift a seq onto the wrong message.
+    const hostHead: ModelMessage[] = [
+      createCompactionSummaryMessage(summary),
+      ...(delegationLedger ? [delegationLedger] : []),
+      ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
+      ...(originalRequest ? [originalRequest] : []),
+      ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
+      ...pinnedReinjections,
+    ];
+    const rebuilt: Array<[ModelMessage, number | null]> = [
+      ...hostHead.map((m): [ModelMessage, number | null] => [m, null]),
+      ...preparation.keptMessages.map((m, i): [ModelMessage, number | null] => [m, keptSeqs[i] ?? null]),
+    ];
     this.conversation.restore(
-      [
-        createCompactionSummaryMessage(summary),
-        ...(delegationLedger ? [delegationLedger] : []),
-        ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
-        ...(originalRequest ? [originalRequest] : []),
-        ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
-        ...pinnedReinjections,
-        ...preparation.keptMessages,
-      ],
-      [
-        null,
-        ...(delegationLedger ? [null] : []),
-        ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [null] : []),
-        ...(originalRequest ? [null] : []),
-        ...(taggedSessionStartReinjection ? [null] : []),
-        ...pinnedReinjectionSeqs,
-        ...keptSeqs,
-      ],
+      rebuilt.map(([m]) => m),
+      rebuilt.map(([, seq]) => seq),
     );
 
     // Size guarantee, independent of whether a summarizer worked: protections
