@@ -73,15 +73,38 @@ export function makeDetachedAppender(opts: {
 }
 
 /**
+ * The part of `text` not yet in the transcript, given that `written` is what
+ * the previous write of this segment produced. Normally `text` extends
+ * `written`; when it does not (the preview of the unfinished line shrank or was
+ * sliced from the end past MAX_PREVIEW_BYTES) only the common prefix counts as
+ * written, so nothing already shown is repeated in full.
+ */
+function unwrittenSuffix(written: string, text: string): string {
+  if (written === "") return text;
+  if (text.startsWith(written)) return text.slice(written.length);
+  let k = 0;
+  const max = Math.min(written.length, text.length);
+  while (k < max && written.charCodeAt(k) === text.charCodeAt(k)) k++;
+  return text.slice(k);
+}
+
+/**
  * Pure transcript update for one `setLast` write. `written` is what the
- * previous write of this segment put at the end of the last assistant entry.
+ * previous write of this segment put into the transcript (empty for the first).
  *
  * - tail is an assistant entry ending with `written`: replace that tail with `text`
  *   (anything before it, e.g. earlier output of the same entry, is kept);
  * - tail is an assistant entry without it (foreign text was appended since):
  *   append only the not-yet-written suffix, never duplicate;
- * - otherwise (no assistant tail, or a `isForeign` entry such as a heartbeat):
- *   start a new assistant entry holding `text`.
+ * - otherwise (no assistant tail, or an `isForeign` entry such as a heartbeat):
+ *   start a new assistant entry holding only the not-yet-written suffix, because
+ *   the earlier part is already in an earlier entry. This matches the old
+ *   append-only updater.
+ *
+ * The suffix path assumes `text` extends `written` (true for released lines). It is
+ * approximate only for an unfinished line longer than MAX_PREVIEW_BYTES or a
+ * preview that shrank, combined with foreign text after the tail: then a stale
+ * piece of that one preview can remain next to its final text.
  */
 export function applyDetachedTail<T extends { type: string; content?: string }>(
   prev: T[],
@@ -91,11 +114,40 @@ export function applyDetachedTail<T extends { type: string; content?: string }>(
   isForeign?: (entry: T) => boolean,
 ): T[] {
   const last = prev[prev.length - 1];
-  if (!last || last.type !== "assistant" || isForeign?.(last)) return [...prev, build(text)];
+  if (!last || last.type !== "assistant" || isForeign?.(last)) {
+    const suffix = unwrittenSuffix(written, text);
+    return suffix === "" ? prev : [...prev, build(suffix)];
+  }
   const content = last.content ?? "";
   if (written !== "" && content.endsWith(written)) {
     return [...prev.slice(0, -1), { ...last, content: content.slice(0, content.length - written.length) + text }];
   }
-  const suffix = written !== "" && text.startsWith(written) ? text.slice(written.length) : text;
-  return [...prev.slice(0, -1), { ...last, content: content + suffix }];
+  const suffix = unwrittenSuffix(written, text);
+  return suffix === "" ? prev : [...prev.slice(0, -1), { ...last, content: content + suffix }];
+}
+
+/**
+ * `makeDetachedAppender` bound to a transcript: each write goes through
+ * `applyDetachedTail` via `update` (a React `setMessages`). One per loop.
+ */
+export function makeTranscriptAppender<T extends { type: string; content?: string }>(opts: {
+  update: (fn: (prev: T[]) => T[]) => void;
+  build: (content: string) => T;
+  isForeign?: (entry: T) => boolean;
+  now?: () => number;
+  smooth?: boolean;
+  preview?: boolean;
+}): DetachedAppender {
+  let written = "";
+  return makeDetachedAppender({
+    now: opts.now,
+    smooth: opts.smooth,
+    preview: opts.preview,
+    setLast: (text, final) => {
+      const prevWritten = written;
+      written = final ? "" : text;
+      if (final && text === prevWritten) return;
+      opts.update((prev) => applyDetachedTail(prev, prevWritten, text, opts.build, opts.isForeign));
+    },
+  });
 }

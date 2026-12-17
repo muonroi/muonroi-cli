@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyDetachedTail, makeDetachedAppender } from "../detached-append";
+import { applyDetachedTail, makeDetachedAppender, makeTranscriptAppender } from "../detached-append";
 import { STREAM_TICK_MS } from "../use-smooth-stream";
 
 type Entry = { type: string; content: string };
@@ -137,10 +137,94 @@ describe("applyDetachedTail", () => {
     expect(next).toEqual([{ type: "assistant", content: "A\nfirst\n  noticesecond\n" }]);
   });
 
+  it("a non-assistant tail with earlier text written gets only the unwritten suffix", () => {
+    const prev: Entry[] = [
+      { type: "assistant", content: "pre W1" },
+      { type: "user", content: "tg msg" },
+    ];
+    const next = applyDetachedTail(prev, "W1", "W1 W2", build);
+    expect(next).toEqual([...prev, { type: "assistant", content: " W2" }]);
+  });
+
+  it("a heartbeat tail with earlier text written gets only the unwritten suffix", () => {
+    const prev: Entry[] = [
+      { type: "assistant", content: "pre W1" },
+      { type: "assistant", content: "⏳ Council working... elapsed 4s" },
+    ];
+    const next = applyDetachedTail(prev, "W1", "W1 W2", build, (e) => e.content.startsWith("⏳"));
+    expect(next).toEqual([...prev, { type: "assistant", content: " W2" }]);
+  });
+
+  it("adds nothing when the new-entry branch has nothing unwritten", () => {
+    const prev: Entry[] = [{ type: "user", content: "u" }];
+    expect(applyDetachedTail(prev, "W1", "W1", build)).toBe(prev);
+  });
+
+  it("a shrunk preview does not repeat already written text in full", () => {
+    const prev: Entry[] = [
+      { type: "assistant", content: "A\npart" },
+      { type: "user", content: "u" },
+    ];
+    const next = applyDetachedTail(prev, "A\npart", "A\nB\n", build);
+    expect(next.at(-1)).toEqual({ type: "assistant", content: "B\n" });
+  });
+
   it("starts a new entry instead of writing into a foreign assistant entry", () => {
     const prev = [{ type: "assistant", content: "⏳ Council working... elapsed 4s" }];
     const next = applyDetachedTail(prev, "", "text", build, (e) => e.content.startsWith("⏳"));
     expect(next).toHaveLength(2);
     expect(next[1]).toEqual({ type: "assistant", content: "text" });
+  });
+});
+
+// The old detached-loop updater: append each delta to the last assistant entry, else a new entry.
+function oldAppend(prev: Entry[], delta: string): Entry[] {
+  const last = prev[prev.length - 1];
+  if (last?.type === "assistant") return [...prev.slice(0, -1), { ...last, content: last.content + delta }];
+  return [...prev, build(delta)];
+}
+
+describe("makeTranscriptAppender with smoothing off (kill-switch parity)", () => {
+  function run(deltas: (string | { foreign: Entry })[], start: Entry[]) {
+    let state = start;
+    let expected = start;
+    const appender = makeTranscriptAppender<Entry>({
+      update: (fn) => {
+        state = fn(state);
+      },
+      build,
+      smooth: false,
+    });
+    for (const d of deltas) {
+      if (typeof d === "string") {
+        appender.push(d);
+        expected = oldAppend(expected, d);
+      } else {
+        state = [...state, d.foreign];
+        expected = [...expected, d.foreign];
+      }
+    }
+    appender.finish();
+    appender.dispose();
+    return { state, expected };
+  }
+
+  it("matches the old updater for plain deltas after existing assistant content", () => {
+    const { state, expected } = run(["a", "b\nc", "d"], [{ type: "assistant", content: "pre " }]);
+    expect(state).toEqual(expected);
+  });
+
+  it("matches the old updater when the tail is a user entry", () => {
+    const { state, expected } = run(["x", "y"], [{ type: "user", content: "u" }]);
+    expect(state).toEqual(expected);
+  });
+
+  it("matches the old updater when a foreign entry lands mid-segment", () => {
+    const { state, expected } = run(
+      ["W1", { foreign: { type: "user", content: "tg msg" } }, " W2", " W3"],
+      [{ type: "assistant", content: "pre " }],
+    );
+    expect(state).toEqual(expected);
+    expect(state.map((e) => e.content)).toEqual(["pre W1", "tg msg", " W2 W3"]);
   });
 });

@@ -329,7 +329,7 @@ import {
   defaultLspSetupConfirmDeps,
   toggleLspLanguage,
 } from "./lsp-setup-controller.js";
-import { applyDetachedTail, makeDetachedAppender } from "./streaming/detached-append.js";
+import { makeTranscriptAppender } from "./streaming/detached-append.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { streamSmoothEnabled } from "./streaming/stream-engine.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
@@ -3242,25 +3242,15 @@ export function useAppLogic(props: AppLogicProps) {
   // Smooth release of the detached /ideal and /council content into the last
   // assistant entry (src/ui/streaming/detached-append.ts). One appender per loop;
   // call finish() before anything else writes to the transcript, dispose() in finally.
-  const makeLoopAppender = useCallback(() => {
-    let written = "";
-    return makeDetachedAppender({
-      setLast: (text, final) => {
-        const prevWritten = written;
-        written = final ? "" : text;
-        if (final && text === prevWritten) return;
-        setMessages((prev) =>
-          applyDetachedTail(
-            prev,
-            prevWritten,
-            text,
-            (content) => buildAssistantEntry(content),
-            (entry) => HEARTBEAT_RE.test((entry.content ?? "").trim()),
-          ),
-        );
-      },
-    });
-  }, []);
+  const makeLoopAppender = useCallback(
+    () =>
+      makeTranscriptAppender({
+        update: setMessages,
+        build: (content: string) => buildAssistantEntry(content),
+        isForeign: (entry) => HEARTBEAT_RE.test((entry.content ?? "").trim()),
+      }),
+    [],
+  );
 
   const applyTelegramAssistantPreview = useCallback(
     (fullContent: string) => {
