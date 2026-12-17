@@ -329,6 +329,7 @@ import {
   defaultLspSetupConfirmDeps,
   toggleLspLanguage,
 } from "./lsp-setup-controller.js";
+import { applyDetachedTail, makeDetachedAppender } from "./streaming/detached-append.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { streamSmoothEnabled } from "./streaming/stream-engine.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
@@ -3238,6 +3239,29 @@ export function useAppLogic(props: AppLogicProps) {
     return stripped.text !== raw && stripped.text.trim().length === 0 ? "" : stripped.text;
   }, []);
 
+  // Smooth release of the detached /ideal and /council content into the last
+  // assistant entry (src/ui/streaming/detached-append.ts). One appender per loop;
+  // call finish() before anything else writes to the transcript, dispose() in finally.
+  const makeLoopAppender = useCallback(() => {
+    let written = "";
+    return makeDetachedAppender({
+      setLast: (text, final) => {
+        const prevWritten = written;
+        written = final ? "" : text;
+        if (final && text === prevWritten) return;
+        setMessages((prev) =>
+          applyDetachedTail(
+            prev,
+            prevWritten,
+            text,
+            (content) => buildAssistantEntry(content),
+            (entry) => HEARTBEAT_RE.test((entry.content ?? "").trim()),
+          ),
+        );
+      },
+    });
+  }, []);
+
   const applyTelegramAssistantPreview = useCallback(
     (fullContent: string) => {
       const activeTurn = activeTurnRef.current;
@@ -5689,6 +5713,7 @@ export function useAppLogic(props: AppLogicProps) {
               isProcessingRef.current = true;
               setIsProcessing(true);
               let slashErrorText: string | null = null;
+              const loopAppender = makeLoopAppender();
               try {
                 const gen = (agent as any).runProductLoopV1(payload);
                 for await (const chunk of gen) {
@@ -5703,16 +5728,10 @@ export function useAppLogic(props: AppLogicProps) {
                   const _chunkType = chunk.type;
                   if (chunk.type === "content") {
                     const cText = maybeStripCouncilContent(chunk.content ?? "");
-                    if (cText)
-                      setMessages((prev) => {
-                        const last = prev[prev.length - 1];
-                        if (last?.type === "assistant") {
-                          return [...prev.slice(0, -1), { ...last, content: (last.content ?? "") + cText }];
-                        }
-                        return [...prev, buildAssistantEntry(cText)];
-                      });
+                    if (cText) loopAppender.push(cText);
                   }
                   if (chunk.type === "council_question" && chunk.councilQuestion) {
+                    loopAppender.finish();
                     const cq2 = chunk.councilQuestion;
                     setPendingCouncilQuestionSync(cq2);
                     setCouncilCardStateSync(initialCardState(cq2));
@@ -5744,6 +5763,7 @@ export function useAppLogic(props: AppLogicProps) {
                     });
                   }
                   if (chunk.type === "council_question_withdrawn" && chunk.councilQuestionWithdrawn) {
+                    loopAppender.finish();
                     const cqw2 = chunk.councilQuestionWithdrawn;
                     if (pendingCouncilQuestionRef.current?.questionId === cqw2.questionId) {
                       setPendingCouncilQuestionSync(null);
@@ -5914,10 +5934,12 @@ export function useAppLogic(props: AppLogicProps) {
                     process.stderr.write(`[ideal-chunk-done] type=${_chunkType}\n`);
                   }
                 }
+                loopAppender.finish();
                 if (process.env.MUONROI_DEBUG_LEADER === "1") {
                   process.stderr.write(`[ideal-loop-exit] for-await ended cleanly\n`);
                 }
               } catch (e: unknown) {
+                loopAppender.finish();
                 clearHeartbeat();
                 if (process.env.MUONROI_DEBUG_LEADER === "1") {
                   process.stderr.write(`[ideal-loop-error] ${String(e)}\n`);
@@ -5951,6 +5973,7 @@ export function useAppLogic(props: AppLogicProps) {
                   data: buildSprintFailedHaltData(e, { trigger: "loop_throw", sprintN: brokenSprintN ?? null }),
                 });
               } finally {
+                loopAppender.dispose();
                 if (!firstChunkSeen) clearHeartbeat();
                 // Tear down ALL council ephemeral UI (debate turns, rounds, info
                 // cards, meta, phases, topic) — not just phases/statuses. The
@@ -6002,6 +6025,7 @@ export function useAppLogic(props: AppLogicProps) {
               // handler) AND the state (drives the "esc to interrupt" affordance).
               isProcessingRef.current = true;
               setIsProcessing(true);
+              const loopAppender = makeLoopAppender();
               try {
                 // Main starts a durable council and yields its receipt immediately.
                 const gen = agent.runCouncilV2(topic);
@@ -6015,16 +6039,10 @@ export function useAppLogic(props: AppLogicProps) {
                   clearInterCardHeartbeat();
                   if (chunk.type === "content") {
                     const cText = maybeStripCouncilContent(chunk.content ?? "");
-                    if (cText)
-                      setMessages((prev) => {
-                        const last = prev[prev.length - 1];
-                        if (last?.type === "assistant") {
-                          return [...prev.slice(0, -1), { ...last, content: (last.content ?? "") + cText }];
-                        }
-                        return [...prev, buildAssistantEntry(cText)];
-                      });
+                    if (cText) loopAppender.push(cText);
                   }
                   if (chunk.type === "council_question" && chunk.councilQuestion) {
+                    loopAppender.finish();
                     const cq3 = chunk.councilQuestion;
                     setPendingCouncilQuestionSync(cq3);
                     setCouncilCardStateSync(initialCardState(cq3));
@@ -6056,6 +6074,7 @@ export function useAppLogic(props: AppLogicProps) {
                     });
                   }
                   if (chunk.type === "council_question_withdrawn" && chunk.councilQuestionWithdrawn) {
+                    loopAppender.finish();
                     const cqw3 = chunk.councilQuestionWithdrawn;
                     if (pendingCouncilQuestionRef.current?.questionId === cqw3.questionId) {
                       setPendingCouncilQuestionSync(null);
@@ -6089,6 +6108,7 @@ export function useAppLogic(props: AppLogicProps) {
                     });
                   }
                   if (chunk.type === "council_preflight" && chunk.councilPreflight) {
+                    loopAppender.finish();
                     setMessages((prev) => {
                       const last = prev[prev.length - 1];
                       if (last?.type === "assistant") {
@@ -6198,9 +6218,12 @@ export function useAppLogic(props: AppLogicProps) {
                   // loop (clearInterCardHeartbeat), and finally clears it on exit.
                   startInterCardHeartbeat("Council working");
                 }
+                loopAppender.finish();
               } catch (e: unknown) {
+                loopAppender.finish();
                 setMessages((prev) => [...prev, buildAssistantEntry(`Council error: ${e}`)]);
               } finally {
+                loopAppender.dispose();
                 // Clear council ephemeral UI so the assistant message (containing
                 // synthesis output + stats) becomes the bottommost visible content.
                 // Without this, the persisted timeline AND the append-only debate
