@@ -35,6 +35,8 @@ export interface TurnRunnerDepsBase {
   readonly requestHistory?: import("./request-history.js").RequestHistory;
   readonly planReviewBudget?: import("../workflow/review-budget.js").PlanReviewBudget;
   readonly executionRole?: import("./orchestration-policy.js").ExecutionRole;
+  /** See AgentOptions.hasWakePoll: only the TUI main agent may use the `endTurn` dispatch flag. */
+  readonly hasWakePoll?: boolean;
   readonly reasoningEffort?: import("../types/index").ReasoningEffort;
   // ---- Read-only state references ---------------------------------------
   /** Live messages array (mutated by push). */

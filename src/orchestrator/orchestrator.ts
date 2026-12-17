@@ -435,6 +435,7 @@ function createTools(
   _mode: unknown,
   _opts?: {
     executionRole?: ExecutionRole;
+    hasWakePoll?: boolean;
     credentialedProvider?: ProviderId;
     runTask?: (request: TaskRequest, abortSignal?: AbortSignal) => Promise<ToolResult>;
     runDelegation?: (request: TaskRequest, abortSignal?: AbortSignal) => Promise<ToolResult>;
@@ -474,6 +475,7 @@ function createTools(
 ): ToolSet {
   return createBuiltinTools(_bash as BashTool, (_mode ?? "agent") as AgentMode, {
     executionRole: _opts?.executionRole,
+    hasWakePoll: _opts?.hasWakePoll,
     credentialedProvider: _opts?.credentialedProvider,
     runTask: _opts?.runTask,
     runDelegation: _opts?.runDelegation,
@@ -555,6 +557,7 @@ export class Agent {
   private readonly executionRole: ExecutionRole;
   /** Primary TUI/headless agent: owns the status bar's session total (see session-cost.ts). */
   private readonly ownsSessionCost: boolean;
+  private readonly hasWakePoll: boolean;
   private readonly requestedReasoningEffort?: import("../types/index.js").ReasoningEffort;
   private maxTokens: number;
   private planContext: string | null = null;
@@ -846,6 +849,7 @@ export class Agent {
     const initialMode: AgentMode = "agent";
     this.executionRole = options.executionRole ?? "orchestrator";
     this.ownsSessionCost = options.ownsSessionCost === true;
+    this.hasWakePoll = options.hasWakePoll === true;
     // Live getter: follows rotations and sub-session forks of this agent.
     if (this.ownsSessionCost) registerSessionCostOwner(() => this.session?.id);
     this.requestedReasoningEffort = options.reasoningEffort;
@@ -5318,6 +5322,7 @@ export class Agent {
         const native = createTools(bash, provider, mode, {
           ...opts,
           executionRole: self.executionRole,
+          hasWakePoll: self.hasWakePoll,
           credentialedProvider: self.providerId,
           planReviewBudget: self.requestPlanReviewBudget(),
           startPlanReview: (input, signal) => self.startPlanReview(input, signal),
@@ -6322,6 +6327,9 @@ export class Agent {
       },
       get executionRole() {
         return self.executionRole;
+      },
+      get hasWakePoll() {
+        return self.hasWakePoll;
       },
       get planReviewBudget() {
         return self.requestPlanReviewBudget();

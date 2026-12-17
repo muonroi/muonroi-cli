@@ -1363,6 +1363,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         const baseToolsRaw = createBuiltinTools(deps.bash, deps.mode, {
           planReviewBudget,
           executionRole: deps.executionRole,
+          // Offer `endTurn` only where the host will honour it: a wake-poll agent
+          // with the feature and auto-wake both on.
+          hasWakePoll: deps.hasWakePoll === true && isEndTurnAfterDispatchEnabled() && isBackgroundAutoWakeEnabled(),
           credentialedProvider: deps.providerId,
           workerModelIds,
           orchestratorModelId: deps.modelId,
@@ -2086,9 +2089,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // dispatch-only-turn.ts). Only where a finished job is guaranteed to
         // wake the agent again: orchestrator role, TUI running the auto-wake
         // poll, auto-wake on. Set by dynamicStopWhen, read by the F6 block.
+        // `hasWakePoll` is the per-agent half of that guarantee (the TUI main
+        // agent only); the same predicate gates the `endTurn` tool schema, so an
+        // agent that cannot be woken never sees the flag.
         let _dispatchEndTurn: { jobs: StartedJob[]; text: string } | null = null;
         const _endTurnAfterDispatch =
           deps.executionRole === "orchestrator" &&
+          deps.hasWakePoll === true &&
           isEndTurnAfterDispatchEnabled() &&
           isBackgroundAutoWakeEnabled() &&
           isTuiActive();

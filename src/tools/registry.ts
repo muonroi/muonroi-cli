@@ -97,6 +97,8 @@ interface ToolRegistryOpts {
   /** Final permitted set for this child; never borrow the parent's global inventory. */
   getToolSet?: () => ToolSet;
   executionRole?: ExecutionRole;
+  /** Orchestrator agent runs inside the TUI auto-wake poll; only then is `endTurn` offered on dispatches. */
+  hasWakePoll?: boolean;
   credentialedProvider?: import("../providers/types.js").ProviderId;
   /** Live worker inventory ids (workerModelIds); task/delegate modelId becomes this enum. */
   workerModelIds?: readonly string[];
@@ -1385,7 +1387,9 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               description:
                 "Optional maximum tool execution rounds. For research/explore use delegate + higher values (default 60); low values (≤20) only for task.",
             },
-            ...(opts?.executionRole === "orchestrator" ? { endTurn: END_TURN_SCHEMA } : {}),
+            ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
+              ? { endTurn: END_TURN_SCHEMA }
+              : {}),
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
           // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
@@ -1497,7 +1501,9 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
               description:
                 "Optional maximum tool execution rounds (high values like 60+ expected for background research; do not use task for high values).",
             },
-            ...(opts?.executionRole === "orchestrator" ? { endTurn: END_TURN_SCHEMA } : {}),
+            ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
+              ? { endTurn: END_TURN_SCHEMA }
+              : {}),
           },
           required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
           // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.

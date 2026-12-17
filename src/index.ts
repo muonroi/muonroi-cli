@@ -409,6 +409,8 @@ async function startInteractive(
     permissionMode,
     // The TUI's primary agent owns the status bar's session total (not Telegram agents).
     ownsSessionCost: true,
+    // Only this agent is re-woken by the TUI background-job poll, so only it may end a turn after a dispatch.
+    hasWakePoll: true,
   });
   // ── /Plan 00-07 boot order ────────────────────────────────────────────────
 

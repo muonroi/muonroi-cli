@@ -196,6 +196,7 @@ describe("endTurn intent surface", () => {
       const bash = new BashTool(cwd);
       const root = createBuiltinTools(bash, "agent", {
         executionRole: "orchestrator",
+        hasWakePoll: true,
         runTask: run,
         runDelegation: run,
       });
@@ -204,6 +205,13 @@ describe("endTurn intent surface", () => {
         expect(endTurn?.type).toBe("boolean");
         expect(endTurn?.description).toContain("last action this turn");
       }
+      // An orchestrator that no wake poll re-wakes (headless, Telegram) never sees the flag.
+      const headless = createBuiltinTools(bash, "agent", {
+        executionRole: "orchestrator",
+        runTask: run,
+        runDelegation: run,
+      });
+      for (const name of ["delegate", "task"] as const) expect(props(headless[name])).not.toHaveProperty("endTurn");
       const worker = createBuiltinTools(bash, "agent", { executionRole: "worker", runTask: run, runDelegation: run });
       for (const name of ["delegate", "task"] as const)
         if (worker[name]) expect(props(worker[name])).not.toHaveProperty("endTurn");

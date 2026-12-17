@@ -81,7 +81,10 @@ describe("dispatch-only turn end (S1b)", () => {
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  async function run(firstStep: (modelId: string) => StreamChunks, opts: { refuse?: boolean } = {}) {
+  async function run(
+    firstStep: (modelId: string) => StreamChunks,
+    opts: { refuse?: boolean; wakePoll?: boolean } = {},
+  ) {
     const model = MODELS.find((row) => row.tier === "fast" && row.provider && row.supportsClientTools !== false)!;
     vi.spyOn(settings, "isModelDisabled").mockImplementation((id) => id !== model.id);
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
@@ -96,6 +99,7 @@ describe("dispatch-only turn end (S1b)", () => {
     const finalize = vi.spyOn(finalizer, "forcedFinalize");
     const root = new Agent("offline-fixture-key", undefined, model.id, 20, {
       executionRole: "orchestrator",
+      hasWakePoll: opts.wakePoll !== false,
       persistSession: true,
       permissionMode: "yolo",
     });
@@ -234,6 +238,12 @@ describe("dispatch-only turn end (S1b)", () => {
   it("does not end the turn when finished jobs cannot wake the agent (auto-wake off)", async () => {
     process.env.MUONROI_BACKGROUND_AUTOWAKE = "0";
     const r = await run(step({ endTurn: true, text: UPDATE }));
+    expect(r.modelCalls).toBe(2);
+    expect(r.text).toContain(CLOSING);
+  }, 30000);
+
+  it("an agent without a wake poll (headless / Telegram) never ends early, even with endTurn:true", async () => {
+    const r = await run(step({ endTurn: true, text: UPDATE }), { wakePoll: false });
     expect(r.modelCalls).toBe(2);
     expect(r.text).toContain(CLOSING);
   }, 30000);

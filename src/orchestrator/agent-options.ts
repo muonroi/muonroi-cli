@@ -163,6 +163,14 @@ export interface AgentOptions {
    * other in-process agents (Telegram) leave it alone.
    */
   ownsSessionCost?: boolean;
+  /**
+   * This agent runs inside the TUI auto-wake poll: a finished background job
+   * re-wakes it with a new turn. Set ONLY by the TUI main agent (src/index.ts).
+   * Gates the `endTurn` dispatch flag (tool schema + host stop in tool-engine):
+   * headless agents, the Telegram Agent and workers never see `endTurn`, because
+   * ending a turn after a dispatch is only safe when something wakes the agent.
+   */
+  hasWakePoll?: boolean;
   /** Stands in for the session id when deriving the OpenAI promptCacheKey (detached workers have no session). */
   promptCacheSeed?: string;
   session?: string;
