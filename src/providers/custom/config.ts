@@ -1,4 +1,5 @@
 import { loadUserSettings, type UserSettings } from "../../utils/settings.js";
+import { ENV_BY_PROVIDER } from "../keychain.js";
 import { ALL_PROVIDER_IDS } from "../types.js";
 
 export type CustomProtocol = "openai-chat" | "openai-responses" | "anthropic";
@@ -30,7 +31,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function validate(name: string, raw: unknown): CustomProviderConfig | string {
+function validate(name: string, raw: unknown, usedEnvs: ReadonlySet<string>): CustomProviderConfig | string {
   if (!NAME_RE.test(name)) return "name must match /^[a-z0-9][a-z0-9-]{0,31}$/ (lowercase, no '/')";
   if ((ALL_PROVIDER_IDS as readonly string[]).includes(name)) return "name collides with a built-in provider";
   if (!isRecord(raw)) return "entry must be an object";
@@ -50,6 +51,13 @@ function validate(name: string, raw: unknown): CustomProviderConfig | string {
   if (typeof apiKeyEnv !== "string" || !ENV_RE.test(apiKeyEnv)) {
     return "apiKeyEnv must be an environment variable name ([A-Za-z_][A-Za-z0-9_]*)";
   }
+  // A custom entry must never be pointed at an official provider's key: the key would be sent to a third-party host.
+  // Windows env names are case-insensitive, so compare lowercased. Read ENV_BY_PROVIDER lazily (keychain may import us later).
+  const envKey = apiKeyEnv.toLowerCase();
+  if (Object.values(ENV_BY_PROVIDER).some((e) => e.toLowerCase() === envKey)) {
+    return `apiKeyEnv "${apiKeyEnv}" is a built-in provider's key variable; use a dedicated variable`;
+  }
+  if (usedEnvs.has(envKey)) return `apiKeyEnv "${apiKeyEnv}" is already used by another custom provider`;
 
   let modelList: string[] | "discover";
   if (models === "discover") {
@@ -59,7 +67,7 @@ function validate(name: string, raw: unknown): CustomProviderConfig | string {
     models.length > 0 &&
     models.every((m) => typeof m === "string" && m.trim() !== "")
   ) {
-    modelList = models as string[];
+    modelList = [...new Set((models as string[]).map((m) => m.trim()))];
   } else {
     return 'models must be a non-empty array of model ids or "discover"';
   }
@@ -90,10 +98,14 @@ export function getCustomProviders(settings?: UserSettings): CustomProviderConfi
   const raw = (settings ?? loadUserSettings()).customProviders;
   if (!isRecord(raw)) return [];
   const out: CustomProviderConfig[] = [];
+  const usedEnvs = new Set<string>();
   for (const [name, entry] of Object.entries(raw)) {
-    const result = validate(name, entry);
+    const result = validate(name, entry, usedEnvs);
     if (typeof result === "string") warnOnce(name, result);
-    else out.push(result);
+    else {
+      usedEnvs.add(result.apiKeyEnv.toLowerCase());
+      out.push(result);
+    }
   }
   return out;
 }
