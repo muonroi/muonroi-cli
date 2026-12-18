@@ -47,7 +47,7 @@ function isMcpKeyId(value: string): value is McpKeyId {
   return (MCP_KEY_IDS as readonly string[]).includes(value);
 }
 
-function maskKey(key: string): string {
+export function maskKey(key: string): string {
   if (key.length <= 10) return "***";
   return `${key.slice(0, 6)}…${key.slice(-4)}`;
 }
@@ -64,7 +64,7 @@ function _isValidProvider(p: string): p is ProviderId {
   return normalizeProvider(p) !== null;
 }
 
-async function promptHidden(question: string): Promise<string> {
+export async function promptHidden(question: string): Promise<string> {
   // ASCII control codes used during raw-mode capture.
   const CHAR_LF = 0x0a;
   const CHAR_CR = 0x0d;

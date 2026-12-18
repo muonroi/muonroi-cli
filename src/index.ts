@@ -1608,6 +1608,48 @@ program
     console.log(formatBugReport(bundle));
   });
 
+const provider = program
+  .command("provider")
+  .description("Manage custom (OpenAI/Anthropic-compatible) providers: add, list, remove");
+
+provider
+  .command("add <name>")
+  .description("Add a custom provider; probes the endpoint, then stores the key (asked for hidden)")
+  .requiredOption(
+    "--protocol <protocol>",
+    "openai-chat | openai-responses | anthropic (anthropic baseURL ends with /v1)",
+  )
+  // Not --base-url: the root program already owns that flag and commander would hand it to the root.
+  .requiredOption("--url <url>", "Endpoint base URL, e.g. https://host/v1")
+  .option("--models <list>", 'Comma-separated model ids, or "discover" (default: discover via GET /models)')
+  .action(async (name: string, opts: { protocol: string; url: string; models?: string }) => {
+    const { runProviderAdd } = await import("./cli/provider.js");
+    const code = await runProviderAdd(name, opts);
+    process.stdout.write("", () => process.exit(code));
+  });
+
+provider
+  .command("list")
+  .description("List custom providers (key variables shown as set/missing, never the key)")
+  .action(async () => {
+    // The env-store holds the keys the listing reports as set/missing; discovery fills "discover" lists.
+    const { loadEnvFileIntoProcess } = await import("./providers/env-store.js");
+    loadEnvFileIntoProcess();
+    const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
+    await discoverAllCustomModels();
+    const { runProviderList } = await import("./cli/provider.js");
+    process.exit(runProviderList());
+  });
+
+provider
+  .command("remove <name>")
+  .description("Remove a custom provider and its stored key")
+  .action(async (name: string) => {
+    const { runProviderRemove } = await import("./cli/provider.js");
+    const code = await runProviderRemove(name);
+    process.stdout.write("", () => process.exit(code));
+  });
+
 const keys = program
   .command("keys")
   .description("Manage provider API keys as environment variables (set, list, delete)");
