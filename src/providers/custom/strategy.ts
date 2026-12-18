@@ -74,18 +74,18 @@ function buildCustomFactory(
 ): ProviderFactory {
   const { baseURL, protocol, name } = cfg;
   // Never follow a redirect: it would forward the custom key to whatever host the gateway names.
-  const fetch = refuseRedirects();
+  const noRedirectFetch = refuseRedirects();
 
   if (protocol === "anthropic") {
     // The Anthropic SDK appends /messages only; the configured baseURL must carry its own /v1.
-    const p = createAnthropic({ apiKey, baseURL, headers, fetch });
+    const p = createAnthropic({ apiKey, baseURL, headers, fetch: noRedirectFetch });
     const factory: ProviderFactory = (modelId: string) => p(modelId);
     return factory;
   }
 
   if (protocol === "openai-responses") {
     // No `defaultProviderOptions { store: true }`: that is an OpenAI-dashboard policy, not for a third-party host.
-    const p = createOpenAI({ apiKey, baseURL, headers, fetch });
+    const p = createOpenAI({ apiKey, baseURL, headers, fetch: noRedirectFetch });
     const factory: ProviderFactory = (modelId: string) => p.responses(modelId);
     factory.responses = (modelId: string) => p.responses(modelId);
     return factory;
@@ -96,7 +96,7 @@ function buildCustomFactory(
     baseURL,
     apiKey,
     headers,
-    fetch,
+    fetch: noRedirectFetch,
     // Ask for the usage chunk so custom-provider spend is metered like any other.
     includeUsage: true,
     // Most gateways understand response_format json_object but not json_schema.
