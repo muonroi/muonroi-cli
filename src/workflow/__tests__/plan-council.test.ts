@@ -487,22 +487,33 @@ describe("plan-council", () => {
     ensurePlanningWorkspace(tmp, SESSION_MODEL);
     writeFileSync(planningArtifact(tmp, "PLAN.md"), GOOD_PLAN, "utf8");
 
-    const delay = 120;
-    const start = Date.now();
+    // A barrier, not a stopwatch: each perspective waits until BOTH have started. Serial execution
+    // can never open it (the first never returns), parallel execution always does, whatever the
+    // machine load. The old `elapsed < 2*delay` check failed on windows-latest CI (347ms vs 240ms,
+    // run 50330015513) because wall time measures the runner, not the concurrency.
+    const expected = 2; // depth "standard" runs 2 perspectives
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let started = 0;
+    let openBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      openBarrier = resolve;
+    });
     const result = await runPlanCouncil({
       cwd: tmp,
       sessionModelId: SESSION_MODEL,
-      depth: "standard", // 2 perspectives
+      depth: "standard",
       runPerspectiveFn: async () => {
-        await new Promise((r) => setTimeout(r, delay));
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (++started === expected) openBarrier();
+        await Promise.race([barrier, new Promise((r) => setTimeout(r, 10_000))]);
+        inFlight--;
         return '```council-verdict\n{"verdict":"approve","concerns":[]}\n```';
       },
     });
-    const elapsed = Date.now() - start;
 
-    expect(result.perspectives).toHaveLength(2);
-    // Serial would be >= 2*delay. Parallel is ~delay + scheduling slack.
-    // Allow generous headroom for CI scheduling but assert < 1.8x serial.
-    expect(elapsed).toBeLessThan(delay * 2);
+    expect(result.perspectives).toHaveLength(expected);
+    expect(maxInFlight).toBe(expected);
   });
 });
