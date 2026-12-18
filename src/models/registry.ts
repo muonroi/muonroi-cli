@@ -1,3 +1,5 @@
+import { customModelRows, getDiscoveredModels } from "../providers/custom/catalog.js";
+import { getCustomProviders, splitCustomModelId } from "../providers/custom/config.js";
 import { loadEnvFileIntoProcess } from "../providers/env-store.js";
 import type { ProviderId } from "../providers/types.js";
 import type { ModelInfo, ReasoningEffort } from "../types";
@@ -31,7 +33,12 @@ export async function loadCatalog(): Promise<void> {
     // All entry points (including models, MCP, config and self-verify) need catalog auth.
     loadEnvFileIntoProcess();
     const doc = await fetchCatalogDocument();
-    MODELS = doc.models.map(catalogModelToModelInfo);
+    const official = doc.models.map(catalogModelToModelInfo);
+    // User-declared providers (settings.customProviders), re-read on every load. An official
+    // id always wins over a custom row that happens to share it.
+    const taken = new Set(official.map((m) => m.id));
+    const custom = customModelRows(getCustomProviders(), getDiscoveredModels()).filter((m) => !taken.has(m.id));
+    MODELS = [...official, ...custom];
     SWITCH_PROVIDER_ORDER = (doc.routing?.switch_provider_order ?? getCatalogProviderIds()) as ProviderId[];
     for (const [providerId, policy] of Object.entries(doc.provider_policies ?? {})) {
       if (policy.peak_hour) providerPeakHourRules.set(providerId, policy.peak_hour);
@@ -67,6 +74,9 @@ export function getModelIds(): string[] {
 export function getModelInfo(idOrAlias: string): ModelInfo | undefined {
   const direct = MODELS.find((m) => m.id === idOrAlias || m.aliases?.includes(idOrAlias));
   if (direct) return direct;
+  // "<custom>/<model>" for a configured custom provider but an undeclared model: the tail is the
+  // custom endpoint's model, not an official one, so the gateway fallback below must not run.
+  if (idOrAlias.includes("/") && splitCustomModelId(idOrAlias)) return undefined;
   // Gateway-prefix fallback: some routers/persisted configs prefix the model
   // id with the gateway they came through (e.g. "opencode/deepseek-v4-flash",
   // "deepseek-ai/DeepSeek-V4-Flash"). The native provider API rejects the
@@ -166,6 +176,7 @@ export function canServeTextRequests(m: ModelInfo): boolean {
   const modalities = m.modalities;
   const acceptsText = modalities ? modalities.input.includes("text") : true;
   const emitsText = modalities ? modalities.output.includes("text") : true;
+  // undefined = unknown (custom rows), only a declared number <= 0 disqualifies.
   const declaresNoTextBudget = typeof m.contextWindow === "number" && m.contextWindow <= 0;
   return acceptsText && emitsText && !declaresNoTextBudget;
 }

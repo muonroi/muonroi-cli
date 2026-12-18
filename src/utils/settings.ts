@@ -19,6 +19,7 @@ import {
   MODELS,
   normalizeModelId,
 } from "../models/registry.js";
+import { getCustomProviders } from "../providers/custom/config.js";
 import { apiBaseFor, PROVIDER_ENDPOINTS } from "../providers/endpoints.js";
 import type { ProviderId } from "../providers/types.js";
 import { ALL_PROVIDER_IDS } from "../providers/types.js";
@@ -1728,13 +1729,15 @@ export function getRoutingDemoteMin(): "off" | "fast" | "balanced" {
 export function getDisabledProviders(): ProviderId[] {
   const raw = loadUserSettings().disabledProviders;
   if (!Array.isArray(raw)) return [];
+  const custom = new Set(getCustomProviders().map((c) => c.name));
   return raw.filter(
-    (p): p is ProviderId => typeof p === "string" && (ALL_PROVIDER_IDS as readonly string[]).includes(p),
+    (p): p is ProviderId =>
+      typeof p === "string" && ((ALL_PROVIDER_IDS as readonly string[]).includes(p) || custom.has(p)),
   );
 }
 
-export function isProviderDisabled(provider: ProviderId): boolean {
-  return getDisabledProviders().includes(provider);
+export function isProviderDisabled(provider: ProviderId | (string & {})): boolean {
+  return getDisabledProviders().includes(provider as ProviderId);
 }
 
 export function setProviderDisabled(provider: ProviderId, disabled: boolean): ProviderId[] {
