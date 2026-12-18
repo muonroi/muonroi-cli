@@ -71,6 +71,16 @@ describe("main turn — rate limit delivered as an error part", () => {
     const handle = installMockModel({
       fixture: { autoClassify: true, stream: [rateLimitedPartStream(1_500), textOnlyStream("Done after the wait.")] },
     });
+    const retryEvents: Array<{ nextDelayMs: number }> = [];
+    const g = globalThis as Record<string, unknown>;
+    const previousRuntime = g.__muonroiAgentRuntime;
+    g.__muonroiAgentRuntime = {
+      emitEvent: (e: { kind?: string; nextDelayMs?: number }) => {
+        if (e.kind === "stream-retry" && typeof e.nextDelayMs === "number") {
+          retryEvents.push({ nextDelayMs: e.nextDelayMs });
+        }
+      },
+    };
     try {
       const agent = new Agent("test-key", undefined, MODEL_ID, 3, { persistSession: true });
       const chunks: StreamChunk[] = [];
@@ -84,10 +94,16 @@ describe("main turn — rate limit delivered as an error part", () => {
       expect(content).toContain("Done after the wait.");
       expect(chunks.filter((c) => c.type === "error")).toEqual([]);
       // Honoured the provider's hint (1.5 s): the generic transient schedule
-      // would have retried after ~0.5 s, the rate-limit fallback after ~4 s.
+      // would schedule ~0.5 s, the rate-limit fallback ~4 s. Assert the delay the
+      // engine SCHEDULED (tool-engine.ts error-part `stream-retry` event), not
+      // total wall time, which grows with CPU contention.
+      expect(retryEvents).toHaveLength(1);
+      expect(retryEvents[0].nextDelayMs).toBeGreaterThanOrEqual(1_450);
+      expect(retryEvents[0].nextDelayMs).toBeLessThanOrEqual(2_000);
+      // The wait really happened (lower bound only; no upper bound under load).
       expect(elapsed).toBeGreaterThanOrEqual(1_450);
-      expect(elapsed).toBeLessThan(3_500);
     } finally {
+      g.__muonroiAgentRuntime = previousRuntime;
       handle.uninstall();
     }
   }, 20_000);
