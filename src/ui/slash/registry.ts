@@ -40,6 +40,11 @@ export interface SlashContext {
   openCustomProviderKeyPrompt?: (draft: import("../../providers/custom/manage.js").CustomProviderDraft) => void;
   /** TUI only: re-read credentials and catalog providers so the picker reflects an add/remove. */
   refreshProviders?: () => Promise<void> | void;
+  /**
+   * TUI only: after `/provider remove <name>`, switch the live session off a `<name>/…` model.
+   * Returns the switch, or undefined when the session was not on that provider.
+   */
+  leaveRemovedProvider?: (name: string) => { from: string; to: string } | undefined;
 }
 
 export type SlashHandler = (args: string[], ctx: SlashContext) => Promise<string> | string;

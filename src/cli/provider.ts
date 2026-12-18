@@ -10,6 +10,7 @@ import {
   type CustomProviderDraft,
   deriveApiKeyEnv,
   describeCustomProviders,
+  describeRemoval,
   removeCustomProvider,
   validateNewCustomProvider,
 } from "../providers/custom/manage.js";
@@ -82,8 +83,7 @@ export function runProviderList(io: Io = consoleIo): number {
 
 export async function runProviderRemove(name: string, io: Io = consoleIo): Promise<number> {
   try {
-    await removeCustomProvider(name);
-    io.log(`Removed custom provider '${name}' and its stored key.`);
+    io.log(describeRemoval(name, await removeCustomProvider(name)));
     return 0;
   } catch (err) {
     io.error((err as Error).message);

@@ -5550,6 +5550,15 @@ export function useAppLogic(props: AppLogicProps) {
             setApiKeyPrompt({ provider: draft.name, value: "", error: null, customAdd: draft });
           },
           refreshProviders: () => refreshProvidersWithKey(),
+          leaveRemovedProvider: (name) => {
+            const from = agent.getModel();
+            if (!from.startsWith(`${name}/`)) return undefined;
+            // The pins are already cleared, so this resolves the next configured or catalog default.
+            agent.setModel(getCurrentModel());
+            setModel(agent.getModel());
+            statusBarStore.setState({ model: agent.getModel(), provider: agent.getProviderId() });
+            return { from, to: agent.getModel() };
+          },
         })
           .then(async (result) => {
             if (result === null) {

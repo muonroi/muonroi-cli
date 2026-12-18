@@ -7,13 +7,24 @@
  */
 import { generateText } from "ai";
 import { redactor } from "../../utils/redactor.js";
-import { loadUserSettings, saveUserSettings, type UserSettings } from "../../utils/settings.js";
-import { clearEnvVar, persistEnvVar } from "../env-store.js";
-import { ENV_BY_PROVIDER } from "../keychain.js";
+import {
+  loadProjectSettings,
+  loadUserSettings,
+  type ProjectSettings,
+  saveProjectSettings,
+  saveUserSettings,
+  type UserSettings,
+} from "../../utils/settings.js";
+import { clearEnvVar, persistEnvVar, readCliStoredEnvValue } from "../env-store.js";
 import { createProviderFactory, dropProviderFactory } from "../runtime.js";
 import type { ProviderId } from "../types.js";
 import { clearDiscoveredModels, getDiscoveredModels, setDiscoveredModels } from "./catalog.js";
-import { type CustomProviderConfig, getCustomProviders, validateCustomProvider } from "./config.js";
+import {
+  type CustomProviderConfig,
+  getCustomProviders,
+  reservedKeyEnvReason,
+  validateCustomProvider,
+} from "./config.js";
 import { type DiscoverOptions, listModelsWithKey, redactReason } from "./discover.js";
 import { CustomProviderStrategy } from "./strategy.js";
 
@@ -37,6 +48,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const RESPONSES_MIN_OUTPUT_TOKENS = 16;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+/** How many `/models` ids a `discover` probe tries before giving up (the first may be an embedding model). */
+const MAX_PROBE_MODELS = 3;
 
 type StoredEntry = NonNullable<UserSettings["customProviders"]>[string];
 
@@ -65,6 +78,18 @@ function storedEntry(cfg: Omit<CustomProviderConfig, "name">): StoredEntry {
   };
 }
 
+/** Set in this process (case-insensitive, as Windows env names are) or stored in the CLI's `.env`. */
+function envIsSet(env: string): boolean {
+  const lower = env.toLowerCase();
+  const inProcess = Object.entries(process.env).some(([k, v]) => k.toLowerCase() === lower && !!v?.trim());
+  return inProcess || readCliStoredEnvValue(env) !== undefined;
+}
+
+/** Set, but not by the CLI: the user's own variable (shell, OS User env). Never written or cleared here. */
+function isAmbientOnly(env: string): boolean {
+  return readCliStoredEnvValue(env) === undefined && envIsSet(env);
+}
+
 /**
  * Validate a new entry against the settings on disk, without the key. Returns the normalized config, or
  * throws the reason. `/provider add` calls it before asking for the key, so a typo costs no key entry.
@@ -86,6 +111,18 @@ export function validateNewCustomProvider(input: CustomProviderDraft): CustomPro
     ),
   );
   const apiKeyEnv = deriveApiKeyEnv(input.name);
+  // Checked before the generic validation so the refusal names the variable: add would overwrite it
+  // (.env, process.env, the OS User env) and remove would delete it.
+  const reserved = reservedKeyEnvReason(apiKeyEnv);
+  if (reserved) {
+    throw new Error(`Cannot add custom provider '${input.name}': its key variable ${apiKeyEnv} is ${reserved}`);
+  }
+  if (envIsSet(apiKeyEnv)) {
+    throw new Error(
+      `Cannot add custom provider '${input.name}': ${apiKeyEnv} is already set (your environment or ` +
+        "~/.muonroi-cli/.env) and may belong to another tool; pick another name, or unset it first",
+    );
+  }
   const result = validateCustomProvider(
     input.name,
     storedEntry({
@@ -129,9 +166,27 @@ export async function probeCustomProvider(
   } else {
     models = cfg.models;
   }
-  const model = models[0];
-  if (!model) return { ok: false, reason: "no model to probe" };
+  // A discover list may open with a model that cannot chat (an embedding model): try a few ids, but stop
+  // at once on 401/403, which no other model will fix.
+  const candidates = cfg.models === "discover" ? models.slice(0, MAX_PROBE_MODELS) : models.slice(0, 1);
+  if (candidates.length === 0) return { ok: false, reason: "no model to probe" };
+  const failures: string[] = [];
+  for (const model of candidates) {
+    const failure = await requestOnce(cfg, apiKey, model, opts);
+    if (!failure) return { ok: true, models };
+    failures.push(`request to model '${model}' failed: ${redactReason(failure.reason)}`);
+    if (failure.status === 401 || failure.status === 403) break;
+  }
+  return { ok: false, reason: failures.join("; ") };
+}
 
+/** One minimal request; undefined on success, the failure otherwise. Never throws. */
+async function requestOnce(
+  cfg: CustomProviderConfig,
+  apiKey: string,
+  model: string,
+  opts: ProbeOptions,
+): Promise<{ reason: string; status?: number } | undefined> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
   try {
@@ -143,20 +198,16 @@ export async function probeCustomProvider(
       maxRetries: 0,
       abortSignal: controller.signal,
     });
+    return undefined;
   } catch (err) {
     // APICallError carries the HTTP status; its message is often only the body's text.
     const status = (err as { statusCode?: unknown })?.statusCode;
     const message = err instanceof Error ? err.message : String(err);
-    const reason = controller.signal.aborted
-      ? "request timed out"
-      : typeof status === "number"
-        ? `HTTP ${status}: ${message}`
-        : message;
-    return { ok: false, reason: `request to model '${model}' failed: ${redactReason(reason)}` };
+    if (controller.signal.aborted) return { reason: "request timed out" };
+    return typeof status === "number" ? { reason: `HTTP ${status}: ${message}`, status } : { reason: message };
   } finally {
     clearTimeout(timer);
   }
-  return { ok: true, models };
 }
 
 /**
@@ -204,9 +255,24 @@ export async function addCustomProvider(
   const probe = await probeCustomProvider(cfg, input.apiKey, opts);
   if (!probe.ok) throw new Error(`Custom provider '${cfg.name}' probe failed: ${probe.reason}`);
 
+  // validateNewCustomProvider refused a variable that was already set, so this call owns it: a failed
+  // settings write must not leave an orphan key behind.
   persistEnvVar(cfg.apiKeyEnv, input.apiKey);
-  const current = loadUserSettings().customProviders ?? {};
-  saveUserSettings({ customProviders: { ...current, [cfg.name]: storedEntry(cfg) } });
+  try {
+    const current = loadUserSettings().customProviders ?? {};
+    saveUserSettings({ customProviders: { ...current, [cfg.name]: storedEntry(cfg) } });
+  } catch (err) {
+    try {
+      clearEnvVar(cfg.apiKeyEnv);
+    } catch (cleanupErr) {
+      console.error(
+        `[custom-providers] could not roll back ${cfg.apiKeyEnv} after a failed settings write: ${redactReason(
+          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        )}`,
+      );
+    }
+    throw err;
+  }
   if (cfg.models === "discover" && probe.models) setDiscoveredModels(cfg.name, probe.models);
   await refresh(cfg.name, true);
   return cfg;
@@ -216,6 +282,9 @@ export async function addCustomProvider(
 export async function setCustomProviderKey(name: string, apiKey: string, opts: ProbeOptions = {}): Promise<void> {
   const cfg = getCustomProviders().find((p) => p.name === name);
   if (!cfg) throw new Error(`No custom provider named '${name}'`);
+  if (isAmbientOnly(cfg.apiKeyEnv)) {
+    throw new Error(`${cfg.apiKeyEnv} is set outside muonroi-cli (shell or OS environment); change it there`);
+  }
   const probe = await probeCustomProvider(cfg, apiKey, opts);
   if (!probe.ok) throw new Error(`Custom provider '${name}' probe failed: ${probe.reason}`);
   persistEnvVar(cfg.apiKeyEnv, apiKey);
@@ -223,29 +292,96 @@ export async function setCustomProviderKey(name: string, apiKey: string, opts: P
   await refresh(name, true);
 }
 
-function isOfficialEnv(env: string): boolean {
-  return Object.values(ENV_BY_PROVIDER).some((e) => e.toLowerCase() === env.toLowerCase());
+export interface RemoveResult {
+  /** The key variable was CLI-stored and is now cleared from .env, process.env and the OS User env. */
+  keyCleared: boolean;
+  /** The variable, when it was left alone (reserved, shared, or set outside muonroi-cli). */
+  keyKept?: string;
+  /** Settings that pinned one of its models and were cleared, e.g. `roleModels.research`. */
+  clearedPins: string[];
 }
 
+const isRemovedModel =
+  (name: string) =>
+  (id: unknown): boolean =>
+    typeof id === "string" && id.startsWith(`${name}/`);
+
 /**
- * Remove a custom provider: its settings entry, its key variable, its discovered ids, its rows and
- * its factory. A `defaultModel` that pointed at it is reset, or the gateway-prefix fallback would
- * silently resolve `<name>/<model>` to an official model of the same name.
+ * Remove a custom provider: its settings entry, its key variable (only when the CLI stored it), its
+ * discovered ids, its rows and its factory. Every setting that pins one of its models is cleared too:
+ * once the entry is gone, `<name>/<model>` falls to the gateway-prefix fallback and would silently
+ * resolve to an official model of the same name, billed on the official key.
  */
-export async function removeCustomProvider(name: string): Promise<void> {
+export async function removeCustomProvider(name: string, cwd: string = process.cwd()): Promise<RemoveResult> {
   const settings = loadUserSettings();
   const current = settings.customProviders ?? {};
   if (!Object.hasOwn(current, name)) throw new Error(`No custom provider named '${name}'`);
   const { [name]: removed, ...rest } = current;
   const env = typeof removed?.apiKeyEnv === "string" ? removed.apiKeyEnv : undefined;
   const sharedWith = Object.values(rest).some((e) => e?.apiKeyEnv?.toLowerCase() === env?.toLowerCase());
-  const resetDefault = settings.defaultModel?.startsWith(`${name}/`) === true;
+  const pinned = isRemovedModel(name);
+  const clearedPins: string[] = [];
 
-  saveUserSettings({ customProviders: rest, ...(resetDefault ? { defaultModel: undefined } : {}) });
-  // A hand-edited entry may name an official variable or another entry's: never delete those.
-  if (env && !isOfficialEnv(env) && !sharedWith) clearEnvVar(env);
+  const user: Partial<UserSettings> = { customProviders: rest };
+  if (pinned(settings.defaultModel)) {
+    user.defaultModel = undefined;
+    clearedPins.push("defaultModel");
+  }
+  for (const field of ["roleModels", "modeModels"] as const) {
+    const map = (settings[field] ?? {}) as Record<string, string | undefined>;
+    const hits = Object.keys(map).filter((k) => pinned(map[k]));
+    if (hits.length === 0) continue;
+    (user as Record<string, unknown>)[field] = Object.fromEntries(
+      Object.entries(map).filter(([k]) => !hits.includes(k)),
+    );
+    clearedPins.push(...hits.map((k) => `${field}.${k}`));
+  }
+  if (settings.disabledModels?.some(pinned)) {
+    user.disabledModels = settings.disabledModels.filter((m) => !pinned(m));
+    clearedPins.push("disabledModels");
+  }
+  const efforts = settings.reasoningEffortByModel ?? {};
+  if (Object.keys(efforts).some(pinned)) {
+    user.reasoningEffortByModel = Object.fromEntries(Object.entries(efforts).filter(([k]) => !pinned(k)));
+    clearedPins.push("reasoningEffortByModel");
+  }
+  saveUserSettings(user);
+
+  const project = loadProjectSettings(cwd);
+  const projectPatch: Partial<ProjectSettings> = {};
+  for (const field of ["model", "subAgentModel"] as const) {
+    if (!pinned(project[field])) continue;
+    projectPatch[field] = undefined;
+    clearedPins.push(`project ${field}`);
+  }
+  if (Object.keys(projectPatch).length > 0) saveProjectSettings(projectPatch, cwd);
+
+  // Clear only what the CLI stored: never a reserved variable, one shared with another entry, or the
+  // user's own variable (an ambient KIMI_API_KEY the entry was hand-pointed at).
+  let keyCleared = false;
+  let keyKept: string | undefined;
+  if (env) {
+    if (!reservedKeyEnvReason(env) && !sharedWith && readCliStoredEnvValue(env) !== undefined) {
+      clearEnvVar(env);
+      keyCleared = true;
+    } else {
+      keyKept = env;
+    }
+  }
   clearDiscoveredModels(name);
   await refresh(name, false);
+  return { keyCleared, ...(keyKept ? { keyKept } : {}), clearedPins };
+}
+
+/** One line for the TUI and CLI after a remove. */
+export function describeRemoval(name: string, result: RemoveResult): string {
+  const key = result.keyCleared
+    ? "its stored key was cleared"
+    : result.keyKept
+      ? `${result.keyKept} was left untouched (not stored by muonroi-cli, or not its own)`
+      : "it had no key variable";
+  const pins = result.clearedPins.length > 0 ? `; cleared pins: ${result.clearedPins.join(", ")}` : "";
+  return `Removed custom provider '${name}'; ${key}${pins}.`;
 }
 
 /** Human-readable list for `/provider list` and `provider list`. Never prints a key, only whether it is set. */

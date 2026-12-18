@@ -123,6 +123,23 @@ describe("/provider list and remove", () => {
     expect(refreshProviders).toHaveBeenCalled();
   });
 
+  it("moves the live session off a model of the removed provider and says so", async () => {
+    saveUserSettings({
+      customProviders: {
+        kimi: {
+          protocol: "openai-chat",
+          baseURL: "https://api.example.test/v1",
+          apiKeyEnv: "KIMI_API_KEY",
+          models: ["kimi-k2"],
+        },
+      },
+    });
+    const leaveRemovedProvider = vi.fn().mockReturnValue({ from: "kimi/kimi-k2", to: "fallback-model" });
+    const out = await run("/provider remove kimi", ctx({ leaveRemovedProvider }));
+    expect(leaveRemovedProvider).toHaveBeenCalledWith("kimi");
+    expect(out).toContain("This session ran kimi/kimi-k2; it now uses fallback-model.");
+  });
+
   it("reports an unknown name", async () => {
     expect(await run("/provider remove nope", ctx())).toMatch(/No custom provider named 'nope'/);
   });

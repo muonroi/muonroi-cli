@@ -10,6 +10,7 @@ import {
   type CustomProviderDraft,
   deriveApiKeyEnv,
   describeCustomProviders,
+  describeRemoval,
   removeCustomProvider,
   validateNewCustomProvider,
 } from "../../providers/custom/manage.js";
@@ -77,14 +78,18 @@ async function add(args: string[], ctx: Parameters<SlashHandler>[1]): Promise<st
 async function remove(args: string[], ctx: Parameters<SlashHandler>[1]): Promise<string> {
   const name = args[0];
   if (!name) return "Usage: /provider remove <name>";
+  let result: Awaited<ReturnType<typeof removeCustomProvider>>;
   try {
-    await removeCustomProvider(name);
+    result = await removeCustomProvider(name, ctx.cwd);
   } catch (err) {
     logger.file("debug", "ui", "/provider remove failed", { name, error: (err as Error).message });
     return (err as Error).message;
   }
   await ctx.refreshProviders?.();
-  return `Removed custom provider '${name}' and its stored key.`;
+  // The live session may still run on one of its models: move it off now, not at the next boot.
+  const switched = ctx.leaveRemovedProvider?.(name);
+  const moved = switched ? `\nThis session ran ${switched.from}; it now uses ${switched.to}.` : "";
+  return `${describeRemoval(name, result)}${moved}`;
 }
 
 export const handleProviderSlash: SlashHandler = async (args, ctx) => {

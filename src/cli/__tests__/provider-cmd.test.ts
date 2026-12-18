@@ -10,6 +10,7 @@ vi.mock("../../providers/custom/manage.js", () => ({
   validateNewCustomProvider,
   deriveApiKeyEnv: (name: string) => `${name.toUpperCase()}_API_KEY`,
   describeCustomProviders: () => "Custom providers: kimi",
+  describeRemoval: (name: string, r: { keyCleared: boolean }) => `Removed '${name}' keyCleared=${r.keyCleared}`,
 }));
 
 const { runProviderAdd, runProviderList, runProviderRemove } = await import("../provider.js");
@@ -100,9 +101,10 @@ describe("muonroi-cli provider list/remove", () => {
   });
 
   it("removes", async () => {
-    removeCustomProvider.mockResolvedValue(undefined);
+    removeCustomProvider.mockResolvedValue({ keyCleared: true, clearedPins: [] });
     expect(await runProviderRemove("kimi", io)).toBe(0);
     expect(removeCustomProvider).toHaveBeenCalledWith("kimi");
+    expect(out.join("\n")).toContain("Removed 'kimi' keyCleared=true");
   });
 
   it("reports an unknown name", async () => {

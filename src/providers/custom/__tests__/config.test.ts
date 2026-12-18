@@ -89,6 +89,20 @@ describe("custom provider config", () => {
     }
   });
 
+  // A hand-edited entry must not send the Tavily key or a MUONROI_* secret to a custom host.
+  it("refuses an MCP key variable and any MUONROI_* variable", () => {
+    for (const [name, env, reason] of [
+      ["mcp-a", "TAVILY_API_KEY", "MCP server"],
+      ["mcp-b", "tavily_api_key", "MCP server"],
+      ["mu-a", "MUONROI_CATALOG_API_KEY", "MUONROI_*"],
+      ["mu-b", "muonroi_anything", "MUONROI_*"],
+    ]) {
+      warn.mockClear();
+      expect(getCustomProviders(withProviders({ [name]: { ...valid, apiKeyEnv: env } }))).toEqual([]);
+      expect(String(warn.mock.calls[0][0])).toContain(reason);
+    }
+  });
+
   it("skips the later entry when apiKeyEnv is shared (case-insensitive)", () => {
     const out = getCustomProviders(
       withProviders({

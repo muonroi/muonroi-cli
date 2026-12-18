@@ -151,8 +151,11 @@ protocol needs `/v1` at the end of the URL** (for example
 `https://api.example.com/anthropic/v1`): the client appends only `/messages`.
 
 The entry lands in `~/.muonroi-cli/user-settings.json` and the key in
-`~/.muonroi-cli/.env` as `<NAME>_API_KEY` (a name that would derive an official
-provider's variable, or one another custom provider already uses, is refused):
+`~/.muonroi-cli/.env` as `<NAME>_API_KEY`. A name is refused when that variable
+is an official provider's or an MCP key's, starts with `MUONROI_`, belongs to
+another custom provider, or is already set in your environment. `provider remove`
+clears the key only if muonroi-cli stored it, and clears every setting that
+pinned one of the provider's models:
 
 ```json
 {

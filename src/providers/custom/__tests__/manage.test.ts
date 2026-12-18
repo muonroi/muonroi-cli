@@ -1,15 +1,28 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserSettings } from "../../../utils/settings.js";
-import { loadUserSettings, saveUserSettings } from "../../../utils/settings.js";
+import { getRoleModel, loadProjectSettings, loadUserSettings, saveUserSettings } from "../../../utils/settings.js";
 
 // Hermetic official catalog: one official model whose id equals a custom model's tail, so a
 // gateway-prefix rewrite of `kimi/gpt-5.4` to the official `gpt-5.4` is observable.
 const catalog = vi.hoisted(() => ({ down: false }));
+const settingsFault = vi.hoisted(() => ({ failCustomWrite: false }));
+
+// Delegates to the real settings module; only a customProviders write can be made to fail (rollback test).
+vi.mock("../../../utils/settings.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/settings.js")>();
+  return {
+    ...actual,
+    saveUserSettings: (partial: Parameters<typeof actual.saveUserSettings>[0]) => {
+      if (settingsFault.failCustomWrite && partial.customProviders) throw new Error("disk full (test)");
+      actual.saveUserSettings(partial);
+    },
+  };
+});
 
 vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../models/catalog-client.js")>();
@@ -58,6 +71,7 @@ let chatStatus: number;
 let envDir: string;
 let originalProviders: UserSettings["customProviders"];
 let originalDefault: string | undefined;
+let originalPins: Pick<UserSettings, "roleModels" | "modeModels" | "disabledModels" | "reasoningEffortByModel">;
 
 const CHAT_OK = {
   id: "c1",
@@ -77,6 +91,12 @@ beforeEach(async () => {
   const s = loadUserSettings();
   originalProviders = s.customProviders;
   originalDefault = s.defaultModel;
+  originalPins = {
+    roleModels: s.roleModels,
+    modeModels: s.modeModels,
+    disabledModels: s.disabledModels,
+    reasoningEffortByModel: s.reasoningEffortByModel,
+  };
   saveUserSettings({ customProviders: {} });
   clearDiscoveredModels("kimi");
   seen = [];
@@ -103,7 +123,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   catalog.down = false;
-  saveUserSettings({ customProviders: originalProviders, defaultModel: originalDefault });
+  settingsFault.failCustomWrite = false;
+  saveUserSettings({ customProviders: originalProviders, defaultModel: originalDefault, ...originalPins });
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   server.closeAllConnections();
@@ -161,10 +182,45 @@ describe("addCustomProvider", () => {
 
   it("refuses a name whose derived variable is an official key (OPENAI_API_KEY) and never touches it", async () => {
     vi.stubEnv("OPENAI_API_KEY", "official-untouched");
-    await expect(manage.addCustomProvider(input({ name: "openai" }))).rejects.toThrow(/built-in provider/);
+    // The DERIVED variable is what is refused (checked before the name collision), and the message names it.
+    await expect(manage.addCustomProvider(input({ name: "openai" }))).rejects.toThrow(
+      /its key variable OPENAI_API_KEY is a built-in provider's key variable/,
+    );
     expect(process.env.OPENAI_API_KEY).toBe("official-untouched");
     expect(envFile()).toBe("");
     expect(seen).toHaveLength(0);
+  });
+
+  it("refuses a name deriving an MCP key variable (tavily) and leaves that key alone", async () => {
+    vi.stubEnv("TAVILY_API_KEY", "tavily-user-key");
+    await expect(manage.addCustomProvider(input({ name: "tavily" }))).rejects.toThrow(
+      /TAVILY_API_KEY is an MCP server's key variable/,
+    );
+    expect(process.env.TAVILY_API_KEY).toBe("tavily-user-key");
+    expect(envFile()).toBe("");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses a name deriving a MUONROI_* variable", async () => {
+    await expect(manage.addCustomProvider(input({ name: "muonroi-catalog" }))).rejects.toThrow(
+      /MUONROI_CATALOG_API_KEY is a muonroi-cli variable/,
+    );
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses a derived variable the user already has (ambient), without overwriting it", async () => {
+    vi.stubEnv("KIMI_API_KEY", "users-own-kimi-key");
+    await expect(manage.addCustomProvider(input())).rejects.toThrow(/KIMI_API_KEY is already set/);
+    expect(process.env.KIMI_API_KEY).toBe("users-own-kimi-key");
+    expect(envFile()).toBe("");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("rolls the stored key back when the settings write fails", async () => {
+    settingsFault.failCustomWrite = true;
+    await expect(manage.addCustomProvider(input())).rejects.toThrow(/disk full/);
+    expect(envFile()).not.toContain("KIMI_API_KEY");
+    expect(process.env.KIMI_API_KEY ?? "").toBe("");
   });
 
   it("refuses a derived variable that already belongs to another custom provider", async () => {
@@ -262,6 +318,33 @@ describe("probeCustomProvider", () => {
   });
 });
 
+describe("probeCustomProvider retries", () => {
+  it("a discover probe tries further ids when the first model cannot chat, but stops on 401", async () => {
+    const tried: string[] = [];
+    let chatStatusFor: (model: string) => number = (model) => (model === "embed-x" ? 400 : 200);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "embed-x" }, { id: "chat-y" }] });
+      const model = JSON.parse(String(init?.body)).model as string;
+      tried.push(model);
+      const status = chatStatusFor(model);
+      return status === 200
+        ? Response.json({ ...CHAT_OK, model })
+        : Response.json({ error: { message: "no" } }, { status });
+    });
+    const cfg = { name: "kimi", protocol: "openai-chat" as const, baseURL: origin, apiKeyEnv: "KIMI_API_KEY" };
+    const ok = await manage.probeCustomProvider({ ...cfg, models: "discover" }, KEY);
+    expect(ok).toEqual({ ok: true, models: ["embed-x", "chat-y"] });
+    expect(tried).toEqual(["embed-x", "chat-y"]);
+
+    tried.length = 0;
+    chatStatusFor = () => 401;
+    const denied = await manage.probeCustomProvider({ ...cfg, models: "discover" }, KEY);
+    expect(denied.ok).toBe(false);
+    expect(denied.reason).toMatch(/HTTP 401/);
+    expect(tried).toEqual(["embed-x"]);
+  });
+});
+
 describe("removeCustomProvider", () => {
   it("clears the entry, the env var, its rows and its factory", async () => {
     await manage.addCustomProvider(input());
@@ -298,10 +381,66 @@ describe("removeCustomProvider", () => {
     catalog.down = true;
     await expect(manage.addCustomProvider(input())).resolves.toMatchObject({ name: "kimi" });
     expect(loadUserSettings().customProviders?.kimi).toBeDefined();
-    await expect(manage.removeCustomProvider("kimi")).resolves.toBeUndefined();
+    await expect(manage.removeCustomProvider("kimi")).resolves.toMatchObject({ keyCleared: true });
     expect(loadUserSettings().customProviders?.kimi).toBeUndefined();
     const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join("\n");
     expect(warns).toMatch(/change to 'kimi' is saved, but the model list could not be refreshed now/);
+  });
+
+  it("leaves the user's own (ambient, not CLI-stored) variable untouched", async () => {
+    vi.stubEnv("KIMI_API_KEY", "users-own-kimi-key");
+    saveUserSettings({
+      customProviders: {
+        kimi: { protocol: "openai-chat", baseURL: origin, apiKeyEnv: "KIMI_API_KEY", models: ["x"] },
+      },
+    });
+    const result = await manage.removeCustomProvider("kimi");
+    expect(result).toMatchObject({ keyCleared: false, keyKept: "KIMI_API_KEY" });
+    expect(process.env.KIMI_API_KEY).toBe("users-own-kimi-key");
+    expect(manage.describeRemoval("kimi", result)).toMatch(/KIMI_API_KEY was left untouched/);
+  });
+
+  it("clears every pin of its models so none re-routes to the official model of the same name", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "manage-project-"));
+    try {
+      mkdirSync(join(cwd, ".muonroi-cli"));
+      writeFileSync(
+        join(cwd, ".muonroi-cli", "settings.json"),
+        JSON.stringify({ model: "kimi/gpt-5.4", subAgentModel: "kimi/gpt-5.4" }),
+      );
+      await manage.addCustomProvider(input({ models: ["gpt-5.4"] }));
+      saveUserSettings({
+        roleModels: { research: "kimi/gpt-5.4", verify: "gpt-5.4" },
+        modeModels: { plan: "kimi/gpt-5.4" },
+        disabledModels: ["kimi/gpt-5.4", "other"],
+        reasoningEffortByModel: { "kimi/gpt-5.4": "high" },
+      });
+      expect(getRoleModel("research")).toBe("kimi/gpt-5.4");
+
+      const result = await manage.removeCustomProvider("kimi", cwd);
+
+      // Before the fix this returned the official "gpt-5.4" through the gateway-prefix fallback.
+      expect(getRoleModel("research")).toBeUndefined();
+      expect(getRoleModel("verify")).toBe("gpt-5.4");
+      const s = loadUserSettings();
+      expect(s.roleModels).toEqual({ verify: "gpt-5.4" });
+      expect(s.modeModels).toEqual({});
+      expect(s.disabledModels).toEqual(["other"]);
+      expect(s.reasoningEffortByModel).toEqual({});
+      const project = loadProjectSettings(cwd);
+      expect(project.model).toBeUndefined();
+      expect(project.subAgentModel).toBeUndefined();
+      expect(result.clearedPins).toEqual([
+        "roleModels.research",
+        "modeModels.plan",
+        "disabledModels",
+        "reasoningEffortByModel",
+        "project model",
+        "project subAgentModel",
+      ]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 
   it("refuses an unknown name", async () => {

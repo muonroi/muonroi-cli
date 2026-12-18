@@ -1,3 +1,4 @@
+import { MCP_KEY_ENVS } from "../../mcp/mcp-keychain.js";
 import { loadUserSettings, type UserSettings } from "../../utils/settings.js";
 import { ENV_BY_PROVIDER } from "../keychain.js";
 import { ALL_PROVIDER_IDS } from "../types.js";
@@ -32,6 +33,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
+ * Why `env` may never be a custom provider's key variable, or undefined when it may. A custom key is
+ * sent to a third-party host and `/provider remove` clears it, so a variable that holds another secret
+ * (an official provider's key, an MCP key, any MUONROI_* setting) must never be one. Windows env names
+ * are case-insensitive, so compare lowercased. ENV_BY_PROVIDER is read lazily (keychain may import us later).
+ */
+export function reservedKeyEnvReason(env: string): string | undefined {
+  const lower = env.toLowerCase();
+  if (lower.startsWith("muonroi_")) return "a muonroi-cli variable (MUONROI_*)";
+  if (Object.values(ENV_BY_PROVIDER).some((e) => e.toLowerCase() === lower))
+    return "a built-in provider's key variable";
+  if (MCP_KEY_ENVS.some((e) => e.toLowerCase() === lower)) return "an MCP server's key variable";
+  return undefined;
+}
+
+/**
  * Validate one `customProviders` entry. Returns the normalized config, or the reason it is refused.
  * `usedEnvs` holds the lowercased `apiKeyEnv` of the entries already accepted.
  */
@@ -59,12 +75,9 @@ export function validateCustomProvider(
   if (typeof apiKeyEnv !== "string" || !ENV_RE.test(apiKeyEnv)) {
     return "apiKeyEnv must be an environment variable name ([A-Za-z_][A-Za-z0-9_]*)";
   }
-  // A custom entry must never be pointed at an official provider's key: the key would be sent to a third-party host.
-  // Windows env names are case-insensitive, so compare lowercased. Read ENV_BY_PROVIDER lazily (keychain may import us later).
+  const reserved = reservedKeyEnvReason(apiKeyEnv);
+  if (reserved) return `apiKeyEnv "${apiKeyEnv}" is ${reserved}; use a dedicated variable`;
   const envKey = apiKeyEnv.toLowerCase();
-  if (Object.values(ENV_BY_PROVIDER).some((e) => e.toLowerCase() === envKey)) {
-    return `apiKeyEnv "${apiKeyEnv}" is a built-in provider's key variable; use a dedicated variable`;
-  }
   if (usedEnvs.has(envKey)) return `apiKeyEnv "${apiKeyEnv}" is already used by another custom provider`;
 
   let modelList: string[] | "discover";

@@ -16,6 +16,9 @@ const ENV_BY_MCP: Record<McpKeyId, string> = {
   tavily: "TAVILY_API_KEY",
 };
 
+/** The variables MCP keys live in: reserved, a custom provider may never use one. */
+export const MCP_KEY_ENVS: readonly string[] = Object.values(ENV_BY_MCP);
+
 const MIN_KEY_LEN = 16;
 
 export async function setMcpKey(id: McpKeyId, key: string): Promise<boolean> {
