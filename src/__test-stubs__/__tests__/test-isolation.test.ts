@@ -60,6 +60,24 @@ describe("isLoopbackHost", () => {
   it.each(["localhost", "127.0.0.1", "127.9.9.9", "::1", "[::1]", "::ffff:127.0.0.1"])("%s is loopback", (h) => {
     expect(isLoopbackHost(h)).toBe(true);
   });
+  it("accepts the hex-mapped form that URL.hostname yields for ::ffff:127.x.x.x", () => {
+    const hostname = new URL("http://[::ffff:127.0.0.1]:80/").hostname;
+    expect(hostname).toBe("[::ffff:7f00:1]");
+    expect(isLoopbackHost(hostname)).toBe(true);
+    expect(isLoopbackHost(new URL("http://[::ffff:127.9.9.9]/").hostname)).toBe(true);
+    expect(isLoopbackHost(new URL("http://[::ffff:10.0.0.1]/").hostname)).toBe(false);
+    expect(isLoopbackHost("::ffff:80ff:1")).toBe(false);
+  });
+
+  it("keeps the catalog key when the catalog URL is the mapped-loopback form", () => {
+    const env: NodeJS.ProcessEnv = {
+      MUONROI_CATALOG_API_KEY: "fixture",
+      MUONROI_CATALOG_URL: "http://[::ffff:127.0.0.1]:5/api/v1/models",
+    };
+    expect(scrubAmbientSecrets(env)).toEqual([]);
+    expect(env.MUONROI_CATALOG_API_KEY).toBe("fixture");
+  });
+
   it.each(["203.0.113.1", "api.example.com", "128.0.0.1", "::ffff:10.0.0.1", ""])("%s is not loopback", (h) => {
     expect(isLoopbackHost(h)).toBe(false);
   });
@@ -152,6 +170,13 @@ describe("installEgressGuard", () => {
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     }
+    expect(guard.takeBlocked()).toEqual([]);
+  });
+
+  it("does not block fetch to the mapped-loopback form (URL hostname is hex)", async () => {
+    guard.takeBlocked();
+    // Reachability is irrelevant here (the server may not listen on a mapped address); only the guard verdict is.
+    await fetch("http://[::ffff:127.0.0.1]:1/x", { signal: AbortSignal.timeout(500) }).catch((e: Error) => e);
     expect(guard.takeBlocked()).toEqual([]);
   });
 

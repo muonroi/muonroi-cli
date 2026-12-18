@@ -26,13 +26,16 @@ function allowNet(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.MUONROI_TEST_ALLOW_NET === "1";
 }
 
-/** localhost, 127.0.0.0/8, ::1 and ::ffff:127.x.x.x (brackets tolerated). */
+/**
+ * localhost, 127.0.0.0/8, ::1 and ::ffff:127.x.x.x (brackets tolerated). WHATWG URL
+ * canonicalizes the mapped form to hex (`[::ffff:7f00:1]`), so that is accepted too.
+ */
 export function isLoopbackHost(host: string): boolean {
   let h = host.trim().toLowerCase();
   if (h.startsWith("[") && h.endsWith("]")) h = h.slice(1, -1);
   if (h === "localhost" || h === "::1") return true;
   if (h.startsWith("::ffff:")) h = h.slice("::ffff:".length);
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) || /^7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(h);
 }
 
 function catalogUrlIsLoopback(env: NodeJS.ProcessEnv): boolean {
