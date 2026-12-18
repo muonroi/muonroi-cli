@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserSettings } from "../../../utils/settings.js";
 import { loadUserSettings, saveUserSettings } from "../../../utils/settings.js";
 import { loadKeyForProvider } from "../../keychain.js";
-import { __resetProviderFactoryRegistry, createProviderFactory, resolveModelRuntime } from "../../runtime.js";
+import {
+  __resetProviderFactoryRegistry,
+  createProviderFactory,
+  createProviderFactoryAsync,
+  resolveModelRuntime,
+} from "../../runtime.js";
 import { getProviderStrategy } from "../../strategies/registry.js";
 import type { ProviderId } from "../../types.js";
 import { getCustomProvider } from "../config.js";
@@ -19,6 +24,8 @@ interface Captured {
   headers: IncomingMessage["headers"];
   body: Record<string, unknown>;
 }
+
+const CALLER_KEY = "caller-official-key";
 
 const sse = (events: Array<{ event?: string; data: unknown }>): string =>
   events.map((e) => `${e.event ? `event: ${e.event}\n` : ""}data: ${JSON.stringify(e.data)}\n\n`).join("");
@@ -219,6 +226,46 @@ describe("custom provider strategy", () => {
       expect(() => createProviderFactory("kimi" as ProviderId, {})).toThrow(/KIMI_PROXY_KEY/);
     }
     expect(requests).toHaveLength(0);
+  });
+
+  it("ignores a caller key: the custom env key is the only key that reaches the host", async () => {
+    vi.stubEnv("KIMI_PROXY_KEY", "sk-kimi-own");
+    reply = CHAT_STREAM;
+    await configure("openai-chat");
+    for (const build of [
+      () => createProviderFactory("kimi" as ProviderId, { apiKey: CALLER_KEY }),
+      () => createProviderFactoryAsync("kimi" as ProviderId, { apiKey: CALLER_KEY }),
+    ]) {
+      requests.length = 0;
+      await build();
+      const runtime = resolveModelRuntime("kimi/kimi-k2");
+      await streamText({ model: runtime.model, prompt: "ping", maxRetries: 0 }).text;
+      expect(requests).toHaveLength(1);
+      expect(requests[0].headers.authorization).toBe("Bearer sk-kimi-own");
+    }
+  });
+
+  it("refuses a caller key when the custom env var is unset, sending nothing", async () => {
+    vi.stubEnv("KIMI_PROXY_KEY", "");
+    await configure("openai-chat");
+    expect(() => createProviderFactory("kimi" as ProviderId, { apiKey: CALLER_KEY })).toThrow(
+      CustomProviderKeyMissingError,
+    );
+    await expect(createProviderFactoryAsync("kimi" as ProviderId, { apiKey: CALLER_KEY })).rejects.toThrow(
+      CustomProviderKeyMissingError,
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it("strips exactly the provider prefix once: a model named opencode/x keeps its own prefix on the wire", async () => {
+    vi.stubEnv("KIMI_PROXY_KEY", "sk-kimi-fake");
+    reply = CHAT_STREAM;
+    await configure("openai-chat", { models: ["opencode/x"] });
+    createProviderFactory("kimi" as ProviderId, {});
+    const runtime = resolveModelRuntime("kimi/opencode/x");
+    expect(runtime.modelId).toBe("kimi/opencode/x");
+    await streamText({ model: runtime.model, prompt: "ping", maxRetries: 0 }).text;
+    expect(requests[0].body.model).toBe("opencode/x");
   });
 
   it("loadKeyForProvider routes a custom name to its own env var, with no length minimum", async () => {

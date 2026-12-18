@@ -26,7 +26,8 @@ export class CustomProviderStrategy extends BaseProviderStrategy {
   }
 
   createFactory(opts: CreateFactoryOpts): ProviderFactory {
-    // Resolve the key BEFORE building any SDK client: @ai-sdk/openai and @ai-sdk/anthropic fall back to
+    // `opts.apiKey` is for an explicit caller only (the `/provider add` probe). The runtime never passes one: see
+    // createProviderFactory. Resolve the key BEFORE building any SDK client: @ai-sdk/openai and @ai-sdk/anthropic fall back to
     // OPENAI_API_KEY / ANTHROPIC_API_KEY when given `apiKey: undefined`, which would ship an official key
     // to a third-party host.
     const apiKey = opts.apiKey || loadKeyForCustomProvider(this.cfg);
@@ -63,12 +64,22 @@ export class CustomProviderStrategy extends BaseProviderStrategy {
   }
 
   /**
-   * Strip exactly `<name>/` for the wire (the endpoint knows `kimi-k2`, not `kimi/kimi-k2`) but keep
-   * the catalog id on the result so usage attribution is unchanged.
+   * Strip exactly `<name>/` once for the wire (the endpoint knows `kimi-k2`, not `kimi/kimi-k2`) and keep the
+   * catalog id on the result so usage attribution is unchanged. Deliberately not `super.resolve`: its
+   * `toWireModelId` would strip a second, gateway-style `opencode/` prefix from a custom model named `opencode/x`.
    */
   override resolve(opts: ResolveModelOpts): ResolvedModelRuntime {
+    const { factory, modelId, modelInfo, reasoningEffort } = opts;
     const prefix = `${this.cfg.name}/`;
-    const wire = opts.modelId.startsWith(prefix) ? opts.modelId.slice(prefix.length) : opts.modelId;
-    return { ...super.resolve({ ...opts, modelId: wire }), modelId: opts.modelId };
+    const wire = modelId.startsWith(prefix) ? modelId.slice(prefix.length) : modelId;
+    const model =
+      this.capabilities.usesResponsesAPI(modelInfo) && factory.responses ? factory.responses(wire) : factory(wire);
+    return {
+      model,
+      modelId,
+      modelInfo,
+      providerOptions: this.capabilities.buildProviderOptions({ model: modelInfo, reasoningEffort }),
+      unsupportedParams: factory.unsupportedParams,
+    };
   }
 }

@@ -13,7 +13,7 @@ import { ceilingForCall, type GateStage, wrapModelWithGate } from "./model-gate.
 import { getProviderStrategy } from "./strategies/registry.js";
 import { createSubscriptionFallback, type ProviderAuthMode } from "./subscription-fallback.js";
 import { wrapModelWithToolMarkupGuard } from "./tool-markup-guard.js";
-import type { ProviderId } from "./types.js";
+import { ALL_PROVIDER_IDS, type ProviderId } from "./types.js";
 
 /**
  * Bước 2 — attribution carrier for the metered gate (H8). A resolve site passes
@@ -125,6 +125,11 @@ function resolveFactoryBaseURL(id: ProviderId, callerBaseURL?: string): string |
   return loadUserSettings()?.providers?.[id]?.baseURL ?? callerBaseURL;
 }
 
+/** Built-in ids never read settings; only a non-built-in name is looked up as a custom provider. */
+function isConfiguredCustomProvider(id: ProviderId | string): boolean {
+  return !(ALL_PROVIDER_IDS as readonly string[]).includes(id) && getCustomProvider(id) !== undefined;
+}
+
 /**
  * Phase 12.2-G4: thin dispatcher delegating to the provider strategy registry.
  * Each provider's SDK wiring + `factory.responses` + `defaultProviderOptions`
@@ -135,10 +140,12 @@ export function createProviderFactory(
   opts: { apiKey?: string; baseURL?: string; headers?: Record<string, string>; authMode?: ProviderAuthMode },
 ): ProviderFactoryResult {
   const strategy = getProviderStrategy(id);
-  if (getCustomProvider(id)) {
-    // A user-declared endpoint has no PROVIDER_ENDPOINTS entry, no subscription plan and no OAuth path; its
-    // baseURL and key come from its own config (the strategy owns both).
-    const factory = strategy.createFactory({ apiKey: opts.apiKey, headers: opts.headers });
+  if (isConfiguredCustomProvider(id)) {
+    // A user-declared endpoint has no PROVIDER_ENDPOINTS entry, no subscription plan and no OAuth path. Its
+    // baseURL and key come only from its own config: a caller key (--api-key, MUONROI_API_KEY, a parent
+    // session's key) and caller headers are deliberately NOT forwarded, or an official key would reach a
+    // third-party host. The strategy loads the key from cfg.apiKeyEnv.
+    const factory = strategy.createFactory({});
     factory.providerId = id;
     factory.authModeForModel ??= () => "api-key";
     providerFactoryRegistry.set(id, factory);
@@ -182,7 +189,7 @@ export async function createProviderFactoryAsync(
   id: ProviderId,
   opts: { apiKey?: string; baseURL?: string; authMode?: ProviderAuthMode },
 ): Promise<ProviderFactoryResult> {
-  if (opts.authMode !== "api-key" && !getCustomProvider(id)) {
+  if (opts.authMode !== "api-key" && !isConfiguredCustomProvider(id)) {
     const { getOAuthProviderConfig } = await import("./auth/registry.js");
     const cfg = await getOAuthProviderConfig(id);
     if (cfg) {
