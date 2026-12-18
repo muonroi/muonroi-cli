@@ -67,7 +67,7 @@ export default defineConfig({
   optimizeDeps: { include: ["zod"] },
   ssr: { noExternal: ["zod"] },
   test: {
-    globalSetup: ["tests/fixtures/catalog-server.ts"],
+    globalSetup: ["tests/fixtures/temp-root.ts", "tests/fixtures/catalog-server.ts"],
     include: ["tests/harness/**/*.spec.ts"],
     exclude: ["dist/**", "node_modules/**", "tmp/**", ".claude/**", ".cursor/**"],
     setupFiles: ["src/__test-stubs__/vitest-setup.ts", "tests/harness/harness-env-isolation.ts"],

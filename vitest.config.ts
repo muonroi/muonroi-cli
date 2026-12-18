@@ -33,7 +33,7 @@ export default defineConfig({
   optimizeDeps: { include: ["zod"] },
   ssr: { noExternal: ["zod"] },
   test: {
-    globalSetup: ["tests/fixtures/catalog-server.ts"],
+    globalSetup: ["tests/fixtures/temp-root.ts", "tests/fixtures/catalog-server.ts"],
     // Files run in parallel (was fully serial since 0aadc701, "for CI stability",
     // with no named culprit). Measured: ~1150-1200 s serial → 296-330 s at 8
     // workers, green. See vitest.workers.ts for the cap; MUONROI_TEST_WORKERS=1

@@ -73,7 +73,7 @@ known caveats, env knobs): **`docs/agent-harness/HARNESS-GUIDE.md`**.
 ## When you finish a feature (pre-PR checklist)
 
 1. `bunx tsc --noEmit` (0 errors)
-2. `bunx vitest run` + `bun run test:bun` + `bunx vitest -c vitest.harness.config.ts run tests/harness/` (native on Windows; WSL is an optional POSIX cross-check). The suites scrub ambient `*_API_KEY/_TOKEN/_SECRET` env vars and block non-loopback network egress (`src/__test-stubs__/test-isolation.ts`); opt out only for deliberate live runs with `MUONROI_TEST_ALLOW_NET=1`.
+2. `bunx vitest run` + `bun run test:bun` + `bunx vitest -c vitest.harness.config.ts run tests/harness/` (native on Windows; WSL is an optional POSIX cross-check). The suites scrub ambient `*_API_KEY/_TOKEN/_SECRET` env vars and block non-loopback network egress (`src/__test-stubs__/test-isolation.ts`); opt out only for deliberate live runs with `MUONROI_TEST_ALLOW_NET=1`. Each vitest run also gets its own TEMP root (`tests/fixtures/temp-root.ts`), removed at teardown, so tests that `mkdtemp` without cleanup cannot fill the disk.
 3. For UI/harness surfaces: ensure `<Semantic>` wrapper + `tests/harness/*.spec.ts`
 4. Run `bun run lint:semantic` (and `lint:harness-skips`)
 5. Self-verify on touched watched surfaces when relevant.
