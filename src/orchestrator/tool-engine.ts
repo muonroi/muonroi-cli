@@ -101,6 +101,7 @@ import { isMetaAnalysisPrompt, isPlanExecution } from "../pil/layer6-output.js";
 import { taskTypeToMaxTokens, taskTypeToReasoningEffort, taskTypeToTier } from "../pil/task-tier-map.js";
 import { mentionsEcosystemScope } from "../playbook/directives.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
+import { takeNoAutoCompactionNotice } from "../providers/custom/context-notice.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
 import {
   bridgeMcpToolResult,
@@ -1340,6 +1341,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           if (stallNotice) {
             yield { type: "toast", toastLevel: "warn", content: stallNotice };
           }
+        } else {
+          // A custom model without a declared window is never compacted: say so once, or a long
+          // session ends in the endpoint's context-overflow error with no hint why.
+          const noWindowNotice = takeNoAutoCompactionNotice(modelInfo);
+          if (noWindowNotice) yield { type: "toast", toastLevel: "warn", content: noWindowNotice };
         }
 
         // Vision-tool gate: for vision-proxy (text-only) models the registry

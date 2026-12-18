@@ -25,6 +25,7 @@ import {
   reservedKeyEnvReason,
   validateCustomProvider,
 } from "./config.js";
+import { describeContextWindows } from "./context-notice.js";
 import { type DiscoverOptions, listModelsWithKey, redactReason } from "./discover.js";
 import { CustomProviderStrategy } from "./strategy.js";
 
@@ -398,12 +399,12 @@ export function describeCustomProviders(): string {
   const lines = [`Custom providers: ${providers.map((p) => p.name).join(", ")}`];
   for (const p of providers) {
     const keyState = process.env[p.apiKeyEnv]?.trim() ? "set" : "missing";
+    const listed = p.models === "discover" ? (discovered.get(p.name) ?? []) : p.models;
     const models =
-      p.models === "discover"
-        ? `discover (${discovered.get(p.name)?.join(", ") || "none found yet"})`
-        : p.models.join(", ");
+      p.models === "discover" ? `discover (${listed.join(", ") || "none found yet"})` : p.models.join(", ");
     lines.push(`  ${p.name}  ${p.protocol}  ${p.baseURL}`);
     lines.push(`    key: ${p.apiKeyEnv} (${keyState})  models: ${models}`);
+    lines.push(`    context: ${describeContextWindows(listed, p.contextWindow)}`);
   }
   return lines.join("\n");
 }

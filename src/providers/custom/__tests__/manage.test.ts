@@ -545,6 +545,23 @@ describe("describeCustomProviders", () => {
     expect(text).toContain("KIMI_API_KEY (set)");
     expect(text).toContain("kimi-k2");
     expect(text).not.toContain(KEY);
+    // No contextWindow declared: the list says auto-compaction is off for it.
+    expect(text).toContain("context: unknown (no auto-compaction)");
+  });
+
+  it("shows a declared context window per model", () => {
+    saveUserSettings({
+      customProviders: {
+        kimi: {
+          protocol: "openai-chat",
+          baseURL: origin,
+          apiKeyEnv: "KIMI_API_KEY",
+          models: ["kimi-k2", "kimi-k1"],
+          contextWindow: { "kimi-k2": 131072 },
+        },
+      },
+    });
+    expect(manage.describeCustomProviders()).toContain("context: kimi-k2 131072, kimi-k1 unknown (no auto-compaction)");
   });
 
   it("says when none are configured", () => {
