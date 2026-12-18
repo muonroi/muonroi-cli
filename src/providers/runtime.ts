@@ -6,7 +6,7 @@ import type { ModelInfo, ModelRateLimits, ReasoningEffort } from "../types/index
 import { logger } from "../utils/logger.js";
 import { getReasoningEffortForModel, loadUserSettings, type RateLimitOverride } from "../utils/settings.js";
 import { getProviderCapabilities, resolveMaxOutputTokens } from "./capabilities.js";
-import { getCustomProvider } from "./custom/config.js";
+import { getCustomProvider, splitCustomModelId } from "./custom/config.js";
 import { isProviderDefaultApiBase, PROVIDER_ENDPOINTS } from "./endpoints.js";
 import { loadKeyForProvider } from "./keychain.js";
 import { ceilingForCall, type GateStage, wrapModelWithGate } from "./model-gate.js";
@@ -612,6 +612,10 @@ export function detectProviderForModel(modelId: string): ProviderId {
   if (info?.provider) {
     return info.provider as ProviderId;
   }
+  // A configured custom provider's id with no row (undeclared model, failed discovery) belongs to that
+  // provider: the official prefix heuristics below would name an official one ("deepseek-proxy/..." → deepseek).
+  const custom = splitCustomModelId(modelId);
+  if (custom) return custom.name as ProviderId;
   // Prefix-based fallback for models not in the static catalog
   const id = modelId.toLowerCase();
   if (id.startsWith("deepseek")) return "deepseek";

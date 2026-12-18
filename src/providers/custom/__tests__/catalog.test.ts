@@ -32,6 +32,7 @@ vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
 
 const { customModelRows, setDiscoveredModels } = await import("../catalog.js");
 const { isCustomProvider, validateCustomProvider } = await import("../config.js");
+const { detectProviderForModel } = await import("../../runtime.js");
 const { canServeTextRequests, getModelByTier, getModelInfo, getModelsForProvider, loadCatalog, normalizeModelId } =
   await import("../../../models/registry.js");
 
@@ -127,6 +128,14 @@ describe("custom provider catalog rows", () => {
     const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join("\n");
     expect(warns).toMatch(/skipping provider "opencode": .*official catalog/);
     expect(validateCustomProvider("opencode", { ...base, models: ["x"] }, new Set())).toMatch(/official catalog/);
+  });
+
+  it("detectProviderForModel names a configured custom provider for an id it has no row for", async () => {
+    // A discover provider whose discovery failed has no rows; the prefix heuristics would say "deepseek".
+    configure({ "deepseek-proxy": { ...base, apiKeyEnv: "DSP_KEY", models: "discover" } });
+    await loadCatalog();
+    expect(getModelInfo("deepseek-proxy/deepseek-v4-flash")).toBeUndefined();
+    expect(detectProviderForModel("deepseek-proxy/deepseek-v4-flash")).toBe("deepseek-proxy");
   });
 
   it("treats an undefined context window as text-capable and an official 0 as not", async () => {
