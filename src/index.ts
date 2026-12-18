@@ -821,6 +821,10 @@ function exitBootError(error: unknown): never {
 
 // The catalog loads the env-store and resolves aliases before provider selection.
 async function loadMainCatalog(): Promise<void> {
+  // Custom providers declared with `models: "discover"` need their rows before the catalog is built.
+  // Never throws: a failing provider only logs a warning and contributes no rows.
+  const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
+  await discoverAllCustomModels();
   await loadCatalog();
   try {
     const { migrateLegacyKeysToEnv } = await import("./providers/keychain.js");
@@ -1512,6 +1516,8 @@ program
   .command("models")
   .description("List available models")
   .action(async () => {
+    const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
+    await discoverAllCustomModels();
     await loadCatalog().catch(exitBootError);
     const { MODELS } = await import("./models/registry.js");
     for (const m of MODELS) {
