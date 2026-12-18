@@ -852,6 +852,10 @@ export interface CouncilCost {
   outputTokens: number;
   /** Spend per call kind: `generate` (leader/control), `structured`, `debate`, `research`. */
   byPhase: Record<string, { usd: number; calls: number }>;
+  /** Calls made on a model with no published price (custom provider); their usd is not a cost. */
+  unpricedCalls?: number;
+  /** True when `unpricedCalls > 0`: `usd` is only a lower bound, so the cost line says `unknown`. */
+  unpriced?: boolean;
 }
 
 /**

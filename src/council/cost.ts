@@ -65,6 +65,10 @@ export function addCouncilCallCost(stats: CouncilStats, phase: string, modelId: 
   cost.inputTokens += usage.inputTokens;
   cost.cachedInputTokens += usage.cachedInputTokens;
   cost.outputTokens += usage.outputTokens;
+  if (isCouncilCallUnpriced(modelId)) {
+    cost.unpricedCalls = (cost.unpricedCalls ?? 0) + 1;
+    cost.unpriced = true;
+  }
   const bucket = (cost.byPhase[phase] ??= { usd: 0, calls: 0 });
   bucket.usd += usd;
   bucket.calls += 1;
@@ -74,6 +78,11 @@ export function addCouncilCallCost(stats: CouncilStats, phase: string, modelId: 
 export function snapshotCouncilCost(stats: CouncilStats): CouncilCost {
   const cost = stats.cost ?? emptyCouncilCost();
   return { ...cost, byPhase: Object.fromEntries(Object.entries(cost.byPhase).map(([k, v]) => [k, { ...v }])) };
+}
+
+function unpricedDelta(before: CouncilCost, after: CouncilCost): Pick<CouncilCost, "unpricedCalls" | "unpriced"> {
+  const calls = (after.unpricedCalls ?? 0) - (before.unpricedCalls ?? 0);
+  return calls > 0 ? { unpricedCalls: calls, unpriced: true } : {};
 }
 
 /** What was spent between two snapshots of the same stats object. */
@@ -92,6 +101,7 @@ export function councilCostDelta(before: CouncilCost | undefined, after: Council
     cachedInputTokens: after.cachedInputTokens - before.cachedInputTokens,
     outputTokens: after.outputTokens - before.outputTokens,
     byPhase,
+    ...unpricedDelta(before, after),
   };
 }
 
@@ -146,7 +156,10 @@ export function createCouncilBudgetGuard(
 export function formatCouncilCostLine(cost: CouncilCost | undefined, budgetStop?: CouncilBudgetStop): string {
   if (!cost || (cost.usd <= 0 && cost.inputTokens <= 0)) return "";
   const cachePct = cost.inputTokens > 0 ? Math.round((cost.cachedInputTokens / cost.inputTokens) * 100) : 0;
-  const base = `Council cost: $${cost.usd.toFixed(2)} (cache ${cachePct}%)`;
+  // Same rule as the status bar: any unpriced call makes the figure unknown, never a partial $.
+  const base = cost.unpriced
+    ? `Council cost: unknown (unpriced model; cache ${cachePct}%)`
+    : `Council cost: $${cost.usd.toFixed(2)} (cache ${cachePct}%)`;
   if (!budgetStop) return base;
   return `${base} — budget $${budgetStop.budgetUsd.toFixed(2)} exceeded at $${budgetStop.atUsd.toFixed(2)}; skipped: ${budgetStop.skipped.join(", ")}`;
 }

@@ -1,4 +1,4 @@
-import { customModelRows, getDiscoveredModels, isCustomModel } from "../providers/custom/catalog.js";
+import { customModelRows, getDiscoveredModels, isCustomRow } from "../providers/custom/catalog.js";
 import { getCustomProviders, splitCustomModelId } from "../providers/custom/config.js";
 import { loadEnvFileIntoProcess } from "../providers/env-store.js";
 import type { ProviderId } from "../providers/types.js";
@@ -197,7 +197,7 @@ function matchesTier(m: ModelInfo, tier: "fast" | "balanced" | "premium"): boole
 export function getModelByTier(
   tier: "fast" | "balanced" | "premium",
   preferProvider?: string,
-  /** Extra eligibility filter (e.g. "not disabled by the user"); registry stays settings-agnostic. */
+  /** Extra eligibility filter (e.g. "not disabled by the user"). Only loadCatalog reads settings (custom rows). */
   accept: (m: ModelInfo) => boolean = () => true,
 ): ModelInfo | undefined {
   return MODELS.find(
@@ -233,7 +233,7 @@ export function getModelsForProvider(providerId: string): ModelInfo[] {
  */
 export function getTextModelsForProvider(providerId: string): ModelInfo[] {
   // Custom rows are picked only by the user (`/model`, a pinned roleModels entry), never by a selector.
-  return MODELS.filter((m) => m.provider === providerId && canServeTextRequests(m) && !isCustomModel(m.id));
+  return MODELS.filter((m) => m.provider === providerId && canServeTextRequests(m) && !isCustomRow(m));
 }
 
 /**
@@ -284,7 +284,7 @@ export function getWebResearchModel(reachableIds?: ReadonlySet<string>): ModelIn
  * catalog ordering, not a guarantee.
  */
 export function getFirstCatalogModel(accept: (m: ModelInfo) => boolean = () => true): ModelInfo {
-  const m = MODELS.find((row) => canServeTextRequests(row) && !isCustomModel(row.id) && accept(row));
+  const m = MODELS.find((row) => canServeTextRequests(row) && !isCustomRow(row) && accept(row));
   if (!m)
     throw new Error(
       "No text-capable models in catalog, or every one is disabled in settings. " +

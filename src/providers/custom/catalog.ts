@@ -51,13 +51,23 @@ export function customModelRows(
         description: `Custom provider "${p.name}" (${p.protocol})`,
         provider: p.name,
         tierRouting: false,
+        custom: true,
       } as unknown as ModelInfo);
     }
   }
   return rows;
 }
 
-/** True for `name/model` ids of a configured custom provider. Automatic selection must skip these. */
+/** True for a catalog row built from a custom provider. Reads the row itself, never live settings. */
+export function isCustomRow(row: Pick<ModelInfo, "custom">): boolean {
+  return row.custom === true;
+}
+
+/**
+ * True for `name/model` ids of a currently configured custom provider. Name-based and reads live
+ * settings: use it only where no catalog row exists (e.g. a model id string); with a row, use
+ * {@link isCustomRow}.
+ */
 export function isCustomModel(id: string): boolean {
   return splitCustomModelId(id) !== undefined;
 }
@@ -65,6 +75,9 @@ export function isCustomModel(id: string): boolean {
 /**
  * True for a catalog row that publishes no price (custom rows). An id absent from the catalog
  * is not "unknown price", it is an unknown model: callers keep their existing handling for it.
+ *
+ * Known limitation: "unknown" is derived from the model's CURRENT catalog row. Usage recorded for a
+ * custom model whose provider was later removed from settings has no row, so its history reads as $0.
  */
 export function hasUnknownPrice(info: Pick<ModelInfo, "inputPrice" | "outputPrice"> | undefined): boolean {
   return info !== undefined && (info.inputPrice == null || info.outputPrice == null);

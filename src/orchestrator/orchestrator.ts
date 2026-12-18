@@ -95,6 +95,7 @@ import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-b
 import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
 import { projectCostUSD, sanitizeInputTokens } from "../usage/estimator.js";
+import { noticeFirstUnpricedSpend } from "../usage/unpriced-notice.js";
 import {
   type BackgroundJobSnapshot,
   delegationNoticeIdentity,
@@ -1763,12 +1764,14 @@ export class Agent {
     // Pair with context-fill % derived from model contextWindow.
     const ctxWindow = info?.contextWindow ?? 0;
     const ctxPct = ctxWindow > 0 ? Math.min(100, Math.round((totalInput / ctxWindow) * 100)) : undefined;
+    const unpriced = hasUnknownPrice(info);
+    noticeFirstUnpricedSpend(prev.spend_unknown, unpriced, model);
     statusBarStore.setState({
       in_tokens: prev.in_tokens + totalInput,
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       cache_creation_tokens: (prev.cache_creation_tokens ?? 0) + cacheCreate,
-      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost, hasUnknownPrice(info)),
+      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost, unpriced),
       provider: this.providerId,
       // Auxiliary usage is billed to its actual model, but does not replace
       // the owning orchestrator shown in the TUI.

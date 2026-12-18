@@ -16,6 +16,8 @@ export interface UsdMeterProps {
   session_total_usd?: number;
   /** An unpriced (custom provider) call happened in this run: render `unknown`. */
   spend_unknown?: boolean;
+  /** The session total includes an unpriced model from before this run: render `Session unknown`. */
+  session_spend_unknown?: boolean;
   current_pct: number;
   label?: string;
 }
@@ -26,10 +28,13 @@ export function formatSpend(
   runUsd: number,
   sessionTotalUsd: number | undefined,
   unknown = false,
+  sessionUnknown = false,
 ): string {
-  // An unpriced call makes both figures lower bounds: show neither rather than a misleading $0.
+  // An unpriced call in this run makes both figures lower bounds: show neither rather than a misleading $0.
   if (unknown) return `${label} unknown`;
   const run = `${label} $${runUsd.toFixed(2)}`;
+  // Earlier (resumed) usage included an unpriced model: only the Session total is unknown.
+  if (sessionUnknown) return `${run} · Session unknown`;
   if (sessionTotalUsd === undefined) return run;
   const session = sessionTotalUsd.toFixed(2);
   return session === runUsd.toFixed(2) ? run : `${run} · Session $${session}`;
@@ -39,12 +44,13 @@ export function UsdMeter({
   session_usd,
   session_total_usd,
   spend_unknown,
+  session_spend_unknown,
   current_pct,
   label = "session:",
 }: UsdMeterProps): React.ReactElement {
   const color = current_pct >= 100 ? "red" : current_pct >= 80 ? "yellow" : current_pct >= 50 ? "cyan" : "white";
 
-  const text = formatSpend(label, session_usd, session_total_usd, spend_unknown);
+  const text = formatSpend(label, session_usd, session_total_usd, spend_unknown, session_spend_unknown);
 
   return React.createElement(
     "text",

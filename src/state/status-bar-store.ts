@@ -44,6 +44,12 @@ export interface StatusBarState {
    */
   spend_unknown?: boolean;
   /**
+   * True when the session chain's usage from before this run includes an unpriced model (set when a
+   * resumed session is seeded). Kept apart from `spend_unknown` so a fully priced run is not
+   * relabelled unknown; only the Session total is unknown then.
+   */
+  session_spend_unknown?: boolean;
+  /**
    * Spend of the whole session chain: prior usage_events + detached-job spend
    * + this run. Undefined until seeded (src/orchestrator/session-cost.ts) or
    * when seeding failed — the UI then shows the run only.
@@ -389,6 +395,7 @@ export function __resetStatusBarStoreForTests(): void {
     cache_creation_tokens: 0,
     session_usd: 0,
     spend_unknown: undefined,
+    session_spend_unknown: undefined,
     session_total_usd: undefined,
     detached_usd: undefined,
     month_usd: 0,

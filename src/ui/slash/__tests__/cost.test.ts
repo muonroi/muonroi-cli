@@ -70,6 +70,22 @@ describe("handleCostSlash", () => {
     expect(result).toContain("Detached: (not loaded)");
   });
 
+  it("says unknown, and that caps do not count it, when the run used an unpriced model", async () => {
+    statusBarStore.setState({ session_usd: 0.4, session_total_usd: 22.92, detached_usd: 7.5, spend_unknown: true });
+    const result = (await dispatchSlash("cost", [], makeCtx())) as string;
+    expect(result).toContain("Run:      unknown");
+    expect(result).toContain("Session:  unknown");
+    expect(result).toContain("Detached: $7.5000 (background jobs of this session) (excludes unpriced models)");
+    expect(result).toMatch(/Month: .*\(excludes unpriced models; spend caps do not count them\)/);
+  });
+
+  it("marks only the Session unknown when earlier usage of a resumed session was unpriced", async () => {
+    statusBarStore.setState({ session_usd: 0.4, session_total_usd: 22.92, session_spend_unknown: true });
+    const result = (await dispatchSlash("cost", [], makeCtx())) as string;
+    expect(result).toContain("Run:      $0.4000 (this process)");
+    expect(result).toContain("Session:  unknown");
+  });
+
   it("handleCostSlash returns a string (may be async for EE stats)", async () => {
     const { handleCostSlash } = await import("../cost.js");
     const result = await handleCostSlash([], makeCtx());

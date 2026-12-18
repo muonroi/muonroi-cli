@@ -1,6 +1,6 @@
 import { canServeTextRequests, getModelInfo, MODELS } from "../models/registry.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
-import { isCustomModel } from "../providers/custom/catalog.js";
+import { isCustomRow } from "../providers/custom/catalog.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import { currentAccountRejections, type ModelRejection } from "../providers/model-rejections.js";
 import type { ProviderId } from "../providers/types.js";
@@ -143,7 +143,7 @@ async function eligibleWorkerModels(
     (row) =>
       row.provider &&
       // The session's own provider is always in `providers`; a custom one must not make its rows candidates.
-      !isCustomModel(row.id) &&
+      !isCustomRow(row) &&
       providers.has(row.provider as ProviderId) &&
       !isModelDisabled(row.id) &&
       isWorkerModelEligible(row),
@@ -279,7 +279,7 @@ export async function validateWorkerSelection(
       `worker_model_unavailable: "${request.modelId}" is unknown, disabled, or cannot execute text/tool work. Use worker_models.`,
     );
   }
-  if (isCustomModel(model.id)) {
+  if (isCustomRow(model)) {
     throw new Error(
       `worker_model_custom: "${model.id}" belongs to a custom provider, which is never auto-selected as a worker. Choose a model from worker_models.`,
     );

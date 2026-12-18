@@ -94,7 +94,13 @@ export function renderStatusBar(
   const available = Math.max(1, width);
   const { primary, secondary } = footerSegments(s, available);
   const primaryBudget = primary.reduce((n, part) => n + part.text.length + 3, 0);
-  const costWidth = formatSpend("Run", s.session_usd, s.session_total_usd, s.spend_unknown).length;
+  const costWidth = formatSpend(
+    "Run",
+    s.session_usd,
+    s.session_total_usd,
+    s.spend_unknown,
+    s.session_spend_unknown,
+  ).length;
   const identityWidth = Math.max(1, available - primaryBudget - costWidth - 2);
   const metricsWidth = secondary.reduce((n, part) => n + part.text.length + 3, 0);
   const model = available < 100 ? s.model || "-" : `${s.provider || "-"}/${s.model || "-"}`;
@@ -117,6 +123,7 @@ export function renderStatusBar(
         session_usd: s.session_usd,
         session_total_usd: s.session_total_usd,
         spend_unknown: s.spend_unknown,
+        session_spend_unknown: s.session_spend_unknown,
         current_pct: s.current_pct,
         label: "Run",
       }),

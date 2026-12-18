@@ -18,6 +18,8 @@
  */
 
 import { statusBarStore } from "../state/status-bar-store.js";
+import { getSessionChain } from "../storage/transcript.js";
+import { unpricedModelsInChain } from "../storage/usage.js";
 import { logger } from "../utils/logger.js";
 
 let generation = 0;
@@ -42,7 +44,11 @@ export function ownsSessionCostFor(sessionId: string | null | undefined): boolea
 /** A brand-new (or switched-to empty) session: the total equals the run, detached jobs are none. */
 export function resetSessionCost(): void {
   generation += 1;
-  statusBarStore.setState({ session_total_usd: statusBarStore.getState().session_usd, detached_usd: 0 });
+  statusBarStore.setState({
+    session_total_usd: statusBarStore.getState().session_usd,
+    detached_usd: 0,
+    session_spend_unknown: undefined,
+  });
 }
 
 /**
@@ -53,12 +59,15 @@ export function resetSessionCost(): void {
 export async function seedSessionCost(sessionId: string, openedAt: string): Promise<void> {
   generation += 1;
   const mine = generation;
-  statusBarStore.setState({ session_total_usd: undefined, detached_usd: undefined });
+  statusBarStore.setState({ session_total_usd: undefined, detached_usd: undefined, session_spend_unknown: undefined });
   try {
     const { collectSessionSpend } = await import("../cli/cost-forensics.js");
     const spend = collectSessionSpend(sessionId, { usageBefore: openedAt });
+    // Earlier custom-provider calls sum to $0 in cost_micros: the total is then a lower bound.
+    const unpriced = unpricedModelsInChain(getSessionChain(sessionId), openedAt);
     if (mine !== generation) return;
     statusBarStore.setState({
+      session_spend_unknown: unpriced.length > 0 ? true : undefined,
       session_total_usd: spend.usageUsd + spend.worker.usd + statusBarStore.getState().session_usd,
       detached_usd: spend.worker.usd,
     });

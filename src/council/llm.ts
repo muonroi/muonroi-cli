@@ -33,6 +33,7 @@ import type { BashTool } from "../tools/bash.js";
 import { createBuiltinTools as createTools } from "../tools/registry.js";
 import type { AgentMode, CouncilStatusPhase, StreamChunk } from "../types/index.js";
 import { appendCostLog } from "../usage/cost-log.js";
+import { noticeFirstUnpricedSpend } from "../usage/unpriced-notice.js";
 import { describeError } from "../utils/describe-error.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
@@ -373,12 +374,14 @@ export function recordCouncilUsage(
     // FC3 — the one catalog price formula, shared with the per-council cost record.
     const turnCostUsd = councilCallCostUsd(modelId, usage);
     const prev = statusBarStore.getState();
+    const unpriced = isCouncilCallUnpriced(modelId);
+    noticeFirstUnpricedSpend(prev.spend_unknown, unpriced, modelId);
     statusBarStore.setState({
       in_tokens: prev.in_tokens + totalInput,
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       // Session total only when this council bills the primary agent's session.
-      ...addRunSpend(prev, turnCostUsd, ownsSessionCostFor(sessionId), isCouncilCallUnpriced(modelId)),
+      ...addRunSpend(prev, turnCostUsd, ownsSessionCostFor(sessionId), unpriced),
     });
   } catch (err) {
     logger.error("storage", "recordUsageEvent(council) failed — token cost not accounted", {

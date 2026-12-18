@@ -1020,6 +1020,8 @@ export interface ModelInfo {
   supportsVision?: boolean;
   /** When false, excluded from getModelByTier / automatic compaction routing. Default: routable. */
   tierRouting?: boolean;
+  /** Set when the row was built from a user-declared custom provider (never auto-selected, no price). */
+  custom?: boolean;
   /** Extra tiers this model may satisfy in getModelByTier (primary tier remains `tier`). */
   routingTiers?: ModelTier[];
   roles?: string[];

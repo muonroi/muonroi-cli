@@ -142,6 +142,21 @@ export function listSessionUsage(sessionId: string): UsageEvent[] {
   }));
 }
 
+/**
+ * Models with no published price among the usage_events of `chain` (optionally only rows created
+ * before `beforeIso`). Their calls are stored as cost_micros = 0, which means "unknown", not "free".
+ */
+export function unpricedModelsInChain(chain: readonly string[], beforeIso?: string): string[] {
+  if (chain.length === 0) return [];
+  const placeholders = chain.map(() => "?").join(",");
+  const rows = getDatabase()
+    .prepare(
+      `SELECT DISTINCT model FROM usage_events WHERE session_id IN (${placeholders})${beforeIso ? " AND created_at < ?" : ""}`,
+    )
+    .all(...chain, ...(beforeIso ? [beforeIso] : [])) as Array<{ model: string }>;
+  return rows.map((r) => r.model).filter((m) => hasUnknownPrice(getModelInfo(m)));
+}
+
 /** Micro-USD for one call, or null when the model publishes no price (never NaN). */
 function estimateCostMicros(
   model: string,

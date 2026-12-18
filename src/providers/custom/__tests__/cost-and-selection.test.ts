@@ -54,13 +54,22 @@ vi.mock("../../../storage/db", () => {
   return { getDatabase: () => makeDb(), withTransaction: <T>(fn: (db: unknown) => T) => fn(makeDb()) };
 });
 vi.mock("../../../storage/transcript.js", () => ({ getSessionChain: (id: string) => [id] }));
+vi.mock("../../../cli/cost-forensics.js", () => ({
+  collectSessionSpend: () => ({ usageUsd: 1, worker: { usd: 0 } }),
+}));
 
-const { isCustomModel, hasUnknownPrice } = await import("../catalog.js");
+const { isCustomModel, isCustomRow, hasUnknownPrice } = await import("../catalog.js");
 const registry = await import("../../../models/registry.js");
 const { recordUsageEvent } = await import("../../../storage/usage.js");
 const { readRunSpendUsd } = await import("../../../product-loop/run-spend.js");
 const { addRunSpend } = await import("../../../state/status-bar-store.js");
 const { formatSpend } = await import("../../../ui/status-bar/usd-meter.js");
+const { statusBarStore, __resetStatusBarStoreForTests } = await import("../../../state/status-bar-store.js");
+const { seedSessionCost } = await import("../../../orchestrator/session-cost.js");
+const { addCouncilCallCost, councilCostDelta, formatCouncilCostLine, snapshotCouncilCost } = await import(
+  "../../../council/cost.js"
+);
+const { noticeFirstUnpricedSpend } = await import("../../../usage/unpriced-notice.js");
 const policy = await import("../../../orchestrator/orchestration-policy.js");
 const leader = await import("../../../council/leader.js");
 
@@ -92,6 +101,20 @@ describe("custom provider cost and selection", () => {
     if (originalKey === undefined) delete process.env.KIMI_API_KEY;
     else process.env.KIMI_API_KEY = originalKey;
     saveUserSettings({ customProviders: originalCustom, roleModels: originalRoles });
+  });
+
+  describe("custom rows are marked at build time", () => {
+    it("flags custom rows, not official ones, and filters on the row", () => {
+      expect(registry.getModelInfo(CUSTOM)?.custom).toBe(true);
+      expect(registry.getModelInfo("gpt-5.4")?.custom).toBeUndefined();
+      expect(isCustomRow(registry.getModelInfo(CUSTOM)!)).toBe(true);
+    });
+
+    it("keeps filtering from the catalog snapshot after settings change", () => {
+      saveUserSettings({ customProviders: undefined });
+      expect(registry.getTextModelsForProvider("kimi")).toEqual([]);
+      expect(registry.getModelsForProvider("kimi").length).toBe(2);
+    });
   });
 
   describe("isCustomModel / hasUnknownPrice", () => {
@@ -147,6 +170,95 @@ describe("custom provider cost and selection", () => {
 
     it("drops the session total from the text when the run is unknown (it would understate)", () => {
       expect(formatSpend("Run", 1, 5, true)).toBe("Run unknown");
+    });
+  });
+
+  describe("resumed session total", () => {
+    it("marks only the Session total unknown when earlier usage included an unpriced model", async () => {
+      __resetStatusBarStoreForTests();
+      usageModels = ["gpt-5.4", CUSTOM];
+      await seedSessionCost("s1", new Date().toISOString());
+      const s = statusBarStore.getState();
+      expect(s.session_spend_unknown).toBe(true);
+      expect(s.spend_unknown).toBeUndefined();
+      expect(formatSpend("Run", s.session_usd, s.session_total_usd, s.spend_unknown, s.session_spend_unknown)).toBe(
+        "Run $0.00 · Session unknown",
+      );
+    });
+
+    it("keeps a known Session total when every earlier call was priced", async () => {
+      __resetStatusBarStoreForTests();
+      usageModels = ["gpt-5.4"];
+      await seedSessionCost("s1", new Date().toISOString());
+      const s = statusBarStore.getState();
+      expect(s.session_spend_unknown).toBeUndefined();
+      expect(s.session_total_usd).toBeCloseTo(1, 10);
+    });
+  });
+
+  describe("council cost line", () => {
+    const usage = { inputTokens: 1000, outputTokens: 500, cachedInputTokens: 0 };
+
+    it("prints $ for a fully priced council and `unknown` once any call is unpriced", () => {
+      const stats = {} as never;
+      addCouncilCallCost(stats, "debate", "gpt-5.4", usage);
+      expect(formatCouncilCostLine((stats as { cost?: never }).cost)).toMatch(/^Council cost: \$0\.00 \(cache 0%\)$/);
+      addCouncilCallCost(stats, "debate", CUSTOM, usage);
+      expect(formatCouncilCostLine((stats as { cost?: never }).cost)).toBe(
+        "Council cost: unknown (unpriced model; cache 0%)",
+      );
+    });
+
+    it("carries the flag through snapshot and delta, and only for the council that used the unpriced model", () => {
+      const stats = {} as { cost?: import("../../../council/types.js").CouncilCost };
+      addCouncilCallCost(stats as never, "debate", "gpt-5.4", usage);
+      const before = snapshotCouncilCost(stats as never);
+      addCouncilCallCost(stats as never, "debate", CUSTOM, usage);
+      const delta = councilCostDelta(before, snapshotCouncilCost(stats as never));
+      expect(delta.unpriced).toBe(true);
+      expect(formatCouncilCostLine(delta)).toContain("unknown");
+      // A later council on the same shared stats that is fully priced is not flagged.
+      const mid = snapshotCouncilCost(stats as never);
+      addCouncilCallCost(stats as never, "debate", "gpt-5.4", usage);
+      const later = councilCostDelta(mid, snapshotCouncilCost(stats as never));
+      expect(later.unpriced).toBeUndefined();
+      expect(formatCouncilCostLine(later)).toContain("$");
+    });
+  });
+
+  describe("unpriced spend notice", () => {
+    let emitted: Array<Record<string, unknown>>;
+    beforeEach(() => {
+      emitted = [];
+      (globalThis as Record<string, unknown>).__muonroiAgentRuntime = {
+        emitEvent: (e: Record<string, unknown>) => emitted.push(e),
+      };
+    });
+    afterEach(() => {
+      delete (globalThis as Record<string, unknown>).__muonroiAgentRuntime;
+    });
+
+    it("fires exactly once per run, through the same flag both call sites update", () => {
+      __resetStatusBarStoreForTests();
+      const call = (unpriced: boolean, model: string) => {
+        const prev = statusBarStore.getState();
+        noticeFirstUnpricedSpend(prev.spend_unknown, unpriced, model);
+        statusBarStore.setState(addRunSpend(prev, 0, false, unpriced));
+      };
+      call(false, "gpt-5.4");
+      expect(emitted).toHaveLength(0);
+      call(true, CUSTOM);
+      call(true, CUSTOM);
+      call(true, "kimi/kimi-k2-mini");
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]).toMatchObject({ kind: "toast", level: "warn" });
+      expect(String(emitted[0]!.text)).toBe(
+        `${CUSTOM} has no published price: spend caps and budgets do not count it.`,
+      );
+      // A new session resets the flag, so the next session is told again.
+      __resetStatusBarStoreForTests();
+      call(true, CUSTOM);
+      expect(emitted).toHaveLength(2);
     });
   });
 
