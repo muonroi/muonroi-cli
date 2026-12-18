@@ -54,9 +54,11 @@ export function selectOrchestratorModel(
       );
     return preferred;
   }
-  const eligible = catalog.filter(
-    (row) => row.provider === provider && !disabled(row.id) && isWorkerModelEligible(row),
-  );
+  const enabled = catalog.filter((row) => row.provider === provider && !disabled(row.id) && isWorkerModelEligible(row));
+  // Select-by-name rows (tierRouting:false) are never auto-picked while a routable row is eligible;
+  // a provider with only select-by-name rows (every custom provider) keeps its declared order.
+  const routable = enabled.filter((row) => row.tierRouting !== false);
+  const eligible = routable.length ? routable : enabled;
   eligible.sort(
     (a, b) =>
       tierRank[b.tier ?? "fast"] - tierRank[a.tier ?? "fast"] ||

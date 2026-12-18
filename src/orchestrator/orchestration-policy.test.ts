@@ -40,6 +40,21 @@ describe("orchestrator execution policy", () => {
     expect(selectOrchestratorModel("fixture-provider", [model("free")], () => false).id).toBe("free");
   });
 
+  it("never auto-picks a select-by-name (tierRouting:false) row while a routable one is eligible", () => {
+    const rows = [
+      model("by-name-only", { tier: "premium", outputPrice: 90, tierRouting: false }),
+      model("routable", { tier: "balanced", outputPrice: 10 }),
+    ];
+    expect(selectOrchestratorModel("fixture-provider", rows, () => false).id).toBe("routable");
+    expect(selectOrchestratorModel("fixture-provider", rows, () => false, "by-name-only").id).toBe("by-name-only");
+    // A provider whose rows are all select-by-name (a custom provider) keeps its declared order.
+    const allByName = [
+      model("declared-first", { tier: undefined, tierRouting: false }),
+      model("declared-second", { tier: undefined, tierRouting: false }),
+    ];
+    expect(selectOrchestratorModel("fixture-provider", allByName, () => false).id).toBe("declared-first");
+  });
+
   it("honors a cheaper explicit model, rejecting unavailable or ineligible preferences", () => {
     const rows = [
       model("expensive", { tier: "premium", outputPrice: 50 }),
