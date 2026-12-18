@@ -126,9 +126,13 @@ export function createProductLlm(base: CouncilLLM, runId: string): CouncilLLM {
       );
       return text;
     },
-    // debate() delegates to base — cost metering will be added in Phase 15 Plan 02 when fully implemented.
-    async debate(modelId, system, prompt, signal) {
-      return base.debate(modelId, system, prompt, signal);
+    // debate() delegates to base with EVERY argument: runCouncil (debate.ts) passes the trace
+    // callback, { enableVerificationTools } and the per-speaker usage sink, and dropping them
+    // turned verification tools off and emptied the rail's panel ledger for sprint councils.
+    // Run-scoped spend (recordProductSpend) for debate is still not recorded here; the provider
+    // layer's recordCouncilUsage aggregate covers its cost.
+    async debate(modelId, system, prompt, signal, persistTrace, options, onUsage) {
+      return base.debate(modelId, system, prompt, signal, persistTrace, options, onUsage);
     },
   };
 }

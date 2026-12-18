@@ -177,7 +177,7 @@ describe("createProductLlm — metering and delegation", () => {
     expect(entry?.cachedInputTokens).toBeUndefined();
   });
 
-  it("debate: delegates to base with only the first four arguments and meters nothing", async () => {
+  it("debate: forwards every argument to base (trace, verification-tool option, usage sink)", async () => {
     const appended = vi.spyOn(productLedger, "appendProductLedger").mockResolvedValue(undefined);
     const result = { text: "debated", toolCalls: [] };
     const debate = vi.fn(async () => result);
@@ -192,8 +192,19 @@ describe("createProductLlm — metering and delegation", () => {
     ).resolves.toBe(result);
 
     expect(debate).toHaveBeenCalledTimes(1);
-    // persistTrace, options and onUsage are not forwarded by the wrapper today.
-    expect(debate.mock.calls[0]).toEqual([model, "sys", "prompt", ac.signal]);
+    // runCouncil (debate.ts) passes the trace callback, { enableVerificationTools } and the
+    // per-speaker usage sink; dropping them disabled verification tools and the rail's panel
+    // ledger for every /ideal sprint council. Run-scoped spend for debate is still not recorded
+    // here (the provider layer's recordCouncilUsage aggregate covers it), so nothing is appended.
+    expect(debate.mock.calls[0]).toEqual([
+      model,
+      "sys",
+      "prompt",
+      ac.signal,
+      trace,
+      { enableVerificationTools: true },
+      onUsage,
+    ]);
     expect(appended).not.toHaveBeenCalled();
   });
 });
