@@ -94,31 +94,61 @@ function verifyHangingForever(onProgress?: (emit: (d: string) => void) => void):
   );
 }
 
-const AGENT = {} as never;
+/**
+ * The real timer functions, captured at module load — before any test fakes the
+ * clock — so the arming wait below is bounded in wall-clock time.
+ */
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+
+/** Wall-clock bound on the arming wait: well inside the 30s test timeout, so a miss names itself. */
+const ARM_WAIT_MS = 20_000;
 
 /**
- * Block until the watchdog has actually armed, then let the fake clock move.
+ * Start the watchdog under test, and expose the moment it ARMED.
  *
- * The watchdog resolves its budget from the baseline record on disk (a dynamic
- * import plus a `readFile`) BEFORE arming its timer. Those are real macrotasks
- * that advancing a fake clock does not run, so a test that advances too early
- * skips past a timer that does not exist yet and then waits forever — which is
- * exactly what a fixed number of pump turns did here, intermittently: it was
- * long enough only once vitest had already transformed and cached the
- * dynamically imported module.
+ * The watchdog resolves its budget from the baseline record on disk (two dynamic
+ * imports plus `readFile`s, `resolveVerifyBudget` in sprint-runner.ts) BEFORE it
+ * arms its timer. Those settle on real macrotasks that advancing a fake clock does
+ * not run, so a test that advances too early skips past a timer that does not exist
+ * yet and then waits forever.
  *
- * So the wait is on a REAL condition instead of a guessed turn count. The
- * watchdog creates its timeout promise (arming the timer) before it calls
- * `runVerifyOrchestration`, so one recorded call proves the timer is live.
- * `setImmediate` is left un-faked (see `toFake`) to serve as the real-loop pump.
+ * The wait used to be a fixed 5,000 `setImmediate` turns. On an idle loop that is
+ * ~15-70ms of wall clock, which is shorter than the budget resolution takes once
+ * the machine is loaded — it failed on the 4-vCPU windows-latest runner (CI run
+ * 50330015513) and passed on an idle box.
+ *
+ * So the wait is on the condition itself. `runVerifyWithWatchdog` creates its
+ * timeout promise — arming the timer, synchronously — before it calls
+ * `runVerifyOrchestration`, so THIS call's invocation of the mock proves its timer
+ * is live. The call is matched by a per-call agent identity: a watchdog left
+ * running by an earlier failed test also invokes the shared mock, and once
+ * satisfied the old count-based check (`mock.calls.length > 0`) and sent the next
+ * test advancing its clock before its own timer existed.
  */
-async function untilWatchdogArmed(): Promise<void> {
+function startWatchdog(): { p: Promise<ToolResult>; armed: Promise<void> } {
+  const agent = {} as never;
   const mock = runVerifyOrchestration as unknown as ReturnType<typeof vi.fn>;
-  for (let i = 0; i < 5_000; i++) {
-    if (mock.mock.calls.length > 0) return;
-    await new Promise((r) => setImmediate(r));
-  }
-  throw new Error("verify orchestration was never invoked — the watchdog never armed");
+  const impl = mock.getMockImplementation() as ((a: unknown, o?: unknown) => unknown) | undefined;
+  let onInvoked!: () => void;
+  const invoked = new Promise<void>((resolve) => {
+    onInvoked = resolve;
+  });
+  mock.mockImplementation((a: unknown, o?: unknown) => {
+    if (a === agent) onInvoked();
+    return impl?.(a, o);
+  });
+  const p = runVerifyWithWatchdog(agent, RUN_ID, SPRINT_N, { flowDir });
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const missed = new Promise<never>((_, reject) => {
+    bound = realSetTimeout(
+      () =>
+        reject(new Error(`verify orchestration was not invoked within ${ARM_WAIT_MS}ms — the watchdog never armed`)),
+      ARM_WAIT_MS,
+    );
+  });
+  const armed = Promise.race([invoked, missed]).finally(() => realClearTimeout(bound));
+  return { p, armed };
 }
 
 beforeAll(async () => {
@@ -133,8 +163,8 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // Fake only what the watchdog schedules on. setImmediate stays real so
-  // `untilWatchdogArmed` can pump genuine file I/O to completion.
+  // Fake only what the watchdog schedules on, so the budget resolution's real
+  // I/O keeps completing while `startWatchdog` waits for it to arm.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   flowDir = mkdtempSync(join(tmpdir(), "verify-budget-flow-"));
   vi.clearAllMocks();
@@ -152,8 +182,8 @@ describe("verify budget — derived from the run's own measured baseline", () =>
     // inside 53.133s × 20 = 1062.7s.
     verifyTaking(700_000);
 
-    const p = runVerifyWithWatchdog(AGENT, RUN_ID, SPRINT_N, { flowDir });
-    await untilWatchdogArmed();
+    const { p, armed } = startWatchdog();
+    await armed;
     await vi.advanceTimersByTimeAsync(OLD_FLAT_BUDGET_MS + 1_000);
     await vi.advanceTimersByTimeAsync(100_000);
     const res = await p;
@@ -166,8 +196,8 @@ describe("verify budget — derived from the run's own measured baseline", () =>
     seedBaseline(MEASURED_BASELINE_MS);
     verifyHangingForever();
 
-    const p = runVerifyWithWatchdog(AGENT, RUN_ID, SPRINT_N, { flowDir });
-    await untilWatchdogArmed();
+    const { p, armed } = startWatchdog();
+    await armed;
     // Still alive well past the old flat cap.
     await vi.advanceTimersByTimeAsync(700_000);
     let settled = false;
@@ -188,8 +218,8 @@ describe("verify budget — derived from the run's own measured baseline", () =>
     seedBaseline(undefined);
     verifyHangingForever();
 
-    const p = runVerifyWithWatchdog(AGENT, RUN_ID, SPRINT_N, { flowDir });
-    await untilWatchdogArmed();
+    const { p, armed } = startWatchdog();
+    await armed;
     await vi.advanceTimersByTimeAsync(OLD_FLAT_BUDGET_MS + 1_000);
     // A stage that never settles uses the whole partial-report salvage grace
     // (`salvageAbortedVerifyOutput`, default 30s) before the caller is unblocked.
@@ -208,8 +238,8 @@ describe("verify timeout message — measured facts only", () => {
       emit = e;
     });
 
-    const p = runVerifyWithWatchdog(AGENT, RUN_ID, SPRINT_N, { flowDir });
-    await untilWatchdogArmed();
+    const { p, armed } = startWatchdog();
+    await armed;
     await vi.advanceTimersByTimeAsync(1_000);
     emit?.("Running verify sub-agent");
     await vi.advanceTimersByTimeAsync(1_200_000);
