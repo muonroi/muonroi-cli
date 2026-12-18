@@ -663,9 +663,8 @@ export function loadUserSettings(): UserSettings {
 }
 
 /**
- * `normalizeModelId` resolves a custom id only once its provider is on disk (it reads live settings).
- * A `<name>/<model>` whose `<name>` is in the customProviders being written must be kept verbatim, or
- * the gateway-prefix fallback rewrites `kimi/gpt-x` to an official `gpt-x`.
+ * `normalizeModelId` resolves a custom id only once its row is in the catalog. A `<name>/<model>` whose
+ * `<name>` is in the customProviders being written is kept verbatim, whatever the catalog holds now.
  */
 function normalizeDefaultModel(id: string, customProviders: UserSettings["customProviders"]): string {
   const slash = id.indexOf("/");

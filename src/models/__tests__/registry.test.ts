@@ -117,12 +117,18 @@ describe("getModelInfo", () => {
   });
 
   test("resolves a gateway-prefixed id by stripping the prefix", () => {
-    // A router/persisted id may carry a gateway prefix the native API rejects
-    // (e.g. "deepseek-ai/deepseek-v4-flash"). When the prefixed form is not a
-    // catalog id/alias but the tail is, the tail resolves.
-    const info = getModelInfo("deepseek-ai/deepseek-v4-flash");
+    // A router/persisted id may carry a gateway prefix the native API rejects.
+    // When the prefix is one the official catalog uses ("opencode/...") and the
+    // prefixed form is not a catalog id/alias but the tail is, the tail resolves.
+    const info = getModelInfo("opencode/deepseek-flash-native");
     expect(info).toBeDefined();
     expect(info!.id).toBe("deepseek-v4-flash");
+  });
+
+  test("a prefix the official catalog does not use never falls back", () => {
+    // It may be a custom provider's id (removed, invalid, or another process's):
+    // resolving it to the official model would bill the official key silently.
+    expect(getModelInfo("deepseek-ai/deepseek-v4-flash")).toBeUndefined();
   });
 
   test("prefix fallback still returns undefined for a non-catalog tail", () => {

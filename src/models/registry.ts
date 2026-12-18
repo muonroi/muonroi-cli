@@ -1,5 +1,5 @@
 import { customModelRows, getDiscoveredModels, isCustomRow } from "../providers/custom/catalog.js";
-import { getCustomProviders, splitCustomModelId } from "../providers/custom/config.js";
+import { getCustomProviders, isOfficialIdPrefix, setOfficialIdPrefixes } from "../providers/custom/config.js";
 import { loadEnvFileIntoProcess } from "../providers/env-store.js";
 import type { ProviderId } from "../providers/types.js";
 import type { ModelInfo, ReasoningEffort } from "../types";
@@ -29,11 +29,15 @@ export async function loadCatalog(): Promise<void> {
   providerPeakHourRules.clear();
   catalogCouncilRouting = undefined;
   catalogVisionProxyRouting = undefined;
+  setOfficialIdPrefixes([]);
   try {
     // All entry points (including models, MCP, config and self-verify) need catalog auth.
     loadEnvFileIntoProcess();
     const doc = await fetchCatalogDocument();
     const official = doc.models.map(catalogModelToModelInfo);
+    // Before the custom providers are read: a custom name that is the first segment of an official
+    // id or alias ("opencode" for "opencode/glm-5.1") is refused (and warned) by their validation.
+    setOfficialIdPrefixes(officialIdPrefixes(official));
     // User-declared providers (settings.customProviders), re-read on every load. An official
     // id always wins over a custom row that happens to share it.
     const taken = new Set(official.map((m) => m.id));
@@ -51,6 +55,18 @@ export async function loadCatalog(): Promise<void> {
   } finally {
     isLoading = false;
   }
+}
+
+/** First path segments of the official ids and aliases that carry one ("opencode" for "opencode/glm-5.1"). */
+function officialIdPrefixes(official: readonly ModelInfo[]): Set<string> {
+  const prefixes = new Set<string>();
+  for (const m of official) {
+    for (const id of [m.id, ...(m.aliases ?? [])]) {
+      const slash = id.indexOf("/");
+      if (slash > 0) prefixes.add(id.slice(0, slash));
+    }
+  }
+  return prefixes;
 }
 
 export function getProviderPeakHourRule(providerId: string): CatalogProviderPeakHour | undefined {
@@ -77,22 +93,22 @@ export function getModelIds(): string[] {
 export function getModelInfo(idOrAlias: string): ModelInfo | undefined {
   const direct = MODELS.find((m) => m.id === idOrAlias || m.aliases?.includes(idOrAlias));
   if (direct) return direct;
-  // "<custom>/<model>" for a configured custom provider but an undeclared model: the tail is the
-  // custom endpoint's model, not an official one, so the gateway fallback below must not run.
-  if (idOrAlias.includes("/") && splitCustomModelId(idOrAlias)) return undefined;
   // Gateway-prefix fallback: some routers/persisted configs prefix the model
-  // id with the gateway they came through (e.g. "opencode/deepseek-v4-flash",
-  // "deepseek-ai/DeepSeek-V4-Flash"). The native provider API rejects the
-  // prefixed form. Retry with the last path segment so the canonical catalog
-  // entry (and its provider) still resolves instead of leaking a dead id to
-  // runtime. Only matches when the stripped segment is a real catalog id/alias,
-  // so a non-catalog id still returns undefined (no false positives).
-  const slash = idOrAlias.lastIndexOf("/");
-  if (slash >= 0 && slash < idOrAlias.length - 1) {
-    const tail = idOrAlias.slice(slash + 1);
-    return MODELS.find((m) => m.id === tail || m.aliases?.includes(tail));
-  }
-  return undefined;
+  // id with the gateway they came through (e.g. "opencode/deepseek-v4-flash").
+  // The native provider API rejects the prefixed form. Retry with the last path
+  // segment so the canonical catalog entry (and its provider) still resolves
+  // instead of leaking a dead id to runtime.
+  //
+  // Only for a prefix the OFFICIAL catalog itself uses: any other "<x>/<model>"
+  // is a custom provider's id (configured but undeclared, removed, invalid, or
+  // from another process's settings) and must fail loudly ("not found in
+  // catalog"), never resolve to an official model billed on the official key.
+  const first = idOrAlias.indexOf("/");
+  const last = idOrAlias.lastIndexOf("/");
+  if (first <= 0 || last === idOrAlias.length - 1) return undefined;
+  if (!isOfficialIdPrefix(idOrAlias.slice(0, first))) return undefined;
+  const tail = idOrAlias.slice(last + 1);
+  return MODELS.find((m) => m.id === tail || m.aliases?.includes(tail));
 }
 
 export function normalizeModelId(idOrAlias: string): string {

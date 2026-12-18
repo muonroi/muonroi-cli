@@ -44,6 +44,19 @@ vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
             tier: "fast",
             provider: "openai",
           },
+          {
+            // Official ids under a gateway prefix: `opencode` must not be accepted as a custom name.
+            id: "opencode/glm-x",
+            name: "opencode/glm-x",
+            context_window: 128000,
+            max_output_tokens: 0,
+            input_price_per_million: 1,
+            output_price_per_million: 2,
+            reasoning: false,
+            description: "official",
+            tier: "fast",
+            provider: "opencode-go",
+          },
         ],
       };
     },
@@ -248,6 +261,15 @@ describe("addCustomProvider", () => {
     ).rejects.toThrow(/must end with \/v1/);
   });
 
+  it("refuses a name that prefixes official catalog ids (official wins), before any request", async () => {
+    expect(() =>
+      manage.validateNewCustomProvider({ name: "opencode", protocol: "openai-chat", baseURL: origin, models: ["x"] }),
+    ).toThrow(/official catalog's "opencode\/\.\.\." model ids/);
+    await expect(manage.addCustomProvider(input({ name: "opencode" }))).rejects.toThrow(/official catalog/);
+    expect(seen).toEqual([]);
+    expect(loadUserSettings().customProviders?.opencode).toBeUndefined();
+  });
+
   it("refuses a key with control characters without echoing it", async () => {
     const bad = "sk-line1\nInjected: header-value-123";
     let message = "";
@@ -296,9 +318,9 @@ describe("saveUserSettings defaultModel guard", () => {
     expect(loadUserSettings().defaultModel).toBe("kimi/gpt-5.4");
   });
 
-  it("still normalizes an official gateway-prefixed id", () => {
+  it("keeps an unknown prefixed id verbatim instead of rewriting it to the official model", () => {
     saveUserSettings({ defaultModel: "somegateway/gpt-5.4" });
-    expect(loadUserSettings().defaultModel).toBe("gpt-5.4");
+    expect(loadUserSettings().defaultModel).toBe("somegateway/gpt-5.4");
   });
 });
 

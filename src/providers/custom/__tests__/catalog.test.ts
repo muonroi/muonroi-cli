@@ -4,8 +4,9 @@ import { isProviderDisabled, loadUserSettings, saveUserSettings } from "../../..
 
 vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../models/catalog-client.js")>();
-  const model = (id: string, provider: string, tier: string, context_window: number) => ({
+  const model = (id: string, provider: string, tier: string, context_window: number, aliases?: string[]) => ({
     id,
+    ...(aliases ? { aliases } : {}),
     name: id,
     context_window,
     max_output_tokens: 0,
@@ -19,12 +20,18 @@ vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
   return {
     ...actual,
     fetchCatalogDocument: async () => ({
-      models: [model("gpt-5.4", "openai", "fast", 400000), model("audio-only", "stepfun", "fast", 0)],
+      models: [
+        model("gpt-5.4", "openai", "fast", 400000),
+        model("audio-only", "stepfun", "fast", 0),
+        // An official gateway-prefixed row: `opencode` is a prefix the official catalog itself uses.
+        model("opencode/kimi-k3", "opencode-go", "fast", 128000, ["opencode/kimi-k2.6"]),
+      ],
     }),
   };
 });
 
 const { customModelRows, setDiscoveredModels } = await import("../catalog.js");
+const { isCustomProvider, validateCustomProvider } = await import("../config.js");
 const { canServeTextRequests, getModelByTier, getModelInfo, getModelsForProvider, loadCatalog, normalizeModelId } =
   await import("../../../models/registry.js");
 
@@ -81,8 +88,45 @@ describe("custom provider catalog rows", () => {
     await loadCatalog();
     expect(getModelInfo("proxy/gpt-5.4")).toBeUndefined();
     expect(normalizeModelId("proxy/gpt-5.4")).toBe("proxy/gpt-5.4");
-    // A non-custom gateway prefix still falls back.
-    expect(getModelInfo("gateway/gpt-5.4")?.id).toBe("gpt-5.4");
+    // A prefix the official catalog does not use never falls back to an official model.
+    expect(getModelInfo("gateway/gpt-5.4")).toBeUndefined();
+  });
+
+  it("a removed custom provider's id fails loudly instead of resolving to the official model", async () => {
+    configure({ proxy: { ...base, models: ["gpt-5.4"] } });
+    await loadCatalog();
+    expect(getModelInfo("proxy/gpt-5.4")?.provider).toBe("proxy");
+    configure({});
+    await loadCatalog();
+    expect(getModelInfo("proxy/gpt-5.4")).toBeUndefined();
+    expect(normalizeModelId("proxy/gpt-5.4")).toBe("proxy/gpt-5.4");
+  });
+
+  it("an invalid custom entry's id fails loudly instead of resolving to the official model", async () => {
+    // A hand-edited entry naming an official key variable is refused at read time.
+    configure({ proxy: { ...base, apiKeyEnv: "OPENAI_API_KEY", models: ["gpt-5.4"] } });
+    await loadCatalog();
+    expect(getModelInfo("proxy/gpt-5.4")).toBeUndefined();
+    expect(normalizeModelId("proxy/gpt-5.4")).toBe("proxy/gpt-5.4");
+  });
+
+  it("still resolves a gateway prefix the official catalog uses", async () => {
+    configure({});
+    await loadCatalog();
+    expect(getModelInfo("opencode/gpt-5.4")?.id).toBe("gpt-5.4");
+    expect(getModelInfo("opencode/kimi-k2.6")?.id).toBe("opencode/kimi-k3");
+  });
+
+  it("official wins: a custom name that prefixes official ids or aliases is skipped and warned", async () => {
+    configure({ opencode: { ...base, apiKeyEnv: "OC_PROXY_KEY", models: ["kimi-k2.6", "kimi-k9"] } });
+    await loadCatalog();
+    expect(getModelsForProvider("opencode")).toEqual([]);
+    expect(getModelInfo("opencode/kimi-k9")).toBeUndefined();
+    expect(getModelInfo("opencode/kimi-k2.6")?.provider).toBe("opencode-go");
+    expect(isCustomProvider("opencode")).toBe(false);
+    const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join("\n");
+    expect(warns).toMatch(/skipping provider "opencode": .*official catalog/);
+    expect(validateCustomProvider("opencode", { ...base, models: ["x"] }, new Set())).toMatch(/official catalog/);
   });
 
   it("treats an undefined context window as text-capable and an official 0 as not", async () => {

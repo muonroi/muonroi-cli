@@ -41,7 +41,7 @@ function parseModels(spec: string | undefined): string[] | "discover" {
 export async function runProviderAdd(
   name: string,
   opts: ProviderAddOptions,
-  deps: Partial<Io> & { prompt?: (question: string) => Promise<string> } = {},
+  deps: Partial<Io> & { prompt?: (question: string) => Promise<string>; loadCatalog?: () => Promise<void> } = {},
 ): Promise<number> {
   const io = { ...consoleIo, ...deps };
   const draft: CustomProviderDraft = {
@@ -50,6 +50,15 @@ export async function runProviderAdd(
     baseURL: opts.url,
     models: parseModels(opts.models),
   };
+  // The name is checked against the official catalog's ids ("opencode/..."), so load it first. Offline,
+  // the add goes on and the next catalog load skips (and warns about) a colliding entry.
+  try {
+    await (deps.loadCatalog ?? (await import("../providers/custom/discover.js")).discoverThenLoadCatalog)();
+  } catch (err) {
+    io.error(
+      `Could not load the model catalog to check '${name}' against official model ids: ${(err as Error).message}`,
+    );
+  }
   try {
     validateNewCustomProvider(draft);
   } catch (err) {

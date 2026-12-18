@@ -18,6 +18,21 @@ export const CUSTOM_PROTOCOLS: readonly string[] = ["openai-chat", "openai-respo
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * First path segments of the official catalog's ids and aliases (`opencode` for `opencode/glm-5.1`).
+ * Set by `loadCatalog()` before it reads the custom providers; empty until the catalog loads.
+ */
+let officialIdPrefixes: ReadonlySet<string> = new Set();
+
+export function setOfficialIdPrefixes(prefixes: Iterable<string>): void {
+  officialIdPrefixes = new Set(prefixes);
+}
+
+/** True when `segment/...` is a form the official catalog itself uses (its ids, aliases or gateway prefix). */
+export function isOfficialIdPrefix(segment: string): boolean {
+  return officialIdPrefixes.has(segment);
+}
+
 /** Entries already warned about in this process (key = name + reason). */
 const warned = new Set<string>();
 
@@ -58,6 +73,10 @@ export function validateCustomProvider(
 ): CustomProviderConfig | string {
   if (!NAME_RE.test(name)) return "name must match /^[a-z0-9][a-z0-9-]{0,31}$/ (lowercase, no '/')";
   if ((ALL_PROVIDER_IDS as readonly string[]).includes(name)) return "name collides with a built-in provider";
+  // `<name>/<model>` would share a namespace with official ids and aliases, which always win.
+  if (officialIdPrefixes.has(name)) {
+    return `name collides with the official catalog's "${name}/..." model ids; pick another name`;
+  }
   if (!isRecord(raw)) return "entry must be an object";
 
   const { protocol, baseURL, apiKeyEnv, models, contextWindow } = raw;

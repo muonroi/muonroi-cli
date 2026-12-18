@@ -1635,8 +1635,13 @@ provider
     // The env-store holds the keys the listing reports as set/missing; discovery fills "discover" lists.
     const { loadEnvFileIntoProcess } = await import("./providers/env-store.js");
     loadEnvFileIntoProcess();
-    const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
-    await discoverAllCustomModels();
+    // The catalog too: an entry colliding with official ids is skipped (and warned) only once it is loaded.
+    const { discoverThenLoadCatalog } = await import("./providers/custom/discover.js");
+    try {
+      await discoverThenLoadCatalog();
+    } catch (err) {
+      console.warn(`[muonroi-cli] model catalog unavailable: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const { runProviderList } = await import("./cli/provider.js");
     process.exit(runProviderList());
   });

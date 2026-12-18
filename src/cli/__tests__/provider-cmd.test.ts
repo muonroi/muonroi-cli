@@ -61,6 +61,24 @@ describe("muonroi-cli provider add", () => {
     expect(printed).not.toContain(KEY);
   });
 
+  it("loads the official catalog before validating, so a name colliding with official ids is refused", async () => {
+    const order: string[] = [];
+    const loadCatalog = vi.fn(async () => void order.push("catalog"));
+    validateNewCustomProvider.mockImplementation(() => {
+      order.push("validate");
+      throw new Error('name collides with the official catalog\'s "opencode/..." model ids');
+    });
+    const prompt = vi.fn();
+    const code = await runProviderAdd(
+      "opencode",
+      { protocol: "openai-chat", url: "https://x.test/v1" },
+      { prompt, loadCatalog, ...io },
+    );
+    expect(code).toBe(1);
+    expect(order).toEqual(["catalog", "validate"]);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
   it("refuses before prompting when validation fails", async () => {
     validateNewCustomProvider.mockImplementation(() => {
       throw new Error("anthropic protocol baseURL must end with /v1");

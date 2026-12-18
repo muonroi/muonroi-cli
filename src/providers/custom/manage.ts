@@ -308,9 +308,9 @@ const isRemovedModel =
 
 /**
  * Remove a custom provider: its settings entry, its key variable (only when the CLI stored it), its
- * discovered ids, its rows and its factory. Every setting that pins one of its models is cleared too:
- * once the entry is gone, `<name>/<model>` falls to the gateway-prefix fallback and would silently
- * resolve to an official model of the same name, billed on the official key.
+ * discovered ids, its rows and its factory. Every user setting (and the cwd project's) that pins one
+ * of its models is cleared too: once the entry is gone, `<name>/<model>` is not in the catalog and
+ * fails loudly. Pins elsewhere (other projects, resumed sessions) fail the same way.
  */
 export async function removeCustomProvider(name: string, cwd: string = process.cwd()): Promise<RemoveResult> {
   const settings = loadUserSettings();
