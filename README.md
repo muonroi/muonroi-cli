@@ -153,9 +153,15 @@ protocol needs `/v1` at the end of the URL** (for example
 The entry lands in `~/.muonroi-cli/user-settings.json` and the key in
 `~/.muonroi-cli/.env` as `<NAME>_API_KEY`. A name is refused when that variable
 is an official provider's or an MCP key's, starts with `MUONROI_`, belongs to
-another custom provider, or is already set in your environment. `provider remove`
-clears the key only if muonroi-cli stored it, and clears every setting that
-pinned one of the provider's models:
+another custom provider, or is already set in your environment, or when
+official model ids already use it as a prefix (for example `opencode/...`).
+`provider remove` clears the key only if muonroi-cli stored it, and clears the
+pins of the provider's models in your user settings and in the current
+directory's project settings. A pin elsewhere (another project, a resumed
+session) is left as is and fails with "not found in catalog" instead of
+switching to an official model of the same name. An entry looks like this
+(`baseURL` must not carry a user name, password or query string; the key goes in
+the key prompt):
 
 ```json
 {
@@ -175,7 +181,9 @@ pinned one of the provider's models:
 `contextWindow` is optional and only edited by hand; without it the model has no
 auto-compaction. Models appear as `kimi/kimi-k2`; they are never auto-selected
 (workers, council, tier routing) and their price shows as unknown, so spend caps
-do not apply to them.
+do not apply to them. `/provider list` shows each model's context window; a model
+without one reads `context: unknown (no auto-compaction)`, and the TUI warns once
+when you use it.
 
 ### Moving keys between devices
 
