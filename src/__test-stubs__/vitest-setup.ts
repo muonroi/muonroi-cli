@@ -5,7 +5,50 @@
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
-import { vi } from "vitest";
+import { afterEach, expect, vi } from "vitest";
+import { installEgressGuard, scrubAmbientSecrets } from "./test-isolation";
+
+// Test isolation FIRST, before any other env logic or import-time reads of the
+// environment: drop ambient provider secrets (a developer's real keys must not make
+// a test pass, or spend money) and refuse every non-loopback connection. See
+// docs/superpowers/specs/2026-12-18-test-suite-isolation-design.md.
+const scrubbedSecrets = scrubAmbientSecrets(process.env);
+if (scrubbedSecrets.length > 0) {
+  console.warn(
+    `[test-isolation] scrubbed ${scrubbedSecrets.length} ambient secret env var(s): ${scrubbedSecrets.join(", ")}`,
+  );
+}
+
+let warnedUnknownTest = false;
+function currentTest(): string {
+  try {
+    const state = expect.getState();
+    if (state.testPath || state.currentTestName) {
+      return `${state.testPath ?? "(unknown file)"} :: ${state.currentTestName ?? "(unknown test)"}`;
+    }
+  } catch (err) {
+    // Bun's expect has no getState(); degrade to an unnamed test, but say why once.
+    if (!warnedUnknownTest) {
+      warnedUnknownTest = true;
+      console.error(
+        `[test-isolation] expect.getState() unavailable, blocked-egress reports will not name the test: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return "(unknown test)";
+}
+
+const egressGuard = installEgressGuard({ currentTest });
+
+// Fail the test that reached the network, naming host:port and where from.
+afterEach(() => {
+  const blocked = egressGuard.takeBlocked();
+  if (blocked.length === 0) return;
+  const list = blocked.map((b) => `${b.host}:${b.port}`).join(", ");
+  throw new Error(
+    `[test-isolation] ${blocked.length} blocked egress attempt(s): ${list}\nfirst attempt (${blocked[0].test}):\n${blocked[0].stack}`,
+  );
+});
 
 // vitest 2+ removed vi.mocked(). This shim restores it for the 93+ call sites across the
 // codebase without a codemod. Safe no-op: vi.mocked(item) just returns item (typed cast).
