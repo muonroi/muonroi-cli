@@ -69,15 +69,6 @@ export function isCustomRow(row: Pick<ModelInfo, "custom">): boolean {
 }
 
 /**
- * True for `name/model` ids of a currently configured custom provider. Name-based and reads live
- * settings: use it only where no catalog row exists (e.g. a model id string); with a row, use
- * {@link isCustomRow}.
- */
-export function isCustomModel(id: string): boolean {
-  return splitCustomModelId(id) !== undefined;
-}
-
-/**
  * True for a catalog row that publishes no price (custom rows). An id absent from the catalog
  * is not "unknown price", it is an unknown model: callers keep their existing handling for it.
  *

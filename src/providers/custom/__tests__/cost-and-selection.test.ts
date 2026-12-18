@@ -58,7 +58,7 @@ vi.mock("../../../cli/cost-forensics.js", () => ({
   collectSessionSpend: () => ({ usageUsd: 1, worker: { usd: 0 } }),
 }));
 
-const { isCustomModel, isCustomRow, hasUnknownPrice } = await import("../catalog.js");
+const { isCustomRow, hasUnknownPrice } = await import("../catalog.js");
 const registry = await import("../../../models/registry.js");
 const { recordUsageEvent } = await import("../../../storage/usage.js");
 const { readRunSpendUsd } = await import("../../../product-loop/run-spend.js");
@@ -118,12 +118,12 @@ describe("custom provider cost and selection", () => {
     });
   });
 
-  describe("isCustomModel / hasUnknownPrice", () => {
+  describe("custom ids / hasUnknownPrice", () => {
     it("recognises ids of configured custom providers only", () => {
-      expect(isCustomModel(CUSTOM)).toBe(true);
-      expect(isCustomModel("gpt-5.4")).toBe(false);
-      expect(isCustomModel("kimi")).toBe(false);
-      expect(isCustomModel("ghost/model")).toBe(false);
+      expect(registry.getModelInfo(CUSTOM)?.custom).toBe(true);
+      expect(registry.getModelInfo("gpt-5.4")?.custom).toBeUndefined();
+      expect(registry.getModelInfo("kimi")).toBeUndefined();
+      expect(registry.getModelInfo("ghost/model")).toBeUndefined();
     });
 
     it("flags a catalog row without a price, never an unknown id or a priced row", () => {
@@ -281,7 +281,7 @@ describe("custom provider cost and selection", () => {
     it("never lists a custom model as a worker, even when the session provider is the custom one", async () => {
       const inventory = await policy.workerModelInventory("kimi" as never, CUSTOM);
       const ids = inventory.map((row) => String(row.modelId));
-      expect(ids.some((id) => isCustomModel(id))).toBe(false);
+      expect(inventory.some((row) => registry.getModelInfo(String(row.modelId))?.custom === true)).toBe(false);
       expect(ids).toContain("gpt-5.4");
     });
 
