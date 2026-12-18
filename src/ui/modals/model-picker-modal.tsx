@@ -329,6 +329,7 @@ export function ModelPickerModal({
                       selected={enabled ? true : undefined}
                       disabled={!hasKey ? true : undefined}
                       name={p}
+                      props={{ highlighted: focused }}
                     >
                       <box
                         paddingLeft={1}

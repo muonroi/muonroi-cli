@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { bestEffortRemoveSync } from "../../src/__test-stubs__/cleanup.js";
-import { spawnHarness } from "./helpers.js";
+import { spawnHarness, waitUntil } from "./helpers.js";
 
 const KEY = ["synthetic", "fresh", "user", "api", "key"].join("-");
 const WORKSPACE = "wrkspc_freshUserFixture";
@@ -15,6 +15,36 @@ async function until(check: () => boolean) {
     if (Date.now() >= end) throw new Error("Credential setup did not complete");
     await delay(25);
   }
+}
+
+/**
+ * settings.json is rewritten in place (non-atomic), so a read can land mid-write and see
+ * truncated JSON. Treat that (and a Windows EBUSY) as "not settled yet" and read again.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: the spec only probes a few settings keys
+type Settings = any;
+function tryReadSettings(file: string): Settings | undefined {
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    if (err instanceof SyntaxError || (err as NodeJS.ErrnoException).code === "EBUSY") {
+      console.error(`[fresh-setup] settings not settled yet (${file}): ${(err as Error).message}`);
+      return undefined;
+    }
+    throw err;
+  }
+}
+async function readSettings(file: string): Promise<Settings> {
+  let settings: Settings | undefined;
+  await waitUntil(
+    () => {
+      settings = tryReadSettings(file);
+      return settings !== undefined;
+    },
+    { timeoutMs: 10_000, label: `${file} to hold complete JSON` },
+  );
+  return settings;
 }
 
 describe("fresh-user provider setup", { retry: 0 }, () => {
@@ -55,11 +85,21 @@ describe("fresh-user provider setup", { retry: 0 }, () => {
       const chips = driver.queryAll("role=button").filter((n) => n.id.startsWith("provider-chip-"));
       const index = chips.findIndex((n) => n.id === `provider-chip-${provider}`);
       expect(index).toBeGreaterThanOrEqual(0);
+      const chipSelected = () => driver.query(`id=provider-chip-${provider}`)?.props?.highlighted === true;
       for (let i = 0; i < index; i++) {
+        // One Down per step, then wait for the selection to move off the chip we left, so a
+        // lagging child cannot receive the next key (or "k"/Enter) against a stale selection.
+        const before = chips.map((c) => driver.query(`id=${c.id}`)?.props?.highlighted === true).join();
         driver.press("Down");
-        await delay(100);
+        await waitUntil(
+          () => chips.map((c) => driver.query(`id=${c.id}`)?.props?.highlighted === true).join() !== before,
+          {
+            timeoutMs: 10_000,
+            label: `Down ${i + 1}/${index} to move the provider selection`,
+          },
+        );
       }
-      await delay(100);
+      await waitUntil(chipSelected, { timeoutMs: 10_000, label: `provider-chip-${provider} to be selected` });
       driver.press(mode === "workspace" || mode === "cancel" ? "Enter" : "k");
       stage = "key dialog";
       await driver.wait_for({ selector: "id=provider-key-input", timeoutMs: 10_000 });
@@ -73,7 +113,10 @@ describe("fresh-user provider setup", { retry: 0 }, () => {
         expect(existsSync(envFile)).toBe(false);
         if (mode === "scoped") {
           driver.press("Up");
-          await delay(100);
+          await waitUntil(() => driver.query("id=provider-key-scope")?.value === "scoped", {
+            timeoutMs: 10_000,
+            label: "scope dialog to select the scoped option",
+          });
           driver.press("Enter");
         } else {
           driver.press("Enter");
@@ -82,7 +125,7 @@ describe("fresh-user provider setup", { retry: 0 }, () => {
             driver.press("Escape");
             await until(() => driver.query("id=provider-key-prompt") === null);
             expect(existsSync(envFile)).toBe(false);
-            const settings = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {};
+            const settings = await readSettings(settingsFile);
             expect(settings.providers?.anthropic?.workspaceId).toBeUndefined();
             return;
           }
@@ -90,12 +133,18 @@ describe("fresh-user provider setup", { retry: 0 }, () => {
           await driver.wait_for({ selector: "id=provider-setup-error", timeoutMs: 5000 });
           expect(existsSync(envFile)).toBe(false);
           driver.type("invalid");
-          await delay(100);
+          await waitUntil(() => driver.query("id=provider-workspace-input")?.value === "invalid", {
+            timeoutMs: 10_000,
+            label: "workspace input to hold the typed text",
+          });
           driver.press("Enter");
           await until(() => driver.query("id=provider-setup-error")?.name?.includes("wrkspc_") === true);
           expect(existsSync(envFile)).toBe(false);
           for (let i = 0; i < "invalid".length; i++) driver.press("Backspace");
-          await delay(100);
+          await waitUntil(() => !driver.query("id=provider-workspace-input")?.value, {
+            timeoutMs: 10_000,
+            label: "workspace input to be empty after the Backspaces",
+          });
           driver.type(WORKSPACE);
           await until(() => driver.query("id=provider-workspace-input")?.value === WORKSPACE);
           driver.press("Enter");
@@ -103,24 +152,14 @@ describe("fresh-user provider setup", { retry: 0 }, () => {
       }
       await until(() => driver.query("id=provider-key-prompt") === null);
       expect(readFileSync(envFile, "utf8")).toContain(`${provider.toUpperCase()}_API_KEY=${KEY}`);
-      const settings = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {};
+      const settings = await readSettings(settingsFile);
       expect(settings.providers?.anthropic?.workspaceId).toBe(mode === "workspace" ? WORKSPACE : undefined);
       expect(driver.query(`id=provider-chip-${provider}`)?.disabled).not.toBe(true);
       // The freshly configured provider can be selected without restarting.
       if (mode !== "workspace") driver.press("Enter");
-      await until(() => {
-        try {
-          return JSON.parse(readFileSync(settingsFile, "utf8")).defaultProvider === provider;
-        } catch (err) {
-          console.error(
-            `[fresh-setup] waiting for default provider settings: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          if ((err as NodeJS.ErrnoException).code === "EBUSY") return false;
-          throw err;
-        }
-      });
+      await until(() => tryReadSettings(settingsFile)?.defaultProvider === provider);
       expect(driver.query(`id=provider-chip-${provider}`)?.selected).toBe(true);
-      expect(JSON.parse(readFileSync(settingsFile, "utf8")).defaultProvider).toBe(provider);
+      expect((await readSettings(settingsFile)).defaultProvider).toBe(provider);
       expect(ctx.proc.exitCode).toBeNull();
     } catch (err) {
       console.error(
