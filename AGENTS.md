@@ -20,7 +20,7 @@ muonroi-cli is a multi-provider BYOK AI coding agent CLI built with Bun + React 
 | Headless mode | `bun run src/index.ts --prompt "..." --max-tool-rounds N` |
 | Unit tests (full suite) | `bun run test` (= `bunx vitest run`; files run on min(8, cpus) workers, `MUONROI_TEST_WORKERS=1` for serial) |
 | Bun-native tests | `bun run test:bun` (= `bun test ./…` on the Bun-runtime-only files; run it after the vitest suite) |
-| Harness E2E suite | `bun run test:harness` (= `bunx vitest -c vitest.harness.config.ts run tests/harness/`; min(4, cpus) workers, `MUONROI_HARNESS_WORKERS=1` for serial) |
+| Harness E2E suite | `bun run test:harness` (= `bunx vitest -c vitest.harness.config.ts run tests/harness/`; min(4, cpus/2) workers, `MUONROI_HARNESS_WORKERS=1` for serial) |
 | Self-verify Tier 1 | `bun run src/index.ts self-verify --since HEAD~1 --max 4` |
 
 ## Key directories

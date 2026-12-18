@@ -85,7 +85,7 @@ self-verify covers blind spots vitest cannot reach.
 ```bash
 # Fallback / CI verification — run from WSL (POSIX fd 3/4 path):
 wsl -d Ubuntu -- bash -lc 'cd ~/muonroi-cli && git pull && bunx vitest -c vitest.harness.config.ts run tests/harness/'
-# vitest.harness.config.ts runs spec files on min(4, cpus) workers; if simultaneous TUI spawns hit
+# vitest.harness.config.ts runs spec files on min(4, cpus/2) workers; if simultaneous TUI spawns hit
 # idle-timeout contention under WSL, set MUONROI_HARNESS_WORKERS=1 to run them one at a time.
 ```
 
