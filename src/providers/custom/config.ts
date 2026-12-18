@@ -91,6 +91,14 @@ export function validateCustomProvider(
     return `baseURL is not a valid URL (${err instanceof Error ? err.message : String(err)})`;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "baseURL must be an http(s) URL";
+  // Settings are plaintext, `/provider list` prints the URL and discovery errors quote it: a secret
+  // inside it would leak. The reason never echoes the URL.
+  if (url.username || url.password) {
+    return "baseURL must not carry a user name or password; store the key with the key prompt (/provider add)";
+  }
+  if (url.search) {
+    return "baseURL must not carry a query string; store the key with the key prompt (/provider add)";
+  }
   if (typeof apiKeyEnv !== "string" || !ENV_RE.test(apiKeyEnv)) {
     return "apiKeyEnv must be an environment variable name ([A-Za-z_][A-Za-z0-9_]*)";
   }
@@ -98,6 +106,11 @@ export function validateCustomProvider(
   if (reserved) return `apiKeyEnv "${apiKeyEnv}" is ${reserved}; use a dedicated variable`;
   const envKey = apiKeyEnv.toLowerCase();
   if (usedEnvs.has(envKey)) return `apiKeyEnv "${apiKeyEnv}" is already used by another custom provider`;
+
+  if (protocol === "anthropic" && !/\/v1\/?$/.test(url.pathname)) {
+    // @ai-sdk/anthropic appends only `/messages`; without `/v1` every request 404s.
+    return "the anthropic protocol baseURL must end with /v1 (e.g. https://host/anthropic/v1)";
+  }
 
   let modelList: string[] | "discover";
   if (models === "discover") {

@@ -45,6 +45,35 @@ describe("custom provider config", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("refuses a baseURL carrying credentials or a query string, without echoing them", () => {
+    const out = getCustomProviders(
+      withProviders({
+        creds: { ...valid, baseURL: "https://user:s3cret-pw@api.example.test/v1" },
+        bare: { ...valid, apiKeyEnv: "BARE_KEY", baseURL: "https://s3cret-user@api.example.test/v1" },
+        query: { ...valid, apiKeyEnv: "QUERY_KEY", baseURL: "https://api.example.test/v1?key=s3cret-q" },
+        fine: { ...valid, apiKeyEnv: "FINE_KEY" },
+      }),
+    );
+    expect(out.map((p) => p.name)).toEqual(["fine"]);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(warned).toMatch(/"creds": baseURL must not carry a user name or password/);
+    expect(warned).toMatch(/"bare": baseURL must not carry a user name or password/);
+    expect(warned).toMatch(/"query": baseURL must not carry a query string/);
+    expect(warned).toMatch(/key prompt/);
+    expect(warned).not.toContain("s3cret");
+  });
+
+  it("refuses a hand-edited anthropic entry whose baseURL lacks /v1", () => {
+    const out = getCustomProviders(
+      withProviders({
+        claudeish: { ...valid, protocol: "anthropic", baseURL: "https://api.example.test/anthropic" },
+        claudev1: { ...valid, protocol: "anthropic", apiKeyEnv: "V1_KEY", baseURL: "https://api.example.test/v1/" },
+      }),
+    );
+    expect(out.map((p) => p.name)).toEqual(["claudev1"]);
+    expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/"claudeish": .*must end with \/v1/);
+  });
+
   it("accepts models: 'discover' and the other protocols", () => {
     const out = getCustomProviders(
       withProviders({

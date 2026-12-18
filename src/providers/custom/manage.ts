@@ -135,12 +135,6 @@ export function validateNewCustomProvider(input: CustomProviderDraft): CustomPro
     usedEnvs,
   );
   if (typeof result === "string") throw new Error(`Cannot add custom provider '${input.name}': ${result}`);
-  if (result.protocol === "anthropic" && !/\/v1\/?$/.test(new URL(result.baseURL).pathname)) {
-    // @ai-sdk/anthropic appends only `/messages`; without `/v1` every request 404s.
-    throw new Error(
-      "Cannot add custom provider: the anthropic protocol baseURL must end with /v1 (e.g. https://host/anthropic/v1)",
-    );
-  }
   return result;
 }
 
