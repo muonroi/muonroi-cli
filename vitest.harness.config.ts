@@ -2,17 +2,17 @@
  * vitest.harness.config.ts
  *
  * Separate Vitest config for E2E harness specs (tests/harness/).
- * Runs specs one-at-a-time to avoid idle-timeout contention when
- * multiple TUI processes are spawned under WSL simultaneously.
+ * Spec files run in parallel, capped at min(4, cpus) — see vitest.workers.ts
+ * for the measurements. MUONROI_HARNESS_WORKERS=1 restores one-at-a-time runs
+ * (e.g. under WSL, where simultaneous TUI spawns used to hit idle-timeout
+ * contention).
  *
  * Usage:
  *   bunx vitest -c vitest.harness.config.ts run tests/harness/
- *
- * (The default vitest.config.ts is unchanged — unit tests keep their
- * normal parallelism.)
  */
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
+import { resolveTestWorkers } from "./vitest.workers";
 
 const PKG_ROOT = resolve("packages/agent-harness-core/src");
 
@@ -98,7 +98,10 @@ export default defineConfig({
     // NOTE: measurement runs override this to 0 via MUONROI_HARNESS_RETRY —
     // see resolveHarnessRetry() above. Default is unchanged at 2.
     retry: HARNESS_RETRY,
-    fileParallelism: false,
+    // Measured: ~530 s serial → 168 s at 4 workers (6 workers: 161 s — the two
+    // longest specs are the critical path), green. See vitest.workers.ts.
+    fileParallelism: true,
+    maxWorkers: resolveTestWorkers("MUONROI_HARNESS_WORKERS", 4),
     env: {
       // Suppress the agent-harness shim deprecation warning for in-repo runs.
       MUONROI_INTERNAL_SHIM_OK: "1",

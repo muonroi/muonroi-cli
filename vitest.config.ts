@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
+import { resolveTestWorkers } from "./vitest.workers";
 
 const PKG_ROOT = resolve("packages/agent-harness-core/src");
 const OPENTUI_PKG_ROOT = resolve("packages/agent-harness-opentui/src");
@@ -33,7 +34,12 @@ export default defineConfig({
   ssr: { noExternal: ["zod"] },
   test: {
     globalSetup: ["tests/fixtures/catalog-server.ts"],
-    fileParallelism: false,
+    // Files run in parallel (was fully serial since 0aadc701, "for CI stability",
+    // with no named culprit). Measured: ~1150-1200 s serial → 296-330 s at 8
+    // workers, green. See vitest.workers.ts for the cap; MUONROI_TEST_WORKERS=1
+    // restores serial runs for debugging.
+    fileParallelism: true,
+    maxWorkers: resolveTestWorkers("MUONROI_TEST_WORKERS", 8),
     include: ["**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}", "tests/perf/**/*.bench.ts"],
     exclude: [
       "dist/**",
@@ -60,7 +66,7 @@ export default defineConfig({
       // React E2E tests — require happy-dom / WS transport setup
       "tests/harness-react/**",
       // OpenTUI E2E specs require the dedicated harness config (longer timeouts,
-      // fileParallelism:false). Run via: bunx vitest -c vitest.harness.config.ts run tests/harness/
+      // capped workers). Run via: bunx vitest -c vitest.harness.config.ts run tests/harness/
       "tests/harness/**",
       // export-transcripts.test.ts is bun-native: `getDatabase()` selects its
       // SQLite driver from `typeof Bun` (src/storage/db.ts:43), so only a Bun
