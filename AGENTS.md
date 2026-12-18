@@ -22,6 +22,7 @@ muonroi-cli is a multi-provider BYOK AI coding agent CLI built with Bun + React 
 | Bun-native tests | `bun run test:bun` (= `bun test ./…` on the Bun-runtime-only files; run it after the vitest suite) |
 | Harness E2E suite | `bun run test:harness` (= `bunx vitest -c vitest.harness.config.ts run tests/harness/`; min(4, cpus/2) workers, `MUONROI_HARNESS_WORKERS=1` for serial) |
 | Self-verify Tier 1 | `bun run src/index.ts self-verify --since HEAD~1 --max 4` |
+| Custom providers | `muonroi-cli provider add <name> --protocol openai-chat\|openai-responses\|anthropic --url <baseURL>` (TUI: `/provider add`; anthropic URL ends in `/v1`) |
 
 ## Key directories
 

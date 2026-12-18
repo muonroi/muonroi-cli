@@ -58,6 +58,18 @@
     "opencode-go": 2,
     "stepfun": 1
   },
+  "src/providers/custom/config.ts": {
+    "anthropic": 1
+  },
+  "src/providers/custom/discover.ts": {
+    "anthropic": 1
+  },
+  "src/providers/custom/manage.ts": {
+    "anthropic": 1
+  },
+  "src/providers/custom/strategy.ts": {
+    "anthropic": 1
+  },
   "src/providers/endpoints.ts": {
     "opencode-go": 4,
     "deepseek": 1,
@@ -153,6 +165,7 @@
     "xai": 1
   },
   "src/utils/settings.ts": {
-    "opencode-go": 1
+    "opencode-go": 1,
+    "anthropic": 1
   }
 }

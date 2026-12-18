@@ -129,6 +129,51 @@ Requests include `anthropic-workspace-id` for the selected workspace, including
 main and helper calls. Selecting a workspace-scoped key clears any previously
 saved workspace ID. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication#select-a-workspace).
 
+### Custom providers
+
+Any endpoint that speaks one of three wire protocols can be added without code
+changes, for example an OpenAI-compatible reseller or a proxy:
+
+```bash
+# Probes GET <url>/models and one 1-token request, then stores the key (asked for hidden)
+muonroi-cli provider add kimi --protocol openai-chat --url https://api.example.com/v1
+muonroi-cli provider add kimi --protocol openai-chat --url https://api.example.com/v1 --models kimi-k2,kimi-k1
+muonroi-cli provider list
+muonroi-cli provider remove kimi
+```
+
+In the TUI: `/provider add kimi openai-chat https://api.example.com/v1 [--models a,b]`
+opens the hidden key prompt of `/providers`; `/provider list` and
+`/provider remove kimi` work the same way. The key is never a command argument.
+
+`protocol` is `openai-chat`, `openai-responses` or `anthropic`. **The `anthropic`
+protocol needs `/v1` at the end of the URL** (for example
+`https://api.example.com/anthropic/v1`): the client appends only `/messages`.
+
+The entry lands in `~/.muonroi-cli/user-settings.json` and the key in
+`~/.muonroi-cli/.env` as `<NAME>_API_KEY` (a name that would derive an official
+provider's variable, or one another custom provider already uses, is refused):
+
+```json
+{
+  "customProviders": {
+    "kimi": {
+      "protocol": "openai-chat",
+      "baseURL": "https://api.example.com/v1",
+      "apiKeyEnv": "KIMI_API_KEY",
+      "models": ["kimi-k2"],
+      "contextWindow": { "kimi-k2": 131072 }
+    }
+  }
+}
+```
+
+`models` is a list of ids or `"discover"` (asks `GET <baseURL>/models` at start-up).
+`contextWindow` is optional and only edited by hand; without it the model has no
+auto-compaction. Models appear as `kimi/kimi-k2`; they are never auto-selected
+(workers, council, tier routing) and their price shows as unknown, so spend caps
+do not apply to them.
+
 ### Moving keys between devices
 
 ```bash
