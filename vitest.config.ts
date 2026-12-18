@@ -38,6 +38,15 @@ export default defineConfig({
     // with no named culprit). Measured: ~1150-1200 s serial → 296-330 s at 8
     // workers, green. See vitest.workers.ts for the cap; MUONROI_TEST_WORKERS=1
     // restores serial runs for debugging.
+    // Coverage is opt-in (`bun run test:coverage`): P1 measures each god-object file before
+    // splitting it, since "all tests pass" only proves a move safe for covered code.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**", "src/__test-stubs__/**"],
+      reporter: ["text-summary", "json-summary", "json"],
+      reportsDirectory: "coverage",
+    },
     fileParallelism: true,
     maxWorkers: resolveTestWorkers("MUONROI_TEST_WORKERS", 8),
     include: ["**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}", "tests/perf/**/*.bench.ts"],
