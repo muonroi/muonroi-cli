@@ -43,9 +43,9 @@ describe("readPersistedSprintPlan — read error path", () => {
     // A directory passes existsSync but readFile rejects (EISDIR).
     await expect(readPersistedSprintPlan(dir)).resolves.toBe("");
     expect(errSpy).toHaveBeenCalledTimes(1);
-    expect(String(errSpy.mock.calls[0]?.[0])).toMatch(
-      new RegExp(`^\\[sprint-runner\\] readPersistedSprintPlan failed for ${dir.replace(/[\\.]/g, "\\$&")}: `),
-    );
+    expect(
+      String(errSpy.mock.calls[0]?.[0]).startsWith(`[sprint-runner] readPersistedSprintPlan failed for ${dir}: `),
+    ).toBe(true);
   });
 });
 

@@ -236,6 +236,8 @@ describe("withIsolatedImplDeadline — guards against a surviving timer", () => 
       ).catch((e: unknown) => e);
       expect((err as IsolatedImplTimeoutError).timeoutCause).toBe("idle");
       await sleep(80); // past the 60ms ceiling, which still fires
+      // The production clearTimeout went through the stub, so the surviving timer really ran.
+      expect(clearSpy).toHaveBeenCalled();
     } finally {
       clearSpy.mockRestore();
     }
@@ -256,6 +258,7 @@ describe("withIsolatedImplDeadline — guards against a surviving timer", () => 
       // One read when the idle timer was armed, one for the timeout message.
       expect(observe).toHaveBeenCalledTimes(2);
       await sleep(80); // past the 60ms idle window, whose timer still fires
+      expect(clearSpy).toHaveBeenCalled();
     } finally {
       clearSpy.mockRestore();
     }

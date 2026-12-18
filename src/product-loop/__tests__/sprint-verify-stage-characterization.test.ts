@@ -130,7 +130,7 @@ describe("runVerifyWithWatchdog — throw path and timers", () => {
     expect(loggerErr).not.toHaveBeenCalled();
   });
 
-  it("a zero budget fires synchronously without arming a timer", async () => {
+  it("a zero budget fires synchronously and leaves no timer behind", async () => {
     onAbort((resolve) => resolve({ success: false, output: "early" } as ToolResult));
     const zero: VerifyBudget = { ...budgetOf(1_000), budgetMs: 0 };
     const result = await runVerifyWithWatchdog(AGENT, "run-z", 6, { budget: zero });

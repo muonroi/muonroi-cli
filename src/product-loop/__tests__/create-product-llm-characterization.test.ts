@@ -28,7 +28,7 @@ describe("detectRoleFromSystem — role tags not pinned elsewhere", () => {
     expect(detectRoleFromSystem("You are the debate moderator for this round.")).toBe("moderator");
   });
 
-  it("matches on the lower-cased start of the prompt only", () => {
+  it("detects the customer role only at the start of the prompt", () => {
     // "customer" later in the text is not the customer role.
     expect(detectRoleFromSystem("Act for the customer. You are the customer.")).toBeUndefined();
     expect(detectRoleFromSystem("YOU ARE THE PRODUCT OWNER.")).toBe("po");
