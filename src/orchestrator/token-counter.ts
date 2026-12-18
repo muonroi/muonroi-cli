@@ -54,6 +54,38 @@ function fallbackCharCount(text: string): number {
 }
 
 /**
+ * gpt-tokenizer's BPE is quadratic on a run of one repeated character: 80k spaces took 8.7 s and
+ * 80k dashes 7.7 s on the main thread (measured 2026-12-19), while 320k chars of real source took
+ * 40 ms. Runs at least RUN_UNIT long are counted from the measured tokens of one RUN_UNIT block of
+ * that character, scaled by length; everything else still goes through the BPE unchanged.
+ */
+const RUN_UNIT = 256;
+const LONG_RUN = new RegExp(`(.)\\1{${RUN_UNIT - 1},}`, "gsu");
+const unitTokens = new Map<string, number>();
+
+function runTokens(ch: string, length: number): number {
+  let perUnit = unitTokens.get(ch);
+  if (perUnit === undefined) {
+    perUnit = encodeCl100k(ch.repeat(RUN_UNIT)).length;
+    unitTokens.set(ch, perUnit);
+  }
+  return Math.ceil((perUnit * length) / (RUN_UNIT * ch.length));
+}
+
+function bpeLength(text: string): number {
+  let total = 0;
+  let last = 0;
+  for (const m of text.matchAll(LONG_RUN)) {
+    const at = m.index ?? 0;
+    if (at > last) total += encodeCl100k(text.slice(last, at)).length;
+    total += runTokens(m[1]!, m[0].length);
+    last = at + m[0].length;
+  }
+  if (last < text.length) total += encodeCl100k(last === 0 ? text : text.slice(last)).length;
+  return total;
+}
+
+/**
  * Best-effort token count for a single string.
  * Returns 0 for empty input. Falls back to chars/4 if the tokenizer throws.
  */
@@ -61,11 +93,15 @@ export function countTokens(text: string): number {
   if (!text) return 0;
   if (useFallback) return fallbackCharCount(text);
   try {
-    const base = encodeCl100k(text).length;
+    const base = bpeLength(text);
     const mult = multiplierFor(providerHint);
     return mult === 1 ? base : Math.ceil(base * mult);
-  } catch {
+  } catch (err) {
+    // A token estimate must never crash compaction: switch to chars/4 for the rest of the process.
     useFallback = true;
+    console.error(
+      `[token-counter] tokenizer failed, falling back to chars/4: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return fallbackCharCount(text);
   }
 }

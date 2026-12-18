@@ -1,3 +1,4 @@
+import { encode } from "gpt-tokenizer";
 import { afterEach, describe, expect, it } from "vitest";
 import { __forceFallbackForTests, countTokens, isTokenizerReady, setProviderHint } from "./token-counter";
 
@@ -65,5 +66,25 @@ describe("token-counter", () => {
     const adjusted = countTokens(text);
 
     expect(adjusted).toBe(baseline);
+  });
+  it("counts long single-character runs without quadratic BPE time, within 2% of the exact count", () => {
+    // gpt-tokenizer is quadratic on a run of one repeated character: 80k spaces took 8.7 s and
+    // 80k dashes 7.7 s (measured 2026-12-19), freezing the event loop on padded bash output.
+    // Exact cl100k counts of `head <run> tail`, computed once with gpt-tokenizer's encode (it takes
+    // ~8 s per string, too slow to recompute in the test).
+    const exactCounts: Record<string, number> = { " ": 628, "-": 1252, "=": 1253, x: 10004 };
+    for (const [ch, exact] of Object.entries(exactCounts)) {
+      const text = `head ${ch.repeat(80_000)} tail`;
+      const started = performance.now();
+      const counted = countTokens(text);
+      const elapsed = performance.now() - started;
+      expect(elapsed, `run of ${JSON.stringify(ch)}`).toBeLessThan(1000);
+      expect(Math.abs(counted - exact) / exact, `run of ${JSON.stringify(ch)}`).toBeLessThan(0.02);
+    }
+  });
+
+  it("leaves text without long runs exactly as the BPE counts it", () => {
+    const text = `const a = 1;\n${"word ".repeat(2000)}\n${"-".repeat(255)}\nend`;
+    expect(countTokens(text)).toBe(encode(text).length);
   });
 });
