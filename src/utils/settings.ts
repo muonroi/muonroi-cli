@@ -332,6 +332,20 @@ export interface UserSettings {
     "opencode-go"?: ProviderKeyConfig;
     stepfun?: ProviderKeyConfig;
   };
+  /**
+   * Declarative third-party / proxy providers, keyed by name. Validated by
+   * src/providers/custom/config.ts (invalid entries are skipped with a warning).
+   */
+  customProviders?: Record<
+    string,
+    {
+      protocol: "openai-chat" | "openai-responses" | "anthropic";
+      baseURL: string;
+      apiKeyEnv: string;
+      models: string[] | "discover";
+      contextWindow?: Record<string, number>;
+    }
+  >;
   /** Providers the user has explicitly disabled in the model picker (still configured but hidden). */
   disabledProviders?: ProviderId[];
   /** Models the user has explicitly disabled in the model picker. Migration: missing field -> empty array. */
