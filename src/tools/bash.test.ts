@@ -152,6 +152,9 @@ describe("BashTool timeout must settle and reap the process tree", () => {
   // green. The self-destruct only exists so a REGRESSION cannot leave an immortal
   // process behind — it is far beyond every window asserted below.
   const HOLD_MS = 60_000;
+  // Leaves room for a loaded machine to start `node` and land its first tick before the
+  // timeout fires (unloaded, the tick lands in well under a second).
+  const TICK_TIMEOUT_MS = 6_000;
 
   /** A grandchild that outlives the shell and holds the inherited stdio open. */
   function outlivingGrandchild(dir: string): { cmd: string; tick: string } {
@@ -163,9 +166,14 @@ describe("BashTool timeout must settle and reap the process tree", () => {
         `setInterval(()=>{fs.appendFileSync(${JSON.stringify(tick)},"x");},100);` +
         `setTimeout(()=>process.exit(0),${HOLD_MS});`,
     );
-    // `&` detaches it from the shell's foreground job; `sleep` keeps the shell
-    // itself alive so the timeout path is the one that fires.
-    return { cmd: `node ${JSON.stringify(script)} & sleep ${HOLD_MS / 1000}`, tick };
+    // `&` detaches it from the shell's foreground job. The shell then polls for the
+    // first tick before it sleeps: under CPU load `node` can take longer than the
+    // command timeout just to start, so without this the "was ticking" precondition
+    // is a race. The poll is bounded (~12s, well past TICK_TIMEOUT_MS) and the timeout
+    // still fires inside the following `sleep`, so the timeout path is the one exercised.
+    // The caller must pass a timeout that leaves room for the first tick.
+    const wait = `i=0; while [ ! -s ${JSON.stringify(tick)} ] && [ $i -lt 240 ]; do sleep 0.05; i=$((i+1)); done`;
+    return { cmd: `node ${JSON.stringify(script)} & ${wait}; sleep ${HOLD_MS / 1000}`, tick };
   }
 
   it("resolves at the timeout instead of hanging forever on a held-open pipe", async () => {
@@ -188,7 +196,7 @@ describe("BashTool timeout must settle and reap the process tree", () => {
     if (!posix) return;
     const dir = makeTempDir("muonroi-bash-tree-");
     const { cmd, tick } = outlivingGrandchild(dir);
-    await bash.execute(cmd, 1_500);
+    await bash.execute(cmd, TICK_TIMEOUT_MS);
 
     const sizeOf = (): number => (fs.existsSync(tick) ? fs.statSync(tick).size : 0);
     // It must have been ticking during the run — otherwise this asserts nothing.

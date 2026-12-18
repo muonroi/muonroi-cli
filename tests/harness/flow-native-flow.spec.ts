@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bestEffortRemoveSync } from "../../src/__test-stubs__/cleanup";
 import { planningArtifact } from "../../src/workflow/paths.js";
-import { type HarnessContext, spawnHarness } from "./helpers.js";
+import { type HarnessContext, spawnHarness, waitUntil } from "./helpers.js";
 
 async function waitForFiles(paths: string[], timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -88,6 +88,39 @@ describe("flow-native greenfield bootstrap", () => {
     await waitForFiles([statePath, configPath]);
     expect(existsSync(statePath)).toBe(true);
     expect(existsSync(configPath)).toBe(true);
+
+    // Existence is not content: the writers create the file in place
+    // (writeFileSync), so under CPU load the file is observable empty for a
+    // moment. Wait for the exact content asserted below.
+    const readIfPresent = (path: string): string => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch (err) {
+        // A transient read failure mid-write just means "not ready yet": keep polling.
+        console.debug(`[flow-native-flow.spec] read ${path} not ready: ${(err as Error).message}`);
+        return "";
+      }
+    };
+    const isParseableJson = (text: string): boolean => {
+      try {
+        JSON.parse(text);
+        return true;
+      } catch (err) {
+        console.debug(`[flow-native-flow.spec] config.json not complete yet: ${(err as Error).message}`);
+        return false;
+      }
+    };
+    await waitUntil(
+      () => {
+        const state = readIfPresent(statePath);
+        return state.includes("Phase") && state.includes("Depth") && state.includes("Workflow Kind");
+      },
+      { timeoutMs: 30_000, label: "STATE.md to contain Phase, Depth and Workflow Kind" },
+    );
+    await waitUntil(() => isParseableJson(readIfPresent(configPath)), {
+      timeoutMs: 30_000,
+      label: "config.json to be parseable JSON",
+    });
 
     // STATE.md must carry the muonroi task-level extension fields.
     const state = readFileSync(statePath, "utf8");
