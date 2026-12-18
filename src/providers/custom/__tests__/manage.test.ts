@@ -569,6 +569,43 @@ describe("describeCustomProviders", () => {
   });
 });
 
+describe("discoveryModelSwapNotice", () => {
+  it("names the provider, the reason and the model in use when boot discovery hid the configured model", async () => {
+    const { discoverThenLoadCatalog, discoveryModelSwapNotice } = await import("../discover.js");
+    const { getCurrentModel } = await import("../../../utils/settings.js");
+    vi.stubEnv("MUONROI_MODEL", "");
+    vi.stubEnv("KIMI_API_KEY", KEY);
+    saveUserSettings({
+      customProviders: {
+        kimi: { protocol: "openai-chat", baseURL: origin, apiKeyEnv: "KIMI_API_KEY", models: "discover" },
+      },
+      defaultModel: "kimi/kimi-k2",
+    });
+    modelsStatus = 500;
+    await discoverThenLoadCatalog();
+    const fallback = getCurrentModel();
+    expect(fallback).not.toBe("kimi/kimi-k2");
+    const notice = discoveryModelSwapNotice();
+    expect(notice).toContain("Custom provider 'kimi' could not list its models (HTTP 500");
+    expect(notice).toContain("kimi/kimi-k2");
+    expect(notice).toContain(`this session uses ${fallback}`);
+    expect(notice).not.toContain(KEY);
+
+    // Discovery succeeds again: the configured model is back and there is nothing to say.
+    modelsStatus = 200;
+    await discoverThenLoadCatalog();
+    expect(getCurrentModel()).toBe("kimi/kimi-k2");
+    expect(discoveryModelSwapNotice()).toBeUndefined();
+  });
+
+  it("stays silent when the configured model is not a custom provider's", async () => {
+    const { discoveryModelSwapNotice } = await import("../discover.js");
+    vi.stubEnv("MUONROI_MODEL", "");
+    saveUserSettings({ defaultModel: "gpt-5.4" });
+    expect(discoveryModelSwapNotice()).toBeUndefined();
+  });
+});
+
 describe("discoverThenLoadCatalog", () => {
   it("builds rows for a discover provider (a bare loadCatalog would not)", async () => {
     const { discoverThenLoadCatalog } = await import("../discover.js");

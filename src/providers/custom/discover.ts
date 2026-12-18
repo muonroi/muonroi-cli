@@ -1,8 +1,10 @@
+import { getModelInfo } from "../../models/registry.js";
 import { redactSecrets } from "../../utils/logger.js";
 import { redactor } from "../../utils/redactor.js";
+import { getCurrentModel, getExplicitModelPreference } from "../../utils/settings.js";
 import { loadEnvFileIntoProcess } from "../env-store.js";
 import { clearDiscoveredModels, setDiscoveredModels } from "./catalog.js";
-import { type CustomProviderConfig, getCustomProviders } from "./config.js";
+import { type CustomProviderConfig, getCustomProviders, splitCustomModelId } from "./config.js";
 import { loadKeyForCustomProvider } from "./keys.js";
 import { refuseRedirects } from "./no-redirect-fetch.js";
 
@@ -10,6 +12,9 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 
 /** Required `anthropic-version` header of the Anthropic-compatible `/models` endpoint. */
 const ANTHROPIC_VERSION = "2023-06-01";
+
+/** Redacted reason of each provider's last failed discovery in this process; cleared on success. */
+const discoveryFailures = new Map<string, string>();
 
 export type DiscoverResult = { ok: true; ids: string[] } | { ok: false; reason: string };
 
@@ -124,15 +129,38 @@ export async function discoverAllCustomModels(
     targets.map(async (p) => {
       const result = await discoverModels(p, opts);
       if (result.ok) {
+        discoveryFailures.delete(p.name);
         setDiscoveredModels(p.name, result.ids);
         return;
       }
       clearDiscoveredModels(p.name);
+      const reason = redactReason(result.reason);
+      discoveryFailures.set(p.name, reason);
       console.warn(
-        `[custom-providers] model discovery failed for "${p.name}": ${redactReason(result.reason)}; ` +
+        `[custom-providers] model discovery failed for "${p.name}": ${reason}; ` +
           "its models are hidden until discovery succeeds",
       );
     }),
+  );
+}
+
+/**
+ * The TUI's boot notice when discovery hid the configured model: `getCurrentModel()` then falls back to
+ * another model, and the console warning above is printed before the TUI covers it. Names the provider,
+ * why its models are missing and the model this session uses instead; undefined when nothing changed.
+ */
+export function discoveryModelSwapNotice(): string | undefined {
+  const preference = getExplicitModelPreference();
+  if (!preference) return undefined;
+  const custom = splitCustomModelId(preference.modelId);
+  if (!custom) return undefined;
+  const reason = discoveryFailures.get(custom.name);
+  if (reason === undefined || getModelInfo(preference.modelId)) return undefined;
+  const current = getCurrentModel();
+  if (current === preference.modelId) return undefined;
+  return (
+    `Custom provider '${custom.name}' could not list its models (${reason}), so your ${preference.source} ` +
+    `model ${preference.modelId} is unavailable: this session uses ${current}.`
   );
 }
 
