@@ -5,11 +5,12 @@
  * triggers a block drains `takeBlocked()` itself: the global afterEach fails a
  * test whose blocked list is non-empty.
  */
-import * as http from "node:http";
+import http from "node:http";
+import https from "node:https";
 import type { AddressInfo } from "node:net";
 import * as net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installEgressGuard, isLoopbackHost, scrubAmbientSecrets } from "../test-isolation";
+import { installEgressGuard, installHttpGuard, isLoopbackHost, scrubAmbientSecrets } from "../test-isolation";
 
 const PREFIX = "[test-isolation] blocked egress to";
 
@@ -21,6 +22,20 @@ describe("scrubAmbientSecrets", () => {
     expect(env.MAX_MCP_OUTPUT_TOKENS).toBe("9");
     expect(env.PATH).toBe("p");
     expect(env.OPENAI_API_KEY).toBeUndefined();
+  });
+
+  it("matches secret names case-insensitively (Windows env lookup is), still sparing token-count lookalikes", () => {
+    const env: NodeJS.ProcessEnv = {
+      review_probe_api_key: "x",
+      Gh_Token: "y",
+      app_secret: "z",
+      max_mcp_output_tokens: "9",
+      MAX_MCP_OUTPUT_TOKENS: "9",
+    };
+    expect(scrubAmbientSecrets(env).sort()).toEqual(["Gh_Token", "app_secret", "review_probe_api_key"]);
+    expect(env.review_probe_api_key).toBeUndefined();
+    expect(env.max_mcp_output_tokens).toBe("9");
+    expect(env.MAX_MCP_OUTPUT_TOKENS).toBe("9");
   });
 
   it("keeps the catalog key only while the catalog URL is loopback", () => {
@@ -186,5 +201,65 @@ describe("installEgressGuard", () => {
     const res = await fetch("https://api.example.invalid");
     expect(await res.text()).toBe("ok");
     expect(guard.takeBlocked()).toEqual([]);
+  });
+});
+
+describe("installHttpGuard (the Bun path, forced on Node)", () => {
+  it("throws the block prefix synchronously for non-loopback http/https request and get", () => {
+    const seen: string[] = [];
+    const restore = installHttpGuard((host, port) => {
+      seen.push(`${host}:${port}`);
+      return new Error(`${PREFIX} ${host}:${port}`);
+    });
+    try {
+      expect(() => http.request({ host: "203.0.113.1", port: 80 })).toThrow(`${PREFIX} 203.0.113.1:80`);
+      expect(() => http.get("http://198.51.100.7:8080/x")).toThrow(`${PREFIX} 198.51.100.7:8080`);
+      expect(() => https.request({ hostname: "api.example.invalid" })).toThrow(`${PREFIX} api.example.invalid:443`);
+      expect(() => https.get(new URL("https://u.example.invalid/p"), {})).toThrow(`${PREFIX} u.example.invalid:443`);
+      expect(seen).toEqual(["203.0.113.1:80", "198.51.100.7:8080", "api.example.invalid:443", "u.example.invalid:443"]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("lets loopback hosts and unix sockets through to the real client", async () => {
+    const seen: string[] = [];
+    const restore = installHttpGuard((host, port) => {
+      seen.push(`${host}:${port}`);
+      return new Error("unexpected block");
+    });
+    const server = http.createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const body = await new Promise<string>((resolve, reject) => {
+        http
+          .get({ host: "localhost", port }, (res) => {
+            let buf = "";
+            res.on("data", (d) => {
+              buf += d;
+            });
+            res.on("end", () => resolve(buf));
+          })
+          .on("error", reject);
+      });
+      expect(body).toBe("ok");
+      const req = http.request({ socketPath: "/nonexistent.sock" });
+      req.on("error", () => {});
+      req.destroy();
+      expect(seen).toEqual([]);
+    } finally {
+      restore();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it("restore() puts the original functions back", () => {
+    const before = http.request;
+    const restore = installHttpGuard((h, p) => new Error(`${h}:${p}`));
+    expect(http.request).not.toBe(before);
+    restore();
+    expect(http.request).toBe(before);
   });
 });

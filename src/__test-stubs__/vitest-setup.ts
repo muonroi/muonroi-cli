@@ -5,8 +5,8 @@
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
-import { afterEach, expect, vi } from "vitest";
-import { installEgressGuard, scrubAmbientSecrets } from "./test-isolation";
+import { afterAll, afterEach, expect, vi } from "vitest";
+import { exposeHttpGuardToEsmImports, installEgressGuard, scrubAmbientSecrets } from "./test-isolation";
 
 // Test isolation FIRST, before any other env logic or import-time reads of the
 // environment: drop ambient provider secrets (a developer's real keys must not make
@@ -39,16 +39,22 @@ function currentTest(): string {
 }
 
 const egressGuard = installEgressGuard({ currentTest });
+// Under Bun only (no-op on Node): make namespace/named imports of node:http(s) see the guard.
+await exposeHttpGuardToEsmImports();
 
 // Fail the test that reached the network, naming host:port and where from.
-afterEach(() => {
+function failOnBlockedEgress(): void {
   const blocked = egressGuard.takeBlocked();
   if (blocked.length === 0) return;
   const list = blocked.map((b) => `${b.host}:${b.port}`).join(", ");
   throw new Error(
     `[test-isolation] ${blocked.length} blocked egress attempt(s): ${list}\nfirst attempt (${blocked[0].test}):\n${blocked[0].stack}`,
   );
-});
+}
+afterEach(failOnBlockedEgress);
+// Egress fired after a file's last test (afterAll hooks, fire-and-forget work) has no
+// afterEach left to report it; drain once more when the file is done.
+afterAll(failOnBlockedEgress);
 
 // vitest 2+ removed vi.mocked(). This shim restores it for the 93+ call sites across the
 // codebase without a codemod. Safe no-op: vi.mocked(item) just returns item (typed cast).
