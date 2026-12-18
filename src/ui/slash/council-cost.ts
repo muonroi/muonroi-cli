@@ -62,18 +62,26 @@ export function poorValueSpeaker(
 
 export function renderCouncilSpendReport(sessionId: string, summary: CouncilSpendSummary): string {
   const total = summary.totalUsd ?? summary.attributedUsd;
+  // An unpriced model's calls are stored as $0, which means "unknown", not "free": the total is then
+  // unknown (same rule as /cost and the status bar), never a partial $ figure.
+  const unpriced = summary.unpricedModels ?? [];
+  const unpricedSet = new Set(unpriced);
+  const totalText =
+    unpriced.length > 0
+      ? `unknown (includes unpriced model${unpriced.length > 1 ? "s" : ""}: ${unpriced.join(", ")})`
+      : money(total);
   const lines: string[] = [
-    `**Council spend · ${money(total)}${summary.totalCalls ? ` · ${summary.totalCalls} calls` : ""}** — session \`${sessionId}\``,
+    `**Council spend · ${totalText}${summary.totalCalls ? ` · ${summary.totalCalls} calls` : ""}** — session \`${sessionId}\``,
   ];
 
   if (summary.byPhase.length === 0 && summary.bySpeaker.length === 0) {
     lines.push("");
     lines.push(
-      summary.totalUsd === null || summary.totalUsd === 0
+      summary.totalUsd === null || (summary.totalUsd === 0 && unpriced.length === 0)
         ? "No council usage recorded for this session."
         : // The total is real but nothing was attributed. Say which, instead of
           // printing an empty breakdown that reads as "the run was free".
-          `Total council spend was ${money(total)}, but no per-phase attribution was recorded — sessions from before per-call attribution shipped have totals only.`,
+          `Total council spend was ${totalText}, but no per-phase attribution was recorded — sessions from before per-call attribution shipped have totals only.`,
     );
     return lines.join("\n");
   }
@@ -91,7 +99,8 @@ export function renderCouncilSpendReport(sessionId: string, summary: CouncilSpen
     lines.push("", "**By speaker**", "```");
     summary.bySpeaker.forEach((s, i) => {
       const sigil = COUNCIL_SIGILS[i % COUNCIL_SIGILS.length] ?? "•";
-      lines.push(`${pad(`${sigil} ${s.key}`, 18)}${pad(s.model ?? "", 22)}${padStart(money(s.usd), 11)}`);
+      const usd = s.model && unpricedSet.has(s.model) ? "unknown" : money(s.usd);
+      lines.push(`${pad(`${sigil} ${s.key}`, 18)}${pad(s.model ?? "", 22)}${padStart(usd, 11)}`);
     });
     lines.push("```");
   }
@@ -102,6 +111,9 @@ export function renderCouncilSpendReport(sessionId: string, summary: CouncilSpen
     extras.push(`${money(summary.unattributedUsd)} unattributed (clarify / plan / synthesis calls)`);
   }
   if (extras.length > 0) lines.push("", extras.join(" · "));
+  if (unpriced.length > 0) {
+    lines.push(`Amounts exclude unpriced models (no published price): ${unpriced.join(", ")}`);
+  }
 
   const poor = poorValueSpeaker(summary.bySpeaker);
   if (poor) {

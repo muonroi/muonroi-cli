@@ -70,6 +70,7 @@ const { addCouncilCallCost, councilCostDelta, formatCouncilCostLine, snapshotCou
   "../../../council/cost.js"
 );
 const { noticeFirstUnpricedSpend } = await import("../../../usage/unpriced-notice.js");
+const { handleCouncilCost } = await import("../../../ui/slash/council-cost.js");
 const policy = await import("../../../orchestrator/orchestration-policy.js");
 const leader = await import("../../../council/leader.js");
 
@@ -223,6 +224,20 @@ describe("custom provider cost and selection", () => {
       const later = councilCostDelta(mid, snapshotCouncilCost(stats as never));
       expect(later.unpriced).toBeUndefined();
       expect(formatCouncilCostLine(later)).toContain("$");
+    });
+  });
+
+  describe("/cost --council", () => {
+    it("shows the council total as unknown, never $0, when a council model is unpriced", () => {
+      usageModels = [CUSTOM, "gpt-5.4"];
+      const out = handleCouncilCost("s-unpriced");
+      expect(out).toContain(`Council spend · unknown (includes unpriced model: ${CUSTOM})`);
+      expect(out).not.toMatch(/Council spend · \$/);
+    });
+
+    it("keeps the $ total when every council model is priced", () => {
+      usageModels = ["gpt-5.4"];
+      expect(handleCouncilCost("s-priced")).toMatch(/Council spend · \$0\.0000/);
     });
   });
 

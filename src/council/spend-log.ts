@@ -18,6 +18,8 @@
  * up as a visible gap instead of silently shrinking the reported bill.
  */
 
+import { getModelInfo } from "../models/registry.js";
+import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { getDatabase } from "../storage/db.js";
 import { logInteraction } from "../storage/interaction-log.js";
 import { logger } from "../utils/logger.js";
@@ -114,17 +116,32 @@ export function readCouncilSpend(sessionId: string): CouncilSpendRow[] {
   }
 }
 
+export interface CouncilUsageTotal {
+  usd: number;
+  calls: number;
+  /**
+   * Council models with no published price. Their calls are stored as cost_micros = 0, which means
+   * "unknown", not "free": when any is listed, `usd` is only a lower bound.
+   */
+  unpricedModels?: string[];
+}
+
 /** Authoritative council total for the session, straight from `usage_events`. */
-export function readCouncilUsageTotalUsd(sessionId: string): { usd: number; calls: number } | null {
+export function readCouncilUsageTotalUsd(sessionId: string): CouncilUsageTotal | null {
   try {
-    const row = getDatabase()
+    const db = getDatabase();
+    const row = db
       .prepare(
         `SELECT COALESCE(SUM(cost_micros), 0) AS micros, COUNT(*) AS calls
            FROM usage_events WHERE session_id = ? AND source = 'council'`,
       )
       .get(sessionId) as { micros: number; calls: number } | undefined;
     if (!row) return null;
-    return { usd: (row.micros ?? 0) / 1_000_000, calls: row.calls ?? 0 };
+    const models = db
+      .prepare(`SELECT DISTINCT model FROM usage_events WHERE session_id = ? AND source = 'council'`)
+      .all(sessionId) as Array<{ model: string }>;
+    const unpricedModels = models.map((r) => r.model).filter((m) => hasUnknownPrice(getModelInfo(m)));
+    return { usd: (row.micros ?? 0) / 1_000_000, calls: row.calls ?? 0, unpricedModels };
   } catch (err) {
     logger.error("storage", "readCouncilUsageTotalUsd failed", {
       sessionId,
@@ -184,6 +201,8 @@ export interface CouncilSpendSummary {
   /** totalUsd − attributedUsd, when both are known and the gap is real. */
   unattributedUsd: number | null;
   cacheReadTokens: number;
+  /** Council models with no published price: every $ amount excludes them, so the total is unknown. */
+  unpricedModels: string[];
 }
 
 /**
@@ -195,7 +214,7 @@ export interface CouncilSpendSummary {
  */
 export function summarizeCouncilSpend(
   rows: readonly CouncilSpendRow[],
-  authoritative?: { usd: number; calls: number } | null,
+  authoritative?: CouncilUsageTotal | null,
 ): CouncilSpendSummary {
   const phases = new Map<string, SpendBucket>();
   const speakers = new Map<string, SpendBucket>();
@@ -231,5 +250,6 @@ export function summarizeCouncilSpend(
     totalCalls: authoritative ? authoritative.calls : null,
     unattributedUsd: gap !== null && gap > 0.001 ? gap : null,
     cacheReadTokens,
+    unpricedModels: authoritative?.unpricedModels ?? [],
   };
 }

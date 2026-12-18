@@ -46,6 +46,31 @@ describe("summarizeCouncilSpend", () => {
   });
 });
 
+describe("unpriced council models", () => {
+  const unpriced = { usd: 0.02, calls: 3, unpricedModels: ["kimi/kimi-k2"] };
+
+  it("headlines unknown, prints the unpriced speaker as unknown and marks the amounts", () => {
+    const s = summarizeCouncilSpend(
+      [call({ role: "proxy", model: "kimi/kimi-k2", usd: 0 }), call({ role: "architect", usd: 0.02 })],
+      unpriced,
+    );
+    const out = renderCouncilSpendReport("s1", s);
+    expect(out).toContain("**Council spend · unknown (includes unpriced model: kimi/kimi-k2) · 3 calls**");
+    expect(out).toMatch(/proxy\s+kimi\/kimi-k2\s+unknown/);
+    expect(out).not.toMatch(/proxy\s+kimi\/kimi-k2\s+\$0\.0000/);
+    expect(out).toContain("Amounts exclude unpriced models (no published price): kimi/kimi-k2");
+  });
+
+  it("does not report an unpriced-only council as having no usage", () => {
+    const out = renderCouncilSpendReport(
+      "s1",
+      summarizeCouncilSpend([], { usd: 0, calls: 2, unpricedModels: ["k/m"] }),
+    );
+    expect(out).not.toContain("No council usage recorded");
+    expect(out).toContain("unknown (includes unpriced model: k/m)");
+  });
+});
+
 describe("spendBar", () => {
   it("scales against the largest bucket and always draws a visible cell", () => {
     expect(spendBar(0.1, 0.1, 10)).toBe("▌".repeat(10));
