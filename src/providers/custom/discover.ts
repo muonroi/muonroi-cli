@@ -1,10 +1,8 @@
-import { getModelInfo } from "../../models/registry.js";
 import { redactSecrets } from "../../utils/logger.js";
 import { redactor } from "../../utils/redactor.js";
-import { getCurrentModel, getExplicitModelPreference } from "../../utils/settings.js";
 import { loadEnvFileIntoProcess } from "../env-store.js";
 import { clearDiscoveredModels, setDiscoveredModels } from "./catalog.js";
-import { type CustomProviderConfig, getCustomProviders, splitCustomModelId } from "./config.js";
+import { type CustomProviderConfig, getCustomProviders } from "./config.js";
 import { loadKeyForCustomProvider } from "./keys.js";
 import { refuseRedirects } from "./no-redirect-fetch.js";
 
@@ -145,23 +143,18 @@ export async function discoverAllCustomModels(
 }
 
 /**
- * The TUI's boot notice when discovery hid the configured model: `getCurrentModel()` then falls back to
- * another model, and the console warning above is printed before the TUI covers it. Names the provider,
- * why its models are missing and the model this session uses instead; undefined when nothing changed.
+ * Why `modelId` has no catalog row when its provider's discovery failed in this process: appended to the
+ * "unknown model" error, so the user sees the cause instead of only the refusal. Empty otherwise. A message
+ * only: it never picks another model. Failures are recorded only for custom providers, so the prefix lookup
+ * needs no settings read; the reason is already redacted.
  */
-export function discoveryModelSwapNotice(): string | undefined {
-  const preference = getExplicitModelPreference();
-  if (!preference) return undefined;
-  const custom = splitCustomModelId(preference.modelId);
-  if (!custom) return undefined;
-  const reason = discoveryFailures.get(custom.name);
-  if (reason === undefined || getModelInfo(preference.modelId)) return undefined;
-  const current = getCurrentModel();
-  if (current === preference.modelId) return undefined;
-  return (
-    `Custom provider '${custom.name}' could not list its models (${reason}), so your ${preference.source} ` +
-    `model ${preference.modelId} is unavailable: this session uses ${current}.`
-  );
+export function discoveryFailureHint(modelId: string): string {
+  const slash = modelId.indexOf("/");
+  if (slash <= 0) return "";
+  const name = modelId.slice(0, slash);
+  const reason = discoveryFailures.get(name);
+  if (reason === undefined) return "";
+  return ` Custom provider '${name}' could not list its models at start-up (${reason}), so it has no models this session.`;
 }
 
 /**

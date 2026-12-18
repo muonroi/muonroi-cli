@@ -35,6 +35,7 @@ import { isOAuthCapableProvider } from "../providers/auth/oauth-capable.js";
 import { getProviderCapabilities, minimalReasoningProviderOptions } from "../providers/capabilities.js";
 import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { getCustomProvider } from "../providers/custom/config.js";
+import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { apiBaseFor, isProviderDefaultApiBase } from "../providers/endpoints.js";
 import { loadKeyForProvider, providerHasSubscriptionLogin } from "../providers/keychain.js";
 import {
@@ -863,7 +864,7 @@ export class Agent {
     const requestedModel = normalizeModelId(preferredModel || getCurrentModel(initialMode));
     if (this.executionRole === "orchestrator" && !getModelInfo(requestedModel)) {
       throw new Error(
-        `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.`,
+        `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.${discoveryFailureHint(requestedModel)}`,
       );
     }
     this.modelId =
@@ -1050,7 +1051,7 @@ export class Agent {
     const requestedModel = normalizeModelId(model);
     if (this.executionRole === "orchestrator" && !getModelInfo(requestedModel)) {
       throw new Error(
-        `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.`,
+        `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.${discoveryFailureHint(requestedModel)}`,
       );
     }
     this.modelId =

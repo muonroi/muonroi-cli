@@ -288,7 +288,6 @@ import {
   normalizeModelId,
 } from "../models/registry.js";
 import { getCustomProvider, getCustomProviders } from "../providers/custom/config.js";
-import { discoveryModelSwapNotice } from "../providers/custom/discover.js";
 import { addCustomProvider, setCustomProviderKey } from "../providers/custom/manage.js";
 import {
   buildAssistantEntry,
@@ -828,20 +827,6 @@ export function useAppLogic(props: AppLogicProps) {
     toastIdRef.current += 1;
     setActiveToast({ level, text, id: toastIdRef.current });
   }, []);
-
-  // Boot discovery could not list a custom provider's models, so the configured model was swapped for
-  // another one; the console warning printed before the TUI is gone by now. Say it once, on screen.
-  useEffect(() => {
-    let notice: string | undefined;
-    try {
-      notice = discoveryModelSwapNotice();
-    } catch (err) {
-      logger.warn("ui", "discovery model-swap notice failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    if (notice) pushToast("warn", notice);
-  }, [pushToast]);
 
   // Keep automatic rate-limit retries in diagnostics; other retry notices use
   // the toast surface so raw stderr cannot paint over the composer.
