@@ -43,9 +43,16 @@ function fixture() {
     cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
   };
 }
+// Poll the record under the job lock, as the host does (DelegationManager.pollApprovals).
+// An unlocked poll keeps the record open while the worker renames its update over it,
+// and Windows fails that rename with EPERM; three hits in a row exhaust writeDelegationRecord's
+// retry, so the request is never queued. Measured: 21/100 with 5 ms of read latency, 0/100 locked.
+function loadLocked(jobPath: string): Promise<StoredDelegation> {
+  return withFileLock(jobPath, () => loadDelegation(jobPath));
+}
 async function pending(jobPath: string): Promise<WorkerApprovalView> {
   for (let i = 0; i < 200; i++) {
-    const next = pendingWorkerApprovals(await loadDelegation(jobPath))[0];
+    const next = pendingWorkerApprovals(await loadLocked(jobPath))[0];
     if (next) return next;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -324,21 +331,23 @@ describe("host-only exact worker approval", () => {
           record.approvals![0]!.state = "approved";
           await writeDelegationRecord(f.jobPath, record);
         });
-      if (scenario === "changed-deadline") {
-        const record = await loadDelegation(f.jobPath);
-        record.approvals![0]!.deadlineAt = new Date(Date.now() + 60_000).toISOString();
-        record.approvals![0]!.state = "approved";
-        await writeDelegationRecord(f.jobPath, record);
-      }
+      if (scenario === "changed-deadline")
+        await withFileLock(f.jobPath, async () => {
+          const record = await loadDelegation(f.jobPath);
+          record.approvals![0]!.deadlineAt = new Date(Date.now() + 60_000).toISOString();
+          record.approvals![0]!.state = "approved";
+          await writeDelegationRecord(f.jobPath, record);
+        });
       if (scenario === "abort") controller.abort();
-      if (scenario === "terminal" || scenario === "approved-terminal" || scenario === "owner-expired") {
-        const record = await loadDelegation(f.jobPath);
-        if (scenario === "terminal" || scenario === "approved-terminal") {
-          record.status = "cancelled";
-          if (scenario === "approved-terminal") record.approvals![0]!.state = "approved";
-        } else record.approvalController!.expiresAt = new Date(0).toISOString();
-        await writeDelegationRecord(f.jobPath, record);
-      }
+      if (scenario === "terminal" || scenario === "approved-terminal" || scenario === "owner-expired")
+        await withFileLock(f.jobPath, async () => {
+          const record = await loadDelegation(f.jobPath);
+          if (scenario === "terminal" || scenario === "approved-terminal") {
+            record.status = "cancelled";
+            if (scenario === "approved-terminal") record.approvals![0]!.state = "approved";
+          } else record.approvalController!.expiresAt = new Date(0).toISOString();
+          await writeDelegationRecord(f.jobPath, record);
+        });
       await rejected;
       expect(effect).not.toHaveBeenCalled();
       expect(isBoundedWorkerWaitActive()).toBe(false);
@@ -413,7 +422,7 @@ describe("host-only exact worker approval", () => {
     try {
       let requests: WorkerApprovalView[] = [];
       for (let i = 0; i < 200; i++) {
-        requests = pendingWorkerApprovals(await loadDelegation(f.jobPath));
+        requests = pendingWorkerApprovals(await loadLocked(f.jobPath));
         if (requests.length === 2) break;
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
