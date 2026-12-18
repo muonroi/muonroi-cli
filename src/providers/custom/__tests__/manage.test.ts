@@ -371,6 +371,35 @@ describe("probeCustomProvider retries", () => {
   });
 });
 
+describe("setCustomProviderKey", () => {
+  const NEW_KEY = "sk-custom-rotated-key-9876543210";
+
+  it("rotates a key muonroi-cli stored, after a passing probe", async () => {
+    await manage.addCustomProvider(input({ models: ["kimi-k2"] }));
+    seen = [];
+    await manage.setCustomProviderKey("kimi", NEW_KEY);
+    expect(seen.at(-1)?.headers.authorization).toBe(`Bearer ${NEW_KEY}`);
+    expect(envFile()).toContain(`KIMI_API_KEY=${NEW_KEY}`);
+    expect(envFile()).not.toContain(KEY);
+    expect(process.env.KIMI_API_KEY).toBe(NEW_KEY);
+  });
+
+  it("refuses a variable set outside muonroi-cli, before any request, and leaves it alone", async () => {
+    vi.stubEnv("KIMI_API_KEY", "users-own-kimi-key");
+    saveUserSettings({
+      customProviders: {
+        kimi: { protocol: "openai-chat", baseURL: origin, apiKeyEnv: "KIMI_API_KEY", models: ["kimi-k2"] },
+      },
+    });
+    await expect(manage.setCustomProviderKey("kimi", NEW_KEY)).rejects.toThrow(
+      /KIMI_API_KEY is set outside muonroi-cli/,
+    );
+    expect(seen).toEqual([]);
+    expect(process.env.KIMI_API_KEY).toBe("users-own-kimi-key");
+    expect(envFile()).not.toContain("KIMI_API_KEY");
+  });
+});
+
 describe("removeCustomProvider", () => {
   it("clears the entry, the env var, its rows and its factory", async () => {
     await manage.addCustomProvider(input());
