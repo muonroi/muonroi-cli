@@ -216,6 +216,37 @@ describe("custom provider strategy", () => {
     expect(requests[0].headers["x-api-key"]).toBe("sk-kimi-fake");
   });
 
+  it.each([
+    "openai-chat",
+    "openai-responses",
+    "anthropic",
+  ])("%s: refuses a redirect, so the key never reaches the redirect target", async (protocol) => {
+    vi.stubEnv("KIMI_PROXY_KEY", "sk-kimi-fake");
+    const other: IncomingMessage["headers"][] = [];
+    const target = createServer((req, res) => {
+      other.push(req.headers);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(CHAT_STREAM);
+    });
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    const targetPort = (target.address() as AddressInfo).port;
+    server.removeAllListeners("request");
+    server.on("request", (req, res) => {
+      requests.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: {} });
+      res.writeHead(302, { location: `http://127.0.0.1:${targetPort}${req.url}` });
+      res.end();
+    });
+    try {
+      await configure(protocol);
+      await expect(drive()).rejects.toThrow();
+      expect(requests).toHaveLength(1);
+      expect(other).toHaveLength(0);
+    } finally {
+      target.closeAllConnections();
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+    }
+  });
+
   it("never falls back to an official provider key when the custom env var is unset", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-openai-ambient-fake");
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-ambient-fake");

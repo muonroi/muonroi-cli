@@ -2,6 +2,7 @@ import { loadEnvFileIntoProcess } from "../env-store.js";
 import { setDiscoveredModels } from "./catalog.js";
 import { type CustomProviderConfig, getCustomProviders } from "./config.js";
 import { loadKeyForCustomProvider } from "./keys.js";
+import { refuseRedirects } from "./no-redirect-fetch.js";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 
@@ -38,13 +39,20 @@ function parseIds(body: unknown): string[] {
   return [...new Set(ids)];
 }
 
+/** `fetch failed` alone hides the cause (e.g. a refused redirect); append the cause's message. */
+function describeFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause instanceof Error ? err.cause.message : undefined;
+  return cause && !err.message.includes(cause) ? `${err.message} (${cause})` : err.message;
+}
+
 /**
  * Ask a custom provider's `/models` endpoint which models it serves. Never throws: every failure
  * (missing key, network, timeout, HTTP status, bad JSON, no ids) is returned as `{ ok: false }`.
  */
 export async function discoverModels(cfg: CustomProviderConfig, opts: DiscoverOptions = {}): Promise<DiscoverResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = refuseRedirects(opts.fetchImpl);
   let key: string;
   try {
     key = loadKeyForCustomProvider(cfg);
@@ -72,7 +80,7 @@ export async function discoverModels(cfg: CustomProviderConfig, opts: DiscoverOp
     return { ok: true, ids };
   } catch (err) {
     if (controller.signal.aborted) return { ok: false, reason: `timeout after ${timeoutMs}ms` };
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: describeFetchError(err) };
   } finally {
     clearTimeout(timer);
   }

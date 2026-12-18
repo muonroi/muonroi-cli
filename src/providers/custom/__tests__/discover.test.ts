@@ -96,6 +96,32 @@ describe("discoverModels", () => {
     if (!r.ok) expect(r.reason).toContain("not JSON");
   });
 
+  it("refuses a redirect: the key never reaches the redirect target", async () => {
+    const other: string[] = [];
+    const target = http.createServer((req, res) => {
+      other.push(req.url ?? "");
+      res.end("{}");
+    });
+    await new Promise<void>((r) => target.listen(0, "127.0.0.1", r));
+    const targetPort = (target.address() as AddressInfo).port;
+    handler = (_req, res) => {
+      res.statusCode = 302;
+      res.setHeader("location", `http://127.0.0.1:${targetPort}/models`);
+      res.end();
+    };
+    try {
+      for (const protocol of ["openai-chat", "anthropic"] as const) {
+        const r = await discoverModels(cfg({ protocol }));
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.reason).toMatch(/redirect/i);
+      }
+      expect(other).toHaveLength(0);
+    } finally {
+      target.closeAllConnections();
+      await new Promise<void>((r) => target.close(() => r()));
+    }
+  });
+
   it("treats a missing key as a failure naming the variable, without a request", async () => {
     vi.stubEnv("DISC_TEST_KEY", "");
     const r = await discoverModels(cfg());
