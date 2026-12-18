@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Driver } from "@muonroi/agent-harness-core/driver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnHarness } from "./helpers.js";
+import { spawnHarness, waitUntil } from "./helpers.js";
 
 describe("plan creation → user-halt (ESC) → resume on 'tiếp tục'", () => {
   let proc: ChildProcess;
@@ -62,7 +62,10 @@ describe("plan creation → user-halt (ESC) → resume on 'tiếp tục'", () =>
     driver.press("Down");
     driver.press("Down");
     driver.press("Return");
-    await driver.wait_for({ idle: true, timeoutMs: 5_000 });
+    await waitUntil(() => driver.query("id=ideal-halt-card") === null, {
+      timeoutMs: 10_000,
+      label: "halt card to be dismissed after selecting the option",
+    });
     const card = driver.query("id=ideal-halt-card");
     expect(card).toBeNull();
   });

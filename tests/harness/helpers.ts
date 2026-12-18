@@ -290,3 +290,28 @@ export function infrastructureRoleSpawn(): { entry: string; env: Record<string, 
     env: { MUONROI_ASKCARD_FIXTURE_ENTRY: ENTRY },
   };
 }
+
+/**
+ * Poll `check` every ~50 ms until it holds (for `stableFor` consecutive polls, default 1).
+ *
+ * Use this instead of `press(...)` → `wait_for({ idle })` → immediate assert: `idle` is
+ * edge-triggered and can resolve on a stale idle before the child has processed the key,
+ * so under CPU contention the assertion ran before the UI changed. Waiting on the asserted
+ * state itself cannot be fooled by that. Throws naming `label` and the timeout.
+ */
+export async function waitUntil(
+  check: () => boolean,
+  opts: { timeoutMs: number; label: string; stableFor?: number },
+): Promise<void> {
+  const need = opts.stableFor ?? 1;
+  const deadline = Date.now() + opts.timeoutMs;
+  let stable = 0;
+  for (;;) {
+    stable = check() ? stable + 1 : 0;
+    if (stable >= need) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`waitUntil timed out after ${opts.timeoutMs}ms waiting for: ${opts.label}`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}

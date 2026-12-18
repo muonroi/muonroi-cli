@@ -11,7 +11,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Driver } from "@muonroi/agent-harness-core/driver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnHarness } from "./helpers.js";
+import { spawnHarness, waitUntil } from "./helpers.js";
 
 describe("ideal halt recovery card E2E", () => {
   let proc: ChildProcess;
@@ -119,8 +119,11 @@ describe("ideal halt recovery card E2E", () => {
 
   it("Escape dismisses the halt card", async () => {
     driver.press("Escape");
-    await driver.wait_for({ idle: true, timeoutMs: 5_000 });
     // After dismiss, the card should no longer appear in the frame.
+    await waitUntil(() => driver.query("id=ideal-halt-card") === null, {
+      timeoutMs: 10_000,
+      label: "halt card to be dismissed",
+    });
     const card = driver.query("id=ideal-halt-card");
     expect(card).toBeNull();
   });

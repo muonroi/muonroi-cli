@@ -33,7 +33,7 @@ import { join, resolve } from "node:path";
 import type { Driver } from "@muonroi/agent-harness-core/driver";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthMcpServer, startOAuthMcpServer } from "../../src/mcp/__tests__/fixtures/oauth-mcp-server.js";
-import { type HarnessContext, spawnHarness } from "./helpers.js";
+import { type HarnessContext, spawnHarness, waitUntil } from "./helpers.js";
 
 const SERVER_ID = "oauthfx";
 
@@ -102,9 +102,20 @@ describe("MCP OAuth sign-in E2E", () => {
     driver.press("Enter");
     await driver.wait_for({ selector: "id=mcp-modal", timeoutMs: 10_000 });
 
+    // One Down per iteration, then wait for the selection to actually move: a stale idle
+    // would otherwise let the next Down fire early and overshoot the fixture row.
+    const selection = () =>
+      driver
+        .queryAll("id=mcp-list >> role=listitem")
+        .map((n) => (n.selected ? "1" : "0"))
+        .join("");
     for (let i = 0; i < 10 && !driver.query(`id=mcp-${SERVER_ID}`)?.selected; i++) {
+      const before = selection();
       driver.press("Down");
-      await driver.wait_for({ idle: true, timeoutMs: 2_000 });
+      await waitUntil(() => selection() !== before || driver.query(`id=mcp-${SERVER_ID}`)?.selected === true, {
+        timeoutMs: 10_000,
+        label: "Down arrow to move the /mcp selection",
+      });
     }
     expect(driver.query(`id=mcp-${SERVER_ID}`)?.selected).toBe(true);
   }

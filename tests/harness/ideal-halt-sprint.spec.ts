@@ -13,7 +13,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Driver } from "@muonroi/agent-harness-core/driver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnHarness } from "./helpers.js";
+import { spawnHarness, waitUntil } from "./helpers.js";
 
 describe("ideal sprint-failed recovery card E2E", () => {
   let proc: ChildProcess;
@@ -66,26 +66,25 @@ describe("ideal sprint-failed recovery card E2E", () => {
 
   it("Down arrow advances the selection", async () => {
     driver.press("Down");
-    let stable = 0;
-    const deadline = Date.now() + 10_000;
-    let opts: ReturnType<typeof driver.queryAll> = [];
-    while (Date.now() < deadline) {
-      opts = driver.queryAll("id=ideal-halt-card >> role=listitem");
-      if (opts.length === 4 && opts[0]?.selected !== true && opts[1]?.selected === true) {
-        stable++;
-        if (stable >= 3) break;
-      } else {
-        stable = 0;
-      }
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    const options = () => driver.queryAll("id=ideal-halt-card >> role=listitem");
+    await waitUntil(
+      () => {
+        const opts = options();
+        return opts.length === 4 && opts[0]?.selected !== true && opts[1]?.selected === true;
+      },
+      { timeoutMs: 10_000, label: "Down arrow to move the selection to option 2", stableFor: 3 },
+    );
+    const opts = options();
     expect(opts[0]?.selected).toBeFalsy();
     expect(opts[1]?.selected).toBe(true);
   });
 
   it("Escape dismisses the recovery card", async () => {
     driver.press("Escape");
-    await driver.wait_for({ idle: true, timeoutMs: 5_000 });
+    await waitUntil(() => driver.query("id=ideal-halt-card") === null, {
+      timeoutMs: 10_000,
+      label: "recovery card to be dismissed",
+    });
     expect(driver.query("id=ideal-halt-card")).toBeNull();
   });
 });

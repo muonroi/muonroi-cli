@@ -13,7 +13,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Driver } from "@muonroi/agent-harness-core/driver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnHarness } from "./helpers.js";
+import { spawnHarness, waitUntil } from "./helpers.js";
 
 describe("jobs modal E2E", () => {
   let proc: ChildProcess;
@@ -55,7 +55,10 @@ describe("jobs modal E2E", () => {
     expect(driver.query("focus")?.id).toBe("jobs-modal");
 
     driver.press("Escape");
-    await driver.wait_for({ idle: true, timeoutMs: 3_000 });
+    await waitUntil(() => driver.query("id=jobs-modal") === null, {
+      timeoutMs: 10_000,
+      label: "jobs modal to close",
+    });
     expect(driver.query("id=jobs-modal")).toBeNull();
   });
 });
