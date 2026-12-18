@@ -7,8 +7,9 @@
 
 import { getEventListeners } from "node:events";
 import type { ModelMessage } from "ai";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerTestProviderFactories } from "../../__test-helpers__/catalog-fixtures.js";
+import { type InstalledMockHandle, installMockModel, textOnlyStream } from "../../agent-harness/mock-model.js";
 import { loadCatalog } from "../../models/registry.js";
 import type { BashTool } from "../../tools/bash";
 import type { ProcessMessageObserver } from "../agent-options";
@@ -20,6 +21,21 @@ import {
   type MessageProcessorDeps,
   reinjectTaggedSessionStartAcrossCompaction,
 } from "../message-processor.js";
+
+// MessageProcessor.run() reaches the real provider stream (PIL classify, session
+// naming) even when the turn itself is delegated to a stubbed dep. Without a model at
+// the AI-SDK boundary each test opened a live connection to api.deepseek.com
+// (37 blocked attempts measured). Every describe below installs this mock instead.
+function useMockModel() {
+  let handle: InstalledMockHandle | undefined;
+  beforeEach(() => {
+    handle = installMockModel({ fixture: { autoClassify: true, stream: [textOnlyStream("ok")] } });
+  });
+  afterEach(() => {
+    handle?.uninstall();
+    handle = undefined;
+  });
+}
 
 function makeBashStub(): BashTool {
   return {
@@ -153,6 +169,7 @@ function makeDeps(
 }
 
 describe("MessageProcessor — DI surface invariants", () => {
+  useMockModel();
   it("host wake provenance keeps the entire user prompt in main's context", async () => {
     const deps = makeDeps({ batchApi: true });
     const processor = new MessageProcessor(deps);
@@ -674,6 +691,7 @@ describe("MessageProcessor — DI surface invariants", () => {
 // both `getAbortController`/`setAbortController` read/write the same local
 // variable, just like the real wiring.
 describe("MessageProcessor — abort-controller ownership (A1)", () => {
+  useMockModel();
   beforeAll(async () => {
     await loadCatalog();
     registerTestProviderFactories();

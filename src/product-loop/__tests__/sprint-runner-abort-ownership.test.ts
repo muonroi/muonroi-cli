@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerTestProviderFactories } from "../../__test-helpers__/catalog-fixtures.js";
+import { type InstalledMockHandle, installMockModel, textOnlyStream } from "../../agent-harness/mock-model.js";
 import { loadCatalog } from "../../models/registry.js";
 import type { CompactionSettings } from "../../orchestrator/compaction";
 import { ConversationState } from "../../orchestrator/conversation-state.js";
@@ -100,6 +101,9 @@ const RECHECK_PROMPT_HEAD = "The sprint plan named these target files but they D
 const ENV_KEYS = ["MUONROI_SPRINT_IMPL_RECHECK", "MUONROI_SPRINT_ISOLATED_IMPL", "MUONROI_IDEAL_ADHERENCE_REVIEW"];
 
 let testDir = "";
+// The real MessageProcessor still reaches the provider stream (PIL classify, session
+// naming) on the batch path; a mock model at the AI-SDK boundary keeps it offline.
+let mockModel: InstalledMockHandle | undefined;
 const prevEnv: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
@@ -110,12 +114,15 @@ beforeAll(async () => {
 beforeEach(() => {
   testDir = mkdtempSync(join(tmpdir(), "sprint-abort-ownership-"));
   vi.clearAllMocks();
+  mockModel = installMockModel({ fixture: { autoClassify: true, stream: [textOnlyStream("ok")] } });
   for (const k of ENV_KEYS) prevEnv[k] = process.env[k];
   delete process.env.MUONROI_SPRINT_IMPL_RECHECK; // re-check is default-ON
   process.env.MUONROI_SPRINT_ISOLATED_IMPL = "0"; // stream both stages through processMessageFn
   process.env.MUONROI_IDEAL_ADHERENCE_REVIEW = "0"; // not the seam under test
 });
 afterEach(() => {
+  mockModel?.uninstall();
+  mockModel = undefined;
   rmSync(testDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   for (const k of ENV_KEYS) {
     if (prevEnv[k] === undefined) delete process.env[k];

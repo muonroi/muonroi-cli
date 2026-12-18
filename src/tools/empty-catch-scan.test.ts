@@ -1,8 +1,9 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bestEffortRemoveSync } from "../__test-stubs__/cleanup";
+import * as settings from "../utils/settings";
 import {
   addedLineNumbers,
   formatQualityWarnings,
@@ -92,12 +93,24 @@ describe("addedLineNumbers", () => {
   });
 });
 
+// write_file/edit_file sync the LSP, and with settings.autoInstall (default true) a missing
+// language server is `npm install`ed from registry.npmjs.org (src/lsp/npm-cache.ts via
+// src/lsp/builtins.ts resolveNodeServerLaunch). Nothing here asserts on diagnostics, so
+// keep the install off the network.
 describe("write_file / edit_file surface the warning", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "empty-catch-"));
+    const realLspSettings = settings.getCurrentLspSettings;
+    vi.spyOn(settings, "getCurrentLspSettings").mockImplementation(() => ({
+      ...realLspSettings(),
+      autoInstall: false,
+    }));
   });
-  afterEach(() => bestEffortRemoveSync(dir, "empty-catch-scan.test.ts"));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    bestEffortRemoveSync(dir, "empty-catch-scan.test.ts");
+  });
 
   it("write_file returns a structured warning and names file:line in the output", async () => {
     const res = await writeFile("svc.ts", "export function f() {\n  try { g(); } catch (e) {}\n}\n", dir);

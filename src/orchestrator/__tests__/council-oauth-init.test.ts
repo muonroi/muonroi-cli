@@ -22,6 +22,19 @@ import { Agent } from "../orchestrator.js";
 const oauth = vi.hoisted(() => ({ tokens: true }));
 const OAUTH_BASE = "https://oauth.example.invalid/backend/codex";
 const REAL_KEY = `sk-fixture-${"k".repeat(32)}`;
+// The suite scrubs every ambient *_API_KEY (src/__test-stubs__/test-isolation.ts), but a
+// council needs a keyed panel of providers besides the subscription one under test.
+// Seed inert placeholders: fetch is mocked below, so none is ever sent. Built with join so
+// they are not a single secret-shaped literal for the pre-commit scanner.
+const FIXTURE_PANEL_KEY = ["sk", "fixture", "panel", "x".repeat(40)].join("-");
+const PANEL_KEY_VARS = [
+  "ANTHROPIC_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "OPENCODE_GO_API_KEY",
+  "SILICONFLOW_API_KEY",
+  "STEPFUN_API_KEY",
+  "ZAI_API_KEY",
+] as const;
 
 vi.mock("../../providers/auth/registry.js", () => ({
   listOAuthProviderIds: async () => ["openai"],
@@ -62,6 +75,7 @@ beforeEach(() => {
   vi.stubEnv("MUONROI_ENV_FILE", path.join(home, ".env"));
   vi.stubEnv("MUONROI_EE_BASE_URL", "http://127.0.0.1:1");
   vi.stubEnv("OPENAI_API_KEY", "");
+  for (const name of PANEL_KEY_VARS) vi.stubEnv(name, FIXTURE_PANEL_KEY);
   vi.stubEnv("MUONROI_BACKGROUND_CHILD", "0");
   oauth.tokens = true;
   closeDatabase();

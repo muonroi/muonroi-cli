@@ -10,9 +10,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bestEffortRemoveSync } from "../__test-stubs__/cleanup";
 import { setCommitRunRoot } from "../orchestrator/auto-commit.js";
+import * as settings from "../utils/settings";
 import { BashTool } from "./bash.js";
 import { clearBashOutputCache } from "./bash-output-cache.js";
 import { __resetGitSafetyState } from "./git-safety.js";
@@ -51,6 +52,14 @@ describe("native git guards through the bash tool", () => {
   beforeEach(() => {
     clearBashOutputCache();
     __resetGitSafetyState();
+    // write_file syncs the LSP; with settings.autoInstall (default true) a missing language
+    // server is `npm install`ed from registry.npmjs.org (src/lsp/npm-cache.ts via
+    // src/lsp/builtins.ts resolveNodeServerLaunch). No test here asserts on diagnostics.
+    const realLspSettings = settings.getCurrentLspSettings;
+    vi.spyOn(settings, "getCurrentLspSettings").mockImplementation(() => ({
+      ...realLspSettings(),
+      autoInstall: false,
+    }));
     delete process.env.MUONROI_ALLOW_PUSH_ON_RED;
     root = mkdtempSync(join(tmpdir(), "native-git-guards-"));
     repo = join(root, "repo");
@@ -71,6 +80,7 @@ describe("native git guards through the bash tool", () => {
     git(repo, "remote", "add", "origin", remote);
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     setCommitRunRoot(null);
     for (const b of bashes.splice(0)) await b.cleanup();
     delete (globalThis as { __muonroiSafetyApproved?: unknown }).__muonroiSafetyApproved;
