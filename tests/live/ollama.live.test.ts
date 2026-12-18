@@ -2,7 +2,7 @@
  * tests/live/ollama.live.test.ts
  *
  * Live smoke test for Ollama provider (local or VPS).
- * Run with: PROV_LIVE=1 bunx vitest run tests/live/ollama.live.test.ts
+ * Run with: PROV_LIVE=1 MUONROI_TEST_ALLOW_NET=1 bunx vitest run tests/live/ollama.live.test.ts
  * (No API key required — Ollama is keyless. Requires Ollama running locally.)
  *
  * Skipped silently when PROV_LIVE not set (describe.skip).

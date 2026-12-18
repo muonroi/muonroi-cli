@@ -2,15 +2,22 @@
  * tests/live/deepseek.live.test.ts
  *
  * Live smoke test for DeepSeek provider (via OpenAI-compatible adapter).
- * Run with: PROV_LIVE=1 DEEPSEEK_API_KEY=... bunx vitest run tests/live/deepseek.live.test.ts
+ * Run with: PROV_LIVE=1 MUONROI_TEST_ALLOW_NET=1 DEEPSEEK_API_KEY=... bunx vitest run tests/live/deepseek.live.test.ts
  *
- * Skipped silently when env not set (describe.skip).
+ * Skipped when PROV_LIVE is not 1. With PROV_LIVE=1 a missing key throws (the suite's
+ * setup scrubs ambient keys unless MUONROI_TEST_ALLOW_NET=1), so it never skips silently.
  */
 import { describe, expect, it } from "vitest";
 import { createAdapter } from "../../src/providers/adapter.js";
 import type { StreamChunk } from "../../src/providers/types.js";
 
-const RUN = process.env.PROV_LIVE === "1" && !!process.env.DEEPSEEK_API_KEY;
+const LIVE = process.env.PROV_LIVE === "1";
+if (LIVE && !process.env.DEEPSEEK_API_KEY) {
+  throw new Error(
+    "[live] PROV_LIVE=1 but DEEPSEEK_API_KEY is missing — the test setup scrubs ambient keys and blocks egress unless MUONROI_TEST_ALLOW_NET=1 is set",
+  );
+}
+const RUN = LIVE;
 const dx = RUN ? describe : describe.skip;
 
 dx("PROV-deepseek live smoke", () => {
