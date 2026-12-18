@@ -59,12 +59,9 @@
     "stepfun": 1
   },
   "src/providers/custom/config.ts": {
-    "anthropic": 1
+    "anthropic": 2
   },
   "src/providers/custom/discover.ts": {
-    "anthropic": 1
-  },
-  "src/providers/custom/manage.ts": {
     "anthropic": 1
   },
   "src/providers/custom/strategy.ts": {
