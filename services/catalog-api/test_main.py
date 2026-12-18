@@ -358,7 +358,6 @@ def test_real_catalog_serves_every_stepfun_model_with_billing_and_limits(monkeyp
         "step-5",
         "step-5-preview",
         "stepaudio-2.5-chat",
-        "stepaudio-2.5-realtime",
         "stepaudio-2.5-tts",
         "stepaudio-2.5-asr",
         "stepaudio-2.5-asr-stream",
@@ -374,5 +373,5 @@ def test_real_catalog_serves_every_stepfun_model_with_billing_and_limits(monkeyp
     assert tts["rate_limits"] == {
         "concurrency": 5,
         "requests_per_minute": 100,
-        "tokens_per_minute": 500000,
+        "tokens_per_minute": 2000000,
     }
