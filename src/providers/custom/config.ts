@@ -95,7 +95,7 @@ function validate(name: string, raw: unknown, usedEnvs: ReadonlySet<string>): Cu
  * Invalid entries are skipped and warned once per process; never throws.
  */
 export function getCustomProviders(settings?: UserSettings): CustomProviderConfig[] {
-  const raw = (settings ?? loadUserSettings()).customProviders;
+  const raw = (settings ?? loadUserSettings())?.customProviders;
   if (!isRecord(raw)) return [];
   const out: CustomProviderConfig[] = [];
   const usedEnvs = new Set<string>();

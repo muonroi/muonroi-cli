@@ -5,6 +5,8 @@
  * switch-case dispatch that used to live in `runtime.ts:createProviderFactory`.
  */
 
+import { getCustomProvider } from "../custom/config.js";
+import { CustomProviderStrategy } from "../custom/strategy.js";
 import type { ProviderId } from "../types.js";
 import { AnthropicStrategy } from "./anthropic.strategy.js";
 import type { ProviderStrategy } from "./base.strategy.js";
@@ -35,6 +37,9 @@ const STRATEGIES: Record<ProviderId, ProviderStrategy> = {
 export function getProviderStrategy(id: ProviderId | string): ProviderStrategy {
   const strategy = STRATEGIES[id as ProviderId];
   if (!strategy) {
+    // Custom names can never equal a built-in id (config validation), so the built-ins above always win.
+    const custom = getCustomProvider(id);
+    if (custom) return new CustomProviderStrategy(custom);
     throw new Error(
       `No provider strategy registered for '${id}'. ` +
         `Add an entry to src/providers/strategies/registry.ts (STRATEGIES record). ` +

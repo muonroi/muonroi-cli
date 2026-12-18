@@ -12,6 +12,8 @@
 import { logger } from "../utils/logger.js";
 import { redactor } from "../utils/redactor.js";
 import { isOAuthCapableProvider } from "./auth/oauth-capable.js";
+import { getCustomProvider } from "./custom/config.js";
+import { loadKeyForCustomProvider } from "./custom/keys.js";
 import { clearEnvVar, persistEnvVar, readCliStoredEnvValue } from "./env-store.js";
 import type { ProviderId } from "./types.js";
 import { ALL_PROVIDER_IDS } from "./types.js";
@@ -230,17 +232,24 @@ export async function describeIgnoredAmbientKeys(): Promise<string[]> {
  *
  * @throws {ProviderKeyMissingError} when no usable key found for non-ollama providers.
  */
-export async function loadKeyForProvider(provider: ProviderId): Promise<string> {
-  const found = await inspectProviderKey(provider);
+export async function loadKeyForProvider(provider: ProviderId | (string & {})): Promise<string> {
+  if (!(ALL_PROVIDER_IDS as readonly string[]).includes(provider)) {
+    // A user-declared provider: its own env var, no subscription policy, no length minimum.
+    const custom = getCustomProvider(provider);
+    if (custom) return loadKeyForCustomProvider(custom);
+    throw new ProviderKeyMissingError(provider as ProviderId);
+  }
+  const builtin = provider as ProviderId;
+  const found = await inspectProviderKey(builtin);
   if (found && !found.ignored) {
     redactor.enrollSecret(found.key);
     return found.key;
   }
 
   // Ollama may be keyless
-  if (provider === "ollama") return "";
+  if (builtin === "ollama") return "";
 
-  throw new ProviderKeyMissingError(provider);
+  throw new ProviderKeyMissingError(builtin);
 }
 
 /**

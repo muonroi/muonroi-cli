@@ -6,6 +6,7 @@ import type { ModelInfo, ModelRateLimits, ReasoningEffort } from "../types/index
 import { logger } from "../utils/logger.js";
 import { getReasoningEffortForModel, loadUserSettings, type RateLimitOverride } from "../utils/settings.js";
 import { getProviderCapabilities, resolveMaxOutputTokens } from "./capabilities.js";
+import { getCustomProvider } from "./custom/config.js";
 import { isProviderDefaultApiBase, PROVIDER_ENDPOINTS } from "./endpoints.js";
 import { loadKeyForProvider } from "./keychain.js";
 import { ceilingForCall, type GateStage, wrapModelWithGate } from "./model-gate.js";
@@ -134,6 +135,15 @@ export function createProviderFactory(
   opts: { apiKey?: string; baseURL?: string; headers?: Record<string, string>; authMode?: ProviderAuthMode },
 ): ProviderFactoryResult {
   const strategy = getProviderStrategy(id);
+  if (getCustomProvider(id)) {
+    // A user-declared endpoint has no PROVIDER_ENDPOINTS entry, no subscription plan and no OAuth path; its
+    // baseURL and key come from its own config (the strategy owns both).
+    const factory = strategy.createFactory({ apiKey: opts.apiKey, headers: opts.headers });
+    factory.providerId = id;
+    factory.authModeForModel ??= () => "api-key";
+    providerFactoryRegistry.set(id, factory);
+    return { id, factory };
+  }
   const endpoint = PROVIDER_ENDPOINTS[id];
   const baseURL = resolveFactoryBaseURL(id, opts.baseURL);
   const plan =
@@ -172,7 +182,7 @@ export async function createProviderFactoryAsync(
   id: ProviderId,
   opts: { apiKey?: string; baseURL?: string; authMode?: ProviderAuthMode },
 ): Promise<ProviderFactoryResult> {
-  if (opts.authMode !== "api-key") {
+  if (opts.authMode !== "api-key" && !getCustomProvider(id)) {
     const { getOAuthProviderConfig } = await import("./auth/registry.js");
     const cfg = await getOAuthProviderConfig(id);
     if (cfg) {
