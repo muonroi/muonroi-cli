@@ -18,6 +18,8 @@ const disabled = new Set<string>();
 const keyed = new Set<string>();
 
 vi.mock("../../utils/settings.js", () => ({
+  // loadCatalog() reads settings.customProviders: none in this hermetic setup.
+  loadUserSettings: () => ({}),
   isProviderDisabled: (p: string) => disabled.has(p),
 }));
 vi.mock("../../providers/keychain.js", () => ({

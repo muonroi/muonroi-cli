@@ -5496,7 +5496,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           }
           const routeLabel = trace.routed ? `${trace.model_requested}→${trace.model_used}` : trace.model_used;
           traceLines.push(
-            `│ Model: ${routeLabel} | ↑${sb.in_tokens} ↓${sb.out_tokens} | $${sb.session_usd.toFixed(4)}`,
+            `│ Model: ${routeLabel} | ↑${sb.in_tokens} ↓${sb.out_tokens} | ${sb.spend_unknown ? "unknown" : `$${sb.session_usd.toFixed(4)}`}`,
           );
           if (trace.estimated_savings.total_cost_saved_usd > 0) {
             traceLines.push(

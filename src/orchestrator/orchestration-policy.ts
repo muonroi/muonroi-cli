@@ -1,5 +1,6 @@
 import { canServeTextRequests, getModelInfo, MODELS } from "../models/registry.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
+import { isCustomModel } from "../providers/custom/catalog.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import { currentAccountRejections, type ModelRejection } from "../providers/model-rejections.js";
 import type { ProviderId } from "../providers/types.js";
@@ -23,6 +24,8 @@ export function filterReviewTools<T extends Record<string, unknown>>(merged: T, 
   ) as T;
 }
 const tierRank = { fast: 0, balanced: 1, premium: 2 } as const;
+/** Custom provider rows publish no price (undefined at runtime): compare them as 0, never as NaN. */
+const priceOf = (n: number | undefined): number => n ?? 0;
 
 export function isWorkerModelEligible(model: ModelInfo): boolean {
   return (
@@ -57,8 +60,8 @@ export function selectOrchestratorModel(
   eligible.sort(
     (a, b) =>
       tierRank[b.tier ?? "fast"] - tierRank[a.tier ?? "fast"] ||
-      b.outputPrice - a.outputPrice ||
-      b.inputPrice - a.inputPrice,
+      priceOf(b.outputPrice) - priceOf(a.outputPrice) ||
+      priceOf(b.inputPrice) - priceOf(a.inputPrice),
   );
   if (!eligible.length)
     throw new Error(
@@ -105,8 +108,8 @@ export function workerCostCeiling(
   }
   const cheaper = (m: ModelInfo) =>
     tierRank[m.tier ?? "fast"] < tierRank[parent.tier!] &&
-    m.inputPrice <= parent.inputPrice &&
-    m.outputPrice <= parent.outputPrice;
+    priceOf(m.inputPrice) <= priceOf(parent.inputPrice) &&
+    priceOf(m.outputPrice) <= priceOf(parent.outputPrice);
   if (candidates.some(cheaper)) return cheaper;
   return (m) => m.id === parent.id;
 }
@@ -139,6 +142,8 @@ async function eligibleWorkerModels(
   const candidates = MODELS.filter(
     (row) =>
       row.provider &&
+      // The session's own provider is always in `providers`; a custom one must not make its rows candidates.
+      !isCustomModel(row.id) &&
       providers.has(row.provider as ProviderId) &&
       !isModelDisabled(row.id) &&
       isWorkerModelEligible(row),
@@ -177,8 +182,8 @@ export async function hostWorkerModel(
     (a, b) =>
       Number(a.tierRouting === false) - Number(b.tierRouting === false) ||
       tierRank[b.tier ?? "fast"] - tierRank[a.tier ?? "fast"] ||
-      a.outputPrice - b.outputPrice ||
-      a.inputPrice - b.inputPrice,
+      priceOf(a.outputPrice) - priceOf(b.outputPrice) ||
+      priceOf(a.inputPrice) - priceOf(b.inputPrice),
   );
   const candidates = allowed.length ? allowed.map((m) => m.id) : [orchestratorModelId];
   for (const id of candidates) {
@@ -272,6 +277,11 @@ export async function validateWorkerSelection(
   if (!model || !isWorkerModelEligible(model) || isModelDisabled(model.id)) {
     throw new Error(
       `worker_model_unavailable: "${request.modelId}" is unknown, disabled, or cannot execute text/tool work. Use worker_models.`,
+    );
+  }
+  if (isCustomModel(model.id)) {
+    throw new Error(
+      `worker_model_custom: "${model.id}" belongs to a custom provider, which is never auto-selected as a worker. Choose a model from worker_models.`,
     );
   }
   const providers = await configuredWorkerProviders(currentProvider);

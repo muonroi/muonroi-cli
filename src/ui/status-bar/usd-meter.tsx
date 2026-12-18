@@ -14,12 +14,21 @@ export interface UsdMeterProps {
   session_usd: number;
   /** Session-chain total; omitted from the text when unknown or equal to the run (new session). */
   session_total_usd?: number;
+  /** An unpriced (custom provider) call happened in this run: render `unknown`. */
+  spend_unknown?: boolean;
   current_pct: number;
   label?: string;
 }
 
 /** Meter text; the status bar budgets its width from this exact string. */
-export function formatSpend(label: string, runUsd: number, sessionTotalUsd: number | undefined): string {
+export function formatSpend(
+  label: string,
+  runUsd: number,
+  sessionTotalUsd: number | undefined,
+  unknown = false,
+): string {
+  // An unpriced call makes both figures lower bounds: show neither rather than a misleading $0.
+  if (unknown) return `${label} unknown`;
   const run = `${label} $${runUsd.toFixed(2)}`;
   if (sessionTotalUsd === undefined) return run;
   const session = sessionTotalUsd.toFixed(2);
@@ -29,12 +38,13 @@ export function formatSpend(label: string, runUsd: number, sessionTotalUsd: numb
 export function UsdMeter({
   session_usd,
   session_total_usd,
+  spend_unknown,
   current_pct,
   label = "session:",
 }: UsdMeterProps): React.ReactElement {
   const color = current_pct >= 100 ? "red" : current_pct >= 80 ? "yellow" : current_pct >= 50 ? "cyan" : "white";
 
-  const text = formatSpend(label, session_usd, session_total_usd);
+  const text = formatSpend(label, session_usd, session_total_usd, spend_unknown);
 
   return React.createElement(
     "text",

@@ -1,4 +1,4 @@
-import { customModelRows, getDiscoveredModels } from "../providers/custom/catalog.js";
+import { customModelRows, getDiscoveredModels, isCustomModel } from "../providers/custom/catalog.js";
 import { getCustomProviders, splitCustomModelId } from "../providers/custom/config.js";
 import { loadEnvFileIntoProcess } from "../providers/env-store.js";
 import type { ProviderId } from "../providers/types.js";
@@ -39,7 +39,10 @@ export async function loadCatalog(): Promise<void> {
     const taken = new Set(official.map((m) => m.id));
     const custom = customModelRows(getCustomProviders(), getDiscoveredModels()).filter((m) => !taken.has(m.id));
     MODELS = [...official, ...custom];
-    SWITCH_PROVIDER_ORDER = (doc.routing?.switch_provider_order ?? getCatalogProviderIds()) as ProviderId[];
+    // The fallback order lists official providers only: a custom provider is never an automatic switch target.
+    SWITCH_PROVIDER_ORDER = (doc.routing?.switch_provider_order ?? [
+      ...new Set(official.flatMap((m) => (m.provider ? [m.provider] : []))),
+    ]) as ProviderId[];
     for (const [providerId, policy] of Object.entries(doc.provider_policies ?? {})) {
       if (policy.peak_hour) providerPeakHourRules.set(providerId, policy.peak_hour);
     }
@@ -229,7 +232,8 @@ export function getModelsForProvider(providerId: string): ModelInfo[] {
  * text models is unchanged.
  */
 export function getTextModelsForProvider(providerId: string): ModelInfo[] {
-  return MODELS.filter((m) => m.provider === providerId && canServeTextRequests(m));
+  // Custom rows are picked only by the user (`/model`, a pinned roleModels entry), never by a selector.
+  return MODELS.filter((m) => m.provider === providerId && canServeTextRequests(m) && !isCustomModel(m.id));
 }
 
 /**
@@ -280,7 +284,7 @@ export function getWebResearchModel(reachableIds?: ReadonlySet<string>): ModelIn
  * catalog ordering, not a guarantee.
  */
 export function getFirstCatalogModel(accept: (m: ModelInfo) => boolean = () => true): ModelInfo {
-  const m = MODELS.find((row) => canServeTextRequests(row) && accept(row));
+  const m = MODELS.find((row) => canServeTextRequests(row) && !isCustomModel(row.id) && accept(row));
   if (!m)
     throw new Error(
       "No text-capable models in catalog, or every one is disabled in settings. " +

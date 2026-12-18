@@ -18,6 +18,7 @@
  */
 
 import { getModelInfo } from "../models/registry.js";
+import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { loadUserSettings } from "../utils/settings.js";
 import type { CouncilBudgetGuard, CouncilBudgetStop, CouncilCost, CouncilStats } from "./types.js";
@@ -45,6 +46,11 @@ export function councilCallCostUsd(modelId: string, usage: CouncilCallUsage): nu
   const nonCachedInput = Math.max(0, usage.inputTokens - usage.cachedInputTokens);
   const micros = nonCachedInput * priceIn + usage.cachedInputTokens * priceCached + usage.outputTokens * priceOut;
   return micros / 1_000_000;
+}
+
+/** True when the model publishes no price (custom provider): its call cost is unknown, not 0. */
+export function isCouncilCallUnpriced(modelId: string): boolean {
+  return hasUnknownPrice(getModelInfo(modelId));
 }
 
 export function emptyCouncilCost(): CouncilCost {

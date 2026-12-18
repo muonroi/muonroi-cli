@@ -39,6 +39,11 @@ export interface StatusBarState {
   /** Spend of THIS process run (resets on session open/switch). */
   session_usd: number;
   /**
+   * True once any call in this run used a model with no published price (custom provider):
+   * `session_usd` is then only a lower bound and the UI shows `unknown`. Sticky until reset.
+   */
+  spend_unknown?: boolean;
+  /**
    * Spend of the whole session chain: prior usage_events + detached-job spend
    * + this run. Undefined until seeded (src/orchestrator/session-cost.ts) or
    * when seeding failed — the UI then shows the run only.
@@ -111,14 +116,17 @@ export const statusBarStore = makeStore();
  * always grows; the session total — once seeded — grows by the same amount only
  * when the spend belongs to the session the primary agent owns
  * (`countsToSession`), so another in-process agent (e.g. Telegram) never
- * inflates it.
+ * inflates it. `unpriced` marks a call whose model publishes no price: its `usd` is
+ * not a cost, so the run is flagged `spend_unknown` instead of looking free.
  */
 export function addRunSpend(
-  prev: Pick<StatusBarState, "session_usd" | "session_total_usd">,
+  prev: Pick<StatusBarState, "session_usd" | "session_total_usd" | "spend_unknown">,
   usd: number,
   countsToSession: boolean,
-): Pick<StatusBarState, "session_usd" | "session_total_usd"> {
+  unpriced = false,
+): Pick<StatusBarState, "session_usd" | "session_total_usd" | "spend_unknown"> {
   return {
+    spend_unknown: prev.spend_unknown === true || unpriced,
     session_usd: prev.session_usd + usd,
     session_total_usd:
       prev.session_total_usd === undefined || !countsToSession ? prev.session_total_usd : prev.session_total_usd + usd,
@@ -380,6 +388,7 @@ export function __resetStatusBarStoreForTests(): void {
     cache_read_tokens: 0,
     cache_creation_tokens: 0,
     session_usd: 0,
+    spend_unknown: undefined,
     session_total_usd: undefined,
     detached_usd: undefined,
     month_usd: 0,

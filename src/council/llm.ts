@@ -39,7 +39,7 @@ import { withDeadlineRace, withTimeoutSignal } from "../utils/llm-deadline.js";
 import { appendDiagnostic, logger } from "../utils/logger.js";
 import { getFirstTokenTimeoutMs, getProviderStallTimeoutMs, loadMcpServers } from "../utils/settings.js";
 import { withVisibleRetry } from "../utils/visible-retry.js";
-import { addCouncilCallCost, councilCallCostUsd } from "./cost.js";
+import { addCouncilCallCost, councilCallCostUsd, isCouncilCallUnpriced } from "./cost.js";
 import { splitCouncilSystem } from "./council-brief.js";
 import { beginCouncilCall, breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
 import { logCouncilInteraction } from "./interaction-sink.js";
@@ -378,7 +378,7 @@ export function recordCouncilUsage(
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       // Session total only when this council bills the primary agent's session.
-      ...addRunSpend(prev, turnCostUsd, ownsSessionCostFor(sessionId)),
+      ...addRunSpend(prev, turnCostUsd, ownsSessionCostFor(sessionId), isCouncilCallUnpriced(modelId)),
     });
   } catch (err) {
     logger.error("storage", "recordUsageEvent(council) failed — token cost not accounted", {

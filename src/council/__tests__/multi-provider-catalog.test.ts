@@ -7,6 +7,8 @@ vi.mock("../../providers/keychain.js", () => ({
 vi.mock("../../utils/settings.js", () => ({
   getRoleModels: () => ({}),
   getRoleModel: () => undefined,
+  // loadCatalog() reads settings.customProviders: none in this hermetic setup.
+  loadUserSettings: () => ({}),
   isProviderDisabled: () => false,
 }));
 

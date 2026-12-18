@@ -1,5 +1,6 @@
 import { getCatalogCouncilRouting, getModelInfo, getTextModelsForProvider } from "../models/registry.js";
-import { getConfiguredProviders } from "../providers/keychain.js";
+import { isCustomProvider } from "../providers/custom/config.js";
+import { getConfiguredProviders, loadKeyForProvider } from "../providers/keychain.js";
 import { detectProviderForModel } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import { getRoutedModelByTier } from "../router/peak-hour.js";
@@ -196,6 +197,20 @@ export interface LeaderResolution {
  * though the model answers fine. VERIFY F15.
  */
 async function isProviderReachable(provider: ProviderId): Promise<boolean> {
+  // A custom provider is not in getConfiguredProviders() (official providers only): it is
+  // reachable exactly when its own key resolves. This keeps a model the user pinned in roleModels.
+  if (isCustomProvider(provider)) {
+    try {
+      await loadKeyForProvider(provider);
+      return true;
+    } catch (err) {
+      logger.debug("orchestrator", "custom provider unreachable: no key", {
+        provider,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  }
   // getConfiguredProviders() is the authoritative cred check — it unifies API
   // keys (keychain/env/settings) AND stored OAuth tokens across every provider
   // in the OAuth registry. The old loadKeyForProvider-only check saw API keys

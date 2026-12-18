@@ -1,5 +1,5 @@
 import type { ModelInfo } from "../../types/index.js";
-import { type CustomProviderConfig, customModelId } from "./config.js";
+import { type CustomProviderConfig, customModelId, splitCustomModelId } from "./config.js";
 
 /**
  * Model ids reported by a custom provider's `/models` endpoint, keyed by provider
@@ -55,4 +55,17 @@ export function customModelRows(
     }
   }
   return rows;
+}
+
+/** True for `name/model` ids of a configured custom provider. Automatic selection must skip these. */
+export function isCustomModel(id: string): boolean {
+  return splitCustomModelId(id) !== undefined;
+}
+
+/**
+ * True for a catalog row that publishes no price (custom rows). An id absent from the catalog
+ * is not "unknown price", it is an unknown model: callers keep their existing handling for it.
+ */
+export function hasUnknownPrice(info: Pick<ModelInfo, "inputPrice" | "outputPrice"> | undefined): boolean {
+  return info !== undefined && (info.inputPrice == null || info.outputPrice == null);
 }

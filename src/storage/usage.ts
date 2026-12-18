@@ -1,4 +1,5 @@
 import { getModelInfo } from "../models/registry.js";
+import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import type { UsageEvent, UsageSource } from "../types/index";
 import { logger } from "../utils/logger.js";
 import { getDatabase } from "./db";
@@ -46,7 +47,9 @@ export function recordUsageEvent(
 
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
   const cacheCreationTokens = usage.cacheCreationTokens ?? 0;
-  const costMicros = estimateCostMicros(model, inputTokens, outputTokens, cacheReadTokens);
+  // `cost_micros` is NOT NULL, so an unpriced model (custom provider) stores 0 here. That 0 is
+  // "unknown", not "free": readers tell the two apart by the model (`hasUnknownPrice`).
+  const costMicros = estimateCostMicros(model, inputTokens, outputTokens, cacheReadTokens) ?? 0;
   getDatabase()
     .prepare(`
     INSERT INTO usage_events (
@@ -139,9 +142,16 @@ export function listSessionUsage(sessionId: string): UsageEvent[] {
   }));
 }
 
-function estimateCostMicros(model: string, inputTokens: number, outputTokens: number, cacheReadTokens = 0): number {
+/** Micro-USD for one call, or null when the model publishes no price (never NaN). */
+function estimateCostMicros(
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadTokens = 0,
+): number | null {
   const info = getModelInfo(model);
   if (!info) return 0;
+  if (hasUnknownPrice(info)) return null;
   const cachedPrice = info.cachedInputPrice ?? info.inputPrice * 0.1;
   const nonCachedInput = Math.max(0, inputTokens - cacheReadTokens);
   return Math.round(nonCachedInput * info.inputPrice + cacheReadTokens * cachedPrice + outputTokens * info.outputPrice);

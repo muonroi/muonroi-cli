@@ -33,6 +33,7 @@ import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
 import { isOAuthCapableProvider } from "../providers/auth/oauth-capable.js";
 import { getProviderCapabilities, minimalReasoningProviderOptions } from "../providers/capabilities.js";
+import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { apiBaseFor, isProviderDefaultApiBase } from "../providers/endpoints.js";
 import { loadKeyForProvider, providerHasSubscriptionLogin } from "../providers/keychain.js";
 import {
@@ -1452,6 +1453,7 @@ export class Agent {
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       session_usd: 0,
+      spend_unknown: undefined,
       ctx_tokens: 0,
       compaction_summary: undefined,
     });
@@ -1766,7 +1768,7 @@ export class Agent {
       out_tokens: prev.out_tokens + output,
       cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
       cache_creation_tokens: (prev.cache_creation_tokens ?? 0) + cacheCreate,
-      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost),
+      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost, hasUnknownPrice(info)),
       provider: this.providerId,
       // Auxiliary usage is billed to its actual model, but does not replace
       // the owning orchestrator shown in the TUI.

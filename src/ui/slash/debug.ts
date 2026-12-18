@@ -80,7 +80,7 @@ function formatSessionSummary(): string {
   lines.push("── Session Pipeline Summary ──");
   lines.push(`Turns traced: ${turnTraces.length}`);
   lines.push(`Total tokens: ↑${s.in_tokens} ↓${s.out_tokens}`);
-  lines.push(`Run cost:      $${s.session_usd.toFixed(4)}`);
+  lines.push(`Run cost:      ${s.spend_unknown ? "unknown" : `$${s.session_usd.toFixed(4)}`}`);
   if (totalSavings.tokens > 0) {
     lines.push(`Est. savings:  ~${totalSavings.tokens} tokens, ~$${totalSavings.cost.toFixed(4)}`);
     const pct = s.session_usd > 0 ? ((totalSavings.cost / (s.session_usd + totalSavings.cost)) * 100).toFixed(1) : "0";

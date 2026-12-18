@@ -32,6 +32,8 @@
  * never mistake "unmeasurable" for "free".
  */
 
+import { getModelInfo } from "../models/registry.js";
+import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { getDatabase } from "../storage/db.js";
 import { getSessionChain } from "../storage/transcript.js";
 import { logger } from "../utils/logger.js";
@@ -69,6 +71,14 @@ export function readRunSpendUsd(sessionId: string | null | undefined): RunSpend 
     if (!known || Number(known.n) === 0) {
       logger.warn("orchestrator", "readRunSpendUsd: session id is unknown to the sessions table", { sessionId });
       return { known: false, reason: `session ${sessionId} has no row in sessions — spend is unattributable` };
+    }
+    // An unpriced model (custom provider) stores cost_micros = 0, which is "unknown", not "free".
+    const models = getDatabase()
+      .prepare(`SELECT DISTINCT model FROM usage_events WHERE session_id IN (${placeholders})`)
+      .all(...chain) as Array<{ model: string }>;
+    const unpriced = models.map((r) => r.model).filter((m) => hasUnknownPrice(getModelInfo(m)));
+    if (unpriced.length > 0) {
+      return { known: false, reason: `unpriced model(s) in this run (no price published): ${unpriced.join(", ")}` };
     }
     const row = getDatabase()
       .prepare(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM usage_events WHERE session_id IN (${placeholders})`)

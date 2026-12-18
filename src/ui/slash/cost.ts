@@ -32,8 +32,8 @@ export const handleCostSlash: SlashHandler = async (args, ctx) => {
     `Tokens:   ${s.in_tokens} in / ${s.out_tokens} out`,
     // Run = this process (restarts on resume); Session = the whole session chain
     // incl. prior runs and detached jobs; Detached = background worker/council jobs.
-    `Run:      $${s.session_usd.toFixed(4)} (this process)`,
-    `Session:  ${s.session_total_usd === undefined ? "(not loaded)" : `$${s.session_total_usd.toFixed(4)} (incl. detached jobs)`}`,
+    `Run:      ${s.spend_unknown ? "unknown (a model in this run publishes no price)" : `$${s.session_usd.toFixed(4)}`} (this process)`,
+    `Session:  ${s.spend_unknown ? "unknown" : s.session_total_usd === undefined ? "(not loaded)" : `$${s.session_total_usd.toFixed(4)} (incl. detached jobs)`}`,
     `Detached: ${s.detached_usd === undefined ? "(not loaded)" : `$${s.detached_usd.toFixed(4)} (background jobs of this session)`}`,
     `Month:    $${s.month_usd.toFixed(4)} / $${s.cap_usd.toFixed(2)} (${s.current_pct.toFixed(1)}%)`,
   ];
