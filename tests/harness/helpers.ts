@@ -14,6 +14,7 @@ import type { LiveEvent, LiveFrame, VisualFrame } from "@muonroi/agent-harness-c
 import { createLineSplitter } from "@muonroi/agent-harness-core/transports/sidechannel";
 import { bestEffortRemoveSync } from "../../src/__test-stubs__/cleanup";
 import { type SpawnResult, spawnAgentTui } from "../../src/agent-harness/test-spawn.js";
+import { assertRetrySafe, captureSpawnOwner, currentTestState } from "./retry-guard";
 
 export type HarnessContext = {
   proc: ChildProcess;
@@ -106,9 +107,17 @@ export async function spawnHarness(opts: SpawnHarnessOptions = {}): Promise<Harn
 
   const { proc, inWrite, outRead, cleanup: spawnCleanup } = result;
 
+  // Every write to the child goes through guardedWrite: a retried test must not re-type into a child
+  // an earlier attempt already used (it can turn a real failure into a pass). See retry-guard.ts.
+  const spawnOwner = captureSpawnOwner();
+  const guardedWrite = (data: string) => {
+    assertRetrySafe(spawnOwner, currentTestState());
+    inWrite.write(data);
+  };
+
   const driver = createDriver({
-    sendKey: (k) => inWrite.write(`${JSON.stringify({ op: "press", key: k })}\n`),
-    sendType: (t) => inWrite.write(`${JSON.stringify({ op: "type", text: t })}\n`),
+    sendKey: (k) => guardedWrite(`${JSON.stringify({ op: "press", key: k })}\n`),
+    sendType: (t) => guardedWrite(`${JSON.stringify({ op: "type", text: t })}\n`),
   });
 
   const splitter = createLineSplitter((line) => {
@@ -167,7 +176,7 @@ export async function spawnHarness(opts: SpawnHarnessOptions = {}): Promise<Harn
   // key, which a named pipe usually delivers as separate chunks — React commits
   // between them and the stale-closure class of bug never shows.
   const pressBurst = (keys: string[]) => {
-    inWrite.write(keys.map((k) => `${JSON.stringify({ op: "press", key: k })}\n`).join(""));
+    guardedWrite(keys.map((k) => `${JSON.stringify({ op: "press", key: k })}\n`).join(""));
   };
 
   return { proc, driver, cleanup, pressBurst };
