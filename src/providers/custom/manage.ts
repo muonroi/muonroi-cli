@@ -316,6 +316,16 @@ export async function removeCustomProvider(name: string, cwd: string = process.c
   const settings = loadUserSettings();
   const current = settings.customProviders ?? {};
   if (!Object.hasOwn(current, name)) throw new Error(`No custom provider named '${name}'`);
+  // A custom sub-agent's `model` is required: replacing it would pick a model the user did not choose, and
+  // leaving it would fall through to the official model of the same name. Refuse before changing anything.
+  const blocking = (settings.subAgents ?? []).filter((a) => a?.model?.startsWith(`${name}/`));
+  if (blocking.length > 0) {
+    throw new Error(
+      `Cannot remove custom provider '${name}': sub-agent(s) ${blocking
+        .map((a) => `'${a.name}' (model ${a.model})`)
+        .join(", ")} use it. Change their model or delete them first, then remove the provider.`,
+    );
+  }
   const { [name]: removed, ...rest } = current;
   const env = typeof removed?.apiKeyEnv === "string" ? removed.apiKeyEnv : undefined;
   const sharedWith = Object.values(rest).some((e) => e?.apiKeyEnv?.toLowerCase() === env?.toLowerCase());

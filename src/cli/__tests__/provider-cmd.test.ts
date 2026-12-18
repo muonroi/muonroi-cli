@@ -107,6 +107,14 @@ describe("muonroi-cli provider list/remove", () => {
     expect(out.join("\n")).toContain("Removed 'kimi' keyCleared=true");
   });
 
+  it("prints the sub-agent refusal and exits non-zero", async () => {
+    removeCustomProvider.mockRejectedValue(
+      new Error("Cannot remove custom provider 'kimi': sub-agent(s) 'reviewer' (model kimi/k2) use it."),
+    );
+    expect(await runProviderRemove("kimi", io)).toBe(1);
+    expect(err.join("\n")).toContain("'reviewer'");
+  });
+
   it("reports an unknown name", async () => {
     removeCustomProvider.mockRejectedValue(new Error("No custom provider named 'nope'"));
     expect(await runProviderRemove("nope", io)).toBe(1);

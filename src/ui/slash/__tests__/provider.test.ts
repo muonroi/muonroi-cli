@@ -140,6 +140,30 @@ describe("/provider list and remove", () => {
     expect(out).toContain("This session ran kimi/kimi-k2; it now uses fallback-model.");
   });
 
+  it("refuses while a sub-agent uses its model and names the sub-agent", async () => {
+    const prevAgents = loadUserSettings().subAgents;
+    saveUserSettings({
+      customProviders: {
+        kimi: {
+          protocol: "openai-chat",
+          baseURL: "https://api.example.test/v1",
+          apiKeyEnv: "KIMI_API_KEY",
+          models: ["kimi-k2"],
+        },
+      },
+      subAgents: [{ name: "reviewer", model: "kimi/kimi-k2", instruction: "review" }],
+    });
+    try {
+      const refreshProviders = vi.fn();
+      const out = await run("/provider remove kimi", ctx({ refreshProviders }));
+      expect(out).toMatch(/sub-agent\(s\) 'reviewer'.*Change their model or delete them first/);
+      expect(loadUserSettings().customProviders?.kimi).toBeDefined();
+      expect(refreshProviders).not.toHaveBeenCalled();
+    } finally {
+      saveUserSettings({ subAgents: prevAgents ?? [] });
+    }
+  });
+
   it("reports an unknown name", async () => {
     expect(await run("/provider remove nope", ctx())).toMatch(/No custom provider named 'nope'/);
   });

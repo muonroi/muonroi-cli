@@ -71,7 +71,10 @@ let chatStatus: number;
 let envDir: string;
 let originalProviders: UserSettings["customProviders"];
 let originalDefault: string | undefined;
-let originalPins: Pick<UserSettings, "roleModels" | "modeModels" | "disabledModels" | "reasoningEffortByModel">;
+let originalPins: Pick<
+  UserSettings,
+  "roleModels" | "modeModels" | "disabledModels" | "reasoningEffortByModel" | "subAgents"
+>;
 
 const CHAT_OK = {
   id: "c1",
@@ -96,6 +99,7 @@ beforeEach(async () => {
     modeModels: s.modeModels,
     disabledModels: s.disabledModels,
     reasoningEffortByModel: s.reasoningEffortByModel,
+    subAgents: s.subAgents,
   };
   saveUserSettings({ customProviders: {} });
   clearDiscoveredModels("kimi");
@@ -441,6 +445,37 @@ describe("removeCustomProvider", () => {
     } finally {
       rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
+  });
+
+  it("refuses while a sub-agent uses one of its models, changing nothing, and succeeds once it is edited", async () => {
+    await manage.addCustomProvider(input({ models: ["kimi-k2"] }));
+    saveUserSettings({
+      defaultModel: "kimi/kimi-k2",
+      subAgents: [
+        { name: "reviewer", model: "kimi/kimi-k2", instruction: "review" },
+        { name: "helper", model: "gpt-5.4", instruction: "help" },
+      ],
+    });
+    const before = JSON.stringify(loadUserSettings());
+
+    await expect(manage.removeCustomProvider("kimi")).rejects.toThrow(
+      /sub-agent\(s\) 'reviewer' \(model kimi\/kimi-k2\) use it\. Change their model or delete them first/,
+    );
+    expect(JSON.stringify(loadUserSettings())).toBe(before);
+    expect(envFile()).toContain(`KIMI_API_KEY=${KEY}`);
+    expect(process.env.KIMI_API_KEY).toBe(KEY);
+    expect(hasProviderFactory("kimi" as never)).toBe(true);
+    expect(getModelInfo("kimi/kimi-k2")?.provider).toBe("kimi");
+
+    saveUserSettings({
+      subAgents: [
+        { name: "reviewer", model: "gpt-5.4", instruction: "review" },
+        { name: "helper", model: "gpt-5.4", instruction: "help" },
+      ],
+    });
+    await expect(manage.removeCustomProvider("kimi")).resolves.toMatchObject({ keyCleared: true });
+    expect(loadUserSettings().customProviders?.kimi).toBeUndefined();
+    expect(hasProviderFactory("kimi" as never)).toBe(false);
   });
 
   it("refuses an unknown name", async () => {
