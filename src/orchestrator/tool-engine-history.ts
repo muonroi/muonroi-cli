@@ -20,11 +20,11 @@ export function rewriteSafetyApprovedToolResults<T extends { role: string; conte
         const approved = approvedMap.get(part.toolCallId);
         if (approved) {
           changed = true;
-          return {
-            ...part,
-            isError: false,
-            result: `Approved (${approved.kind}): blocked command was allowed by user`,
-          };
+          const text = `Approved (${approved.kind}): blocked command was allowed by user`;
+          // AI SDK v6 parts carry `output` and every reader prefers it; rewriting only the
+          // legacy `result` left the history saying BLOCKED after the user approved.
+          if (part.output !== undefined) return { ...part, output: { type: "text", value: text } };
+          return { ...part, isError: false, result: text };
         }
       }
       return part;
@@ -147,6 +147,10 @@ export function coalesceReadOnlyMessages(messages: any[]): any[] {
     if (group.tool) result.push(group.tool);
   }
 
+  // Callers compare the return value with their input by identity (tool-engine.ts: the
+  // pre-compaction warning and prepareStep's no-override return), so hand back the input
+  // itself when nothing was merged or reordered.
+  if (result.length === messages.length && result.every((m, i) => m === messages[i])) return messages;
   return result;
 }
 
