@@ -74,9 +74,13 @@ export function resolveEERepository(cwd: string): EERepositoryIdentity | undefin
     const home = os.homedir();
     while (path.dirname(current) !== current) {
       if (isHomeOrAncestor(current, home)) return;
+      // Only regular files are markers: MSBuild leaves random-named dirs such as
+      // `MSBuildTempqvinchxv.sln` in %TEMP%, which made every temp dir "temp".
       if (
-        markers.some((marker) => fs.existsSync(path.join(current, marker))) ||
-        fs.readdirSync(current).some((name) => /\.(?:csproj|fsproj|sln|slnx)$/i.test(name))
+        markers.some((marker) => fs.statSync(path.join(current, marker), { throwIfNoEntry: false })?.isFile()) ||
+        fs
+          .readdirSync(current, { withFileTypes: true })
+          .some((entry) => entry.isFile() && /\.(?:csproj|fsproj|sln|slnx)$/i.test(entry.name))
       ) {
         const project = path.basename(current).toLowerCase();
         return isConcreteEEProject(project) ? { root: current, project } : undefined;

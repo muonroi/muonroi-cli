@@ -55,6 +55,14 @@ describe("local repository identity", () => {
     expect(resolveEERepository(path.join(home, "absent"))).toBeUndefined();
     expect(resolveEERepository("relative/path")).toBeUndefined();
   });
+  it("does not treat a directory that only has a marker-like name as a project marker", () => {
+    // MSBuild drops random-named dirs into %TEMP% (`MSBuildTempqvinchxv.sln`
+    // seen 2026-12-18); one whose random extension is `sln` made every
+    // non-git temp dir resolve to project "temp".
+    directory("parent/MSBuildTempqvinchxv.sln");
+    directory("parent/package.json");
+    expect(resolveEERepository(directory("parent/ordinary/subdir"))).toBeUndefined();
+  });
   it("does not treat the home directory as a project root", () => {
     fs.writeFileSync(path.join(home, "package.json"), "{}");
     const homedir = vi.spyOn(os, "homedir").mockReturnValue(home);
