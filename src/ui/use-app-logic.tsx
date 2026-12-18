@@ -287,6 +287,8 @@ import {
   MODELS,
   normalizeModelId,
 } from "../models/registry.js";
+import { getCustomProvider, getCustomProviders } from "../providers/custom/config.js";
+import { addCustomProvider, setCustomProviderKey } from "../providers/custom/manage.js";
 import {
   buildAssistantEntry,
   buildPreflightQuestion,
@@ -646,6 +648,7 @@ const BUILTIN_TYPED_SLASH_COMMANDS = new Set([
   "/cost",
   "/ee",
   "/debug",
+  "/provider",
 ]);
 
 // SandboxRow extracted to ./types.ts
@@ -992,7 +995,12 @@ export function useAppLogic(props: AppLogicProps) {
       // Use the broader check: keychain + env vars + settings.json + OAuth.
       // listStoredProviders only sees keychain, which falsely shows "no key"
       // for users who set keys via env/settings.
-      const configured = await getConfiguredProviders();
+      // Custom providers are credentialed by their own variable (never the official key policy), so they
+      // join here and not in getConfiguredProviders, which feeds worker/council selection (non-goal).
+      const customWithKey = getCustomProviders()
+        .filter((p) => process.env[p.apiKeyEnv]?.trim())
+        .map((p) => p.name as ProviderId);
+      const configured = [...(await getConfiguredProviders()), ...customWithKey];
       // Surface every credentialed provider that has catalog models (e.g. an
       // OAuth-authenticated OpenAI) in the picker — not just the curated splash
       // set. Previously configuredProviders stayed pinned to SPLASH_PROVIDERS,
@@ -2376,6 +2384,33 @@ export function useAppLogic(props: AppLogicProps) {
   const submitProviderKey = useCallback(async () => {
     if (!apiKeyPrompt) return;
     if (apiKeyPrompt.saving) return;
+    // A custom provider (new via /provider add, or K on its chip): probe with the typed key, then store
+    // it under the provider's own variable. No 20-char minimum and no workspace step: the endpoint is
+    // user-defined. Errors from manage.ts never contain the key (it is enrolled and redacted).
+    if (apiKeyPrompt.customAdd || getCustomProvider(apiKeyPrompt.provider)) {
+      const key = apiKeyPrompt.value.trim();
+      if (!key) {
+        setApiKeyPrompt({ ...apiKeyPrompt, error: "Enter an API key to continue." });
+        return;
+      }
+      setApiKeyPrompt({ ...apiKeyPrompt, saving: true, error: null });
+      try {
+        if (apiKeyPrompt.customAdd) {
+          const cfg = await addCustomProvider({ ...apiKeyPrompt.customAdd, apiKey: key });
+          pushToast("info", `Added custom provider ${cfg.name}; key stored as ${cfg.apiKeyEnv}.`);
+        } else {
+          await setCustomProviderKey(apiKeyPrompt.provider, key);
+          pushToast("info", `Updated the key of custom provider ${apiKeyPrompt.provider}.`);
+        }
+        await refreshProvidersWithKey();
+        if (apiKeyPrompt.activateAfterSave) setAsDefaultProvider(apiKeyPrompt.provider);
+        setApiKeyPrompt(null);
+      } catch (e) {
+        console.error(`[providers] custom provider ${apiKeyPrompt.provider} setup failed: ${(e as Error).message}`);
+        setApiKeyPrompt({ ...apiKeyPrompt, saving: false, error: (e as Error).message });
+      }
+      return;
+    }
     const step = apiKeyPrompt.step ?? "key";
     const setup = getProviderCapabilities(apiKeyPrompt.provider).workspaceSetup();
     const key = step === "key" ? apiKeyPrompt.value.trim() : apiKeyPrompt.apiKey!;
@@ -2434,7 +2469,7 @@ export function useAppLogic(props: AppLogicProps) {
       console.error(`[providers] ${apiKeyPrompt.provider} credential setup failed: ${(e as Error).message}`);
       setApiKeyPrompt({ ...apiKeyPrompt, saving: false, error: (e as Error).message });
     }
-  }, [apiKeyPrompt, refreshProvidersWithKey, setAsDefaultProvider, agent]);
+  }, [apiKeyPrompt, refreshProvidersWithKey, setAsDefaultProvider, agent, pushToast]);
 
   const startProviderOAuth = useCallback(
     async (provider: ProviderId, activateAfterLogin = false) => {
@@ -5507,6 +5542,14 @@ export function useAppLogic(props: AppLogicProps) {
           argsText,
           getPermissionMode: () => agent.effectivePermissionMode,
           setPermissionMode: (mode) => agent.setPermissionModeFromUser(mode),
+          // /provider add: reuse the picker's hidden key prompt (K) instead of a second secret input.
+          openCustomProviderKeyPrompt: (draft) => {
+            setModelSearchQuery("");
+            setModelPickerFocus("providers");
+            setShowModelPicker(true);
+            setApiKeyPrompt({ provider: draft.name, value: "", error: null, customAdd: draft });
+          },
+          refreshProviders: () => refreshProvidersWithKey(),
         })
           .then(async (result) => {
             if (result === null) {
@@ -6304,6 +6347,7 @@ export function useAppLogic(props: AppLogicProps) {
       setSessionPickerIndex,
       setShowSessionPicker,
       openAskUserCard,
+      refreshProvidersWithKey,
     ],
   );
 

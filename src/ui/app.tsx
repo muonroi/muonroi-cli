@@ -202,6 +202,7 @@ import "./slash/ideal.js";
 import "./slash/export.js";
 import "./slash/status.js";
 import "./slash/ponytail.js";
+import "./slash/provider.js";
 import {
   CONNECT_CHANNELS,
   getSandboxVisibleRows,

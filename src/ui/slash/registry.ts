@@ -33,6 +33,13 @@ export interface SlashContext {
   argsText?: string;
   getPermissionMode?: () => import("../../utils/permission-mode.js").PermissionMode;
   setPermissionMode?: (mode: import("../../utils/permission-mode.js").PermissionMode) => Promise<number>;
+  /**
+   * TUI only: open the /providers picker's hidden key prompt for a new custom provider. The prompt
+   * probes and saves; the key never passes through slash args. Absent outside the TUI.
+   */
+  openCustomProviderKeyPrompt?: (draft: import("../../providers/custom/manage.js").CustomProviderDraft) => void;
+  /** TUI only: re-read credentials and catalog providers so the picker reflects an add/remove. */
+  refreshProviders?: () => Promise<void> | void;
 }
 
 export type SlashHandler = (args: string[], ctx: SlashContext) => Promise<string> | string;

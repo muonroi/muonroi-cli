@@ -1,5 +1,8 @@
 import { Semantic } from "@muonroi/agent-harness-opentui";
+import { getModelsForProvider } from "../../models/registry.js";
 import { getProviderCapabilities } from "../../providers/capabilities.js";
+import { isCustomRow } from "../../providers/custom/catalog.js";
+import type { CustomProviderDraft } from "../../providers/custom/manage.js";
 import type { ProviderId } from "../../providers/types.js";
 import type { ModelInfo, ReasoningEffort } from "../../types/index.js";
 import type { Theme } from "../theme.js";
@@ -41,6 +44,8 @@ export interface ApiKeyPromptState {
   error: string | null;
   /** When true the field shows the raw key instead of mask dots (Ctrl+R). */
   reveal?: boolean;
+  /** Set by `/provider add`: the key is for this NEW custom provider (probed, then saved with the entry). */
+  customAdd?: CustomProviderDraft;
 }
 
 /** In-progress OAuth login overlay state (browser-based subscription sign-in). */
@@ -147,7 +152,9 @@ export function ModelPickerModal({
                 ? setupHelp
                 : scopeStep
                   ? "Was this key created for a specific workspace? If unsure, choose option 2 and enter the workspace ID."
-                  : "Key is stored as an environment variable (~/.muonroi-cli/.env, mirrored to your OS env)."}
+                  : apiKeyPrompt.customAdd
+                    ? `New custom provider (${apiKeyPrompt.customAdd.protocol}) at ${apiKeyPrompt.customAdd.baseURL}. The endpoint is probed with this key before anything is saved.`
+                    : "Key is stored as an environment variable (~/.muonroi-cli/.env, mirrored to your OS env)."}
             </text>
           </box>
           <Semantic
@@ -204,7 +211,9 @@ export function ModelPickerModal({
           <box paddingTop={1}>
             <text fg={t.textMuted}>
               {apiKeyPrompt.saving
-                ? "Saving credentials..."
+                ? apiKeyPrompt.customAdd
+                  ? "Probing the endpoint..."
+                  : "Saving credentials..."
                 : scopeStep
                   ? "Up/Down or 1/2 choose | Enter continue | Esc cancel"
                   : workspaceStep
@@ -314,13 +323,20 @@ export function ModelPickerModal({
                   const fg = focused ? t.accent : enabled ? t.text : t.textMuted;
                   const starFg = isDefault ? t.primary : t.textDim;
                   const canOAuth = oauthSet.has(p);
+                  // Custom providers have no catalog tier: name their models on the chip (read at render,
+                  // so a /provider add shows up as soon as the picker re-renders).
+                  const customModels = getModelsForProvider(p)
+                    .filter(isCustomRow)
+                    .map((m) => m.name);
                   const suffix = !hasKey
                     ? canOAuth
                       ? "  (Enter sign in · K key)"
                       : "  (Enter setup | K key)"
                     : !enabled
                       ? "  (disabled · Enter to use)"
-                      : "";
+                      : customModels.length > 0
+                        ? `  custom: ${customModels.slice(0, 3).join(", ")}${customModels.length > 3 ? ` +${customModels.length - 3}` : ""}`
+                        : "";
                   return (
                     <Semantic
                       key={p}
@@ -330,6 +346,7 @@ export function ModelPickerModal({
                       disabled={!hasKey ? true : undefined}
                       name={p}
                       props={{ highlighted: focused }}
+                      value={customModels.length > 0 ? customModels.join(",") : undefined}
                     >
                       <box
                         paddingLeft={1}

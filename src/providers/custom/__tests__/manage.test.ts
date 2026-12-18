@@ -9,26 +9,31 @@ import { loadUserSettings, saveUserSettings } from "../../../utils/settings.js";
 
 // Hermetic official catalog: one official model whose id equals a custom model's tail, so a
 // gateway-prefix rewrite of `kimi/gpt-5.4` to the official `gpt-5.4` is observable.
+const catalog = vi.hoisted(() => ({ down: false }));
+
 vi.mock("../../../models/catalog-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../models/catalog-client.js")>();
   return {
     ...actual,
-    fetchCatalogDocument: async () => ({
-      models: [
-        {
-          id: "gpt-5.4",
-          name: "gpt-5.4",
-          context_window: 400000,
-          max_output_tokens: 0,
-          input_price_per_million: 1,
-          output_price_per_million: 2,
-          reasoning: false,
-          description: "official",
-          tier: "fast",
-          provider: "openai",
-        },
-      ],
-    }),
+    fetchCatalogDocument: async () => {
+      if (catalog.down) throw new Error("catalog offline (test)");
+      return {
+        models: [
+          {
+            id: "gpt-5.4",
+            name: "gpt-5.4",
+            context_window: 400000,
+            max_output_tokens: 0,
+            input_price_per_million: 1,
+            output_price_per_million: 2,
+            reasoning: false,
+            description: "official",
+            tier: "fast",
+            provider: "openai",
+          },
+        ],
+      };
+    },
   };
 });
 
@@ -97,6 +102,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  catalog.down = false;
   saveUserSettings({ customProviders: originalProviders, defaultModel: originalDefault });
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -286,6 +292,16 @@ describe("removeCustomProvider", () => {
     await manage.removeCustomProvider("rogue");
     expect(loadUserSettings().customProviders?.rogue).toBeUndefined();
     expect(process.env.OPENAI_API_KEY).toBe("official-untouched");
+  });
+
+  it("an offline catalog does not turn a completed add or remove into an error", async () => {
+    catalog.down = true;
+    await expect(manage.addCustomProvider(input())).resolves.toMatchObject({ name: "kimi" });
+    expect(loadUserSettings().customProviders?.kimi).toBeDefined();
+    await expect(manage.removeCustomProvider("kimi")).resolves.toBeUndefined();
+    expect(loadUserSettings().customProviders?.kimi).toBeUndefined();
+    const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join("\n");
+    expect(warns).toMatch(/change to 'kimi' is saved, but the model list could not be refreshed now/);
   });
 
   it("refuses an unknown name", async () => {

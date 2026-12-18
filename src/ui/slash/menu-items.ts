@@ -58,6 +58,12 @@ export const SLASH_MENU_ITEMS: SlashMenuItem[] = [
   { id: "council", label: "council", description: "Start a background council; results appear in jobs" },
   // ── Hidden (still functional when typed in full) ───────────────────────
   { id: "help", label: "help", description: "Show available commands", hidden: true },
+  {
+    id: "provider",
+    label: "provider add|list|remove",
+    description: "Custom providers (OpenAI/Anthropic-compatible endpoints); the key is asked for hidden",
+    hidden: true,
+  },
   { id: "remote-control", label: "remote-control", description: "Remote control", hidden: true },
   { id: "mcp", label: "mcp", description: "Manage MCP servers", hidden: true },
   { id: "sandbox", label: "sandbox", description: "Select shell sandbox mode", hidden: true },

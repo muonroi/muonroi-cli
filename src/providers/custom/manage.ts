@@ -17,7 +17,9 @@ import { type CustomProviderConfig, getCustomProviders, validateCustomProvider }
 import { type DiscoverOptions, listModelsWithKey, redactReason } from "./discover.js";
 import { CustomProviderStrategy } from "./strategy.js";
 
-export type NewCustomProvider = Omit<CustomProviderConfig, "apiKeyEnv"> & { apiKey: string };
+/** What `/provider add` collects before the key: everything but the key and its derived variable. */
+export type CustomProviderDraft = Omit<CustomProviderConfig, "apiKeyEnv">;
+export type NewCustomProvider = CustomProviderDraft & { apiKey: string };
 
 export interface ProbeResult {
   ok: boolean;
@@ -63,8 +65,11 @@ function storedEntry(cfg: Omit<CustomProviderConfig, "name">): StoredEntry {
   };
 }
 
-/** Validate a new entry against the settings on disk. Returns the normalized config, or throws the reason. */
-function validateNew(input: NewCustomProvider): CustomProviderConfig {
+/**
+ * Validate a new entry against the settings on disk, without the key. Returns the normalized config, or
+ * throws the reason. `/provider add` calls it before asking for the key, so a typo costs no key entry.
+ */
+export function validateNewCustomProvider(input: CustomProviderDraft): CustomProviderConfig {
   const existing = loadUserSettings().customProviders ?? {};
   if (Object.hasOwn(existing, input.name)) {
     throw new Error(`Custom provider '${input.name}' already exists; remove it first (provider remove ${input.name})`);
@@ -154,12 +159,31 @@ export async function probeCustomProvider(
   return { ok: true, models };
 }
 
-/** Rebuild the catalog (custom rows included) and the provider's factory. */
+/**
+ * Rebuild the catalog (custom rows included) and the provider's factory. The settings change is already
+ * on disk when this runs, so a failure here (e.g. the catalog is offline) is reported, not thrown: the
+ * add/remove happened and shows up at the next catalog load.
+ */
 async function refresh(name: string, registerFactory: boolean): Promise<void> {
-  const { loadCatalog } = await import("../../models/registry.js");
-  await loadCatalog();
-  if (registerFactory) createProviderFactory(name as ProviderId, {});
-  else dropProviderFactory(name);
+  if (registerFactory) {
+    try {
+      createProviderFactory(name as ProviderId, {});
+    } catch (err) {
+      console.warn(`[custom-providers] could not build the '${name}' factory now: ${redactReason(String(err))}`);
+    }
+  } else {
+    dropProviderFactory(name);
+  }
+  try {
+    const { loadCatalog } = await import("../../models/registry.js");
+    await loadCatalog();
+  } catch (err) {
+    console.warn(
+      `[custom-providers] the change to '${name}' is saved, but the model list could not be refreshed now: ${redactReason(
+        err instanceof Error ? err.message : String(err),
+      )}`,
+    );
+  }
 }
 
 /**
@@ -175,7 +199,7 @@ export async function addCustomProvider(
 ): Promise<CustomProviderConfig> {
   const keyError = customProviderKeyError(input.apiKey);
   if (keyError) throw new Error(`Cannot add custom provider '${input.name}': ${keyError}`);
-  const cfg = validateNew(input);
+  const cfg = validateNewCustomProvider(input);
 
   const probe = await probeCustomProvider(cfg, input.apiKey, opts);
   if (!probe.ok) throw new Error(`Custom provider '${cfg.name}' probe failed: ${probe.reason}`);
