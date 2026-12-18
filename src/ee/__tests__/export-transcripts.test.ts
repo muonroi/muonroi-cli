@@ -45,6 +45,7 @@ let tmpHome = "";
 let origUserProfile: string | undefined;
 let origHome: string | undefined;
 let origCliHome: string | undefined;
+let origExperienceRoot: string | undefined;
 
 function cleanDb() {
   if (tmpHome) {
@@ -126,6 +127,10 @@ beforeEach(() => {
   // The shared setup pins MUONROI_CLI_HOME once per process, and db.ts prefers it over
   // HOME — so it must follow the per-test dir or every test shares one DB file.
   process.env.MUONROI_CLI_HOME = muonroiDir;
+  // Bun on Linux fixes os.homedir() from HOME at process start, so HOME changes above do not
+  // reach transcript-emit's experienceRoot(); pin the root explicitly.
+  origExperienceRoot = process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE;
+  process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE = experienceDir;
 });
 
 afterEach(() => {
@@ -139,6 +144,8 @@ afterEach(() => {
   else delete process.env.HOME;
   if (origCliHome !== undefined) process.env.MUONROI_CLI_HOME = origCliHome;
   else delete process.env.MUONROI_CLI_HOME;
+  if (origExperienceRoot !== undefined) process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE = origExperienceRoot;
+  else delete process.env.MUONROI_EXPERIENCE_ROOT_OVERRIDE;
 });
 
 // ── tests ────────────────────────────────────────────────────────────
