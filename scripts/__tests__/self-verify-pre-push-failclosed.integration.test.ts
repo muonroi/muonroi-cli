@@ -15,12 +15,22 @@
  * stubbed out (a fake `bun` placed first on PATH) so these tests run in
  * milliseconds and assert only whether self-verify WOULD have been
  * invoked, not what it would have found.
+ *
+ * Fixture cost: every git call is a process spawn, and on a loaded Windows
+ * runner one spawn costs seconds, not the ~65 ms it costs idle (CI
+ * windows-latest timed out the first case at 15 s on 1f225a40). Each case
+ * used to build its own seed repo, bare remote and clone: 14-18 git spawns
+ * before the hook even ran. The bare remote and the clone shapes the cases
+ * need are now built ONCE per file (beforeAll), and each case works in a
+ * private file copy of a clone (cpSync, no spawn), so a case spawns only the
+ * commits it adds. Every case still runs the real hook against a real bare
+ * remote whose branches its copy has never fetched.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // The REAL scenario planner — round 12 asserts against it directly (not a
 // stub) to prove self-verify's own planning, not just that some `bun`
 // process was invoked, actually sees a non-tip watched change.
@@ -29,21 +39,41 @@ import { collectChangedFiles, planScenarios } from "../../src/self-qa/scenario-p
 const SCRIPT_PATH = join(__dirname, "..", "self-verify-pre-push.cjs");
 const IS_WIN = process.platform === "win32";
 
+// Budgets, from this file run alone on Windows (20 logical CPUs), max over every run per load:
+//   load                                     per case   beforeAll   afterEach   afterAll
+//   idle                                       1.0 s       2.2 s       11 ms       45 ms
+//   4 CPUs (affinity) + 3-worker vitest run   11.2 s       4.4 s         -           -
+//   every logical CPU busy (20 busy loops)    68.2 s      73.8 s      35.5 s      64.0 s
+// Before the shared fixture: 2.4 s per case idle, 12.4 s on 4 CPUs, 124 s saturated. Every git
+// call and rmSync is synchronous, so vitest reports a timeout only after the call returned: a
+// budget cannot cut a hang short (the hook bounds its own fetch at 20 s), it only decides when
+// a slow pass counts as a failure. Each budget is ~1.8-2.4x the saturated max.
+const CASE_BUDGET_MS = 120_000;
+const SHARED_SETUP_BUDGET_MS = 180_000;
+const CLEANUP_BUDGET_MS = 150_000;
+
 let tmpRoot: string;
+
+/**
+ * Best-effort cleanup: a stray temp dir is not worth hiding the real assertion
+ * failure behind an rm error, so this logs instead of throwing. In-process
+ * rmSync, not a spawned `rm -rf` (another multi-second spawn under load).
+ */
+function removeDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    console.warn(`[svpp-it] cleanup of ${dir} failed: ${(err as Error).message}`);
+  }
+}
 
 beforeEach(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), "svpp-it-"));
 });
 
 afterEach(() => {
-  // Best-effort cleanup; leaving a stray temp dir on failure is not worth
-  // hiding the actual assertion failure behind an rm error.
-  try {
-    spawnSync("rm", ["-rf", tmpRoot]);
-  } catch {
-    // ignore
-  }
-});
+  removeDir(tmpRoot);
+}, CLEANUP_BUDGET_MS);
 
 function git(cwd: string, args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -60,6 +90,118 @@ function commit(cwd: string, file: string, content: string, message: string): st
   git(cwd, ["add", "."]);
   git(cwd, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", message]);
   return git(cwd, ["rev-parse", "HEAD"]);
+}
+
+/**
+ * The shared remote, built once per file. Branches on the bare remote:
+ *   main, develop    — the base commit (base.txt)
+ *   feature-ui       — base + src/ui/foo.ts (a watched-dir change)
+ *   feature-docs     — base + README.md (touches nothing watched)
+ * There is deliberately NO `feature` branch (the undiffable cases claim a
+ * remote ref the fetch retry cannot recover) and the bare HEAD names a branch
+ * that is never pushed, so a clone never gets a resolvable origin/HEAD (the
+ * no-fallback cases need origin/develop, origin/HEAD and origin/master all
+ * absent, whatever the machine's init.defaultBranch is).
+ * Clone templates (single-branch clones of main, as the per-case setup made):
+ *   cloneMain        — only origin/main tracked
+ *   cloneWithDevelop — cloneMain + origin/develop fetched (the develop fallback)
+ *   nonTipUi         — cloneMain + round 12's two local commits (see that describe)
+ */
+interface SharedRemote {
+  cloneMain: string;
+  cloneWithDevelop: string;
+  featureUiSha: string;
+  featureDocsSha: string;
+  nonTipUi: { template: string; tipSha: string };
+}
+
+let shared: SharedRemote;
+let sharedRoot: string;
+
+beforeAll(() => {
+  sharedRoot = mkdtempSync(join(tmpdir(), "svpp-shared-"));
+  // An empty template dir: no repo here gets sample hooks (14 of a default clone's 27 files);
+  // every case copies and deletes a clone file by file, and afterAll deletes all of it.
+  const emptyTemplate = join(sharedRoot, "empty-template");
+  mkdirSync(emptyTemplate);
+  const noTemplate = `--template=${emptyTemplate}`;
+
+  const seed = join(sharedRoot, "seed");
+  mkdirSync(seed, { recursive: true });
+  git(seed, ["init", "--quiet", noTemplate]);
+  const baseSha = commit(seed, "base.txt", "v1\n", "base");
+  git(seed, ["checkout", "--quiet", "-b", "feature-ui"]);
+  const featureUiSha = commit(seed, "src/ui/foo.ts", "export const foo = 1;\n", "add foo (feature-ui, remote-only)");
+  git(seed, ["checkout", "--quiet", "-b", "feature-docs", baseSha]);
+  const featureDocsSha = commit(seed, "README.md", "remote-only docs change\n", "docs (feature-docs, remote-only)");
+
+  const bare = join(sharedRoot, "remote.git");
+  git(sharedRoot, ["init", "--quiet", "--bare", noTemplate, "--initial-branch=never-pushed", bare]);
+  git(seed, [
+    "push",
+    "--quiet",
+    bare,
+    `${baseSha}:refs/heads/main`,
+    `${baseSha}:refs/heads/develop`,
+    `${featureUiSha}:refs/heads/feature-ui`,
+    `${featureDocsSha}:refs/heads/feature-docs`,
+  ]);
+
+  const cloneMain = join(sharedRoot, "clone-main");
+  git(sharedRoot, [
+    "clone",
+    "--quiet",
+    "--no-local",
+    noTemplate,
+    "--branch",
+    "main",
+    "--single-branch",
+    bare,
+    cloneMain,
+  ]);
+  // A single-branch clone of "main" does not create an origin/develop
+  // remote-tracking ref; fetch it explicitly so the develop fallback
+  // candidate can resolve, exactly as it would on a normal (non
+  // single-branch) clone.
+  const cloneWithDevelop = join(sharedRoot, "clone-with-develop");
+  cpSync(cloneMain, cloneWithDevelop, { recursive: true });
+  git(cloneWithDevelop, ["fetch", "--quiet", "origin", "+refs/heads/develop:refs/remotes/origin/develop"]);
+
+  // Round 12's repo (see buildNonTipUiChangeRepo): the UI change sits under a docs-only tip.
+  const nonTipUiTemplate = join(sharedRoot, "clone-non-tip-ui");
+  cpSync(cloneMain, nonTipUiTemplate, { recursive: true });
+  git(nonTipUiTemplate, ["checkout", "--quiet", "-b", "feature-local"]);
+  commit(
+    nonTipUiTemplate,
+    "src/ui/Foo.tsx",
+    '<Semantic id="model-picker" role="button">\n  <button>Open model picker</button>\n</Semantic>\n',
+    "non-tip: add a real plannable UI surface",
+  );
+  const nonTipUiTipSha = commit(
+    nonTipUiTemplate,
+    "README.md",
+    "docs only, sits on top of the ui commit\n",
+    "tip: docs only",
+  );
+
+  shared = {
+    cloneMain,
+    cloneWithDevelop,
+    featureUiSha,
+    featureDocsSha,
+    nonTipUi: { template: nonTipUiTemplate, tipSha: nonTipUiTipSha },
+  };
+}, SHARED_SETUP_BUDGET_MS);
+
+afterAll(() => {
+  removeDir(sharedRoot);
+}, CLEANUP_BUDGET_MS);
+
+/** A private working copy of a template clone for one case: a file copy, so no git spawn and no shared state between cases. */
+function workCopy(template: string): string {
+  const work = join(tmpRoot, "work");
+  cpSync(template, work, { recursive: true });
+  return work;
 }
 
 /** A fake `bun` on PATH so `bun run src/index.ts self-verify ...` never actually runs — it just proves whether it WAS invoked. */
@@ -118,24 +260,10 @@ function makeHangingFetchShim(bunExitCode: number, fetchSleepMs: number): string
   return binDir;
 }
 
-describe("self-verify-pre-push.cjs — round 9 fail-closed integration", () => {
+describe("self-verify-pre-push.cjs — round 9 fail-closed integration", { timeout: CASE_BUDGET_MS }, () => {
   it("a remote sha that exists on the remote but is unfetched locally is fetched once, diffed, and self-verify runs when it touches a watched dir", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-
-    git(seed, ["checkout", "-b", "feature"]);
-    const remoteSha = commit(seed, "src/ui/foo.ts", "export const foo = 1;\n", "add foo (feature, remote-only)");
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/feature"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
+    const remoteSha = shared.featureUiSha;
+    const work = workCopy(shared.cloneMain);
 
     // Sanity: work must NOT already have the feature commit — that is the
     // whole point of this test (an unfetched remote sha).
@@ -146,34 +274,17 @@ describe("self-verify-pre-push.cjs — round 9 fail-closed integration", () => {
     const localSha = commit(work, "src/ui/bar.ts", "export const bar = 1;\n", "add bar (local, unpushed)");
 
     const stubBin = makeStubBun(0);
-    const stdin = `refs/heads/feature-local ${localSha} refs/heads/feature ${remoteSha}\n`;
+    const stdin = `refs/heads/feature-local ${localSha} refs/heads/feature-ui ${remoteSha}\n`;
     const result = runScript(work, stdin, stubBin);
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("STUB_SELF_VERIFY_INVOKED");
     expect(result.stderr).toContain("watched surface changed");
     expect(result.stderr).toContain("self-verify PASSED");
-  }, 15000);
+  });
 
   it("a remote sha that is genuinely unresolvable (even after the fetch retry) fails CLOSED using the develop merge-base, instead of skipping", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    const developSha = commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/develop"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
-    // A single-branch clone of "main" does not create an origin/develop
-    // remote-tracking ref; fetch it explicitly so the develop fallback
-    // candidate can resolve, exactly as it would on a normal (non
-    // single-branch) clone.
-    git(work, ["fetch", "--quiet", "origin", "+refs/heads/develop:refs/remotes/origin/develop"]);
+    const work = workCopy(shared.cloneWithDevelop);
 
     git(work, ["checkout", "-b", "local-branch"]);
     const localSha = commit(work, "README.md", "no watched-dir change here\n", "docs only");
@@ -191,53 +302,25 @@ describe("self-verify-pre-push.cjs — round 9 fail-closed integration", () => {
     expect(result.stderr).toContain(bogusRemoteSha);
     expect(result.stderr).toMatch(/fail(ing)? closed/i);
     expect(result.stderr).not.toContain("no UI/harness/self-qa changes detected");
-    void developSha;
-  }, 15000);
+  });
 
   it("regression guard: a real, diffable remote sha that touches nothing does NOT invoke self-verify (no new false positive)", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-
-    git(seed, ["checkout", "-b", "feature"]);
-    const remoteSha = commit(seed, "README.md", "remote-only docs change\n", "docs (feature, remote-only)");
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/feature"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
+    const remoteSha = shared.featureDocsSha;
+    const work = workCopy(shared.cloneMain);
     git(work, ["checkout", "-b", "feature-local"]);
     const localSha = commit(work, "README2.md", "local-only docs change\n", "more docs (local, unpushed)");
 
     const stubBin = makeStubBun(0);
-    const stdin = `refs/heads/feature-local ${localSha} refs/heads/feature ${remoteSha}\n`;
+    const stdin = `refs/heads/feature-local ${localSha} refs/heads/feature-docs ${remoteSha}\n`;
     const result = runScript(work, stdin, stubBin);
 
     expect(result.status).toBe(0);
     expect(result.stdout).not.toContain("STUB_SELF_VERIFY_INVOKED");
     expect(result.stderr).toContain("no UI/harness/self-qa changes detected");
-  }, 15000);
+  });
 
   it("empty stdin (manual invocation) falls back to diffing HEAD against the develop fallback base, instead of skipping unconditionally", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/develop"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
-    git(work, ["fetch", "--quiet", "origin", "+refs/heads/develop:refs/remotes/origin/develop"]);
+    const work = workCopy(shared.cloneWithDevelop);
     // A watched-dir change sitting only in the local checkout, never pushed.
     commit(work, "src/ui/local-only.ts", "export const x = 1;\n", "local watched change, no stdin will describe it");
 
@@ -248,7 +331,7 @@ describe("self-verify-pre-push.cjs — round 9 fail-closed integration", () => {
     expect(result.stdout).toContain("STUB_SELF_VERIFY_INVOKED");
     expect(result.stderr).toContain("manual invocation");
     expect(result.stderr).toContain("watched surface changed");
-  }, 15000);
+  });
 });
 
 describe("self-verify-pre-push.cjs — round 10: a hanging git fetch cannot hang the push", () => {
@@ -256,21 +339,8 @@ describe("self-verify-pre-push.cjs — round 10: a hanging git fetch cannot hang
   it.skipIf(IS_WIN)(
     "a git fetch that sleeps far longer than the configured timeout is killed, and the hook still returns quickly and fails closed",
     () => {
-      const bare = join(tmpRoot, "remote.git");
-      git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-      const seed = join(tmpRoot, "seed");
-      mkdirSync(seed, { recursive: true });
-      git(seed, ["init", "--quiet"]);
-      commit(seed, "base.txt", "v1\n", "base");
-      git(seed, ["remote", "add", "origin", bare]);
-      git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-      git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/develop"]);
-
-      const work = join(tmpRoot, "work");
-      // Fetched with the REAL git (setup only) before the hanging shim is on PATH.
-      git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
-      git(work, ["fetch", "--quiet", "origin", "+refs/heads/develop:refs/remotes/origin/develop"]);
+      // The template was cloned and fetched with the REAL git (beforeAll) before the hanging shim is on PATH.
+      const work = workCopy(shared.cloneWithDevelop);
 
       git(work, ["checkout", "-b", "local-branch"]);
       const localSha = commit(work, "README.md", "no watched-dir change here\n", "docs only");
@@ -318,22 +388,14 @@ function makeStubBunEchoingArgs(exitCode: number): string {
   return binDir;
 }
 
-describe("self-verify-pre-push.cjs — round 11: the empty-tree fallback was dead, and undiffable+no-fallback used to skip", () => {
+describe("self-verify-pre-push.cjs — round 11: the empty-tree fallback was dead, and undiffable+no-fallback used to skip", {
+  timeout: CASE_BUDGET_MS,
+}, () => {
   it("a brand-new branch with no develop/HEAD/master fetched anywhere still runs self-verify via the (now working) empty-tree diff, because it contains a watched file", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
-    // ONLY main is ever pushed — no develop, no master — so none of
-    // origin/develop, origin/HEAD, origin/master can ever resolve locally.
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
+    // ONLY main is ever fetched — and the bare HEAD names a never-pushed
+    // branch — so none of origin/develop, origin/HEAD, origin/master can
+    // ever resolve locally.
+    const work = workCopy(shared.cloneMain);
 
     // Sanity: confirm none of the fallback candidates exist locally —
     // otherwise this test would pass for the wrong reason.
@@ -354,23 +416,12 @@ describe("self-verify-pre-push.cjs — round 11: the empty-tree fallback was dea
     expect(result.stdout).toContain("STUB_SELF_VERIFY_INVOKED");
     expect(result.stderr).toContain("diffing against the empty tree instead of skipping blind");
     expect(result.stderr).toContain("watched surface changed");
-  }, 15000);
+  });
 
   it("every pushed ref's diff is undiffable AND no fallback base resolves either — self-verify still runs, failing closed with a REAL --since (round 12: never omitted)", () => {
-    const bare = join(tmpRoot, "remote.git");
-    git(tmpRoot, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(tmpRoot, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "base");
-    git(seed, ["remote", "add", "origin", bare]);
     // Same as above: only main, so the develop/HEAD/master fallback is a
     // dead end too — this is what forces the checkEverythingBase tier.
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-
-    const work = join(tmpRoot, "work");
-    git(tmpRoot, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
+    const work = workCopy(shared.cloneMain);
 
     git(work, ["checkout", "-b", "local-branch"]);
     const localSha = commit(work, "README.md", "docs only, irrelevant to the outcome\n", "docs");
@@ -395,10 +446,12 @@ describe("self-verify-pre-push.cjs — round 11: the empty-tree fallback was dea
     // WITH a real --since (the empty tree — a genuine "diff since the start"
     // value), never with --since omitted.
     expect(result.stdout).toContain(`STUB_ARGS:run src/index.ts self-verify --since ${emptyTreeSha} --max 4 --no-emit`);
-  }, 15000);
+  });
 });
 
-describe("self-verify-pre-push.cjs — round 12: self-verify's own planner must actually see a non-tip watched change", () => {
+describe("self-verify-pre-push.cjs — round 12: self-verify's own planner must actually see a non-tip watched change", {
+  timeout: CASE_BUDGET_MS,
+}, () => {
   /**
    * Builds a repo where the ui change that matters is NOT the tip commit:
    *   commit1 (root): base.txt
@@ -412,36 +465,16 @@ describe("self-verify-pre-push.cjs — round 12: self-verify's own planner must 
    * "omit --since" fallback is exactly as blind, since HEAD~1 is what
    * self-verify's CLI defaults an omitted --since to.
    */
-  function buildNonTipUiChangeRepo(root: string): { work: string; tipSha: string } {
-    const bare = join(root, "remote.git");
-    git(root, ["init", "--quiet", "--bare", bare]);
-
-    const seed = join(root, "seed");
-    mkdirSync(seed, { recursive: true });
-    git(seed, ["init", "--quiet"]);
-    commit(seed, "base.txt", "v1\n", "root commit");
-    git(seed, ["remote", "add", "origin", bare]);
-    // Only main is ever pushed — no develop/HEAD/master fallback exists,
-    // forcing both the empty-tree (no-candidate) and checkEverythingBase
-    // (undiffable, no-fallback) tiers to do the real work in these tests.
-    git(seed, ["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-
-    const work = join(root, "work");
-    git(root, ["clone", "--quiet", "--no-local", "--branch", "main", "--single-branch", bare, work]);
-
-    git(work, ["checkout", "-b", "feature-local"]);
-    commit(
-      work,
-      "src/ui/Foo.tsx",
-      '<Semantic id="model-picker" role="button">\n  <button>Open model picker</button>\n</Semantic>\n',
-      "non-tip: add a real plannable UI surface",
-    );
-    const tipSha = commit(work, "README.md", "docs only, sits on top of the ui commit\n", "tip: docs only");
-    return { work, tipSha };
+  function buildNonTipUiChangeRepo(): { work: string; tipSha: string } {
+    // Committed once in beforeAll (shared.nonTipUi) on top of a single-branch
+    // clone of main — no develop/HEAD/master fallback exists, forcing both the
+    // empty-tree (no-candidate) and checkEverythingBase (undiffable,
+    // no-fallback) tiers to do the real work in these tests.
+    return { work: workCopy(shared.nonTipUi.template), tipSha: shared.nonTipUi.tipSha };
   }
 
   it("double-failure path (undiffable ref, no fallback): the resolved --since actually surfaces the non-tip UI file to the real planner", () => {
-    const { work, tipSha } = buildNonTipUiChangeRepo(tmpRoot);
+    const { work, tipSha } = buildNonTipUiChangeRepo();
 
     const bogusRemoteSha = "f".repeat(40);
     const stubBin = makeStubBunEchoingArgs(0);
@@ -463,10 +496,10 @@ describe("self-verify-pre-push.cjs — round 12: self-verify's own planner must 
 
     const scenarios = planScenarios({ cwd: work, baseRef: sinceValue, maxScenarios: 8 });
     expect(scenarios.some((s) => s.id === "button-model-picker")).toBe(true);
-  }, 15000);
+  });
 
   it("empty-tree (no-candidate-base) path: the resolved --since also surfaces the non-tip UI file to the real planner", () => {
-    const { work, tipSha } = buildNonTipUiChangeRepo(tmpRoot);
+    const { work, tipSha } = buildNonTipUiChangeRepo();
 
     const stubBin = makeStubBunEchoingArgs(0);
     // A brand-new remote branch: remote sha is all-zero, and (per
@@ -488,5 +521,5 @@ describe("self-verify-pre-push.cjs — round 12: self-verify's own planner must 
 
     const scenarios = planScenarios({ cwd: work, baseRef: sinceValue, maxScenarios: 8 });
     expect(scenarios.some((s) => s.id === "button-model-picker")).toBe(true);
-  }, 15000);
+  });
 });
