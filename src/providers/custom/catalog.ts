@@ -14,6 +14,11 @@ export function setDiscoveredModels(name: string, ids: string[]): void {
   discoveredModels.set(name, ids);
 }
 
+/** Forget a provider's discovered ids (failed refresh, or the provider was removed). */
+export function clearDiscoveredModels(name: string): void {
+  discoveredModels.delete(name);
+}
+
 export function getDiscoveredModels(): ReadonlyMap<string, string[]> {
   return discoveredModels;
 }

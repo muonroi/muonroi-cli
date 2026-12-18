@@ -222,8 +222,8 @@ export function createToolsServer(runner: Runner = defaultRunner): McpServer {
 }
 
 export async function runToolsMcpServer(): Promise<void> {
-  const { loadCatalog } = await import("../models/registry.js");
-  await loadCatalog();
+  const { discoverThenLoadCatalog } = await import("../providers/custom/discover.js");
+  await discoverThenLoadCatalog();
   const server = createToolsServer();
   await server.connect(new StdioServerTransport());
 }

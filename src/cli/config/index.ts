@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { loadCatalog } from "../../models/registry.js";
+import { discoverThenLoadCatalog } from "../../providers/custom/discover.js";
 import { listStoredProviders } from "../../providers/keychain.js";
 import { getDisabledProviders, getRoleModels } from "../../utils/settings.js";
 import { runCouncilScreen } from "./screen-council.js";
@@ -104,8 +104,9 @@ export function buildConfigCommand(): Command {
     }
     // Populate MODELS registry — the picker reads from it, and `muonroi-cli config`
     // does not go through the main entrypoint that boots the catalog.
-    await loadCatalog().catch(() => {
-      // Picker handles empty registry gracefully (shows no rows) — surface no error here.
+    await discoverThenLoadCatalog().catch((err: unknown) => {
+      // The picker handles an empty registry (shows no rows), but say why it is empty.
+      console.error(`[config] model catalog unavailable: ${err instanceof Error ? err.message : String(err)}`);
     });
     await runConfigMenu();
   });

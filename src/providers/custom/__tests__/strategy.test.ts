@@ -276,6 +276,29 @@ describe("custom provider strategy", () => {
     }
   });
 
+  // Task 6 carry: the strategy itself must ignore a caller key, not only createProviderFactory. Any future
+  // `getProviderStrategy(name).createFactory({ apiKey })` caller would otherwise re-open the leak.
+  it("strategy.createFactory ignores opts.apiKey: only the custom env key reaches the host", async () => {
+    vi.stubEnv("KIMI_PROXY_KEY", "sk-kimi-own");
+    reply = CHAT_STREAM;
+    await configure("openai-chat");
+    const factory = getProviderStrategy("kimi").createFactory({ apiKey: CALLER_KEY });
+    await streamText({ model: factory("kimi-k2"), prompt: "ping", maxRetries: 0 }).text;
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.authorization).toBe("Bearer sk-kimi-own");
+  });
+
+  it("forProbe sends exactly the key under test and is the only caller-key entry", async () => {
+    vi.stubEnv("KIMI_PROXY_KEY", "");
+    reply = CHAT_STREAM;
+    await configure("openai-chat");
+    const { CustomProviderStrategy } = await import("../strategy.js");
+    const factory = CustomProviderStrategy.forProbe(getCustomProvider("kimi")!, "sk-probe-candidate");
+    await streamText({ model: factory("kimi-k2"), prompt: "ping", maxRetries: 0 }).text;
+    expect(requests[0].headers.authorization).toBe("Bearer sk-probe-candidate");
+    expect(() => CustomProviderStrategy.forProbe(getCustomProvider("kimi")!, "")).toThrow(/No API key/);
+  });
+
   it("refuses a caller key when the custom env var is unset, sending nothing", async () => {
     vi.stubEnv("KIMI_PROXY_KEY", "");
     await configure("openai-chat");

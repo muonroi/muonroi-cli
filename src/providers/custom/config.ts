@@ -13,7 +13,7 @@ export interface CustomProviderConfig {
   contextWindow?: Record<string, number>;
 }
 
-const PROTOCOLS: readonly string[] = ["openai-chat", "openai-responses", "anthropic"];
+export const CUSTOM_PROTOCOLS: readonly string[] = ["openai-chat", "openai-responses", "anthropic"];
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -31,14 +31,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function validate(name: string, raw: unknown, usedEnvs: ReadonlySet<string>): CustomProviderConfig | string {
+/**
+ * Validate one `customProviders` entry. Returns the normalized config, or the reason it is refused.
+ * `usedEnvs` holds the lowercased `apiKeyEnv` of the entries already accepted.
+ */
+export function validateCustomProvider(
+  name: string,
+  raw: unknown,
+  usedEnvs: ReadonlySet<string>,
+): CustomProviderConfig | string {
   if (!NAME_RE.test(name)) return "name must match /^[a-z0-9][a-z0-9-]{0,31}$/ (lowercase, no '/')";
   if ((ALL_PROVIDER_IDS as readonly string[]).includes(name)) return "name collides with a built-in provider";
   if (!isRecord(raw)) return "entry must be an object";
 
   const { protocol, baseURL, apiKeyEnv, models, contextWindow } = raw;
-  if (typeof protocol !== "string" || !PROTOCOLS.includes(protocol)) {
-    return `protocol must be one of ${PROTOCOLS.join(", ")}`;
+  if (typeof protocol !== "string" || !CUSTOM_PROTOCOLS.includes(protocol)) {
+    return `protocol must be one of ${CUSTOM_PROTOCOLS.join(", ")}`;
   }
   if (typeof baseURL !== "string") return "baseURL must be an http(s) URL";
   let url: URL;
@@ -100,7 +108,7 @@ export function getCustomProviders(settings?: UserSettings): CustomProviderConfi
   const out: CustomProviderConfig[] = [];
   const usedEnvs = new Set<string>();
   for (const [name, entry] of Object.entries(raw)) {
-    const result = validate(name, entry, usedEnvs);
+    const result = validateCustomProvider(name, entry, usedEnvs);
     if (typeof result === "string") warnOnce(name, result);
     else {
       usedEnvs.add(result.apiKeyEnv.toLowerCase());

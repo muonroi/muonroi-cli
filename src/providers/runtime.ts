@@ -92,6 +92,11 @@ export function hasProviderFactory(id: ProviderId): boolean {
   return providerFactoryRegistry.has(id);
 }
 
+/** Forget a provider's factory (a custom provider was removed): its models must stop resolving to it. */
+export function dropProviderFactory(id: ProviderId | string): boolean {
+  return providerFactoryRegistry.delete(id as ProviderId);
+}
+
 /** The providers that have a factory this session. */
 export function registeredProviderIds(): ProviderId[] {
   return [...providerFactoryRegistry.keys()];

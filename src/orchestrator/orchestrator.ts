@@ -34,6 +34,7 @@ import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
 import { isOAuthCapableProvider } from "../providers/auth/oauth-capable.js";
 import { getProviderCapabilities, minimalReasoningProviderOptions } from "../providers/capabilities.js";
 import { hasUnknownPrice } from "../providers/custom/catalog.js";
+import { getCustomProvider } from "../providers/custom/config.js";
 import { apiBaseFor, isProviderDefaultApiBase } from "../providers/endpoints.js";
 import { loadKeyForProvider, providerHasSubscriptionLogin } from "../providers/keychain.js";
 import {
@@ -6762,6 +6763,16 @@ export class Agent {
         throw new Error(
           `API key required. The ${this.providerId} subscription login could not be loaded (its token file is unreadable or expired); ` +
             `run \`muonroi-cli keys login ${this.providerId}\` to sign in again, or add an API key.`,
+        );
+      }
+      // A custom provider's key lives only in its own variable; /providers K stores official keys.
+      const custom = (ALL_PROVIDER_IDS as readonly string[]).includes(this.providerId)
+        ? undefined
+        : getCustomProvider(this.providerId);
+      if (custom) {
+        throw new Error(
+          `API key required. Custom provider '${custom.name}' reads its key from the ${custom.apiKeyEnv} environment variable, ` +
+            `which is not set; press K on its row in /providers, or set the variable (e.g. in ~/.muonroi-cli/.env).`,
         );
       }
       throw new Error("API key required. Add an API key to continue.");

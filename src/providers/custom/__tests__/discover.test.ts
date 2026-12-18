@@ -1,9 +1,9 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDiscoveredModels } from "../catalog.js";
+import { getDiscoveredModels, setDiscoveredModels } from "../catalog.js";
 import type { CustomProviderConfig } from "../config.js";
-import { discoverAllCustomModels, discoverModels } from "../discover.js";
+import { discoverAllCustomModels, discoverModels, listModelsWithKey } from "../discover.js";
 
 interface Seen {
   url: string;
@@ -152,5 +152,41 @@ describe("discoverAllCustomModels", () => {
     expect(warns).toHaveLength(1);
     expect(warns[0]).toContain("disc-bad");
     expect(warns[0]).toContain("500");
+  });
+});
+
+describe("discoverAllCustomModels refresh hygiene (Task 6 carries)", () => {
+  it("a failed refresh drops the ids of the previous success instead of keeping them silently", async () => {
+    setDiscoveredModels("disc-stale", ["old-model"]);
+    handler = (_req, res) => {
+      res.statusCode = 503;
+      res.end("down");
+    };
+    await discoverAllCustomModels([cfg({ name: "disc-stale" })]);
+    expect(getDiscoveredModels().has("disc-stale")).toBe(false);
+    const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(warns.join("\n")).toMatch(/disc-stale.*hidden until discovery succeeds/);
+  });
+
+  it("passes the logged failure reason through secret redaction", async () => {
+    // A gateway that echoes the key in its error body is exactly what a raw console.warn would leak.
+    vi.stubEnv("DISC_TEST_KEY", "custom-secret-value-123456");
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new Error("upstream said: bad key custom-secret-value-123456 (Bearer abcdefghijklmnopqrstuvwxyz)"),
+    );
+    await discoverAllCustomModels([cfg({ name: "disc-leak" })]);
+    const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join("\n");
+    expect(warns).toContain("disc-leak");
+    expect(warns).not.toContain("custom-secret-value-123456");
+    expect(warns).not.toContain("abcdefghijklmnopqrstuvwxyz");
+  });
+});
+
+describe("listModelsWithKey", () => {
+  it("uses the given key, not the env var (the /provider add probe runs before the key is stored)", async () => {
+    vi.stubEnv("DISC_TEST_KEY", "");
+    const r = await listModelsWithKey(cfg(), "sk-candidate");
+    expect(r).toEqual({ ok: true, ids: ["a", "b"] });
+    expect(seen[0]?.headers.authorization).toBe("Bearer sk-candidate");
   });
 });

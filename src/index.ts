@@ -36,7 +36,7 @@ import {
   renderHeadlessPrelude,
 } from "./headless/output";
 import { executeEventHooks } from "./hooks/index.js";
-import { loadCatalog, normalizeModelId } from "./models/registry.js";
+import { normalizeModelId } from "./models/registry.js";
 // Plan 00-07: boot-order modules — AbortContext + PendingCallsLog (TUI-01, TUI-03, TUI-04).
 import { createAbortContext } from "./orchestrator/abort.js";
 import {
@@ -823,9 +823,8 @@ function exitBootError(error: unknown): never {
 async function loadMainCatalog(): Promise<void> {
   // Custom providers declared with `models: "discover"` need their rows before the catalog is built.
   // Never throws: a failing provider only logs a warning and contributes no rows.
-  const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
-  await discoverAllCustomModels();
-  await loadCatalog();
+  const { discoverThenLoadCatalog } = await import("./providers/custom/discover.js");
+  await discoverThenLoadCatalog();
   try {
     const { migrateLegacyKeysToEnv } = await import("./providers/keychain.js");
     await migrateLegacyKeysToEnv();
@@ -1516,9 +1515,8 @@ program
   .command("models")
   .description("List available models")
   .action(async () => {
-    const { discoverAllCustomModels } = await import("./providers/custom/discover.js");
-    await discoverAllCustomModels();
-    await loadCatalog().catch(exitBootError);
+    const { discoverThenLoadCatalog } = await import("./providers/custom/discover.js");
+    await discoverThenLoadCatalog().catch(exitBootError);
     const { MODELS } = await import("./models/registry.js");
     for (const m of MODELS) {
       const tags = [

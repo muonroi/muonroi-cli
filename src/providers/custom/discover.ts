@@ -1,5 +1,7 @@
+import { redactSecrets } from "../../utils/logger.js";
+import { redactor } from "../../utils/redactor.js";
 import { loadEnvFileIntoProcess } from "../env-store.js";
-import { setDiscoveredModels } from "./catalog.js";
+import { clearDiscoveredModels, setDiscoveredModels } from "./catalog.js";
 import { type CustomProviderConfig, getCustomProviders } from "./config.js";
 import { loadKeyForCustomProvider } from "./keys.js";
 import { refuseRedirects } from "./no-redirect-fetch.js";
@@ -47,18 +49,31 @@ function describeFetchError(err: unknown): string {
 }
 
 /**
- * Ask a custom provider's `/models` endpoint which models it serves. Never throws: every failure
- * (missing key, network, timeout, HTTP status, bad JSON, no ids) is returned as `{ ok: false }`.
+ * Ask a custom provider's `/models` endpoint which models it serves, with the key from its env var.
+ * Never throws: every failure (missing key, network, timeout, HTTP status, bad JSON, no ids) is
+ * returned as `{ ok: false }`.
  */
 export async function discoverModels(cfg: CustomProviderConfig, opts: DiscoverOptions = {}): Promise<DiscoverResult> {
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const doFetch = refuseRedirects(opts.fetchImpl);
   let key: string;
   try {
     key = loadKeyForCustomProvider(cfg);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
+  return listModelsWithKey(cfg, key, opts);
+}
+
+/**
+ * `GET <baseURL>/models` with an explicit key. Only for the `/provider add` probe, which tests a key
+ * that is not stored yet; everything else goes through {@link discoverModels}. Never throws.
+ */
+export async function listModelsWithKey(
+  cfg: CustomProviderConfig,
+  key: string,
+  opts: DiscoverOptions = {},
+): Promise<DiscoverResult> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const doFetch = refuseRedirects(opts.fetchImpl);
   const url = modelsUrl(cfg.baseURL);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -86,10 +101,16 @@ export async function discoverModels(cfg: CustomProviderConfig, opts: DiscoverOp
   }
 }
 
+/** A failure reason is endpoint-controlled text: scrub known key shapes and every enrolled secret before printing. */
+export function redactReason(reason: string): string {
+  return redactSecrets(redactor.redact(reason));
+}
+
 /**
  * Discover models for every `models: "discover"` provider, in parallel, and store the results for
  * `loadCatalog()`. A failing provider logs ONE warning and contributes no rows; this never throws.
- * Memory only: nothing is cached on disk.
+ * A failure also drops the ids of an earlier success: a refresh that cannot reach the endpoint must not
+ * keep serving a model list nobody can vouch for. Memory only: nothing is cached on disk.
  */
 export async function discoverAllCustomModels(
   providers: readonly CustomProviderConfig[] = getCustomProviders(),
@@ -102,8 +123,25 @@ export async function discoverAllCustomModels(
   await Promise.all(
     targets.map(async (p) => {
       const result = await discoverModels(p, opts);
-      if (result.ok) setDiscoveredModels(p.name, result.ids);
-      else console.warn(`[custom-providers] model discovery failed for "${p.name}": ${result.reason}`);
+      if (result.ok) {
+        setDiscoveredModels(p.name, result.ids);
+        return;
+      }
+      clearDiscoveredModels(p.name);
+      console.warn(
+        `[custom-providers] model discovery failed for "${p.name}": ${redactReason(result.reason)}; ` +
+          "its models are hidden until discovery succeeds",
+      );
     }),
   );
+}
+
+/**
+ * The one way an entry point loads the model catalog: discover `models: "discover"` providers first,
+ * then build the catalog. `loadCatalog()` alone would leave those providers with no rows.
+ */
+export async function discoverThenLoadCatalog(): Promise<void> {
+  await discoverAllCustomModels();
+  const { loadCatalog } = await import("../../models/registry.js");
+  await loadCatalog();
 }

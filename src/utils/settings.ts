@@ -662,13 +662,28 @@ export function loadUserSettings(): UserSettings {
   return readJson<UserSettings>(getUserSettingsPath()) || {};
 }
 
+/**
+ * `normalizeModelId` resolves a custom id only once its provider is on disk (it reads live settings).
+ * A `<name>/<model>` whose `<name>` is in the customProviders being written must be kept verbatim, or
+ * the gateway-prefix fallback rewrites `kimi/gpt-x` to an official `gpt-x`.
+ */
+function normalizeDefaultModel(id: string, customProviders: UserSettings["customProviders"]): string {
+  const slash = id.indexOf("/");
+  if (slash > 0 && customProviders && Object.hasOwn(customProviders, id.slice(0, slash))) return id;
+  return normalizeModelId(id);
+}
+
 export function saveUserSettings(partial: Partial<UserSettings>): void {
   const current = loadUserSettings();
   const next: UserSettings = {
     ...current,
     ...partial,
     ...(partial.apiKey !== undefined ? { apiKey: partial.apiKey } : {}),
-    ...(partial.defaultModel !== undefined ? { defaultModel: normalizeModelId(partial.defaultModel) } : {}),
+    ...(partial.defaultModel !== undefined
+      ? {
+          defaultModel: normalizeDefaultModel(partial.defaultModel, partial.customProviders ?? current.customProviders),
+        }
+      : {}),
     ...(partial.reasoningEffortByModel !== undefined
       ? {
           reasoningEffortByModel: Object.fromEntries(

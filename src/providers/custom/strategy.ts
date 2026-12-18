@@ -26,45 +26,23 @@ export class CustomProviderStrategy extends BaseProviderStrategy {
     this.capabilities = getProviderCapabilities(cfg.name);
   }
 
+  /**
+   * The runtime factory. `opts.apiKey` is deliberately IGNORED: the key comes only from `cfg.apiKeyEnv`, so no
+   * caller of `getProviderStrategy(name).createFactory(...)` can hand an official key to a third-party host.
+   * Resolve the key BEFORE building any SDK client: @ai-sdk/openai and @ai-sdk/anthropic fall back to
+   * OPENAI_API_KEY / ANTHROPIC_API_KEY when given `apiKey: undefined`.
+   */
   createFactory(opts: CreateFactoryOpts): ProviderFactory {
-    // `opts.apiKey` is for an explicit caller only (the `/provider add` probe). The runtime never passes one: see
-    // createProviderFactory. Resolve the key BEFORE building any SDK client: @ai-sdk/openai and @ai-sdk/anthropic fall back to
-    // OPENAI_API_KEY / ANTHROPIC_API_KEY when given `apiKey: undefined`, which would ship an official key
-    // to a third-party host.
-    const apiKey = opts.apiKey || loadKeyForCustomProvider(this.cfg);
-    const { baseURL, protocol, name } = this.cfg;
-    const headers = opts.headers;
-    // Never follow a redirect: it would forward the custom key to whatever host the gateway names.
-    const fetch = refuseRedirects();
+    return buildCustomFactory(this.cfg, loadKeyForCustomProvider(this.cfg), opts.headers);
+  }
 
-    if (protocol === "anthropic") {
-      // The Anthropic SDK appends /messages only; the configured baseURL must carry its own /v1.
-      const p = createAnthropic({ apiKey, baseURL, headers, fetch });
-      const factory: ProviderFactory = (modelId: string) => p(modelId);
-      return factory;
-    }
-
-    if (protocol === "openai-responses") {
-      // No `defaultProviderOptions { store: true }`: that is an OpenAI-dashboard policy, not for a third-party host.
-      const p = createOpenAI({ apiKey, baseURL, headers, fetch });
-      const factory: ProviderFactory = (modelId: string) => p.responses(modelId);
-      factory.responses = (modelId: string) => p.responses(modelId);
-      return factory;
-    }
-
-    const p = createOpenAICompatible({
-      name,
-      baseURL,
-      apiKey,
-      headers,
-      fetch,
-      // Ask for the usage chunk so custom-provider spend is metered like any other.
-      includeUsage: true,
-      // Most gateways understand response_format json_object but not json_schema.
-      supportsStructuredOutputs: false,
-    });
-    const factory: ProviderFactory = (modelId: string) => p(modelId);
-    return factory;
+  /**
+   * A factory for the `/provider add` probe, built with the key being tested (it is not stored yet).
+   * Never registered in the provider-factory registry. The only entry point that accepts a caller key.
+   */
+  static forProbe(cfg: CustomProviderConfig, apiKey: string): ProviderFactory {
+    if (!apiKey) throw new Error(`No API key given to probe custom provider '${cfg.name}'`);
+    return buildCustomFactory(cfg, apiKey, undefined);
   }
 
   /**
@@ -86,4 +64,44 @@ export class CustomProviderStrategy extends BaseProviderStrategy {
       unsupportedParams: factory.unsupportedParams,
     };
   }
+}
+
+/** Build the SDK client for `cfg` with an already-resolved key. One function, three wire protocols. */
+function buildCustomFactory(
+  cfg: CustomProviderConfig,
+  apiKey: string,
+  headers: Record<string, string> | undefined,
+): ProviderFactory {
+  const { baseURL, protocol, name } = cfg;
+  // Never follow a redirect: it would forward the custom key to whatever host the gateway names.
+  const fetch = refuseRedirects();
+
+  if (protocol === "anthropic") {
+    // The Anthropic SDK appends /messages only; the configured baseURL must carry its own /v1.
+    const p = createAnthropic({ apiKey, baseURL, headers, fetch });
+    const factory: ProviderFactory = (modelId: string) => p(modelId);
+    return factory;
+  }
+
+  if (protocol === "openai-responses") {
+    // No `defaultProviderOptions { store: true }`: that is an OpenAI-dashboard policy, not for a third-party host.
+    const p = createOpenAI({ apiKey, baseURL, headers, fetch });
+    const factory: ProviderFactory = (modelId: string) => p.responses(modelId);
+    factory.responses = (modelId: string) => p.responses(modelId);
+    return factory;
+  }
+
+  const p = createOpenAICompatible({
+    name,
+    baseURL,
+    apiKey,
+    headers,
+    fetch,
+    // Ask for the usage chunk so custom-provider spend is metered like any other.
+    includeUsage: true,
+    // Most gateways understand response_format json_object but not json_schema.
+    supportsStructuredOutputs: false,
+  });
+  const factory: ProviderFactory = (modelId: string) => p(modelId);
+  return factory;
 }
