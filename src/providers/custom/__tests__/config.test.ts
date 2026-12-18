@@ -55,7 +55,7 @@ describe("custom provider config", () => {
       }),
     );
     expect(out.map((p) => p.name)).toEqual(["fine"]);
-    const warned = warn.mock.calls.map((c) => String(c[0])).join("\n");
+    const warned = warn.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
     expect(warned).toMatch(/"creds": baseURL must not carry a user name or password/);
     expect(warned).toMatch(/"bare": baseURL must not carry a user name or password/);
     expect(warned).toMatch(/"query": baseURL must not carry a query string/);
@@ -71,7 +71,7 @@ describe("custom provider config", () => {
       }),
     );
     expect(out.map((p) => p.name)).toEqual(["claudev1"]);
-    expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/"claudeish": .*must end with \/v1/);
+    expect(warn.mock.calls.map((c: unknown[]) => String(c[0])).join("\n")).toMatch(/"claudeish": .*must end with \/v1/);
   });
 
   it("accepts models: 'discover' and the other protocols", () => {
