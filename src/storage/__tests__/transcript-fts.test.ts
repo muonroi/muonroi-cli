@@ -21,6 +21,7 @@ describe("FTS5 transcript integration", () => {
   let tmpDir: string;
   let originalHome: string | undefined;
   let originalUserProfile: string | undefined;
+  let originalCliHome: string | undefined;
 
   beforeEach(() => {
     // Reset DB singleton if it exists
@@ -32,6 +33,10 @@ describe("FTS5 transcript integration", () => {
     originalUserProfile = process.env.USERPROFILE;
     process.env.HOME = tmpDir;
     process.env.USERPROFILE = tmpDir;
+    // The shared setup pins MUONROI_CLI_HOME once per process and db.ts prefers it over
+    // HOME, so it must follow the per-test dir or every test shares one DB file.
+    originalCliHome = process.env.MUONROI_CLI_HOME;
+    process.env.MUONROI_CLI_HOME = path.join(tmpDir, ".muonroi-cli");
   });
 
   afterEach(() => {
@@ -41,6 +46,8 @@ describe("FTS5 transcript integration", () => {
     else delete process.env.HOME;
     if (originalUserProfile !== undefined) process.env.USERPROFILE = originalUserProfile;
     else delete process.env.USERPROFILE;
+    if (originalCliHome !== undefined) process.env.MUONROI_CLI_HOME = originalCliHome;
+    else delete process.env.MUONROI_CLI_HOME;
 
     // Clean up temp dir
     bestEffortRemoveSync(tmpDir, "src/storage/__tests__/transcript-fts.test.ts");
@@ -130,12 +137,14 @@ describe("FTS5 transcript integration", () => {
       tool_output: JSON.stringify({ success: true, files: ["migrations.ts"] }),
     });
 
-    // 4. Test deduplication / upsert
+    // 4. Test deduplication. The write-ahead insert is INSERT OR IGNORE and, since
+    // 3bc33784, reports a seq that is already taken as `false` instead of
+    // re-indexing it: the row (and its FTS entry) belongs to the first writer.
     const userMessage2: ModelMessage = {
       role: "user",
       content: "Initial query text",
     };
-    persistMessageWriteAhead("s1", 4, "user", JSON.stringify(userMessage2));
+    expect(persistMessageWriteAhead("s1", 4, "user", JSON.stringify(userMessage2))).toBe(true);
 
     rows = db
       .prepare("SELECT * FROM session_history_fts WHERE session_id = 's1' AND seq = 4")
@@ -143,18 +152,18 @@ describe("FTS5 transcript integration", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].content).toBe("Initial query text");
 
-    // Now upsert/override FTS by calling persistMessageWriteAhead again with the same sequence but different text
+    // Same seq, different text: ignored, not an overwrite.
     const userMessage2Final: ModelMessage = {
       role: "user",
       content: "Final query text",
     };
-    persistMessageWriteAhead("s1", 4, "user", JSON.stringify(userMessage2Final));
+    expect(persistMessageWriteAhead("s1", 4, "user", JSON.stringify(userMessage2Final))).toBe(false);
 
     rows = db
       .prepare("SELECT * FROM session_history_fts WHERE session_id = 's1' AND seq = 4")
       .all() as unknown as FtsRow[];
     expect(rows).toHaveLength(1); // Verify deduplication (still exactly 1 row)
-    expect(rows[0].content).toBe("Final query text"); // Verify content updated successfully
+    expect(rows[0].content).toBe("Initial query text"); // The first writer's row is left untouched
 
     // 5. Test cascading delete trigger
     db.exec("DELETE FROM sessions WHERE id = 's1'");

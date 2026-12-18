@@ -34,6 +34,7 @@
     "ci:local": "rm -rf /tmp/flow /tmp/muonroi-* /tmp/sprint-runner-* 2>/dev/null; bun install --frozen-lockfile && bun --filter @muonroi/agent-harness-core build && bunx tsc --noEmit && bunx vitest run && DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null GNOME_KEYRING_CONTROL= bunx vitest -c vitest.harness.config.ts run tests/harness/",
     "test": "bunx vitest run",
     "test:watch": "bunx vitest",
+    "test:bun": "bun test src/ee/__tests__/export-transcripts.test.ts src/storage/__tests__/transcript-fts.test.ts",
     "test:harness": "bunx vitest -c vitest.harness.config.ts run tests/harness/",
     "test:harness:strict": "MUONROI_HARNESS_RETRY=0 bunx vitest -c vitest.harness.config.ts run tests/harness/",
     "test:core": "bunx vitest run packages/agent-harness-core/__tests__/",

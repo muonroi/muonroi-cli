@@ -44,6 +44,7 @@ const WORKSPACE_ID = "ws-export-transcripts-test";
 let tmpHome = "";
 let origUserProfile: string | undefined;
 let origHome: string | undefined;
+let origCliHome: string | undefined;
 
 function cleanDb() {
   if (tmpHome) {
@@ -119,8 +120,12 @@ beforeEach(() => {
   writeFileSync(join(experienceDir, "config.json"), JSON.stringify({}), "utf-8");
   origUserProfile = process.env.USERPROFILE;
   origHome = process.env.HOME;
+  origCliHome = process.env.MUONROI_CLI_HOME;
   process.env.USERPROFILE = tmpHome;
   process.env.HOME = tmpHome;
+  // The shared setup pins MUONROI_CLI_HOME once per process, and db.ts prefers it over
+  // HOME — so it must follow the per-test dir or every test shares one DB file.
+  process.env.MUONROI_CLI_HOME = muonroiDir;
 });
 
 afterEach(() => {
@@ -132,6 +137,8 @@ afterEach(() => {
   else delete process.env.USERPROFILE;
   if (origHome !== undefined) process.env.HOME = origHome;
   else delete process.env.HOME;
+  if (origCliHome !== undefined) process.env.MUONROI_CLI_HOME = origCliHome;
+  else delete process.env.MUONROI_CLI_HOME;
 });
 
 // ── tests ────────────────────────────────────────────────────────────

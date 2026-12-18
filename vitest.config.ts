@@ -66,11 +66,11 @@ export default defineConfig({
       // SQLite driver from `typeof Bun` (src/storage/db.ts:43), so only a Bun
       // runtime exercises `BunSqliteDatabase` — the adapter the product ships on.
       // A vitest worker is Node (`typeof Bun === "undefined"`) and would silently
-      // test `BetterSqlite3Database` instead. Run with: `bun test
-      // src/ee/__tests__/export-transcripts.test.ts`.
+      // test `BetterSqlite3Database` instead. Run with: `bun run test:bun`
+      // (also runs in CI, ci-matrix.yml).
       "src/ee/__tests__/export-transcripts.test.ts",
       // transcript-fts.test.ts requires bun:sqlite (better-sqlite3 native build unavailable under vitest/node).
-      // Run with: `bun test src/storage/__tests__/transcript-fts.test.ts`.
+      // Run with: `bun run test:bun`.
       "src/storage/__tests__/transcript-fts.test.ts",
     ],
     setupFiles: ["src/__test-stubs__/vitest-setup.ts"],

@@ -60,6 +60,8 @@ jobs:
         run: bun run lint:silent-catch
       - name: Test
         run: bunx vitest run
+      - name: Test (Bun-native)
+        run: bun run test:bun
       - name: Boot smoke (headless)
         shell: bash
         run: |
