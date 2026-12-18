@@ -82,10 +82,12 @@ beforeEach(async () => {
     () => "owner",
   );
 });
+// rmSync is bounded (maxRetries) and synchronous, so a timeout here is reported only after it
+// returned. Under full CPU saturation it took 1.2-1.7 s (vs ~15 ms idle) and once >10 s.
 afterEach(() => {
   vi.unstubAllEnvs();
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-});
+}, 60_000);
 async function review(evidence: boolean | "static" = true): Promise<DelegationAcceptanceInput> {
   const target = read("implementation");
   const started = await manager.startTask(
@@ -442,7 +444,12 @@ describe("independent version-bound acceptance", () => {
     expect(await manager.read(input.jobId)).toContain("Acceptance: stale-source");
   });
 });
-describe("source snapshot coverage", () => {
+// Every test here is a chain of sequential Git process spawns (sourceFingerprint alone runs
+// 8 per call; the sparse it.each runs ~36 in total). On Windows a spawn costs ~65 ms idle but
+// ~1.7 s once every logical CPU is busy (measured with N busy processes, N = CPU count): the
+// sparse pair then needs ~70 s and timed out at the 30 s default with nothing hung. The budget
+// covers that saturated cost; each Git call stays bounded by review-evidence.ts deadlines.
+describe("source snapshot coverage", { timeout: 180_000 }, () => {
   it("hashes tracked dist files and nonignored untracked tests", async () => {
     execFileSync("git", ["init", cwd], { stdio: "ignore" });
     fs.mkdirSync(path.join(cwd, "dist"));
@@ -524,7 +531,7 @@ describe("source snapshot coverage", () => {
     expect(first).toHaveLength(64);
     fs.writeFileSync(path.join(cwd, "value.cjs"), "large checkout dirty change");
     expect(await sourceFingerprint(cwd)).not.toBe(first);
-  }, 60000);
+  });
   it("fails closed when Git hides working changes with assume-unchanged flags", async () => {
     execFileSync("git", ["init", cwd], { stdio: "ignore" });
     execFileSync("git", ["-C", cwd, "add", "value.cjs"]);
