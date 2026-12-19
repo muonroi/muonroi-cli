@@ -397,14 +397,6 @@ import {
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "./turn-progress.js";
 
 /**
- * Session-scoped cache for [EE Session Guidance] dedup. Maps sessionId to the
- * sha256 prefix of the last-injected guidance content. Prevents the same block
- * from being re-injected on every turn — once the model has seen a set of
- * guidance entries it stays informed until new entries arrive.
- */
-const _injectedGuidanceSha = new Map<string, string>();
-
-/**
  * MessageProcessor — extracted streaming turn loop.
  *
  * Lifecycle:
