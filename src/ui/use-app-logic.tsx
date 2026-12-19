@@ -62,10 +62,8 @@ import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
 import { pageWorkerApprovalPreview } from "./modals/wallet-picker-modal.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
-import { buildAdoptExistingContinuationPrompt, buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
-import { continueAsCouncil } from "../scaffold/continue-as-council.js";
+import { buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
 import { initNewProject } from "../scaffold/init-new.js";
-import { detectExistingProjectRecipe, pointToExisting } from "../scaffold/point-to-existing.js";
 import { statusBarStore, wireStatusBar } from "../state/status-bar-store.js";
 import {
   appendCompaction,
@@ -137,23 +135,22 @@ import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/upda
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows, SUBAGENT_EDITOR_FIELDS } from "./agents-modal";
+import { handleHaltCardKey } from "./app-logic/keys/halt-card.js";
 import { handleInitNewFormKey } from "./app-logic/keys/init-new.js";
 import { PASS } from "./app-logic/keys/pass.js";
+import { handlePointToExistingKey } from "./app-logic/keys/point-to-existing.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
 import { upsertPhase } from "./components/council-phase-timeline.js";
 import { type CouncilCardState, initialCardState, reduceCardKey } from "./components/council-question-card.js";
 import { cycleRoundSelection } from "./components/council-rail-rounds.js";
 import { reapStatuses, upsertStatus } from "./components/council-status-list.js";
-import { type InitNewFormState, initialInitNewFormState } from "./components/init-new-form-card.js";
+import type { InitNewFormState } from "./components/init-new-form-card.js";
 import { findLastCollapsibleIndex } from "./components/message-view.js";
 import { type AgentActivity, collectAgentActivities, orderForJobsView } from "./utils/agent-activities.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
 import { reconcileTranscript } from "./utils/local-entries.js";
-import {
-  initialPointToExistingFormState,
-  type PointToExistingFormState,
-} from "./components/point-to-existing-form-card.js";
+import type { PointToExistingFormState } from "./components/point-to-existing-form-card.js";
 import { useRolePalette } from "./components/role-palette.js";
 import type { ToastLevel } from "./components/Toast.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
@@ -6484,8 +6481,22 @@ export function useAppLogic(props: AppLogicProps) {
       // Bindings the extracted key handlers (app-logic/keys/*) read. Built inside the memoized callback so
       // they are exactly the closures this render captured — the deps array below still decides staleness.
       const ctx = {
+        activeHaltCard,
+        agent,
+        haltSelectedIndexRef,
+        handleCommand,
+        interruptActiveRun,
+        lastIdealIdeaRef,
+        originalIdealPromptRef,
+        pointToExistingForm,
+        processMessageRef,
         runScaffoldAttempt,
+        sessionId,
+        setActiveHaltCard,
+        setCouncilProgress,
+        setHaltSelectedIndex,
         setInitNewForm,
+        setPointToExistingForm,
       };
       // The approval card is read from its live ref, never the closure: an
       // approve/deny must follow the row the user is on (see live-state.ts).
@@ -6762,207 +6773,9 @@ export function useAppLogic(props: AppLogicProps) {
         key.stopPropagation();
       }
 
-      // Point-to-existing form intercepts all input while it owns the keyboard.
-      if (pointToExistingForm && modalOwnsKeyboard(modalOwnerNow, "point-to-existing-form")) {
-        if (pointToExistingForm.step === "input") {
-          if (isEscapeKey(key)) {
-            setPointToExistingForm(null);
-            return;
-          }
-          if (key.name === "return") {
-            const rawPath = pointToExistingForm.pathInput.trim();
-            if (!rawPath) {
-              setPointToExistingForm((s) => (s ? { ...s, errorMessage: "Path cannot be empty." } : s));
-              return;
-            }
-            setPointToExistingForm((s) => (s ? { ...s, step: "loading", errorMessage: null } : s));
-            pointToExisting({
-              path: rawPath,
-              detectVerifyRecipe: async (cwd) => {
-                // Filesystem recipe detection for the pointed-to project. The
-                // orchestrator's LLM verify-detect runs against the SESSION cwd (via
-                // this.bash.getCwd()), not this arbitrary path, so a pure-fs inference
-                // is the correct detector here (see detectExistingProjectRecipe).
-                // Previously stubbed to `return null` while the seam was deferred,
-                // which left this recovery option permanently inert.
-                try {
-                  return detectExistingProjectRecipe(cwd);
-                } catch (err) {
-                  console.error(`[point-to-existing] recipe detection failed for ${cwd}: ${(err as Error)?.message}`);
-                  return null;
-                }
-              },
-            })
-              .then((result) => {
-                if (result.ok) {
-                  const adoptedDir = result.absolutePath;
-                  setPointToExistingForm((s) =>
-                    s ? { ...s, step: "done", resultPath: adoptedDir, errorMessage: null } : s,
-                  );
-                  // Re-enter the /ideal loop in the adopted project so the halted
-                  // run actually continues (mirrors the init_new resume seam:
-                  // switch the agent cwd, then re-dispatch the original request as a
-                  // fresh turn). Without this the card only reported "done" and the
-                  // run stayed halted. Deferred to setTimeout so the "done" frame
-                  // paints before the continuation turn takes over input.
-                  const originalPrompt = originalIdealPromptRef.current;
-                  if (originalPrompt) {
-                    setTimeout(() => {
-                      try {
-                        agent.setCwd(adoptedDir);
-                      } catch (err) {
-                        console.error(`[point-to-existing] setCwd(${adoptedDir}) failed: ${(err as Error)?.message}`);
-                      }
-                      logUIInteraction(sessionId, {
-                        subtype: "point_to_existing_resume",
-                        data: { projectDir: adoptedDir, originalPrompt },
-                      });
-                      originalIdealPromptRef.current = null;
-                      setPointToExistingForm(null);
-                      void processMessageRef.current(
-                        buildAdoptExistingContinuationPrompt({ originalPrompt, projectDir: adoptedDir }),
-                        "(resuming /ideal in existing project)",
-                      );
-                    }, 500);
-                  }
-                } else if (result.reason === "not_a_dir") {
-                  setPointToExistingForm((s) =>
-                    s ? { ...s, step: "input", errorMessage: "Path does not exist or is not a directory." } : s,
-                  );
-                } else {
-                  // no_recipe
-                  setPointToExistingForm((s) =>
-                    s
-                      ? {
-                          ...s,
-                          step: "error",
-                          errorMessage:
-                            "No verify recipe found at " +
-                            result.absolutePath +
-                            ". Try a different directory or pick 'Init new' instead.",
-                        }
-                      : s,
-                  );
-                }
-              })
-              .catch((err) => {
-                const msg = err instanceof Error ? err.message : String(err);
-                setPointToExistingForm((s) => (s ? { ...s, step: "error", errorMessage: msg } : s));
-              });
-            return;
-          }
-          if (key.name === "backspace" || key.name === "delete") {
-            setPointToExistingForm((s) => (s ? { ...s, pathInput: s.pathInput.slice(0, -1), errorMessage: null } : s));
-            return;
-          }
-          if (key.sequence && !key.ctrl && !key.meta && key.sequence.length === 1) {
-            setPointToExistingForm((s) =>
-              s ? { ...s, pathInput: s.pathInput + key.sequence, errorMessage: null } : s,
-            );
-            return;
-          }
-          return;
-        }
-        // done / error — any key dismisses. loading ignores keys.
-        if (pointToExistingForm.step === "done" || pointToExistingForm.step === "error") {
-          setPointToExistingForm(null);
-          return;
-        }
-        return;
-      }
+      if (handlePointToExistingKey(key, ctx, modalOwnerNow) !== PASS) return;
       if (handleInitNewFormKey(key, ctx, initNewFormNow, modalOwnerNow) !== PASS) return;
-      // Halt recovery card intercepts all input until dismissed.
-      if (activeHaltCard && modalOwnsKeyboard(modalOwnerNow, "ideal-halt-card")) {
-        if (isEscapeKey(key)) {
-          setActiveHaltCard(null);
-          setHaltSelectedIndex(0);
-          return;
-        }
-        if (key.name === "up") {
-          setHaltSelectedIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setHaltSelectedIndex((i) => Math.min(activeHaltCard.recovery_options.length - 1, i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          // `deriveHaltRecommendation` returns -1 when every offered option is
-          // destructive: nothing is pre-selected, so Enter must not stand in for
-          // a choice the user never made. ↑/↓ moves onto the list first.
-          const haltIndexNow = haltSelectedIndexRef.current;
-          if (haltIndexNow < 0) return;
-          const chosen = activeHaltCard.recovery_options[haltIndexNow];
-          if (chosen) {
-            logUIInteraction(agent.getSessionId() ?? undefined, {
-              subtype: "halt_card_answered",
-              data: { chosenId: chosen.id, chosenLabel: chosen.label, index: haltIndexNow },
-            });
-            if (chosen.id === "init_new") {
-              // Abort any in-flight LLM stream so its text reply doesn't bleed
-              // into the TUI while the init-new form runs (observed session
-              // 6ff8dabe1aa7: hot-path "Bạn muốn tạo..." reply landed 20s
-              // after halt-card was answered, mid-scaffold).
-              interruptActiveRun();
-              setInitNewForm(initialInitNewFormState(lastIdealIdeaRef.current));
-              setActiveHaltCard(null);
-              setHaltSelectedIndex(0);
-              return;
-            }
-            if (chosen.id === "point_to_existing") {
-              interruptActiveRun();
-              setPointToExistingForm(initialPointToExistingFormState());
-              setActiveHaltCard(null);
-              setHaltSelectedIndex(0);
-              return;
-            }
-            if (chosen.id === "continue_as_council") {
-              interruptActiveRun();
-              setActiveHaltCard(null);
-              setHaltSelectedIndex(0);
-              void continueAsCouncil({ prompt: activeHaltCard.detail ?? "(no prompt)" })
-                .then((r) => {
-                  setCouncilProgress({ status: "done", specPath: r.specPath, hasContent: r.hasContent });
-                })
-                .catch((err: unknown) => {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  setCouncilProgress({ status: "error", specPath: "", hasContent: false, error: msg });
-                });
-              setCouncilProgress({ status: "running", specPath: "", hasContent: false });
-              return;
-            }
-            // A — sprint-break recovery. Resume/Retry/Abort re-dispatch through
-            // the existing `/ideal` slash pipeline; the runId is optional because
-            // runResume/runAbort auto-detect the newest incomplete run (A/B).
-            if (
-              chosen.id === "resume" ||
-              chosen.id === "retry" ||
-              chosen.id === "skip_verify" ||
-              chosen.id === "abort"
-            ) {
-              interruptActiveRun();
-              const rid = activeHaltCard.runId ? ` ${activeHaltCard.runId}` : "";
-              setActiveHaltCard(null);
-              setHaltSelectedIndex(0);
-              if (chosen.id === "abort") {
-                handleCommand(`/ideal abort${rid}`);
-              } else {
-                if (chosen.id === "skip_verify") {
-                  // Consumed by sprint-runner Step 5; reset on the next fresh start.
-                  process.env.MUONROI_SPRINT_SKIP_VERIFY = "1";
-                }
-                handleCommand(`/ideal resume${rid}`);
-              }
-              return;
-            }
-            logger.warn("ui", "Halt recovery received an unknown option", { optionId: chosen.id });
-          }
-          setActiveHaltCard(null);
-          setHaltSelectedIndex(0);
-          return;
-        }
-        return;
-      }
+      if (handleHaltCardKey(key, ctx, modalOwnerNow) !== PASS) return;
       if (btwState) {
         if (isEscapeKey(key) || key.name === "return") {
           dismissBtw();

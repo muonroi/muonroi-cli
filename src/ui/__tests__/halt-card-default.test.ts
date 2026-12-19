@@ -11,8 +11,8 @@
  *   (the post-debate card's defect — 109aeef7);
  * - no destructive row is ever the one the card renders as selected;
  * - `use-app-logic.tsx` opens the card through the single `openHaltCard` path
- *   that seeds the index from the derivation. That file is `@ts-nocheck` with no
- *   hook harness, so its wiring is asserted at source level — before this,
+ *   that seeds the index from the derivation. That hook has no harness of its
+ *   own, so its wiring is asserted at source level — before this,
  *   every one of its four open sites called `setHaltSelectedIndex(0)`, and on
  *   the CB-3 card index 0 is "Init new project".
  *
@@ -23,9 +23,12 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DESTRUCTIVE_RECOVERY_OPTION_IDS, deriveHaltRecommendation } from "../../product-loop/halt-recommendation.js";
 import type { HaltChunk, RecoveryOption } from "../../product-loop/types.js";
+import { keyEvent } from "../app-logic/__tests__/fakes.js";
+import { type HaltCardKeyCtx, handleHaltCardKey } from "../app-logic/keys/halt-card.js";
+import { PASS } from "../app-logic/keys/pass.js";
 import { HaltRecoveryCard } from "../components/halt-recovery-card.js";
 import type { Theme } from "../theme.js";
 
@@ -214,10 +217,43 @@ describe("use-app-logic.tsx opens the halt card through the derivation", () => {
     expect(opens.length).toBeGreaterThanOrEqual(5);
     expect(source).not.toMatch(/setActiveHaltCard\(chunk\.haltChunk\)/);
   });
+});
+
+describe("the halt card's key handler (app-logic/keys/halt-card.ts)", () => {
+  function fixture(index: number) {
+    const ctx = {
+      activeHaltCard: halt([option("abort"), option("resume")]),
+      agent: { getSessionId: vi.fn(() => null) },
+      haltSelectedIndexRef: { current: index },
+      handleCommand: vi.fn(() => true),
+      interruptActiveRun: vi.fn(() => false),
+      lastIdealIdeaRef: { current: "" },
+      setActiveHaltCard: vi.fn(),
+      setCouncilProgress: vi.fn(),
+      setHaltSelectedIndex: vi.fn(),
+      setInitNewForm: vi.fn(),
+      setPointToExistingForm: vi.fn(),
+    } as unknown as HaltCardKeyCtx;
+    return ctx;
+  }
 
   it("Enter does nothing while nothing is pre-selected", () => {
     // Read from the live ref so a ↑/↓ in the same stdin chunk is seen (live-state.ts).
-    expect(source).toContain("const haltIndexNow = haltSelectedIndexRef.current;");
-    expect(source).toContain("if (haltIndexNow < 0) return;");
+    const ctx = fixture(-1);
+    expect(handleHaltCardKey(keyEvent("return"), ctx, "ideal-halt-card")).toBeUndefined();
+    expect(ctx.agent.getSessionId).not.toHaveBeenCalled();
+    expect(ctx.setActiveHaltCard).not.toHaveBeenCalled();
+    expect(ctx.handleCommand).not.toHaveBeenCalled();
+  });
+
+  it("passes keys on when the card does not own the keyboard", () => {
+    expect(handleHaltCardKey(keyEvent("return"), fixture(0), "askcard")).toBe(PASS);
+  });
+
+  it("Escape dismisses the card and resets the index", () => {
+    const ctx = fixture(1);
+    handleHaltCardKey(keyEvent("escape"), ctx, "ideal-halt-card");
+    expect(ctx.setActiveHaltCard).toHaveBeenCalledWith(null);
+    expect(ctx.setHaltSelectedIndex).toHaveBeenCalledWith(0);
   });
 });
