@@ -42,7 +42,7 @@ import { parseEnvLines, parseHeaderLines } from "../mcp/parse-headers";
 import { toMcpServerId, validateMcpServerConfig } from "../mcp/validate";
 import type { AskUserAskInfo } from "../orchestrator/ask-user.js";
 import type { ToolApprovalAskInfo } from "../orchestrator/tool-approval.js";
-import { ASK_USER_DISMISSED, buildAskUserQuestion } from "../orchestrator/ask-user.js";
+import { buildAskUserQuestion } from "../orchestrator/ask-user.js";
 import { createCompactionSummaryMessage } from "../orchestrator/compaction.js";
 import { AUTOPILOT_STOP_TEXT } from "../orchestrator/ideal-autopilot.js";
 import { Agent } from "../orchestrator/orchestrator";
@@ -125,12 +125,12 @@ import {
   setModelDisabled,
   setProviderDisabled,
 } from "../utils/settings";
-import { runSkillCreateFlow } from "../utils/skill-authoring.js";
-import { resolveSkillSlashCommand } from "../utils/skill-invocation.js";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows } from "./agents-modal";
+import { runAgentCommand, runBuiltinCommand } from "./app-logic/commands/builtins.js";
+import { PASS } from "./app-logic/keys/pass.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import type { BtwState } from "./components/btw-overlay.js";
@@ -164,20 +164,14 @@ import {
 import { resolvePickerProviders } from "./picker-providers.js";
 import { formatPlanAnswers, initialPlanQuestionsState, type PlanQuestionsState } from "./plan";
 import { buildScheduleBrowseRows } from "./schedule-modal";
-import {
-  buildCustomSubagentSlashPrompt,
-  COMMIT_PR_PROMPT,
-  COMMIT_PUSH_PROMPT,
-  parseCustomSubagentSlashCommand,
-  REVIEW_PROMPT,
-} from "./slash-builtins.js";
+import { COMMIT_PR_PROMPT, COMMIT_PUSH_PROMPT, REVIEW_PROMPT } from "./slash-builtins.js";
 import {
   filterSlashMenuItems,
   SLASH_MENU_ITEMS,
   type SlashMenuItem,
   VISIBLE_SLASH_MENU_ITEMS,
 } from "./slash/menu-items.js";
-import { dispatchSlash, listSlashCommands } from "./slash/registry.js";
+import { dispatchSlash } from "./slash/registry.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
 import { getFileMentionToken, getPasteBlockToken } from "./utils/composer-tokens.js";
@@ -4877,221 +4871,45 @@ export function useAppLogic(props: AppLogicProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: getSide, resolveStyle, storeQuote are stable hooks/callbacks; adding them to deps would unnecessarily recreate handleCommand on each render
   const handleCommand = useCallback(
     (cmd: string): boolean => {
+      // Bindings the extracted command handlers (app-logic/commands, flows) read. Built inside the memoized
+      // callback so they are exactly the closures this render captured; the FROZEN deps array below decides.
+      const ctx = {
+        agent,
+        btwAbortRef,
+        btwStateRef,
+        handleExit,
+        isProcessingRef,
+        openAgentsModal,
+        openAskUserCard,
+        openJobsModal,
+        openMcpModal,
+        openSandboxPicker,
+        openScheduleModal,
+        openWalletPicker,
+        pendingCouncilQuestionRef,
+        processMessage,
+        pushToast,
+        queuedMessagesRef,
+        resetToNewSession,
+        runUpdateFromUi,
+        setBtwState,
+        setConnectModalIndex,
+        setMessages,
+        setModelPickerIndex,
+        setModelSearchQuery,
+        setQueuedMessages,
+        setSessionPickerIndex,
+        setSessionPickerList,
+        setShowConnectModal,
+        setShowModelPicker,
+        setShowSessionPicker,
+        subAgents,
+      };
       const c = cmd.trim().toLowerCase();
-      if (c === "/clear") {
-        resetToNewSession();
-        return true;
-      }
-      if (c === "/providers" || c === "/model" || c === "/models") {
-        setShowModelPicker(true);
-        setModelPickerIndex(0);
-        setModelSearchQuery("");
-        return true;
-      }
-      if (c === "/sandbox") {
-        openSandboxPicker();
-        return true;
-      }
-      if (c === "/sessions" || c === "/session" || c === "/resume") {
-        try {
-          const { SessionStore } = require("../storage/sessions.js") as typeof import("../storage/sessions.js");
-          const list = new SessionStore(agent.getCwd()).listRecentSessions(20);
-          setSessionPickerList(list);
-          setSessionPickerIndex(0);
-          setShowSessionPicker(true);
-        } catch (err) {
-          console.error(`[session-picker] list failed: ${(err as Error)?.message ?? err}`);
-          setMessages((p) => [
-            ...p,
-            {
-              type: "assistant",
-              content: `Failed to list sessions: ${err instanceof Error ? err.message : String(err)}`,
-              timestamp: new Date(),
-            },
-          ]);
-        }
-        return true;
-      }
-      if (c === "/wallet") {
-        openWalletPicker();
-        return true;
-      }
-      if (c === "/remote-control") {
-        setConnectModalIndex(0);
-        setShowConnectModal(true);
-        return true;
-      }
-      if (c === "/mcp" || c === "/mcps") {
-        openMcpModal();
-        return true;
-      }
-      if (c === "/agents" || c === "/agent") {
-        openAgentsModal();
-        return true;
-      }
-      if (c === "/jobs" || c === "/bg") {
-        openJobsModal();
-        return true;
-      }
-      if (c === "/schedule" || c === "/schedules") {
-        openScheduleModal();
-        return true;
-      }
-      if (c === "/quit" || c === "/exit" || c === "/q") {
-        handleExit();
-        return true;
-      }
-      // /update existed only as a slash-MENU entry and as the update modal's
-      // Enter key. Typing it fell through to dispatchSlash, which has no
-      // "update" handler, returns null, and the caller returns on null — so the
-      // command did nothing at all, silently.
-      if (c === "/update") {
-        runUpdateFromUi();
-        return true;
-      }
-      if (c === "/review") {
-        processMessage(REVIEW_PROMPT);
-        return true;
-      }
-      if (c === "/verify") {
-        processMessage(buildVerifyPrompt(agent.getCwd()));
-        return true;
-      }
-      if (c === "/commit-push") {
-        processMessage(COMMIT_PUSH_PROMPT);
-        return true;
-      }
-      if (c === "/commit-pr") {
-        processMessage(COMMIT_PR_PROMPT);
-        return true;
-      }
-      // Phase 21 / Plan 02 / T3: BB-context feature flag toggle.
-      // `/ee-context on|off|status` — surfaces userSettings.eeBBContext.
-      if (c === "/ee-context" || c.startsWith("/ee-context ")) {
-        const arg = c.slice("/ee-context".length).trim();
-        const current = loadUserSettings().eeBBContext !== false; // default ON
-        if (arg === "" || arg === "status") {
-          pushToast("info", `BB context: ${current ? "ON" : "OFF"}`);
-          return true;
-        }
-        if (arg === "on") {
-          saveUserSettings({ eeBBContext: true });
-          pushToast("info", "BB context: ON");
-          return true;
-        }
-        if (arg === "off") {
-          saveUserSettings({ eeBBContext: false });
-          pushToast("info", "BB context: OFF");
-          return true;
-        }
-        pushToast("warn", "Usage: /ee-context on|off|status");
-        return true;
-      }
-      if (c.startsWith("/btw ") || c === "/btw") {
-        const question = cmd.trim().slice(4).trim();
-        if (!question) {
-          setMessages((prev) => [
-            ...prev,
-            buildAssistantEntry("Usage: /btw <question>\nExample: /btw what does useEffect cleanup do?"),
-          ]);
-          return true;
-        }
-        const ac = new AbortController();
-        btwAbortRef.current = ac;
-        const loadingState: BtwState = { status: "loading", question };
-        btwStateRef.current = loadingState;
-        setBtwState(loadingState);
-        agent
-          .askSideQuestion(question, ac.signal)
-          .then((result) => {
-            if (ac.signal.aborted) return;
-            const doneState: BtwState = { status: "done", question, answer: result.response };
-            btwStateRef.current = doneState;
-            setBtwState(doneState);
-          })
-          .catch((err) => {
-            if (ac.signal.aborted) return;
-            const errState: BtwState = {
-              status: "error",
-              question,
-              error: err instanceof Error ? err.message : String(err),
-            };
-            btwStateRef.current = errState;
-            setBtwState(errState);
-          });
-        return true;
-      }
-      const customSubagentCommand = parseCustomSubagentSlashCommand(cmd, subAgents);
-      if (customSubagentCommand) {
-        if (!customSubagentCommand.prompt) {
-          setMessages((prev) => [
-            ...prev,
-            buildAssistantEntry(
-              `Usage: /${customSubagentCommand.agentName} <task>\nExample: /${customSubagentCommand.agentName} review the latest changes`,
-            ),
-          ]);
-          return true;
-        }
-
-        processMessage(buildCustomSubagentSlashPrompt(customSubagentCommand.agentName, customSubagentCommand.prompt));
-        return true;
-      }
-      // /skill-create [name] [--project|--user] [description]: asks (askcard)
-      // only for what was not typed, then writes the SKILL.md scaffold.
-      if (c === "/skill-create" || c.startsWith("/skill-create ")) {
-        if (pendingCouncilQuestionRef.current) {
-          pushToast("warn", "Answer the open question first, then run /skill-create again.");
-          return true;
-        }
-        const argsText = cmd.trim().slice("/skill-create".length);
-        // Also makes the transcript (where askcards render) mount on a fresh session.
-        setMessages((prev) => [
-          ...prev,
-          buildUserEntry(cmd.trim()),
-          buildAssistantEntry("Creating an Agent Skill — answer the questions below (Esc cancels)."),
-        ]);
-        runSkillCreateFlow({
-          cwd: agent.getCwd(),
-          argsText,
-          ask: async (q) => {
-            const answer = await openAskUserCard({
-              question: q.question,
-              context: q.context,
-              options: q.options,
-              defaultIndex: q.defaultIndex,
-            });
-            return answer === ASK_USER_DISMISSED ? null : answer;
-          },
-        })
-          .then((result) => {
-            setMessages((prev) => [...prev, buildAssistantEntry(result.message)]);
-            if (result.ok) pushToast("info", "Skill created");
-          })
-          .catch((err: unknown) => {
-            const emsg = err instanceof Error ? err.message : String(err);
-            logger.warn("ui", "[/skill-create] flow failed", { error: emsg });
-            setMessages((prev) => [...prev, buildAssistantEntry(`/skill-create failed: ${emsg}`)]);
-          });
-        return true;
-      }
-      // /skill <name> [args] and /<skill-name> [args]: the rendered SKILL.md
-      // body becomes this turn's message. Commands that already own a name win.
-      const skillInvocation = resolveSkillSlashCommand(cmd, agent.getCwd(), (name) => {
-        return listSlashCommands().includes(name) || SLASH_MENU_ITEMS.some((item) => item.id === name);
-      });
-      if (skillInvocation) {
-        if (skillInvocation.kind === "error") {
-          setMessages((prev) => [...prev, buildAssistantEntry(skillInvocation.text)]);
-          return true;
-        }
-        if (isProcessingRef.current) {
-          queuedMessagesRef.current.push({ text: skillInvocation.message, displayText: skillInvocation.display });
-          setQueuedMessages(queuedMessagesRef.current.map((msg) => msg.displayText));
-          return true;
-        }
-        processMessage(skillInvocation.message, skillInvocation.display);
-        return true;
-      }
+      const builtin = runBuiltinCommand(c, ctx);
+      if (builtin !== PASS) return builtin;
+      const agentCommand = runAgentCommand(cmd, c, ctx);
+      if (agentCommand !== PASS) return agentCommand;
       // Plan 06: fallback to slash registry (dispatchSlash) for custom commands like /route
       if (c.startsWith("/")) {
         // Parse the ARGUMENTS off the raw input, not off `c`. `c` is
@@ -5937,6 +5755,13 @@ export function useAppLogic(props: AppLogicProps) {
       setShowSessionPicker,
       openAskUserCard,
       refreshProvidersWithKey,
+      // FROZEN (phase 2 keeps this array byte-identical; fixing it is a behaviour change, phase 3).
+      // Read but omitted, so this callback can run with a stale copy of: agentRuntime,
+      // applyCouncilMetaPatch, applyCouncilRound, clearInterCardHeartbeat, clearLiveTurnUi,
+      // collapseCouncilUi, finishTurnProcessing, getSide, makeLoopAppender, maybeStripCouncilContent,
+      // openHaltCard, resolveStyle, setCouncilCardStateSync, setPendingCouncilQuestionSync,
+      // setPreflightCardStateSync, startInterCardHeartbeat, storeQuote, t (refs and useState setters
+      // omitted too are stable).
     ],
   );
 
