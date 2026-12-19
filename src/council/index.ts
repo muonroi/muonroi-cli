@@ -25,6 +25,7 @@ import { runDebateStep } from "./council-step-debate.js";
 import { runDebatePlanStep } from "./council-step-debate-plan.js";
 import { runLaunchStep } from "./council-step-launch.js";
 import { runRosterStep } from "./council-step-roster.js";
+import { runSynthesisStep } from "./council-step-synthesis.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import { detectOutOfStackProposals, writeDecisionsLock } from "./decisions-lock.js";
 import {
@@ -32,11 +33,9 @@ import {
   degradedPhases,
   degradingSteps,
   formatDegradedLine,
-  formatRecoveredLine,
   hasDegradingStep,
   recoveredPhases,
 } from "./degraded.js";
-import { logCouncilInteraction } from "./interaction-sink.js";
 import { buildCouncilCandidatePool } from "./leader.js";
 import { type PlanPhase, parsePlanMarkdown } from "./plan-artifact.js";
 import { runPlanExecution } from "./plan-execution.js";
@@ -49,15 +48,8 @@ import {
 } from "./plan-phase.js";
 import { runPlanning } from "./planner.js";
 import { formatRunReceipt, pickLoudestDissent } from "./run-receipt.js";
-import type {
-  ActionPlan,
-  CouncilLLM,
-  EnhancedCouncilOutcome,
-  PhaseOutcomeEnvelope,
-  PreflightResponder,
-  QuestionResponder,
-} from "./types.js";
-import { buildPhaseOutcomeEnvelope, COUNCIL_ANSWER_DISMISSED, resolvePhaseOutcomeTransition } from "./types.js";
+import type { ActionPlan, CouncilLLM, EnhancedCouncilOutcome, PreflightResponder, QuestionResponder } from "./types.js";
+import { COUNCIL_ANSWER_DISMISSED, resolvePhaseOutcomeTransition } from "./types.js";
 
 export type { PostDebateAction, PostPlanCard, PostPlanCardInput } from "./council-post-debate.js";
 export {
@@ -100,18 +92,7 @@ export async function* runCouncil(
     processMessageFn,
     options,
   });
-  const {
-    stats,
-    interactionSessionId,
-    budgetGuard,
-    councilCostNow,
-    councilCostLine,
-    llm,
-    userAborted,
-    terminalDone,
-    degraded,
-    contractLanguage,
-  } = env;
+  const { stats, budgetGuard, councilCostNow, councilCostLine, llm, userAborted, terminalDone, degraded } = env;
   // Values more than one council step writes (council-run-state.ts).
   const state = createCouncilRunState();
 
@@ -131,113 +112,14 @@ export async function* runCouncil(
   if (launch.halted) return null;
   // The launch card's edit round may have corrected the topic (Trap 1): write it back.
   topic = launch.topic;
-  const { launchParticipants } = launch;
 
   const debateStep = yield* runDebateStep(env, panel, brief, debatePlanStep, launch, topic);
   if (debateStep.halted) return null;
   const { debateState } = debateStep;
 
-  // ── Phase D: Plan ───────────────────────────────────────────────────────────
-  const planStart = Date.now();
-  const planGen = runPlanning(
-    debateState,
-    spec,
-    debateState.active,
-    leaderModelId,
-    respondToPreflight,
-    llm,
-    debatePlan,
-    pilCtx?.outputStyle ?? undefined, // CQ-18: propagate outputStyle
-    undefined,
-    undefined,
-    options?.synthesisOutputContract,
-    contractLanguage,
-  );
-
-  let planResult: IteratorResult<
-    StreamChunk,
-    {
-      outcome: import("./types.js").EnhancedCouncilOutcome | null;
-      plan: import("./types.js").ActionPlan | null;
-      synthesisText: string;
-      synthesisFailReason?: string;
-    }
-  >;
-  do {
-    planResult = await planGen.next();
-    if (!planResult.done && planResult.value) {
-      yield planResult.value;
-    }
-  } while (!planResult.done);
-  if (userAborted()) {
-    stats.bailReason = { kind: "aborted", detail: "Council cancelled during synthesis." };
-    yield* terminalDone();
-    return null;
-  }
-  ({ outcome: state.outcome, plan: state.plan, synthesisText: state.synthesisText } = planResult.value);
-  // F3 — say it where the verdict is read. Every leader control step has run by
-  // now (panel, research need, plan, round evals), so the list is complete.
-  if (degraded.length > 0) {
-    logger.warn("orchestrator", "[council] leader control steps fell back", {
-      leaderModelId,
-      degraded,
-    });
-  }
-  if (hasDegradingStep(degraded)) {
-    yield {
-      type: "content",
-      content:
-        `\n> **${formatDegradedLine(degraded)}** — leader control step(s) fell back to defaults; confidence is capped at low ` +
-        `and this verdict does not count as plan admission. Re-run when the leader is healthy.\n` +
-        degradingSteps(degraded)
-          .map((d) => `>   - ${d.phase}: ${d.reason}`)
-          .join("\n") +
-        "\n",
-    };
-  }
-  const recoveredLine = formatRecoveredLine(degraded);
-  if (recoveredLine) {
-    // Informational: a conservative default or a stand-in model covered the step.
-    yield {
-      type: "content",
-      content:
-        `\n> ${recoveredLine} — a leader step failed and was covered (conservative default or another model); ` +
-        `confidence and admission are unaffected.\n` +
-        degraded
-          .filter((d) => d.severity === "recovered")
-          .map((d) => `>   - ${d.phase}: ${d.reason}`)
-          .join("\n") +
-        "\n",
-    };
-  }
-  state.synthesisFailReason = planResult.value.synthesisFailReason;
-  if (options?.synthesisOutputContract?.trim() && state.synthesisFailReason) {
-    stats.bailReason = { kind: "empty-synthesis", detail: state.synthesisFailReason };
-    yield { type: "error", content: `Council synthesis failed: ${state.synthesisFailReason}` };
-    yield* terminalDone();
-    return null;
-  }
-  const criteriaOutcome = summarizeCriteriaOutcome(
-    spec.successCriteria,
-    debateState.finalCriteriaMet,
-    debateState.finalCriteriaDeferred,
-  );
-  const outcomeEnvelope: PhaseOutcomeEnvelope = buildPhaseOutcomeEnvelope({
-    outcome: state.outcome,
-    synthesisFailReason: state.synthesisFailReason,
-    participantCount: launchParticipants.length,
-    activeCount: debateState.active.length,
-    evidenceDensity: debateState.finalEvidenceDensity,
-    taggedClaims: debateState.finalTaggedClaims,
-    unmetCriteriaCount: criteriaOutcome.unmetLabels.length,
-    acceptedEscalation: debateState.escalation?.action === "accept",
-  });
-  if (outcomeEnvelope.visibilityMessage) {
-    yield { type: "content", content: `\n> ${outcomeEnvelope.visibilityMessage}\n` };
-    if (state.synthesisText.trim() && !options?.synthesisOutputContract?.trim()) {
-      state.synthesisText = `${state.synthesisText}\n\n## Decision Quality\n- ${outcomeEnvelope.visibilityMessage}`;
-    }
-  }
+  const synthesis = yield* runSynthesisStep(env, state, panel, brief, debatePlanStep, launch, debateState, topic);
+  if (synthesis.halted) return null;
+  const { outcomeEnvelope } = synthesis;
   /**
    * C1 — the TERMINAL action the post-debate block resolved to, when that
    * differs from the value the user picked on the card. `implement` is not a
@@ -251,20 +133,6 @@ export async function* runCouncil(
    * after Esc). null = the pick was already terminal; relay it verbatim.
    */
   let resolvedPostDebateAction: string | null = null;
-  stats.phases.push({ name: "planning", durationMs: Date.now() - planStart });
-
-  // Log interaction: synthesis
-  logCouncilInteraction(
-    interactionSessionId,
-    "council",
-    {
-      eventSubtype: "synthesis",
-      model: leaderModelId,
-      durationMs: Date.now() - planStart,
-      data: { topic, roundCount: debateState.roundCount, participantCount: debateState.active.length },
-    },
-    { runId: sessionId },
-  );
 
   // ── Post-Debate AskCard: What next? ─────────────────────────────────────────
   // `suppressPostDebate` skips this ENTIRE interactive block (recommendation,
