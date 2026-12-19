@@ -164,19 +164,63 @@ describe("tracedAsync", () => {
       "plain string failure",
     );
   });
+});
 
-  it("treats a FALSY rejection reason as success (current behaviour: `if (err)` guard)", async () => {
-    const { chunks, result } = await drain(
-      tracedAsync(
-        async () => {
-          throw undefined;
-        },
-        { phase: "exchange", label: "Falsy throw", tickIntervalMs: 0 },
-      ),
-    );
-    expect(result).toBeUndefined();
-    expect(states(chunks)).toEqual(["start", "done"]);
-  });
+/** Drain a traced generator that is expected to throw; returns what it yielded and what it threw. */
+async function drainRejected(gen: AsyncGenerator<StreamChunk, unknown, unknown>) {
+  const chunks: StreamChunk[] = [];
+  let threw = false;
+  let thrown: unknown = "<not thrown>";
+  try {
+    for (;;) {
+      const r = await gen.next();
+      if (r.done) break;
+      chunks.push(r.value);
+    }
+  } catch (err) {
+    threw = true;
+    thrown = err;
+  }
+  return { chunks, threw, thrown };
+}
+
+const errorMessageOf = (chunks: StreamChunk[]) =>
+  (
+    chunks.find((c) => (c as { councilStatus?: { state?: string } }).councilStatus?.state === "error") as
+      | { councilStatus: { errorMessage?: string } }
+      | undefined
+  )?.councilStatus.errorMessage;
+
+describe("falsy rejection reasons are failures, not success", () => {
+  for (const reason of [undefined, 0] as const) {
+    it(`tracedAsync reports error and rethrows on Promise.reject(${String(reason)})`, async () => {
+      const { chunks, threw, thrown } = await drainRejected(
+        tracedAsync(() => Promise.reject(reason), { phase: "exchange", label: "Falsy reject", tickIntervalMs: 0 }),
+      );
+      expect(threw).toBe(true);
+      expect(thrown).toBe(reason);
+      expect(states(chunks)).toEqual(["start", "error"]);
+      expect(errorMessageOf(chunks)).toBe(String(reason));
+    });
+
+    it(`tracedGenerate reports error and rethrows on Promise.reject(${String(reason)})`, async () => {
+      const llm = makeLlm(() => Promise.reject(reason));
+      const { chunks, threw, thrown } = await drainRejected(
+        tracedGenerate(llm, {
+          phase: "synthesis",
+          label: "Falsy reject",
+          modelId: "m1",
+          system: "s",
+          prompt: "p",
+          tickIntervalMs: 0,
+        }),
+      );
+      expect(threw).toBe(true);
+      expect(thrown).toBe(reason);
+      expect(states(chunks)).toEqual(["start", "error"]);
+      expect(errorMessageOf(chunks)).toBe(String(reason));
+    });
+  }
 });
 
 describe("tracedGenerateWithFallback guards", () => {

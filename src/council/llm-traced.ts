@@ -89,6 +89,9 @@ export async function* tracedGenerate(
     let resolved = false;
     let resultText = "";
     let resultErr: unknown = null;
+    // A flag, not `resultErr`'s truthiness: a rejection with a falsy reason
+    // (`reject(undefined)`, `throw 0`) is still a failure.
+    let failed = false;
 
     const generatePromise = (async () => {
       try {
@@ -102,6 +105,7 @@ export async function* tracedGenerate(
           args.onDiagnostics,
         );
       } catch (err) {
+        failed = true;
         resultErr = err;
       } finally {
         resolved = true;
@@ -134,7 +138,7 @@ export async function* tracedGenerate(
 
     endHeartbeat();
 
-    if (resultErr) {
+    if (failed) {
       const errMsg = describeError(resultErr).message;
       breadcrumb("council.phase.exit", {
         phase: args.phase,
@@ -631,11 +635,14 @@ export async function* tracedAsync<T>(
     let resolved = false;
     let result: T | undefined;
     let err: unknown = null;
+    // A flag, not `err`'s truthiness — see the same guard in tracedGenerate.
+    let failed = false;
 
     const work = (async () => {
       try {
         result = await fn();
       } catch (e) {
+        failed = true;
         err = e;
       } finally {
         resolved = true;
@@ -667,7 +674,7 @@ export async function* tracedAsync<T>(
 
     await work;
 
-    if (err) {
+    if (failed) {
       const errMsg = err instanceof Error ? err.message : String(err);
       yield {
         type: "council_status",
