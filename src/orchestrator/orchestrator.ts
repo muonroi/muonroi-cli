@@ -294,6 +294,7 @@ import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
 import { combineAbortSignals, firstLine, formatSubagentActivity, toToolResult } from "./tool-utils";
+import { isTransientError } from "./transient-error.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
 import { authFanoutRefusal } from "./worker-failure-recovery.js";
@@ -6942,20 +6943,4 @@ export class Agent {
       }
     }
   }
-}
-
-function isTransientError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const msg = err.message.toLowerCase();
-  return (
-    msg.includes("fetch failed") ||
-    msg.includes("rate limit") ||
-    msg.includes("429") ||
-    msg.includes("503") ||
-    msg.includes("502") ||
-    msg.includes("network") ||
-    msg.includes("timeout") ||
-    msg.includes("econnreset") ||
-    msg.includes("econnrefused")
-  );
 }
