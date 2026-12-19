@@ -136,12 +136,13 @@ shared fakes) land in the same commit as the code they cover.
   context; gate with smooth-streaming and scroll-lock specs. Per-file lint baselines → silent-catch
   `--update-baseline`, hardcoded-ids allowlist entries move with their code.
 
-## Status (2026-12-19, branch refactor/use-app-logic-phase2)
+## Status (2026-12-20, branches refactor/use-app-logic-phase2 + refactor/use-app-logic-phase2b)
 
-UAL: 9361 -> 4964 lines. Done-criteria counts (base -> now): `key.name ===` 151 -> 0, `c === "/` 19 -> 0,
-`startsWith("__` 14 -> 0, `for await` 3 -> 0, `agent.set*Handler` 9 -> 0, `setMessages(` 88 -> 26 (target < 10:
-needs steps 18-20). 31 app-logic modules (7437 lines), all <= 600 lines; the hook-contract snapshot is
-byte-identical at every commit.
+UAL: 9361 -> 3174 lines. Done-criteria counts (base -> now): `key.name ===` 151 -> 0, `c === "/` 19 -> 0,
+`startsWith("__` 14 -> 0, `for await` 3 -> 0, `agent.set*Handler` 9 -> 0, `setMessages(` 88 -> 6 (target < 10
+met). 42 app-logic modules (10743 lines), all <= 600 lines; the hook-contract snapshot is byte-identical at
+every commit. All steps 0-21 done; the remaining `setMessages(` calls are the inter-card heartbeat (2), the
+/update runner (2), resetToNewSession (1) and the progress-wake effect (1).
 
 - [x] Step 0 — hook-contract snapshot, boundary test, fakes (d57356ed, 3f1fabf4).
 - [x] Steps 1-9 — keys/* + keys/route.ts; handleKey = ctx + routeKey (14d6997b .. 47200d92). The design's
@@ -157,12 +158,22 @@ byte-identical at every commit.
       now from turn/run-turn.ts (a full runTurn behaviour test is a follow-up).
 - [x] Step 20 (part) — hooks/use-agent-prompts.ts (fdb625af).
 - [x] Step 21 (part) — module-scope Telegram stubs -> app-logic/telegram-remnant.ts (3c8ae4c9).
-- [ ] Step 18 — useModalActions / useProviderActions: not started (budget).
-- [ ] Step 19 — useCouncilViewState / useScrollLock / useToasts: not started (budget).
-- [ ] Step 20 (rest) — useSetupCards / useLiveTurnUi: not started (budget).
-- [ ] Step 21 (rest) — the Telegram hook state/callbacks are interleaved with live-turn code (not one
-      contiguous hook run); they move with useLiveTurnUi or via several hooks. Deleting the remnant stays a
-      separate behaviour-change follow-up.
+- [x] Step 18 — useProviderActions + useReasoningEffortActions (97bd017b); useModalActions,
+      useBackgroundJobs, useModalEditorActions (0aed46a3). Three modules instead of one: the background-jobs
+      state sits between the two modal runs, and one module would exceed 600 lines.
+- [x] Step 19 — useToasts (9fc83614), useScrollLock + useScrollLockActions (219d64c9; railVisible sits between
+      the runs), useCouncilViewState + useCouncilRoundsState (a5cd13c1; compactRun sits between the runs).
+- [x] Step 20 (rest) — useSetupCardsState + useSetupCardsWiring (9d78ff77; the MCP editor state sits between),
+      useLiveTurnUi + useLiveTurnFinalize (c65158e4; useAgentPrompts sits between). HEARTBEAT_RE/_MAX_MS moved
+      to app-logic/inter-card-heartbeat.ts.
+- [x] Step 21 (rest) — useTelegramRemnantState, useTelegramBridgeUi, useTelegramConnectActions, unchanged
+      (ced3ab5f). Deleting the remnant stays a separate behaviour-change follow-up.
+- [x] Stale "@ts-nocheck" / "stripControlBytes (below)" comments fixed, comment-only (c0d65586).
+
+Splitting a run at an unrelated hook (railVisible, compactRun, MCP editor state, useAgentPrompts, paste
+setter) keeps hook order frozen; the alternative, moving the unrelated hook in too, would break one-job.
+Params a hook receives are setters/refs biome cannot see as stable, so each affected hook carries a
+`biome-ignore lint/correctness/useExhaustiveDependencies` naming those bindings (77 in phase 2b).
 
 Follow-ups found while moving (not changed — behaviour or rewrite):
 - handleSlashMenuSelect (commands/slash-menu-actions.ts) carries a second, identical copy of the
