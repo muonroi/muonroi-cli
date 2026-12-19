@@ -481,13 +481,8 @@ export class Agent {
   private _currentCallId = "";
   /** P0 native observation: first 200 chars of the user's current turn — sent as intent_context.userGoalExcerpt to PreToolUse. */
   private _turnUserGoalExcerpt = "";
-  /** Compaction statistics tracking count and total tokens saved. */
-  private _compactionStats: { count: number; totalSaved: number } = { count: 0, totalSaved: 0 };
   /** Prompt-cache regression detector over top-level `message` calls (main + detached worker loops). */
   private readonly _cacheBreaks = new CacheBreakTracker();
-  /** Token count immediately after the last successful compaction (or null if none yet this
-   *  session). Used by the cross-turn anti-thrash guard in postTurnCompact. */
-  private _lastCompactionTokensAfter: number | null = null;
   /**
    * Pinned message sequences. A pinned user message is preserved verbatim across
    * compaction — it is re-injected as a system note immediately after the
@@ -1171,8 +1166,7 @@ export class Agent {
     // The new session has no prior or detached spend: its total is the run.
     if (this.ownsSessionCost) resetSessionCost();
 
-    this._compactionStats = { count: 0, totalSaved: 0 };
-    this._lastCompactionTokensAfter = null;
+    this.compaction.resetForNewSession();
     this._pinnedSeqs.clear();
     // Reactive-escalation counter (see `shouldReactivelyEscalate` /
     // "Reactive escalation to sub-session" above) is scoped to ONE session's
@@ -1257,7 +1251,7 @@ export class Agent {
   }
 
   getCompactionStats(): { count: number; totalSaved: number } {
-    return { ...this._compactionStats };
+    return this.compaction.getCompactionStats();
   }
 
   /**
@@ -2273,7 +2267,7 @@ export class Agent {
     // For long sessions, reduce keepRecentTokens slightly to slow context growth
     // (0.85 instead of old 0.75 — session bf58d0f46b51 showed 0.75 created a
     // tight compact-loop: keep 15K → add 50K tool results → re-compact immediately).
-    if (this._compactionStats.count >= 2) {
+    if (this.compaction.getCompactionStats().count >= 2) {
       keepRecentTokens = Math.floor(keepRecentTokens * 0.85);
     }
 
@@ -2384,11 +2378,6 @@ export class Agent {
       getCompactedThisTurn: () => this._compactedThisTurn,
       setCompactedThisTurn: (compacted) => {
         this._compactedThisTurn = compacted;
-      },
-      getCompactionStats: () => this._compactionStats,
-      getLastCompactionTokensAfter: () => this._lastCompactionTokensAfter,
-      setLastCompactionTokensAfter: (tokens) => {
-        this._lastCompactionTokensAfter = tokens;
       },
       recordUsage: (usage, source, model, shape) => this.recordUsage(usage, source, model, shape),
       getPromptCacheSessionId: () => this.getPromptCacheSessionId(),

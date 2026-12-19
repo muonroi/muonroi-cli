@@ -39,7 +39,7 @@ const WINDOW = 100_000;
 
 /** The only line naming where the post-compaction token count lives. */
 const setLastCompactionTokensAfter = (a: AnyAgent, tokens: number | null) => {
-  a._lastCompactionTokensAfter = tokens;
+  a.compaction._lastCompactionTokensAfter = tokens;
 };
 
 let agent: AnyAgent;

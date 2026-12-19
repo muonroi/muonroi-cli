@@ -94,9 +94,6 @@ export interface CompactionRunnerHost {
   setDelegationLedgerRestorePending(pending: boolean): void;
   getCompactedThisTurn(): boolean;
   setCompactedThisTurn(compacted: boolean): void;
-  getCompactionStats(): { count: number; totalSaved: number };
-  getLastCompactionTokensAfter(): number | null;
-  setLastCompactionTokensAfter(tokens: number | null): void;
   recordUsage(
     usage?: {
       totalTokens?: number;
@@ -132,6 +129,22 @@ export interface CompactionRunnerHost {
 export class CompactionRunner {
   constructor(private readonly host: CompactionRunnerHost) {}
 
+  /** Compaction statistics tracking count and total tokens saved. */
+  private _compactionStats: { count: number; totalSaved: number } = { count: 0, totalSaved: 0 };
+  /** Token count immediately after the last successful compaction (or null if none yet this
+   *  session). Used by the cross-turn anti-thrash guard in postTurnCompact. */
+  private _lastCompactionTokensAfter: number | null = null;
+
+  /** A new session starts with no compaction history (Agent.startNewSession). */
+  resetForNewSession(): void {
+    this._compactionStats = { count: 0, totalSaved: 0 };
+    this._lastCompactionTokensAfter = null;
+  }
+
+  getCompactionStats(): { count: number; totalSaved: number } {
+    return { ...this._compactionStats };
+  }
+
   private get session(): SessionInfo | null {
     return this.host.getSession();
   }
@@ -164,15 +177,6 @@ export class CompactionRunner {
   }
   private set _compactedThisTurn(compacted: boolean) {
     this.host.setCompactedThisTurn(compacted);
-  }
-  private get _compactionStats(): { count: number; totalSaved: number } {
-    return this.host.getCompactionStats();
-  }
-  private get _lastCompactionTokensAfter(): number | null {
-    return this.host.getLastCompactionTokensAfter();
-  }
-  private set _lastCompactionTokensAfter(tokens: number | null) {
-    this.host.setLastCompactionTokensAfter(tokens);
   }
   private recordUsage(...args: Parameters<CompactionRunnerHost["recordUsage"]>): void {
     this.host.recordUsage(...args);
