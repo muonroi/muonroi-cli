@@ -29,7 +29,6 @@ import {
   authModeForModel,
   createProviderFactoryAsync,
   detectProviderForModel,
-  effectiveRateLimits,
   hasProviderFactory,
   resolveModelRuntime,
   resolveTemperatureParam,
@@ -74,13 +73,7 @@ import type {
 import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-break.js";
 import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
-import {
-  type BackgroundJobSnapshot,
-  delegationNoticeIdentity,
-  maxParallelBackgroundAgents,
-  parallelLimitRefusal,
-  providerCapacityNote,
-} from "../utils/background-jobs.js";
+import { type BackgroundJobSnapshot, delegationNoticeIdentity } from "../utils/background-jobs.js";
 import { getLogContext, updateLogContext } from "../utils/log-context.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
@@ -140,6 +133,7 @@ import {
 } from "./council-flows.js";
 import { CouncilManager } from "./council-manager.js";
 import { CrossTurnDedup, isCrossTurnDedupEnabled } from "./cross-turn-dedup.js";
+import * as delegationGuards from "./delegation-guards.js";
 import { isDelegationLedgerMessage } from "./delegation-ledger.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
@@ -196,7 +190,6 @@ import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
 import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
-import { authFanoutRefusal } from "./worker-failure-recovery.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
 
 export { fallbackTitle } from "./session-title.js";
@@ -1961,55 +1954,19 @@ export class Agent {
     return result;
   }
 
-  /**
-   * Refusal when a worker on this provider already failed authentication in this
-   * session (typed `auth-failure` observation on its job record). Fail-open on an
-   * unreadable delegation registry: the dispatch itself then reports any 401.
-   */
+  /** Refusal when a worker on this provider already failed auth this session (delegation-guards.ts). */
   private async workerAuthFanoutRefusal(modelId: string | undefined): Promise<string | null> {
-    if (!modelId) return null;
-    const provider = getModelInfo(modelId)?.provider;
-    if (!provider) return null;
-    try {
-      const refusal = authFanoutRefusal(await this.delegations.list(), provider);
-      if (refusal)
-        logger.file("warn", "orchestrator", "Worker dispatch refused after provider auth failure", { provider });
-      return refusal;
-    } catch (err) {
-      logger.warn("orchestrator", "worker auth fan-out check skipped", { error: String(err) });
-      return null;
-    }
+    return delegationGuards.workerAuthFanoutRefusal(() => this.delegations.list(), modelId);
   }
 
-  /** Refusal text when starting one more background agent would exceed the parallel limit. */
+  /** Refusal when one more background agent would exceed the parallel limit (delegation-guards.ts). */
   private async parallelDelegationRefusal(): Promise<string | null> {
-    const info = getModelInfo(this.modelId);
-    if (!info?.provider) return null;
-    const max = maxParallelBackgroundAgents(effectiveRateLimits(info)?.concurrency);
-    let running: number;
-    try {
-      running = (await this.delegations.list()).filter((d) => d.status === "running").length;
-    } catch (err) {
-      // Fail-open: an unreadable delegations dir must not block delegation —
-      // the ledger still paces whatever starts.
-      logger.warn("orchestrator", "parallel delegation check skipped", { error: String(err) });
-      return null;
-    }
-    return running >= max ? parallelLimitRefusal(info.provider, running, max) : null;
+    return delegationGuards.parallelDelegationRefusal(() => this.delegations.list(), this.modelId);
   }
 
-  /** Capacity warning for the provider this session's agents share, or null below its limit. */
+  /** Capacity warning for the provider this session's agents share (delegation-guards.ts). */
   private async delegationCapacityNote(): Promise<string | null> {
-    try {
-      const info = getModelInfo(this.modelId);
-      const limits = effectiveRateLimits(info);
-      if (!info?.provider || !limits?.concurrency) return null;
-      const running = (await this.delegations.list()).filter((d) => d.status === "running").length;
-      return providerCapacityNote({ provider: info.provider, ...limits, agents: running + 1 });
-    } catch (err) {
-      logger.debug("orchestrator", "delegation capacity note skipped", { error: String(err) });
-      return null;
-    }
+    return delegationGuards.delegationCapacityNote(() => this.delegations.list(), this.modelId);
   }
 
   private async readDelegation(
