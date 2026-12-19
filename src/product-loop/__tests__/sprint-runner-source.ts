@@ -11,7 +11,12 @@ import { fileURLToPath } from "node:url";
  * sprint-impl-stage.ts is deliberately absent — it DEFINES withIsolatedImplDeadline,
  * which a negative pin forbids at a runSprint call site.
  */
-const SPRINT_RUNNER_SOURCE_FILES = ["sprint-runner.ts", "sprint-verify-pass.ts", "sprint-step-preflight.ts"] as const;
+const SPRINT_RUNNER_SOURCE_FILES = [
+  "sprint-runner.ts",
+  "sprint-verify-pass.ts",
+  "sprint-step-preflight.ts",
+  "sprint-step-plan.ts",
+] as const;
 
 export function readSprintRunnerSource(): string {
   return SPRINT_RUNNER_SOURCE_FILES.map((file) =>
