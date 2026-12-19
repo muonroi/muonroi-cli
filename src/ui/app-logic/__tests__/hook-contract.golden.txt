@@ -1,0 +1,495 @@
+useRenderer renderer
+useMemo deps=[agent.getModel, agent.getProviderId, agent.effectivePermissionMode]
+useEffect deps=[agent]
+useEffect deps=[renderer, agentRuntime]
+useAgentInputBridge
+useState [activeToast,setActiveToast]
+useRef toastIdRef
+useRef eeToastSeenSessionsRef
+useRef lastBootSessionIdRef
+useEffect deps=[agent]
+useCallback pushToast deps=[]
+useEffect deps=[pushToast]
+useCallback handleHarnessEvent deps=[pushToast]
+useEffect deps=[handleHarnessEvent]
+useEffect deps=[agent]
+useEffect deps=[agent]
+useCallback dismissToast deps=[]
+useState [model,setModel]
+useState [showModelPicker,setShowModelPicker]
+useState [modelPickerIndex,setModelPickerIndex]
+useState [modelSearchQuery,setModelSearchQuery]
+useState [configuredProviders,setConfiguredProviders]
+useState [disabledProviders,setDisabledProvidersState]
+useState [defaultProvider,setDefaultProviderState]
+useState [disabledModels,setDisabledModelsState]
+useState [modelPickerFocus,setModelPickerFocus]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useState [reasoningEffortByModel,setReasoningEffortByModel]
+useState [showSessionPicker,setShowSessionPicker]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useState [sessions,setSessions]
+useRef modelRef
+useState [providersWithKey,setProvidersWithKey]
+useCallback refreshProvidersWithKey deps=[setConfiguredProviders]
+useEffect deps=[setConfiguredProviders, refreshProvidersWithKey]
+useState [apiKeyPrompt,setApiKeyPrompt]
+useState [oauthProviders,setOAuthProviders]
+useState [oauthLogin,setOAuthLogin]
+useRef oauthCancelRef
+useRef oauthAbortRef
+useEffect deps=[]
+useCallback cancelProviderOAuth deps=[]
+useEffect deps=[agent, setModel]
+useState [hasApiKey,setHasApiKey]
+useState [messages,setMessages]
+useState [streamContent,setStreamContent]
+useState [reasoningActive,setReasoningActive]
+useState [lastReasoningElapsedMs,setLastReasoningElapsedMs]
+useRef reasoningStartRef
+useState [streamReasoning,setStreamReasoning]
+useRef reasoningAccRef
+useRef lastReasoningRenderTimeRef
+useState [isProcessing,setIsProcessing]
+useState [liveTurnSourceLabel,setLiveTurnSourceLabel]
+useState [sandboxMode,setSandboxModeState]
+useState [mode,setModeState]
+useState [showSandboxPicker,setShowSandboxPicker]
+useState [sandboxSettings,setSandboxSettingsState]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useState [sandboxSettingsEditing,setSandboxSettingsEditing]
+useState [sandboxSettingsEditBuffer,setSandboxSettingsEditBuffer]
+useState [showWalletPicker,setShowWalletPicker]
+useState [walletSettings,setWalletSettings]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useState [walletDisplayInfo,setWalletDisplayInfo]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useRef toolApprovalQueueRef
+useRef workerApprovalDecisionsRef
+useRef workerApprovalScrollRef
+useEffect deps=[agent]
+useState [pendingCouncilQuestion,setPendingCouncilQuestion]
+useState [councilCardState,setCouncilCardState]
+useState [preflightCardState,setPreflightCardState]
+useRef pendingCouncilQuestionRef
+useRef councilCardStateRef
+useRef preflightCardStateRef
+useRef interCardHeartbeatRef
+useCallback setPendingCouncilQuestionSync deps=[]
+useCallback setCouncilCardStateSync deps=[]
+useCallback setPreflightCardStateSync deps=[]
+useState [pendingCouncilPreflight,setPendingCouncilPreflight]
+useState [councilStatuses,setCouncilStatuses]
+useRef councilDoneAtRef
+useState [councilPhases,setCouncilPhases]
+useState [councilMessages,setCouncilMessages]
+useState [councilTranscriptExpanded,setCouncilTranscriptExpanded]
+useState [councilTodoExpanded,setCouncilTodoExpanded]
+useState [stanceMatrixOpen,setStanceMatrixOpen]
+useRef stanceMatrixOpenRef
+useState [councilSteerMode,setCouncilSteerMode]
+useRef councilSteerModeRef
+useEffect deps=[councilSteerMode]
+useState [stanceCell,setStanceCell]
+useEffect deps=[stanceMatrixOpen]
+useState [expandedTurns,setExpandedTurns]
+useCallback toggleTurnExpanded deps=[]
+useRef councilMessagesRef
+useEffect deps=[councilMessages]
+useState [compactRun,setCompactRun]
+useState [councilInfoCards,setCouncilInfoCards]
+useState [councilMeta,setCouncilMeta]
+useRef stanceDimsRef
+useEffect deps=[councilMeta]
+useState [councilConvene,setCouncilConvene]
+useRef inCouncilPreambleRef
+useRef councilTopicRef
+useState [councilRounds,setCouncilRounds]
+useState [selectedRound,setSelectedRound]
+useRef councilStatusesRef
+useEffect deps=[councilStatuses]
+useRef councilRoundsRef
+useEffect deps=[councilRounds, selectedRound]
+useCallback applyCouncilMetaPatch deps=[]
+useCallback applyCouncilRound deps=[]
+useState [councilPlaceholders,setCouncilPlaceholders]
+useState [registry]
+useState [nextSlot,setNextSlot]
+useCallback deps=[registry, nextSlot, noColor]
+useState [registry]
+useCallback deps=[registry]
+useRef buf
+useCallback store deps=[]
+useCallback getPartnerLast deps=[]
+useState [productStatus,setProductStatus]
+useState [activeHaltCard,setActiveHaltCard]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useRef lastProductSprintNRef
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useRef lastInitNewStepRef
+useCallback clearInterCardHeartbeat deps=[]
+useCallback startInterCardHeartbeat deps=[clearInterCardHeartbeat]
+useEffect deps=[initNewForm?.step, agent]
+useState [pointToExistingForm,setPointToExistingForm]
+useState [councilProgress,setCouncilProgress]
+useCallback openHaltCard deps=[setHaltSelectedIndex]
+useEffect deps=[startupConfig.injectHalt, openHaltCard]
+useEffect deps=[startupConfig.injectHaltSprint, openHaltCard]
+useEffect deps=[councilStatuses.length]
+useState [activeToolCalls,setActiveToolCalls]
+useRef currentToolGroupIdRef
+useRef toolLoopCapResolversRef
+useRef safetyOverrideResolversRef
+useRef askUserResolversRef
+useState [taskListSnapshot,setTaskListSnapshot]
+useRef taskListClearTimerRef
+useState [sessionTitle,setSessionTitle]
+useState [sessionId,setSessionId]
+useMemo sessionTree deps=[agent, sessionId, messages.length]
+useState [showApiKeyModal,setShowApiKeyModal]
+useState [apiKeyError,setApiKeyError]
+useState [showSlashMenu,setShowSlashMenu]
+useRef showSlashMenuRef
+useCallback setShowSlashMenuSync deps=[]
+useEffect deps=[showSlashMenu]
+useState [slashMenuIndex,setSlashMenuIndex]
+useState [slashSearchQuery,setSlashSearchQuery]
+useState [btwState,setBtwState]
+useRef btwAbortRef
+useRef btwStateRef
+useState [pasteBlocks,setPasteBlocks]
+useState [activePlan,setActivePlan]
+useState [copyFlashId,setCopyFlashId]
+useState [expandedMessages,setExpandedMessages]
+useState [activeSubagent,setActiveSubagent]
+useState [state,setState]
+useRef ref
+useCallback set deps=[]
+useRef pasteCounterRef
+useRef pasteBlocksRef
+useRef apiKeyInputRef
+useRef inputRef
+useRef inputHistoryRef
+useRef historyIndexRef
+useRef historyDraftRef
+useRef scrollRef
+useRef newSinceLockRef
+useState [newSinceLock,setNewSinceLock]
+useState [scrollLockedAway,setScrollLockedAway]
+useRef lockedAtCountRef
+useRef lockedAwayRef
+useRef messageCountRef
+useEffect deps=[messages.length]
+useState [railVisible,setRailVisible]
+useCallback isPinnedExactly deps=[]
+useCallback clearScrollLock deps=[]
+useCallback engageScrollLock deps=[]
+useCallback scrollToBottom deps=[isPinnedExactly, clearScrollLock, engageScrollLock]
+useCallback scrollToBottomForced deps=[clearScrollLock]
+useCallback noteStreamGrowth deps=[isPinnedExactly, engageScrollLock]
+useTerminalDimensions { width,height }
+useRef processedInitial
+useRef contentAccRef
+useRef onViewRef
+useRef streamRef
+useEffect deps=[]
+useRef startTimeRef
+useRef lastIdealIdeaRef
+useRef originalIdealPromptRef
+useRef isProcessingRef
+useRef hasApiKeyRef
+useRef showApiKeyModalRef
+useRef queuedMessagesRef
+useRef processMessageRef
+useRef idealAutopilotStepRef
+useState [queuedMessages,setQueuedMessages]
+useRef modeInfoRef
+useRef activeRunIdRef
+useRef interruptedRunIdRef
+useRef activeTurnRef
+useRef coordinatorRef
+useRef bridgeRef
+useRef telegramAgentsRef
+useRef telegramEntryCountsRef
+useRef telegramSubagentUnsubsRef
+useState [showConnectModal,setShowConnectModal]
+useState [showTelegramTokenModal,setShowTelegramTokenModal]
+useState [showTelegramPairModal,setShowTelegramPairModal]
+useState [telegramTokenError,setTelegramTokenError]
+useState [telegramPairError,setTelegramPairError]
+useState [connectModalIndex,setConnectModalIndex]
+useRef telegramTokenInputRef
+useRef telegramPairInputRef
+useRef showConnectModalRef
+useRef showTelegramTokenModalRef
+useRef showTelegramPairModalRef
+useState [needsKeyQueue,setNeedsKeyQueue]
+useState [needsKeyMode,setNeedsKeyMode]
+useState [needsKeyIndex,setNeedsKeyIndex]
+useState [needsKeyError,setNeedsKeyError]
+useRef needsKeyInputRef
+useRef needsKeyQueueRef
+useRef needsKeyModeRef
+useRef needsKeyIndexRef
+useState [eeConnectVisible,setEeConnectVisible]
+useState [eeConnectMode,setEeConnectMode]
+useState [eeConnectIndex,setEeConnectIndex]
+useState [eeConnectError,setEeConnectError]
+useRef eeConnectInputRef
+useRef eeConnectVisibleRef
+useRef eeConnectModeRef
+useRef eeConnectIndexRef
+useState [lspSetupVisible,setLspSetupVisible]
+useState [lspSetupMode,setLspSetupMode]
+useState [lspSetupCursor,setLspSetupCursor]
+useState [lspSetupSelected,setLspSetupSelected]
+useState [lspSetupDetected,setLspSetupDetected]
+useState [lspSetupStatuses,setLspSetupStatuses]
+useRef lspSetupVisibleRef
+useRef lspSetupModeRef
+useRef lspSetupCursorRef
+useRef lspSetupSelectedRef
+useState [showMcpModal,setShowMcpModal]
+useState [showMcpEditor,setShowMcpEditor]
+useState [mcpSearchQuery,setMcpSearchQuery]
+useState [mcpModalIndex,setMcpModalIndex]
+useState [mcpServers,setMcpServers]
+useState [mcpEditorDraft,setMcpEditorDraft]
+useState [mcpEditorField,setMcpEditorField]
+useState [mcpEditorSyncKey,setMcpEditorSyncKey]
+useState [mcpEditorError,setMcpEditorError]
+useState [editingMcpId,setEditingMcpId]
+useRef showMcpModalRef
+useRef showMcpEditorRef
+useRef mcpLabelRef
+useRef mcpUrlRef
+useRef mcpHeadersRef
+useRef mcpCommandRef
+useRef mcpArgsRef
+useRef mcpCwdRef
+useRef mcpEnvRef
+useEffect deps=[needsKeyQueue]
+useEffect deps=[needsKeyMode]
+useEffect deps=[needsKeyIndex]
+useEffect deps=[]
+useCallback advanceNeedsKeyQueue deps=[]
+useCallback submitNeedsKeyKey deps=[advanceNeedsKeyQueue, pushToast, setMcpServers]
+useCallback activateNeedsKeyAction deps=[advanceNeedsKeyQueue, pushToast, setMcpServers]
+useEffect deps=[eeConnectVisible]
+useEffect deps=[eeConnectMode]
+useEffect deps=[eeConnectIndex]
+useEffect deps=[]
+useCallback dismissEeConnectCard deps=[]
+useCallback submitEeConnectToken deps=[dismissEeConnectCard, pushToast]
+useCallback activateEeConnectAction deps=[dismissEeConnectCard, pushToast]
+useEffect deps=[lspSetupVisible]
+useEffect deps=[lspSetupMode]
+useEffect deps=[lspSetupCursor]
+useEffect deps=[lspSetupSelected]
+useEffect deps=[]
+useCallback dismissLspSetupCard deps=[]
+useCallback confirmLspSetupSelection deps=[dismissLspSetupCard, pushToast]
+useState [showAgentsModal,setShowAgentsModal]
+useState [showAgentsEditor,setShowAgentsEditor]
+useState [subAgents,setSubAgents]
+useState [agentsSearchQuery,setAgentsSearchQuery]
+useState [agentsModalIndex,setAgentsModalIndex]
+useState [editingSubagent,setEditingSubagent]
+useState [agentsEditorDraft,setAgentsEditorDraft]
+useState [agentsEditorField,setAgentsEditorField]
+useState [agentsEditorModelIndex,setAgentsEditorModelIndex]
+useState [agentsEditorSyncKey,setAgentsEditorSyncKey]
+useState [agentsEditorError,setAgentsEditorError]
+useState [showScheduleModal,setShowScheduleModal]
+useState [schedules,setSchedules]
+useState [scheduleSearchQuery,setScheduleSearchQuery]
+useState [scheduleModalIndex,setScheduleModalIndex]
+useRef showAgentsModalRef
+useRef showAgentsEditorRef
+useRef subagentNameRef
+useRef subagentInstructionRef
+useRef showScheduleModalRef
+useState [updateInfo,setUpdateInfo]
+useState [showUpdateModal,setShowUpdateModal]
+useState [isUpdating,setIsUpdating]
+useState [updateOutput,setUpdateOutput]
+useRef showUpdateModalRef
+useRef fileIndexRef
+useRef fileMentionCounterRef
+useRef fileMentionBlocksRef
+useCallback handleFileAccept deps=[]
+useState [suggestions,setSuggestions]
+useState [selectedIndex,setSelectedIndex]
+useRef tokenRef
+useRef pollRef
+useRef lastTextRef
+useRef lastCursorRef
+useRef onAcceptRef
+useCallback dismiss deps=[]
+useCallback accept deps=[inputRef, suggestions, selectedIndex, dismiss]
+useCallback navigateUp deps=[suggestions.length]
+useCallback navigateDown deps=[suggestions.length]
+useEffect deps=[fileIndex, inputRef, dismiss, suggestions.length]
+useRef typeaheadRef
+useCallback setMode deps=[agent, mode, activePlan, setModel]
+useCallback cycleMode deps=[mode, setMode]
+useRef contextStatsReaderRef
+useMemo activeProviders deps=[configuredProviders, disabledProviders]
+useMemo modelList deps=[activeProviders, configuredProviders.length]
+useMemo slashInputIsMatched deps=[showSlashMenu, slashSearchQuery]
+useMemo agentRows deps=[subAgents, agentsSearchQuery]
+useMemo scheduleRows deps=[schedules, scheduleSearchQuery]
+useCallback syncStoredMcpServers deps=[]
+useCallback applySandboxMode deps=[agent]
+useCallback applySandboxSettings deps=[agent]
+useCallback openSandboxPicker deps=[setSandboxSettingsFocusIndex]
+useCallback openWalletPicker deps=[setWalletFocusIndex]
+useCallback toggleProviderEnabled deps=[setModelPickerIndex, setDisabledProvidersState]
+useCallback setAsDefaultProvider deps=[agent, setDisabledProvidersState, setDefaultProviderState, setModel]
+useCallback submitProviderKey deps=[apiKeyPrompt, refreshProvidersWithKey, setAsDefaultProvider, agent, pushToast]
+useCallback startProviderOAuth deps=[refreshProvidersWithKey, setAsDefaultProvider, pushToast, agent]
+useCallback toggleModelDisabled deps=[setDisabledModelsState]
+useCallback setReasoningEfforts deps=[setReasoningEffortByModel]
+useCallback replacePasteBlocks deps=[]
+useCallback getModelReasoningEffort deps=[reasoningEffortByModel]
+useCallback adjustModelReasoningEffort deps=[getModelReasoningEffort, reasoningEffortByModel, setReasoningEfforts]
+useCallback snapshotMcpEditorDraft deps=[mcpEditorDraft]
+useCallback openMcpModal deps=[]
+useCallback openMcpEditor deps=[]
+useCallback openCatalogMcp deps=[mcpServers, openMcpEditor]
+useCallback editSavedMcp deps=[openMcpEditor]
+useCallback toggleSavedMcp deps=[mcpServers, syncStoredMcpServers]
+useCallback deleteSavedMcp deps=[mcpRows.length, mcpServers, syncStoredMcpServers]
+useCallback openAgentsModal deps=[]
+useCallback openScheduleModal deps=[agent]
+useState [backgroundSnapshot,setBackgroundSnapshot]
+useRef backgroundSnapshotKeyRef
+useCallback refreshBackgroundSnapshot deps=[agent, setPendingPaymentApproval]
+useMemo agentActivities deps=[messages, activeToolCalls, backgroundSnapshot]
+useMemo jobRows deps=[agentActivities]
+useState [showJobsModal,setShowJobsModal]
+useRef showJobsModalRef
+useEffect deps=[showJobsModal]
+useState [jobsModalIndex,setJobsModalIndex]
+useState [jobsExpandedId,setJobsExpandedId]
+useEffect deps=[jobRows.length]
+useCallback openJobsModal deps=[refreshBackgroundSnapshot]
+useCallback stopBackgroundJob deps=[agent, pushToast, refreshBackgroundSnapshot]
+useCallback showScheduleDetails deps=[agent, scrollToBottomForced]
+useCallback removeSchedule deps=[agent, scrollToBottomForced]
+useCallback openSubagentEditor deps=[]
+useCallback submitSubagentEditor deps=[agentsEditorModelIndex, editingSubagent, subAgents]
+useCallback removeEditingSubagent deps=[editingSubagent, subAgents]
+useCallback submitMcpEditor deps=[editingMcpId, mcpEditorDraft.transport]
+useCallback cycleMcpEditorTransport deps=[editingMcpId, mcpServers, snapshotMcpEditorDraft, syncStoredMcpServers]
+useEffect deps=[editingMcpId, mcpEditorDraft, mcpServers, showMcpEditor, syncStoredMcpServers]
+useEffect deps=[mcpRows.length]
+useEffect deps=[scheduleRows.length]
+useCallback collapseCouncilUi deps=[]
+useCallback clearLiveTurnUi deps=[collapseCouncilUi, smoothStream]
+useCallback finishTurnProcessing deps=[]
+useCallback beginLiveTurn deps=[clearLiveTurnUi]
+useCallback flushPendingAssistantMessage deps=[smoothStream]
+useCallback closeCurrentToolGroup deps=[]
+useRef lastFlushRef
+useRef flushTimerRef
+useCallback flushContent deps=[noteStreamGrowth]
+useCallback applyLocalAssistantDelta deps=[closeCurrentToolGroup, flushContent, smoothStream]
+useCallback appendLiveLocalText deps=[smoothStream]
+useCallback maybeStripCouncilContent deps=[]
+useCallback makeLoopAppender deps=[noteStreamGrowth]
+useCallback applyTelegramAssistantPreview deps=[flushContent]
+useCallback showLiveToolCalls deps=[flushPendingAssistantMessage, scrollToBottom]
+useCallback appendLiveToolResult deps=[scrollToBottom, setPqs]
+useCallback syncTelegramTurnEntries deps=[]
+useEffect deps=[agent]
+useEffect deps=[agent, setPendingCouncilQuestionSync, setCouncilCardStateSync]
+useCallback openAskUserCard deps=[setPendingCouncilQuestionSync, setCouncilCardStateSync]
+useEffect deps=[agent, openAskUserCard]
+useCallback toolApprovalCard deps=[]
+useRef approvalEventIdRef
+useCallback closeApprovalEvent deps=[]
+useEffect deps=[pendingPaymentApproval, closeApprovalEvent]
+useCallback settleToolApproval deps=[toolApprovalCard, setPendingPaymentApproval]
+useEffect deps=[agent, toolApprovalCard, settleToolApproval, closeApprovalEvent, setPendingPaymentApproval]
+useCallback finalizeActiveTurn deps=[clearLiveTurnUi, finishTurnProcessing, scrollToBottom, syncTelegramTurnEntries]
+useCallback wireTelegramAgentUi deps=[]
+useCallback getTelegramAgent deps=[sandboxMode, sandboxSettings, startupConfig, wireTelegramAgentUi]
+useCallback appendTelegramUserMessage deps=[beginLiveTurn, getTelegramAgent, scrollToBottom]
+useCallback upsertTelegramAssistantMessage deps=[applyTelegramAssistantPreview, beginLiveTurn, finalizeActiveTurn, getTelegramAgent]
+useCallback showTelegramToolCalls deps=[beginLiveTurn, getTelegramAgent, showLiveToolCalls]
+useCallback appendTelegramToolResult deps=[appendLiveToolResult, beginLiveTurn, getTelegramAgent]
+useCallback startTelegramBridge deps=[appendTelegramToolResult, appendTelegramUserMessage, getTelegramAgent, showTelegramToolCalls, upsertTelegramAssistantMessage]
+useEffect deps=[hasApiKey, startTelegramBridge]
+useCallback handleExit deps=[onExit, agent]
+useCallback showCopyBanner deps=[]
+useCallback copyTuiSelectionToHost deps=[renderer, showCopyBanner]
+useRef lastClickRef
+useCallback getActiveModalInput deps=[]
+useCallback handleRootMouseUp deps=[copyTuiSelectionToHost, getActiveModalInput]
+useCallback handleRootMouseDown deps=[getActiveModalInput]
+useRef isUpdatingRef
+useCallback runUpdateFromUi deps=[startupConfig.version]
+useEffect deps=[copyFlashId]
+useCallback openApiKeyModal deps=[]
+useCallback closeApiKeyModal deps=[]
+useCallback submitApiKey deps=[agent, startTelegramBridge]
+useEffect deps=[hasApiKey]
+useEffect deps=[showApiKeyModal]
+useEffect deps=[showConnectModal]
+useEffect deps=[showTelegramTokenModal]
+useEffect deps=[showTelegramPairModal]
+useEffect deps=[showMcpModal]
+useEffect deps=[showMcpEditor]
+useEffect deps=[showAgentsModal]
+useEffect deps=[showAgentsEditor]
+useEffect deps=[showScheduleModal]
+useEffect deps=[showUpdateModal]
+useEffect deps=[startupConfig.version]
+useEffect deps=[]
+useCallback submitTelegramToken deps=[startTelegramBridge]
+useCallback submitTelegramPair deps=[]
+useCallback beginTelegramFromConnect deps=[openApiKeyModal, startTelegramBridge]
+useRef modalKeyboardOwnerRef
+useCallback interruptActiveRun deps=[agent, clearLiveTurnUi]
+useEffect deps=[interruptActiveRun, renderer]
+useEffect deps=[renderer, scrollToBottom, isPinnedExactly, showModelPicker, showSandboxPicker, showWalletPicker, activePlan, showApiKeyModal, showSlashMenu]
+useEffect deps=[scrollLockedAway, isPinnedExactly, clearScrollLock]
+useEffect deps=[interruptActiveRun, renderer]
+useEffect deps=[interruptActiveRun, renderer]
+useCallback resetToNewSession deps=[agent, clearLiveTurnUi, replacePasteBlocks, setPqs]
+useCallback processMessage deps=[agent, appendLiveToolResult, appendLiveLocalText, applyLocalAssistantDelta, beginLiveTurn, closeCurrentToolGroup, finalizeActiveTurn, scrollToBottom, sessionTitle, showLiveToolCalls, flushPendingAssistantMessage, pushToast]
+useEffect deps=[hasApiKey, initialMessage, processMessage]
+useEffect deps=[processMessage]
+useEffect deps=[agent, finishTurnProcessing, pushToast, scrollToBottom]
+useCallback runScaffoldAttempt deps=[agent, setInitNewForm]
+useEffect deps=[agent]
+useEffect deps=[]
+useRef lastProgressWakeRef
+useEffect deps=[agent, scrollToBottom, refreshBackgroundSnapshot]
+useCallback handleCommand deps=[agent, handleExit, openAgentsModal, openMcpModal, openSandboxPicker, openWalletPicker, openScheduleModal, openJobsModal, processMessage, pushToast, resetToNewSession, runUpdateFromUi, subAgents, model, messages.length, messages, setSessionPickerList, setSessionPickerIndex, setShowSessionPicker, openAskUserCard, refreshProvidersWithKey]
+useCallback handleSlashMenuSelect deps=[agent, handleExit, handleCommand, runUpdateFromUi, model, messages, openMcpModal, openSandboxPicker, openWalletPicker, openJobsModal, processMessage, resetToNewSession, setShowSlashMenuSync, setModelPickerIndex, setModelSearchQuery, setShowModelPicker, setSessionPickerList, setSessionPickerIndex, setShowSessionPicker]
+useRef modalOpenOrderRef
+useMemo modalKeyboardOwner deps=[activeHaltCard, initNewForm, pointToExistingForm, pendingCouncilQuestion, pendingCouncilPreflight, activePlan, pendingPaymentApproval, showApiKeyModal, showUpdateModal, needsKeyQueue, eeConnectVisible, lspSetupVisible, showMcpModal, showMcpEditor, showScheduleModal, showJobsModal, showAgentsModal, showAgentsEditor, showModelPicker, showSessionPicker, showWalletPicker, showSandboxPicker, showConnectModal, showTelegramTokenModal, showTelegramPairModal]
+useCallback dismissPlan deps=[setPqs]
+useCallback submitPlanAnswers deps=[activePlan, processMessage, pqsRef, setPqs]
+useCallback handlePlanSelect deps=[pqsRef, setPqs, isSinglePlan, submitPlanAnswers]
+useCallback dismissBtw deps=[]
+useCallback handleKey deps=[agent, agentRows, agentsEditorField, agentsModalIndex, beginTelegramFromConnect, btwState, closeApiKeyModal, connectModalIndex, cycleMode, cycleMcpEditorTransport, deleteSavedMcp, dismissBtw, dismissPlan, editingSubagent, editSavedMcp, adjustModelReasoningEffort, filteredModelIds, filteredSlashItems, handleExit, handlePlanSelect, handleSlashMenuSelect, interruptActiveRun, isPlanConfirmTab, isProcessing, isSinglePlan, mcpEditorField, mcpEditorFields, mcpModalIndex, mcpRows, modelPickerIndex, modelPickerFocus, providerChipIndex, configuredProviders, toggleProviderEnabled, apiKeyPrompt, oauthLogin, oauthProviders, submitProviderKey, startProviderOAuth, cancelProviderOAuth, openApiKeyModal, openCatalogMcp, openMcpEditor, replacePasteBlocks, openSubagentEditor, removeSchedule, scheduleModalIndex, jobRows, jobsModalIndex, stopBackgroundJob, scheduleRows, showScheduleDetails, submitTelegramPair, submitTelegramToken, submitNeedsKeyKey, activateNeedsKeyAction, advanceNeedsKeyQueue, submitEeConnectToken, activateEeConnectAction, dismissEeConnectCard, confirmLspSetupSelection, dismissLspSetupCard, submitMcpEditor, submitSubagentEditor, planQuestions, planTabCount, pqs, removeEditingSubagent, applySandboxMode, applySandboxSettings, sandboxSettings, sandboxSettingsEditing, sandboxSettingsEditBuffer, sandboxSettingsFocusIndex, sandboxMode, showModelPicker, showPlanPanel, showSandboxPicker, pendingPaymentApproval, processMessage, showWalletPicker, walletSettings, walletFocusIndex, walletDisplayInfo, setWalletSettings, slashMenuIndex, submitApiKey, submitPlanAnswers, copyTuiSelectionToHost, toggleSavedMcp, messages, startupConfig.version, pendingCouncilPreflight, slashSearchQuery.length, slashSearchQuery.slice, activeHaltCard, haltSelectedIndex, handleCommand, initNewForm, toggleModelDisabled, pointToExistingForm, setApiKeyPrompt, setCouncilCardStateSync, setPendingCouncilQuestionSync, setShowSlashMenuSync, setPreflightCardStateSync, setModelSearchQuery, setProviderChipIndex, setModelPickerFocus, setShowModelPicker, setModelPickerIndex, setModel, showSessionPicker, sessionPickerList, sessionPickerIndex, setShowSessionPicker, setSessionPickerIndex, scrollToBottomForced, isPinnedExactly, clearScrollLock]
+useKeyboard
+useCallback handlePaste deps=[apiKeyPrompt, replacePasteBlocks, getActiveModalInput]
+useCallback handleSubmit deps=[agent, clearLiveTurnUi, handleCommand, processMessage, pushToast, replacePasteBlocks, scrollToBottom, scrollToBottomForced, pendingCouncilQuestion?.questionId, pendingCouncilQuestion, setShowSlashMenuSync, setPendingCouncilQuestionSync, setCouncilCardStateSync, setShowModelPicker, setModelPickerIndex, setModel]
