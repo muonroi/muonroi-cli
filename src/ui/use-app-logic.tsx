@@ -30,7 +30,7 @@ import { approvalOpenEvent } from "./approval-card-events.js";
 import { useLiveState } from "./live-state.js";
 import { recordInternalExperience } from "./utils/internal-activity.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { clearLastSurfacedMatches, getDefaultEEClient, getLastSurfacedMatches } from "../ee/intercept.js";
+import { getDefaultEEClient } from "../ee/intercept.js";
 import { deliberateCompact } from "../flow/compaction/index.js";
 import { type CompactProgress, stageProgress } from "../flow/compaction/progress.js";
 import { writeScaffoldCheckpoint } from "../flow/scaffold-checkpoint.js";
@@ -136,6 +136,13 @@ import { buildSubagentBrowseRows } from "./agents-modal";
 import { handleApprovalKey } from "./app-logic/keys/approval.js";
 import { handleAskcardKey, handleCouncilPreflightKey } from "./app-logic/keys/askcard.js";
 import { handleBtwKey } from "./app-logic/keys/btw.js";
+import {
+  handleCouncilNavKey,
+  handleCouncilViewKey,
+  handleExperienceNoiseKey,
+  handleRailToggleKey,
+  handleScrollLockKey,
+} from "./app-logic/keys/global-combos.js";
 import { handleHaltCardKey } from "./app-logic/keys/halt-card.js";
 import { handleInitNewFormKey } from "./app-logic/keys/init-new.js";
 import {
@@ -164,7 +171,6 @@ import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
 import { upsertPhase } from "./components/council-phase-timeline.js";
 import { type CouncilCardState, initialCardState } from "./components/council-question-card.js";
-import { cycleRoundSelection } from "./components/council-rail-rounds.js";
 import { reapStatuses, upsertStatus } from "./components/council-status-list.js";
 import type { InitNewFormState } from "./components/init-new-form-card.js";
 import { findLastCollapsibleIndex } from "./components/message-view.js";
@@ -269,7 +275,7 @@ import {
 } from "./utils/format.js";
 // S5 — council steering channel. This file is @ts-nocheck, so a missing import
 // here fails at RUNTIME, not at build: keep it explicit and beside the others.
-import { getActiveCouncilRun, pushCouncilSteer, requestCouncilConverge } from "../state/council-steer.js";
+import { getActiveCouncilRun, pushCouncilSteer } from "../state/council-steer.js";
 import { isEscapeKey } from "./utils/modal.js";
 import type { NeedsKeyCardMode } from "./modals/mcp-needs-key-card.js";
 import {
@@ -6498,12 +6504,17 @@ export function useAppLogic(props: AppLogicProps) {
         btwState,
         cancelProviderOAuth,
         clearInterCardHeartbeat,
+        clearScrollLock,
         closeApiKeyModal,
         closeApprovalEvent,
         configuredProviders,
         confirmLspSetupSelection,
         connectModalIndex,
         councilCardStateRef,
+        councilMessagesRef,
+        councilRoundsRef,
+        councilStatusesRef,
+        councilSteerModeRef,
         cycleMcpEditorTransport,
         deleteSavedMcp,
         dismissBtw,
@@ -6514,6 +6525,7 @@ export function useAppLogic(props: AppLogicProps) {
         editSavedMcp,
         eeConnectModeRef,
         eeConnectVisibleRef,
+        engageScrollLock,
         filteredSlashItems,
         haltSelectedIndexRef,
         handleCommand,
@@ -6521,6 +6533,7 @@ export function useAppLogic(props: AppLogicProps) {
         handleSlashMenuSelect,
         inputRef,
         interruptActiveRun,
+        isPinnedExactly,
         isSinglePlan,
         jobRows,
         jobsModalIndex,
@@ -6567,6 +6580,9 @@ export function useAppLogic(props: AppLogicProps) {
         sandboxSettingsFocusIndexRef,
         scheduleModalIndex,
         scheduleRows,
+        scrollRef,
+        scrollToBottom,
+        scrollToBottomForced,
         sessionId,
         sessionPickerIndexRef,
         sessionPickerList,
@@ -6581,6 +6597,9 @@ export function useAppLogic(props: AppLogicProps) {
         setConnectModalIndex,
         setCouncilCardStateSync,
         setCouncilProgress,
+        setCouncilSteerMode,
+        setCouncilTodoExpanded,
+        setCouncilTranscriptExpanded,
         setEditingMcpId,
         setEditingSubagent,
         setEeConnectError,
@@ -6609,11 +6628,13 @@ export function useAppLogic(props: AppLogicProps) {
         setPqs,
         setPreflightCardStateSync,
         setProviderChipIndex,
+        setRailVisible,
         setSandboxSettingsEditBuffer,
         setSandboxSettingsEditing,
         setSandboxSettingsFocusIndex,
         setScheduleModalIndex,
         setScheduleSearchQuery,
+        setSelectedRound,
         setSessionPickerIndex,
         setShowAgentsEditor,
         setShowAgentsModal,
@@ -6630,6 +6651,8 @@ export function useAppLogic(props: AppLogicProps) {
         setShowWalletPicker,
         setSlashMenuIndex,
         setSlashSearchQuery,
+        setStanceCell,
+        setStanceMatrixOpen,
         settleToolApproval,
         setWalletFocusIndex,
         setWalletSettings,
@@ -6651,6 +6674,8 @@ export function useAppLogic(props: AppLogicProps) {
         showWalletPicker,
         slashMenuIndex,
         slashSearchQuery,
+        stanceDimsRef,
+        stanceMatrixOpenRef,
         startInterCardHeartbeat,
         startProviderOAuth,
         stopBackgroundJob,
@@ -6663,6 +6688,7 @@ export function useAppLogic(props: AppLogicProps) {
         submitSubagentEditor,
         toggleProviderEnabled,
         toggleSavedMcp,
+        toggleTurnExpanded,
         toolLoopCapResolversRef,
         walletDisplayInfo,
         walletFocusIndexRef,
@@ -6674,217 +6700,15 @@ export function useAppLogic(props: AppLogicProps) {
       const approvalCardNow = pendingPaymentApprovalRef.current;
       // Same for the init-new form: its pickers' Enter reads the live step/index.
       const initNewFormNow = initNewFormRef.current;
-      // Ctrl+G — mark the most-recent surfaced experience hints as noise.
-      // Sends IRRELEVANT verdict with reason='wrong_task' for every match
-      // in the last intercept batch. Default to wrong_task because we can't
-      // detect lang/repo mismatch from a keypress; user can use the
-      // exp-feedback CLI for more precise narrowing.
-      if (key.name === "g" && key.ctrl && !key.meta) {
-        const matches = getLastSurfacedMatches();
-        if (matches.length > 0) {
-          const client = getDefaultEEClient();
-          for (const m of matches) {
-            try {
-              client.noiseFeedback({
-                pointId: m.principleUuid,
-                collection: m.collection,
-                reason: "wrong_task",
-              });
-            } catch {
-              /* fail-open */
-            }
-          }
-          clearLastSurfacedMatches();
-          setMessages((prev) => [
-            ...prev,
-            buildAssistantEntry(`🚫 [Experience] Marked ${matches.length} hint(s) as noise (wrong_task).`),
-          ]);
-        }
-        return;
-      }
+      if (handleExperienceNoiseKey(key, ctx) !== PASS) return;
 
-      // Ctrl+O — toggle the council debate transcript pill between the collapsed
-      // summary/tail and the full back-and-forth. Global (unbound elsewhere); a
-      // no-op visually when no debate turns exist, so an unconditional toggle is
-      // safe and avoids threading councilMessages into this useCallback.
-      // NOT while /mcp is open: its own ctrl+o is "OAuth sign-in", and this
-      // handler runs first — its unconditional return made that key dead
-      // (harness mcp-oauth.spec: ctrl+o on a selected server never reached
-      // signInMcpOAuth — zero DCR registrations at the fixture server).
-      if (key.name === "o" && key.ctrl && !key.meta && !showMcpModalRef.current) {
-        setCouncilTranscriptExpanded((v) => !v);
-        return;
-      }
+      if (handleCouncilViewKey(key, ctx) !== PASS) return;
 
-      // Ctrl+E — peek the full todo panel while it is auto-collapsed during a
-      // council debate (app.tsx collapses it to one line so the debate scrollbox
-      // keeps its height). Scoped to an ACTIVE council: app.tsx only collapses
-      // the panel when `councilStatuses.length > 0`, so outside a debate this
-      // toggle is invisible — and an unconditional `return` here swallowed the
-      // key before the transcript expand handler below could ever see it,
-      // making every "ctrl+e expand" affordance in the message log dead.
-      if (key.name === "e" && key.ctrl && !key.meta && councilStatusesRef.current.length > 0) {
-        setCouncilTodoExpanded((v) => !v);
-        return;
-      }
+      if (handleRailToggleKey(key, ctx) !== PASS) return;
 
-      // Ctrl+T — stance matrix (design S4): where each panelist stands on each
-      // success criterion. Scoped to an ACTIVE council the same way Ctrl+E is,
-      // so the key stays available to the terminal outside a debate. Does NOT
-      // `return` when no council is running, or it would swallow the key.
-      if (key.name === "t" && key.ctrl && !key.meta && councilStatusesRef.current.length > 0) {
-        setStanceMatrixOpen((v) => !v);
-        return;
-      }
+      if (handleCouncilNavKey(key, ctx) !== PASS) return;
 
-      // Esc cancels steer mode BEFORE the interrupt handlers below see the key —
-      // otherwise backing out of a steer would abort the whole council, which is
-      // the opposite of what the user asked for.
-      // The interrupt listener is a SEPARATE `_internalKeyInput` subscriber, so
-      // returning here is not enough to stop it — it only skips keys marked
-      // defaultPrevented (see its comment at the onInternalKey handler).
-      if (isEscapeKey(key) && councilSteerModeRef.current) {
-        setCouncilSteerMode(false);
-        key.preventDefault?.();
-        return;
-      }
-
-      // Ctrl+S — arm steer mode (design S5). Gated on a debate that is actually
-      // listening: `getActiveCouncilRun()` is registered by the debate loop, so
-      // this can never arm a mode whose input would go nowhere. Does NOT return
-      // when no debate is live, leaving Ctrl+S free for the terminal.
-      if (key.name === "s" && key.ctrl && !key.meta && getActiveCouncilRun()) {
-        setCouncilSteerMode((v) => !v);
-        return;
-      }
-
-      // Ctrl+F — force convergence (design S5 option 2 / S4 footer). Takes effect
-      // at the NEXT round boundary: the round in flight finishes and is graded,
-      // so nothing already paid for is thrown away.
-      if (key.name === "f" && key.ctrl && !key.meta && getActiveCouncilRun()) {
-        if (requestCouncilConverge(getActiveCouncilRun())) {
-          setMessages((prev) => [
-            ...prev,
-            buildAssistantEntry(
-              "→ Convergence requested. The council finishes the round in flight, grades it, then goes straight to synthesis.",
-            ),
-          ]);
-          setTimeout(scrollToBottom, 10);
-        }
-        return;
-      }
-
-      // Ctrl+↵ — expand the newest council debate turn (design S3). The mouse
-      // route is onMouseDown on the affordance row; this is its keyboard twin.
-      // Targets the LAST turn because that is the one being read when a long
-      // body gets clipped mid-argument. Scoped to a council with turns, and does
-      // NOT return otherwise so a plain Ctrl+↵ still reaches the composer.
-      if (key.name === "return" && key.ctrl && !key.meta) {
-        const msgs = councilMessagesRef.current;
-        let last = -1;
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          if (msgs[i]?.kind !== "synthesis") {
-            last = i;
-            break;
-          }
-        }
-        if (last >= 0) {
-          toggleTurnExpanded(last);
-          return;
-        }
-      }
-
-      // Ctrl+B — toggle the right context rail (MUONROI_CONTEXT_RAIL). No-op
-      // visually when the rail flag is off or the terminal is too narrow; the
-      // toggle only flips intent, app.tsx gates actual rendering on width.
-      if (key.name === "b" && key.ctrl && !key.meta) {
-        setRailVisible((v) => !v);
-        return;
-      }
-
-      // P2/D — Ctrl+←/→ scope the main transcript to a single debate round (and
-      // back to the global view). Composer-aware: only when the prompt is empty,
-      // so Ctrl+arrows still do word-nav while composing. No-op when no rounds
-      // exist. Mirrors the rail's clickable round list (council-rail-rounds).
-      // While the stance matrix is open it OWNS Ctrl+←/→ (design S4: "columns
-      // scroll with ctrl+←/→, same binding as round scoping"). Checked before
-      // the round-scoping branch below, since only one of them can have the key.
-      // The matrix clamps the offset to its own visible-column count, so an
-      // over-page here is a no-op rather than a blank matrix.
-      if (
-        key.ctrl &&
-        !key.meta &&
-        stanceMatrixOpenRef.current &&
-        (key.name === "left" || key.name === "right" || key.name === "up" || key.name === "down")
-      ) {
-        const composerEmpty = !(inputRef.current?.plainText ?? "").trim();
-        if (composerEmpty) {
-          const { rows, cols } = stanceDimsRef.current;
-          const horizontal = key.name === "left" || key.name === "right";
-          const step = key.name === "right" || key.name === "down" ? 1 : -1;
-          setStanceCell((cur) => {
-            const limit = (horizontal ? cols : rows) - 1;
-            if (limit < 0) return cur;
-            const next = Math.max(0, Math.min(limit, (horizontal ? cur.col : cur.row) + step));
-            return horizontal
-              ? { row: Math.min(cur.row, Math.max(0, rows - 1)), col: next }
-              : { row: next, col: Math.min(cur.col, Math.max(0, cols - 1)) };
-          });
-          // No paging call here on purpose: the matrix scrolls its own column
-          // window to keep the selection visible (windowStart), which only moves
-          // when the cursor leaves the window. Stepping an offset in lockstep
-          // would slide the whole matrix under the user on every press.
-          return;
-        }
-      }
-
-      if (key.ctrl && !key.meta && (key.name === "left" || key.name === "right")) {
-        const rounds = councilRoundsRef.current;
-        if (rounds.length > 0) {
-          const composerEmpty = !(inputRef.current?.plainText ?? "").trim();
-          if (composerEmpty) {
-            const nums = rounds.map((r) => r.round);
-            setSelectedRound((cur) => cycleRoundSelection(nums, cur, key.name === "right" ? 1 : -1));
-            return;
-          }
-        }
-      }
-
-      // Scroll-lock navigation (MUONROI_SCROLL_LOCK). PageUp/PageDown page the
-      // transcript by one viewport whatever the composer holds (the composer has
-      // no use for them, and the text is left untouched). End re-pins to the live
-      // tail only when the composer is empty, so End still moves the cursor
-      // while composing.
-      if (!approvalCardNow?.workerApproval && isScrollLockEnabled() && !key.ctrl && !key.meta) {
-        const composerEmpty = !(inputRef.current?.plainText ?? "").trim();
-        const isPageKey = key.name === "pageup" || key.name === "pagedown";
-        if (isPageKey || (composerEmpty && key.name === "end")) {
-          const sb = scrollRef.current;
-          if (key.name === "end") {
-            scrollToBottomForced();
-            return;
-          }
-          if (sb) {
-            const vpH = (sb.viewport as unknown as { height?: number }).height ?? 10;
-            const page = Math.max(1, vpH - 1);
-            try {
-              sb.scrollBy(key.name === "pageup" ? -page : page);
-            } catch {
-              /* */
-            }
-            // Paging up leaves the tail; paging back to bottom clears the pill.
-            // Engaging on pageup is what was missing: the lock was only ever set
-            // from scrollToBottom(), i.e. when new content ARRIVED while away
-            // from the tail. Paging up therefore surfaced the pill only if a
-            // render happened to follow — measured as engaging on one run and
-            // not the next. Setting it here makes it depend on the key, not on
-            // whether the stream was still flushing.
-            if (key.name === "pageup" && !isPinnedExactly()) engageScrollLock();
-            if (key.name === "pagedown" && isPinnedExactly()) clearScrollLock();
-          }
-          return;
-        }
-      }
+      if (handleScrollLockKey(key, ctx, approvalCardNow) !== PASS) return;
 
       // --- Modal keyboard ownership (see src/ui/modal-focus.ts) -----------
       // Resolved synchronously here, not read off `modalKeyboardOwner`: a
