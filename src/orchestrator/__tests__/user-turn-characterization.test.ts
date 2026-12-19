@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockModel, textOnlyStream } from "../../agent-harness/mock-model.js";
+import * as crumbs from "../../council/crash-breadcrumb.js";
 import { loadCatalog } from "../../models/registry.js";
 import { IDEAL_LOOP_DEFAULTS } from "../../product-loop/loop-defaults.js";
 import type { StreamChunk } from "../../types/index.js";
@@ -16,6 +17,7 @@ import { logger } from "../../utils/logger.js";
 import * as flags from "../../workflow/flags.js";
 import { type AbortContext, createAbortContext } from "../abort.js";
 import * as autoCommit from "../auto-commit.js";
+import { createDelegationLedgerMessage, DELEGATION_LEDGER_HEADER } from "../delegation-ledger.js";
 import { Agent } from "../orchestrator.js";
 
 const PARENT = "session-parent";
@@ -212,6 +214,8 @@ describe("user turn characterization", () => {
     h.sessionModels.clear();
     h.runs.length = 0;
     h.script = null;
+    h.logInteraction.mockReset();
+    h.markLatestPendingMessageErrored.mockReset();
     h.relatedness.mockResolvedValue({ related: true, confidence: 0.9 });
     h.deliberateCompact.mockResolvedValue({ summary: "Compact summary", tokensBeforeCompress: 100 });
     h.dbPrepare.mockReturnValue({ run: () => ({ changes: 1 }), get: () => undefined, all: () => [] });
@@ -529,6 +533,268 @@ describe("user turn characterization", () => {
       expect(remove).toHaveBeenCalledWith("abort", forwarded);
       expect(h.runs.map((r) => r.sessionId)).toEqual([CHILD]);
       expect((agent as any).abortController).toBeNull();
+    });
+  });
+
+  describe("watchdog stalls and failures", () => {
+    const hang = () => new Promise<never>(() => {});
+    const stallChunks = (chunks: StreamChunk[]) => chunks.filter((c) => c.type === "error" || c.type === "done");
+
+    beforeEach(() => {
+      process.env.MUONROI_TURN_IDLE_MS = "60";
+    });
+    afterEach(() => {
+      delete process.env.MUONROI_TURN_IDLE_MS;
+    });
+
+    it("a stalled helper hands its steers to a failing restore hook, names them, and records the kill", async () => {
+      route("SPAWN_SUB_SESSION");
+      const error = vi.spyOn(logger, "error");
+      h.script = async function* ({ deps }) {
+        deps.drainSteerMessages();
+        yield* [];
+        await hang();
+      };
+      const agent = newAgent();
+      agent.setSteerDrain(() => [{ text: "typed while stuck" }]);
+      agent.setSteerRestore(() => {
+        throw new Error("restore broke");
+      });
+
+      const chunks = await drain(agent.processMessage("delegate this"));
+
+      const [stall, done] = stallChunks(chunks);
+      expect(stall).toMatchObject({ type: "error", isAuthError: false, isWatchdogStall: true });
+      expect(stall?.content).toMatch(/^Turn ended by watchdog: assistant turn produced no output/);
+      expect(stall?.content).toContain(' Not answered: "typed while stuck".');
+      expect(done).toEqual({ type: "done" });
+      expect(error).toHaveBeenCalledWith("orchestrator", "steer hand-back after watchdog kill failed", {
+        error: "restore broke",
+        count: 1,
+      });
+      expect(h.logInteraction).toHaveBeenCalledWith(CHILD, "error", {
+        eventSubtype: "watchdog",
+        data: expect.objectContaining({ kind: "idle" }),
+      });
+      expect(h.markLatestPendingMessageErrored).toHaveBeenCalledWith(CHILD);
+      expect(h.runs.map((r) => r.sessionId)).toEqual([CHILD]);
+      expect((agent as any).abortController).toBeNull();
+      expect((agent as any)._steersInFlight).toEqual([]);
+    });
+
+    it("a stalled main turn still ends with error + done when every forensic write fails", async () => {
+      route("DIRECT_ANSWER");
+      const error = vi.spyOn(logger, "error");
+      vi.spyOn(crumbs, "getLastOpenPhase").mockImplementation(() => {
+        throw new Error("crumbs broke");
+      });
+      h.logInteraction.mockImplementation(() => {
+        throw new Error("log broke");
+      });
+      h.markLatestPendingMessageErrored.mockImplementation(() => {
+        throw new Error("mark broke");
+      });
+      h.script = async function* ({ deps }) {
+        deps.drainSteerMessages();
+        yield* [];
+        await hang();
+      };
+      const agent = newAgent();
+      agent.setSteerDrain(() => [{ text: "lost steer" }]);
+
+      const chunks = await drain(agent.processMessage("hello"));
+
+      const [stall, done] = stallChunks(chunks);
+      expect(stall?.content).toContain(' Not answered: "lost steer".');
+      expect(done).toEqual({ type: "done" });
+      expect(error).toHaveBeenCalledWith("orchestrator", "watchdog lastPhase lookup failed", { error: "crumbs broke" });
+      expect(error).toHaveBeenCalledWith("orchestrator", "watchdog error-log failed", { error: expect.any(Error) });
+      expect(error).toHaveBeenCalledWith("orchestrator", "watchdog pending-message mark failed", {
+        error: expect.any(Error),
+      });
+      expect((agent as any).abortController).toBeNull();
+    });
+
+    it("a helper error chunk becomes a warning toast and the failure reaches main's receipt", async () => {
+      route("SPAWN_SUB_SESSION");
+      h.script = async function* (ctx) {
+        if (ctx.deps.session?.id === CHILD) {
+          yield { type: "error", content: "helper said no" };
+          yield* helperDeliverable(ctx.deps);
+          return;
+        }
+        yield* defaultScript(ctx);
+      };
+      const agent = newAgent();
+
+      const chunks = await drain(agent.processMessage("delegate this"));
+
+      expect(chunks.filter((c) => c.type === "error")).toEqual([]);
+      expect(chunks).toContainEqual({ type: "toast", toastLevel: "warn", content: "helper said no" });
+      const receipt = agent
+        .getConversationForTest()
+        .view()
+        .find((m) => m.role === "system");
+      expect(String(receipt?.content)).toContain("helper said no");
+      expect(h.runs.map((r) => r.acceptance)).toEqual([false, true]);
+    });
+
+    it("a main-turn failure that is not a stall propagates", async () => {
+      route("DIRECT_ANSWER");
+      h.script = async function* () {
+        yield* [];
+        throw new Error("main crashed");
+      };
+      await expect(drain(newAgent().processMessage("hello"))).rejects.toThrow("main crashed");
+    });
+
+    it("a stalled main acceptance aborts the helper controller and records the kill on main", async () => {
+      route("SPAWN_SUB_SESSION");
+      let acceptanceController: AbortController | null = null;
+      h.script = async function* (ctx) {
+        if (ctx.opts?.retainModel) {
+          acceptanceController = ctx.deps.getAbortController();
+          yield* [];
+          await hang();
+        }
+        yield* defaultScript(ctx);
+      };
+      const agent = newAgent();
+
+      const chunks = await drain(agent.processMessage("delegate this"));
+
+      const [stall, done] = stallChunks(chunks);
+      expect(stall).toMatchObject({ type: "error", isAuthError: false, isWatchdogStall: true });
+      expect(stall?.content).toMatch(/^Turn ended by watchdog: main acceptance turn produced no output/);
+      expect(done).toEqual({ type: "done" });
+      expect(h.logInteraction).toHaveBeenCalledWith(PARENT, "error", {
+        eventSubtype: "watchdog",
+        data: { message: expect.stringContaining("main acceptance turn"), phase: "main-acceptance" },
+      });
+      expect(h.markLatestPendingMessageErrored).toHaveBeenCalledWith(PARENT);
+      expect(acceptanceController).not.toBeNull();
+      expect(acceptanceController!.signal.aborted).toBe(true);
+      expect((agent as any).abortController).toBeNull();
+    });
+
+    it("a main acceptance failure that is not a stall propagates after the ownership cleanup", async () => {
+      route("SPAWN_SUB_SESSION");
+      h.script = async function* (ctx) {
+        if (ctx.opts?.retainModel) throw new Error("acceptance broke");
+        yield* defaultScript(ctx);
+      };
+      const agent = newAgent();
+
+      await expect(drain(agent.processMessage("delegate this"))).rejects.toThrow("acceptance broke");
+
+      expect(agent.getSessionId()).toBe(PARENT);
+      expect((agent as any)._helperParentSessionId).toBeNull();
+      expect((agent as any)._helperParentCwd).toBeNull();
+      expect((agent as any).abortController).toBeNull();
+    });
+  });
+
+  describe("fork and absorb edges", () => {
+    const activeChild = (id: string, minutesAgo = 1) =>
+      h.dbPrepare.mockImplementation((sql: string) => ({
+        get: () =>
+          sql.includes("status = 'active'")
+            ? { id, title: "previous goal", updated_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() }
+            : undefined,
+        run: () => ({ changes: 1 }),
+        all: () => [],
+      }));
+
+    it("a parent cwd that cannot be restored is logged and the absorb still completes", async () => {
+      route("SPAWN_SUB_SESSION");
+      const warn = vi.spyOn(logger, "warn");
+      const agent = newAgent();
+      const cwd = (agent as any).bash.getCwd();
+      vi.spyOn((agent as any).bash, "setCwd").mockImplementation(() => {
+        throw new Error("cwd gone");
+      });
+
+      await drain(agent.processMessage("delegate this"));
+
+      expect(warn).toHaveBeenCalledWith("orchestrator", "Failed to restore parent cwd after sub-session absorb", {
+        parentCwdAtFork: cwd,
+        error: "cwd gone",
+      });
+      expect(h.runs.map((r) => [r.sessionId, r.acceptance])).toEqual([
+        [CHILD, false],
+        [PARENT, true],
+      ]);
+    });
+
+    it("the absorb re-arms the ledger restore only when main carried a ledger", async () => {
+      route("SPAWN_SUB_SESSION");
+      const carrying = newAgent();
+      carrying
+        .getConversationForTest()
+        .replaceAll([createDelegationLedgerMessage(`${DELEGATION_LEDGER_HEADER}\n- none`)]);
+      (carrying as any)._delegationLedgerRestorePending = false;
+      await drain(carrying.processMessage("delegate this"));
+      expect((carrying as any)._delegationLedgerRestorePending).toBe(true);
+
+      const plain = newAgent();
+      (plain as any)._delegationLedgerRestorePending = false;
+      await drain(plain.processMessage("delegate this"));
+      expect((plain as any)._delegationLedgerRestorePending).toBe(false);
+    });
+
+    it("a resume that throws mid-fork rolls session, model and conversation back to main", async () => {
+      route("SPAWN_SUB_SESSION");
+      activeChild("session-active-child");
+      h.sessionModels.set("session-active-child", "child-only-model");
+      h.loadSessionChainTranscriptState.mockImplementation((id: string) => {
+        if (id === "session-active-child") throw new Error("chain broke");
+        return { messages: [], seqs: [] };
+      });
+      const error = vi.spyOn(logger, "error");
+      const agent = newAgent();
+      agent.getConversationForTest().replaceAll([{ role: "user", content: "before fork" }]);
+
+      const chunks = await drain(agent.processMessage("previous goal"));
+
+      expect(chunks).toContainEqual(
+        expect.objectContaining({ type: "toast", content: expect.stringContaining("khôi phục") }),
+      );
+      expect(error).toHaveBeenCalledWith(
+        "orchestrator",
+        "Forking child sub-session failed, falling back to main session",
+        { error: expect.any(Error) },
+      );
+      expect(h.runs).toEqual([{ sessionId: PARENT, modelId: MODEL, userMessage: "previous goal", acceptance: false }]);
+      expect(agent.getSessionId()).toBe(PARENT);
+      expect(agent.getConversationForTest().view()).toEqual([{ role: "user", content: "before fork" }]);
+    });
+
+    it("a failing relatedness check forks a fresh child instead of resuming", async () => {
+      route("SPAWN_SUB_SESSION");
+      activeChild("session-active-child");
+      h.relatedness.mockRejectedValueOnce(new Error("relatedness down"));
+      const error = vi.spyOn(logger, "error");
+
+      await drain(newAgent().processMessage("new goal"));
+
+      expect(error).toHaveBeenCalledWith("orchestrator", "Sub-session relatedness classification failed", {
+        error: expect.any(Error),
+      });
+      expect(h.dbPrepare).toHaveBeenCalledWith("UPDATE sessions SET status = 'abandoned', updated_at = ? WHERE id = ?");
+      expect(h.runs[0]?.sessionId).toBe(CHILD);
+    });
+
+    it("in plain mock mode an escalated fork never asks the relatedness classifier", async () => {
+      delete process.env.MUONROI_FORCE_ROUTING_CLASSIFY;
+      activeChild("session-active-child");
+      const agent = newAgent();
+      (agent as any)._lastTurnToolChars = 50_000_000;
+
+      await drain(agent.processMessage("new goal"));
+
+      expect(h.classify).not.toHaveBeenCalled();
+      expect(h.relatedness).not.toHaveBeenCalled();
+      expect(h.runs[0]?.sessionId).toBe(CHILD);
     });
   });
 });
