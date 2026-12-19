@@ -73,7 +73,8 @@ async function ensureCouncilFactoryUnbounded(providerId: ProviderId): Promise<vo
  * 1e9db4d68da0 hit the same phase and, instead of merely running long, never
  * returned at all: the top-level 120s turn watchdog fired with zero
  * interaction_logs / call_accounting rows anywhere in the pre-stream window.
- * `MUONROI_COUNCIL_FACTORY_TIMEOUT_MS` overrides; clamped 1s..60s.
+ * `MUONROI_COUNCIL_FACTORY_TIMEOUT_MS` overrides when it is a number in 1s..60s;
+ * anything else (out of range, non-numeric) falls back to the 10s default.
  */
 export function getCouncilFactoryDeadlineMs(): number {
   const raw = Number(process.env.MUONROI_COUNCIL_FACTORY_TIMEOUT_MS);

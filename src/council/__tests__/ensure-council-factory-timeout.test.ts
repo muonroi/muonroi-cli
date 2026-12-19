@@ -59,7 +59,7 @@ describe("ensureCouncilFactory — bounded credential resolution", () => {
     expect(elapsedMs).toBeLessThan(4000);
   }, 10_000);
 
-  it("getCouncilFactoryDeadlineMs — validated env override, clamped, fail-open default", async () => {
+  it("getCouncilFactoryDeadlineMs — validated env override, out-of-range falls back to the default", async () => {
     const { getCouncilFactoryDeadlineMs } = await import("../llm.js");
 
     delete process.env.MUONROI_COUNCIL_FACTORY_TIMEOUT_MS;
@@ -71,6 +71,8 @@ describe("ensureCouncilFactory — bounded credential resolution", () => {
     // Out of range / garbage → falls back to the default rather than arming
     // a zero or negative timer (which `withDeadlineRace` treats as disabled).
     process.env.MUONROI_COUNCIL_FACTORY_TIMEOUT_MS = "0";
+    expect(getCouncilFactoryDeadlineMs()).toBe(10_000);
+    process.env.MUONROI_COUNCIL_FACTORY_TIMEOUT_MS = "120000";
     expect(getCouncilFactoryDeadlineMs()).toBe(10_000);
     process.env.MUONROI_COUNCIL_FACTORY_TIMEOUT_MS = "not-a-number";
     expect(getCouncilFactoryDeadlineMs()).toBe(10_000);
