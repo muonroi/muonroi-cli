@@ -10,7 +10,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-const RUN_COUNCIL_SOURCES = ["index.ts", "council-run-state.ts", "council-step-roster.ts", "council-step-brief.ts"];
+const RUN_COUNCIL_SOURCES = [
+  "index.ts",
+  "council-run-state.ts",
+  "council-step-roster.ts",
+  "council-step-brief.ts",
+  "council-step-debate-plan.ts",
+];
 
 /** File names relative to src/council, `index.ts` first. */
 export function runCouncilSourceFiles(): string[] {
