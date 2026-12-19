@@ -9,7 +9,7 @@
  * through a local copy, so a write by one step is what the next read sees — the
  * same live-binding semantics the `let`s had.
  */
-import type { CouncilStanceRow } from "../types/index.js";
+import type { CouncilRoundRecord, CouncilStanceRow, StreamChunk } from "../types/index.js";
 import type { ToolBudget } from "./debate-budget.js";
 import type { PanelLedger } from "./panel-ledger.js";
 import type {
@@ -75,6 +75,21 @@ export interface DebateLoopEnv extends DebatePanelEnv, DebateRoundPlan {
   consecutivePairFailures: Map<string, number>;
   droppedPairKeys: Set<string>;
   debateStartedAt: number;
+}
+
+/** One round's values, fixed once the round's leader directive is composed. */
+export interface RoundContext {
+  round: number;
+  roundRec: (state: "running" | "done", patch?: Partial<CouncilRoundRecord>) => StreamChunk;
+  roundTopic: string | undefined;
+  roundItemFocus: ItemDebateFocus | undefined;
+  pairs: Array<{ a: CouncilParticipant; b: CouncilParticipant; key: string }>;
+  steerBlock: string;
+  leaderDirectiveBlock: string;
+  roundDirective: string | undefined;
+  stanceRoster: string[];
+  roundPhaseId: string;
+  p2Start: number;
 }
 
 export interface DebateRunState {
