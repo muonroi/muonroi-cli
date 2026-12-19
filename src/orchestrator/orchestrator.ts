@@ -191,6 +191,7 @@ import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
 import { isTransientError } from "./transient-error.js";
+import type { TurnHost } from "./turn-host.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
@@ -2836,21 +2837,22 @@ export class Agent {
   private async *processMessageCore(
     ...[userMessage, observer, images, turnOptions]: Parameters<Agent["processMessage"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
+    const host = this.turnHost();
     // The user always wins: a message they typed stops the /ideal autopilot. Host
     // turns (background wake, autopilot continuation) are not the user, and
     // `/ideal start|resume` own the autopilot they just armed.
     if (!turnOptions?.internalActivity && !turnOptions?.autopilotContinuation && !turnOptions?.idealAutopilotOwner)
-      this.yieldIdealAutopilot("user_message");
+      host.yieldIdealAutopilot("user_message");
     // A background wake / autopilot continuation is not new user authorization to
     // buy more reviews. Keep the same owner/cwd allowance across these host turns.
-    if (!turnOptions?.internalActivity && !turnOptions?.autopilotContinuation) this._planReviewAllowance = undefined;
-    else if (this._planReviewAllowance) this._planReviewAllowance.budget.stopRequested = false;
+    if (!turnOptions?.internalActivity && !turnOptions?.autopilotContinuation) host._planReviewAllowance = undefined;
+    else if (host._planReviewAllowance) host._planReviewAllowance.budget.stopRequested = false;
     const threshold = Number(process.env.MUONROI_SILENT_ROTATION_THRESHOLD) || 80000;
-    const currentChars = this.estimateConversationChars();
+    const currentChars = host.estimateConversationChars();
     logger.debug("orchestrator", "Checking silent session rotation threshold", { currentChars, threshold });
 
     // 1. Run classifier to decide execution route
-    breadcrumb("pre-stream.subSessionClassify.start", { sessionId: this.session?.id });
+    breadcrumb("pre-stream.subSessionClassify.start", { sessionId: host.session?.id });
     let routeAction: import("../pil/llm-classify.js").SubSessionAction = "DIRECT_ANSWER";
     const isMockMode =
       process.argv.includes("--mock-llm") ||
@@ -2860,22 +2862,22 @@ export class Agent {
 
     // Routing can wait on provider pacing before MessageProcessor owns a turn.
     // Expose that wait to abort() without replacing a nested caller's controller.
-    const ownsRoutingController = !this.abortController;
+    const ownsRoutingController = !host.abortController;
     // Only a top-level turn (no owner above it) may release the controller after a
     // watchdog kill; a nested turn shares its owner's controller and must not null it.
     const isTopLevelTurn = ownsRoutingController;
-    if (isTopLevelTurn) this._steersInFlight = [];
-    const routingController = this.abortController ?? new AbortController();
-    if (ownsRoutingController) this.abortController = routingController;
+    if (isTopLevelTurn) host._steersInFlight = [];
+    const routingController = host.abortController ?? new AbortController();
+    if (ownsRoutingController) host.abortController = routingController;
     try {
-      if (this.executionRole === "orchestrator" || (isMockMode && !forceClassify)) {
+      if (host.executionRole === "orchestrator" || (isMockMode && !forceClassify)) {
         // Name the actual reason: the orchestrator role (every TUI/headless main
         // session) never router-forks or silently rotates, regardless of
         // MUONROI_FORCE_ROUTING_CLASSIFY — a "mock/test mode" message here sent
         // a harness diagnosis down the wrong path.
         logger.debug("orchestrator", "Skipping sub-session routing classification", {
-          reason: this.executionRole === "orchestrator" ? "orchestrator-role" : "mock-mode",
-          executionRole: this.executionRole,
+          reason: host.executionRole === "orchestrator" ? "orchestrator-role" : "mock-mode",
+          executionRole: host.executionRole,
         });
       } else {
         try {
@@ -2886,12 +2888,12 @@ export class Agent {
           // mis-routed as a fresh/unrelated task. Passing contextInfo also turns
           // on the session-size metadata block the ROTATE_SESSION rule relies on.
           const routeResult = await classifySubSessionAction(
-            this.modelId,
+            host.modelId,
             userMessage,
             {
               currentChars,
               threshold,
-              recentTurns: this._buildRecentTurnsSummary(),
+              recentTurns: host._buildRecentTurnsSummary(),
             },
             routingController.signal,
           );
@@ -2917,9 +2919,9 @@ export class Agent {
       }
       routingController.signal.throwIfAborted();
     } finally {
-      if (ownsRoutingController && this.abortController === routingController) this.abortController = null;
+      if (ownsRoutingController && host.abortController === routingController) host.abortController = null;
     }
-    breadcrumb("pre-stream.subSessionClassify.end", { sessionId: this.session?.id, routeAction });
+    breadcrumb("pre-stream.subSessionClassify.end", { sessionId: host.session?.id, routeAction });
 
     // Reactive escalation — override a DIRECT_ANSWER route (the router's blind
     // spot on read-heavy analysis, and its silent-degrade to DIRECT on classify
@@ -2928,12 +2930,12 @@ export class Agent {
     // prompt guess. Only rescues DIRECT_ANSWER — never hijacks a deliberate
     // ROTATE_SESSION. See reactive-delegation.ts.
     if (
-      this.executionRole !== "orchestrator" &&
+      host.executionRole !== "orchestrator" &&
       routeAction === "DIRECT_ANSWER" &&
-      shouldReactivelyEscalate(this._lastTurnToolChars)
+      shouldReactivelyEscalate(host._lastTurnToolChars)
     ) {
       logger.info("orchestrator", "Reactive escalation to sub-session (prior turn tool-heavy)", {
-        prevTurnToolChars: this._lastTurnToolChars,
+        prevTurnToolChars: host._lastTurnToolChars,
       });
       routeAction = "SPAWN_SUB_SESSION";
     }
@@ -2954,7 +2956,7 @@ export class Agent {
             toastLevel: "info",
             content: "Đang vào chế độ /ideal để xây dựng những gì đã thảo luận...",
           };
-          yield* this.runProductLoopV1(
+          yield* host.runProductLoopV1(
             {
               subcommand: "start",
               idea: userMessage,
@@ -2975,40 +2977,40 @@ export class Agent {
     }
 
     const shouldRotate =
-      this.executionRole !== "orchestrator" && (currentChars > threshold || routeAction === "ROTATE_SESSION");
+      host.executionRole !== "orchestrator" && (currentChars > threshold || routeAction === "ROTATE_SESSION");
 
-    if (shouldRotate && this.session && this.sessionStore) {
+    if (shouldRotate && host.session && host.sessionStore) {
       logger.info("orchestrator", "Triggering silent session rotation", {
-        parentSessionId: this.session.id,
+        parentSessionId: host.session.id,
         currentChars,
       });
       yield { type: "content", content: "\n⋯ Xoay vòng session ngầm để tối ưu hóa context (Anti-Mù active)...\n" };
-      const parentSessionId = this.session.id;
+      const parentSessionId = host.session.id;
       try {
         const path = await import("node:path");
-        const flowDir = path.join(runAnchoredStateRoot(this.bash.getCwd()), ".muonroi-flow");
+        const flowDir = path.join(runAnchoredStateRoot(host.bash.getCwd()), ".muonroi-flow");
         const { deliberateCompact } = await import("../flow/compaction/index.js");
         const { getDatabase } = await import("../storage/db.js");
         const { appendCompaction, getNextMessageSequence } = await import("../storage/transcript.js");
 
-        const cr = await deliberateCompact(flowDir, this.conversation.view(), "", 4096, this.modelId);
+        const cr = await deliberateCompact(flowDir, host.conversation.view(), "", 4096, host.modelId);
         if (!cr.summary.trim()) {
           throw new Error("Compaction returned an empty summary; retaining the main session and history");
         }
 
-        const newSession = this.sessionStore.createSession(this.modelId, this.mode, this.bash.getCwd());
+        const newSession = host.sessionStore.createSession(host.modelId, host.mode, host.bash.getCwd());
         const db = getDatabase();
-        this.sessionStore.linkChild(newSession.id, parentSessionId, "rotation");
+        host.sessionStore.linkChild(newSession.id, parentSessionId, "rotation");
 
         const summaryMessage = createCompactionSummaryMessage(cr.summary);
         const nextSeq = getNextMessageSequence(newSession.id);
         appendCompaction(newSession.id, nextSeq, cr.summary, cr.tokensBeforeCompress);
 
-        this.session = this.sessionStore.getRequiredSession(newSession.id);
+        host.session = host.sessionStore.getRequiredSession(newSession.id);
         updateLogContext({ sessionId: newSession.id, parentSessionId });
-        this.conversation.restore([summaryMessage], [null]);
+        host.conversation.restore([summaryMessage], [null]);
 
-        this.sessionStore.touchSession(newSession.id, this.bash.getCwd());
+        host.sessionStore.touchSession(newSession.id, host.bash.getCwd());
         logger.info("orchestrator", "Silent session rotation completed successfully", {
           parentSessionId,
           newSessionId: newSession.id,
@@ -3037,11 +3039,11 @@ export class Agent {
     // here (before the fork) and restored in this function's own `finally`
     // below, so the child's cwd changes never leak back to the parent —
     // "isolate per session" without the cost of a second BashTool.
-    const parentCwdAtFork = this.bash.getCwd();
-    const previousHelperOwner = this._helperParentSessionId;
+    const parentCwdAtFork = host.bash.getCwd();
+    const previousHelperOwner = host._helperParentSessionId;
     const previousLogParent = getLogContext().parentSessionId;
-    const previousHelperCwd = this._helperParentCwd;
-    const parentDelegationCwdAtFork = previousHelperCwd ?? this.session?.cwdAtStart ?? parentCwdAtFork;
+    const previousHelperCwd = host._helperParentCwd;
+    const parentDelegationCwdAtFork = previousHelperCwd ?? host.session?.cwdAtStart ?? parentCwdAtFork;
 
     // Round 12 (G15): `routerSubSessions: false` keeps the CURRENT turn on
     // the main session/main model — router SPAWN_SUB_SESSION and reactive
@@ -3056,15 +3058,15 @@ export class Agent {
     // straight through to the ordinary (non-forked) turn body below,
     // unchanged. Logged ONCE per turn, only when the router/escalation
     // actually wanted to fork and was overridden — not on every turn.
-    if (routeAction === "SPAWN_SUB_SESSION" && this.session && this.sessionStore && !isRouterSubSessionsEnabled()) {
+    if (routeAction === "SPAWN_SUB_SESSION" && host.session && host.sessionStore && !isRouterSubSessionsEnabled()) {
       logger.info("orchestrator", "routerSubSessions disabled — keeping this turn on the main session", {
-        sessionId: this.session.id,
+        sessionId: host.session.id,
       });
     }
 
-    if (routeAction === "SPAWN_SUB_SESSION" && this.session && this.sessionStore && isRouterSubSessionsEnabled()) {
+    if (routeAction === "SPAWN_SUB_SESSION" && host.session && host.sessionStore && isRouterSubSessionsEnabled()) {
       yield { type: "toast", toastLevel: "info", content: "Đang khởi tạo sub-session ngầm để xử lý tác vụ..." };
-      parentSessionId = this.session.id;
+      parentSessionId = host.session.id;
       breadcrumb("pre-stream.subSessionSpawn.start", { sessionId: parentSessionId });
       // Defect B fix: snapshot the pre-fork state BEFORE any of the writes
       // below, so a throw mid-fork (this.session/this.modelId — and, in the
@@ -3079,10 +3081,10 @@ export class Agent {
       // never fires, silently leaking the child's model/session/messages
       // onto every subsequent turn of this Agent instance.
       parentCarriedDelegationLedger =
-        this._delegationLedgerRestorePending || this.conversation.view().some((m) => isDelegationLedgerMessage(m));
-      const sessionBeforeFork = this.session;
-      const modelIdBeforeFork = this.modelId;
-      const conversationBeforeFork = this.conversation.snapshot();
+        host._delegationLedgerRestorePending || host.conversation.view().some((m) => isDelegationLedgerMessage(m));
+      const sessionBeforeFork = host.session;
+      const modelIdBeforeFork = host.modelId;
+      const conversationBeforeFork = host.conversation.snapshot();
       try {
         const { loadLatestCompaction, getNextMessageSequence, appendCompaction } = await import(
           "../storage/transcript.js"
@@ -3118,7 +3120,7 @@ export class Agent {
               if (isMockMode && !forceClassify) return null; // unreachable in plain mock mode — routeAction never becomes SPAWN_SUB_SESSION without classification
               try {
                 const { classifySubSessionRelatedness } = await import("../pil/llm-classify.js");
-                return await classifySubSessionRelatedness(this.modelId, newRequest, activeGoal);
+                return await classifySubSessionRelatedness(host.modelId, newRequest, activeGoal);
               } catch (err) {
                 logger.error("orchestrator", "Sub-session relatedness classification failed", { error: err });
                 return null;
@@ -3151,21 +3153,21 @@ export class Agent {
             toastLevel: "info",
             content: "Phát hiện sub-session trước đó bị gián đoạn, đang khôi phục...",
           };
-          this.session = this.sessionStore.getRequiredSession(subSessionId);
+          host.session = host.sessionStore.getRequiredSession(subSessionId);
           // Round 9 (HR8, latent gap exposed by subAgentModel): a resumed
           // session's OWN turn must run with ITS OWN stored model, not
           // whatever `this.modelId` currently holds from the parent —
           // previously harmless (round 2/3 always made the child inherit the
           // SAME value as the parent), but subAgentModel can genuinely
           // differ.
-          this.modelId = this.session.model;
-          updateLogContext({ sessionId: subSessionId, parentSessionId, model: this.modelId });
+          host.modelId = host.session.model;
+          updateLogContext({ sessionId: subSessionId, parentSessionId, model: host.modelId });
           const childState = loadSessionChainTranscriptState(subSessionId);
-          this.conversation.restore(refreshSubSessionToolContract(childState.messages), childState.seqs);
-          this.sessionStore.touchSession(subSessionId, this.bash.getCwd());
+          host.conversation.restore(refreshSubSessionToolContract(childState.messages), childState.seqs);
+          host.sessionStore.touchSession(subSessionId, host.bash.getCwd());
           isSubSessionForked = true;
-          this._helperParentSessionId = previousHelperOwner ?? parentSessionId;
-          this._helperParentCwd = parentDelegationCwdAtFork;
+          host._helperParentSessionId = previousHelperOwner ?? parentSessionId;
+          host._helperParentCwd = parentDelegationCwdAtFork;
           logger.info("orchestrator", "Resumed child sub-session successfully", {
             parentSessionId,
             subSessionId,
@@ -3186,18 +3188,18 @@ export class Agent {
           // here or the child's turn silently keeps running on the parent's
           // model despite its own `sessions.model` row saying otherwise.
           const subAgentModelOverride = getProjectSubAgentModel();
-          const newSession = this.sessionStore.createSession(
-            subAgentModelOverride ?? this.modelId,
-            this.mode,
-            this.bash.getCwd(),
+          const newSession = host.sessionStore.createSession(
+            subAgentModelOverride ?? host.modelId,
+            host.mode,
+            host.bash.getCwd(),
           );
-          this.sessionStore.linkChild(newSession.id, parentSessionId, "subagent");
+          host.sessionStore.linkChild(newSession.id, parentSessionId, "subagent");
           subSessionId = newSession.id;
           // Round 4 (G9): record the ORIGINAL goal this sub-session was forked
           // for, so a LATER request deciding whether to resume it (see
           // `shouldResumeSubSession` above) has something real to compare
           // against instead of resuming purely by recency.
-          this.sessionStore.setTitle(newSession.id, userMessage);
+          host.sessionStore.setTitle(newSession.id, userMessage);
 
           // Seed the child with the parent's CURRENT working set — after a
           // compaction that is already [summary, ...kept raw tail] (see the
@@ -3207,8 +3209,8 @@ export class Agent {
           // recent discussion the user pointed at ("debate THESE parts"), and
           // drifted off-topic. Keep the tail; just guarantee the summary is
           // present and persist the compaction row for the child's continuity.
-          const seedMessages: ModelMessage[] = refreshSubSessionToolContract(this.conversation.view());
-          const seedSeqs: Array<number | null> = [...this.conversation.seqs()];
+          const seedMessages: ModelMessage[] = refreshSubSessionToolContract(host.conversation.view());
+          const seedSeqs: Array<number | null> = [...host.conversation.seqs()];
           if (latest?.summary) {
             if (!isCompactionSummaryMessage(seedMessages[0])) {
               seedMessages.unshift(createCompactionSummaryMessage(latest.summary));
@@ -3235,18 +3237,18 @@ export class Agent {
           seedMessages.push(overlayMessage);
           seedSeqs.push(null);
 
-          this.session = this.sessionStore.getRequiredSession(subSessionId);
-          this.conversation.restore(seedMessages, seedSeqs);
-          this.sessionStore.touchSession(subSessionId, this.bash.getCwd());
+          host.session = host.sessionStore.getRequiredSession(subSessionId);
+          host.conversation.restore(seedMessages, seedSeqs);
+          host.sessionStore.touchSession(subSessionId, host.bash.getCwd());
           // Round 9 (HR8): keep `this.modelId` in sync with the child's own
           // `sessions.model` row — this is the field MessageProcessorDeps
           // actually reads (see `_buildMessageProcessorDeps`), not the row.
-          if (subAgentModelOverride) this.modelId = subAgentModelOverride;
-          updateLogContext({ sessionId: subSessionId, parentSessionId, model: this.modelId });
+          if (subAgentModelOverride) host.modelId = subAgentModelOverride;
+          updateLogContext({ sessionId: subSessionId, parentSessionId, model: host.modelId });
 
           isSubSessionForked = true;
-          this._helperParentSessionId = previousHelperOwner ?? parentSessionId;
-          this._helperParentCwd = parentDelegationCwdAtFork;
+          host._helperParentSessionId = previousHelperOwner ?? parentSessionId;
+          host._helperParentCwd = parentDelegationCwdAtFork;
           logger.info("orchestrator", "Forked child sub-session successfully", {
             parentSessionId,
             subSessionId,
@@ -3260,21 +3262,21 @@ export class Agent {
         // restores (no DB round-trip needed): safe even when nothing was
         // actually mutated yet (the values are simply reassigned to
         // themselves in that case).
-        this.session = sessionBeforeFork;
-        this.modelId = modelIdBeforeFork;
-        updateLogContext({ sessionId: this.session.id, parentSessionId: previousLogParent, model: this.modelId });
-        this.conversation.restoreSnapshot(conversationBeforeFork);
+        host.session = sessionBeforeFork;
+        host.modelId = modelIdBeforeFork;
+        updateLogContext({ sessionId: host.session.id, parentSessionId: previousLogParent, model: host.modelId });
+        host.conversation.restoreSnapshot(conversationBeforeFork);
       }
       breadcrumb("pre-stream.subSessionSpawn.end", { sessionId: subSessionId ?? parentSessionId });
     }
 
-    let processor = new MessageProcessor(this._buildMessageProcessorDeps());
+    let processor = new MessageProcessor(host._buildMessageProcessorDeps());
     // Persisted boundary for THIS helper turn. Sequence numbers survive the
     // compaction that can replace/shrink the conversation before handoff. They also
     // exclude earlier answers when a resumed child produces no new deliverable.
     const preTurnFirstSeq = isSubSessionForked && subSessionId ? getNextMessageSequence(subSessionId) : undefined;
-    const autoCommitOn = this.executionRole !== "orchestrator" && isAutoCommitEnabled();
-    const cwd = this.bash.getCwd();
+    const autoCommitOn = host.executionRole !== "orchestrator" && isAutoCommitEnabled();
+    const cwd = host.bash.getCwd();
     const dirtyBefore = autoCommitOn ? await snapshotDirtyPaths(cwd) : new Set<string>();
 
     // Top-level turn watchdog. The per-chunk stall watchdog only covers
@@ -3295,13 +3297,13 @@ export class Agent {
     const turnTotalMs = Number(process.env.MUONROI_TURN_TOTAL_MS ?? 0);
     // One controller owns helper execution AND main's acceptance step. Nested
     // processors must not clear it between those two parts of the same turn.
-    const ownsHelperController = isSubSessionForked && !this.abortController;
-    if (ownsHelperController) this.abortController = new AbortController();
-    const helperController = isSubSessionForked ? this.abortController : null;
-    const forwardHelperAbort = () => helperController?.abort(this.externalAbortContext?.reason());
-    if (ownsHelperController && this.externalAbortContext) {
-      if (this.externalAbortContext.signal.aborted) forwardHelperAbort();
-      else this.externalAbortContext.signal.addEventListener("abort", forwardHelperAbort, { once: true });
+    const ownsHelperController = isSubSessionForked && !host.abortController;
+    if (ownsHelperController) host.abortController = new AbortController();
+    const helperController = isSubSessionForked ? host.abortController : null;
+    const forwardHelperAbort = () => helperController?.abort(host.externalAbortContext?.reason());
+    if (ownsHelperController && host.externalAbortContext) {
+      if (host.externalAbortContext.signal.aborted) forwardHelperAbort();
+      else host.externalAbortContext.signal.addEventListener("abort", forwardHelperAbort, { once: true });
     }
     let helperTurnSettled = false;
     let helperFailure: string | undefined;
@@ -3310,7 +3312,7 @@ export class Agent {
     try {
       let attempts = 0;
       const maxAttempts = 3;
-      const conversationSnapshot = this.conversation.snapshot();
+      const conversationSnapshot = host.conversation.snapshot();
 
       while (attempts < maxAttempts) {
         try {
@@ -3352,7 +3354,7 @@ export class Agent {
                 kind: stallErr.kind,
                 message: stallErr.message,
               });
-              const killedController = this.abortController;
+              const killedController = host.abortController;
               killedController?.abort(new DOMException(stallErr.message, "TimeoutError"));
               // The killed turn's own `finally` is what normally clears the controller, but
               // it only runs once the hung provider call settles — and a call that ignores
@@ -3360,19 +3362,19 @@ export class Agent {
               // later `processMessage` throw in its routing preamble (session
               // 7f24048ad75d: 21 typed messages, no turn). A top-level turn releases it
               // here; the killed run's finally compares identity, so it stays harmless.
-              if (isTopLevelTurn && killedController && this.abortController === killedController) {
-                this.abortController = null;
+              if (isTopLevelTurn && killedController && host.abortController === killedController) {
+                host.abortController = null;
               }
               // Messages typed during the killed request were drained into it and never
               // answered. Hand them back to the host to re-queue; with no host hook say so.
-              const unanswered = this._steersInFlight;
-              this._steersInFlight = [];
+              const unanswered = host._steersInFlight;
+              host._steersInFlight = [];
               let unansweredNotice = "";
               if (unanswered.length > 0) {
                 let handedBack = false;
                 try {
-                  if (this.steerRestore) {
-                    this.steerRestore(unanswered);
+                  if (host.steerRestore) {
+                    host.steerRestore(unanswered);
                     handedBack = true;
                   }
                 } catch (restoreErr) {
@@ -3411,15 +3413,15 @@ export class Agent {
               // 120s window).
               let lastOpenPhase: string | null = null;
               try {
-                lastOpenPhase = getLastOpenPhase(this.session?.id);
+                lastOpenPhase = getLastOpenPhase(host.session?.id);
               } catch (breadcrumbErr) {
                 logger.error("orchestrator", "watchdog lastPhase lookup failed", {
                   error: (breadcrumbErr as Error)?.message,
                 });
               }
-              if (this.session) {
+              if (host.session) {
                 try {
-                  logInteraction(this.session.id, "error", {
+                  logInteraction(host.session.id, "error", {
                     eventSubtype: "watchdog",
                     data: { message: stallMessage.slice(0, 200), kind: stallErr.kind, lastPhase: lastOpenPhase },
                   });
@@ -3429,7 +3431,7 @@ export class Agent {
                 try {
                   // No-op when the inner path already salvaged + finalized the
                   // row (the UPDATE is scoped to status='pending').
-                  markLatestPendingMessageErrored(this.session.id);
+                  markLatestPendingMessageErrored(host.session.id);
                 } catch (markErr) {
                   logger.error("orchestrator", "watchdog pending-message mark failed", { error: markErr });
                 }
@@ -3451,8 +3453,8 @@ export class Agent {
               type: "content",
               content: `\n⚠️ Có lỗi mạng hoặc rate limit xảy ra trong sub-session (lần thử ${attempts}/${maxAttempts}). Đang thử lại...\n`,
             };
-            this.conversation.restoreSnapshot(conversationSnapshot);
-            processor = new MessageProcessor(this._buildMessageProcessorDeps());
+            host.conversation.restoreSnapshot(conversationSnapshot);
+            processor = new MessageProcessor(host._buildMessageProcessorDeps());
           } else if (isSubSessionForked && !helperController?.signal.aborted) {
             helperFailure = err instanceof Error ? err.message : String(err);
             logger.error("orchestrator", "Helper failed; returning control to main", {
@@ -3490,19 +3492,19 @@ export class Agent {
       }
     } finally {
       try {
-        if (isSubSessionForked && parentSessionId && this.sessionStore) {
+        if (isSubSessionForked && parentSessionId && host.sessionStore) {
           try {
             const { loadTranscriptState } = await import("../storage/transcript.js");
 
             // Restore parent session
-            this.session = this.sessionStore.getRequiredSession(parentSessionId);
+            host.session = host.sessionStore.getRequiredSession(parentSessionId);
             // Round 9 (HR8): `this.modelId` may have been switched to
             // `subAgentModel` for the child's own turn (see the fork branch
             // above) — restore it to the PARENT's own model so the main
             // session's NEXT turn keeps running on `model`, never leaking the
             // sub-agent override past the sub-session's lifetime.
-            this.modelId = this.session.model;
-            updateLogContext({ sessionId: parentSessionId, parentSessionId: previousLogParent, model: this.modelId });
+            host.modelId = host.session.model;
+            updateLogContext({ sessionId: parentSessionId, parentSessionId: previousLogParent, model: host.modelId });
             // Round 9 (G13): restore the cwd the PARENT actually had before
             // the fork — undoes whatever `cd` the child ran, so the child's
             // tool-cwd changes never leak into the parent's next turn (see
@@ -3511,7 +3513,7 @@ export class Agent {
             // block absorbing the child's output, so this never throws past
             // the finally's own try/catch either way.
             try {
-              this.bash.setCwd(parentCwdAtFork);
+              host.bash.setCwd(parentCwdAtFork);
             } catch (cwdErr) {
               logger.warn("orchestrator", "Failed to restore parent cwd after sub-session absorb", {
                 parentCwdAtFork,
@@ -3520,13 +3522,13 @@ export class Agent {
             }
 
             const parentState = loadTranscriptState(parentSessionId);
-            this.conversation.restore(parentState.messages, parentState.seqs);
+            host.conversation.restore(parentState.messages, parentState.seqs);
             // Re-arm only when main carried one: a ledger appearing where none
             // was would shift main's whole cached message prefix.
-            if (parentCarriedDelegationLedger) this._delegationLedgerRestorePending = true;
+            if (parentCarriedDelegationLedger) host._delegationLedgerRestorePending = true;
 
-            this._helperParentSessionId = previousHelperOwner;
-            this._helperParentCwd = previousHelperCwd;
+            host._helperParentSessionId = previousHelperOwner;
+            host._helperParentCwd = previousHelperCwd;
             // Restore ownership before attempting a child transcript read:
             // a failed read must not strand the UI on the helper context.
             const childState = loadTranscriptState(subSessionId!);
@@ -3538,7 +3540,7 @@ export class Agent {
               helperReceipt = buildHelperReceipt(subSessionId!, finalMessages, helperFailure);
               const receiptMessage: ModelMessage = { role: "system", content: helperReceipt };
               const receiptSeqs = appendMessages(parentSessionId, [receiptMessage]);
-              this.conversation.appendMany([receiptMessage], receiptSeqs);
+              host.conversation.appendMany([receiptMessage], receiptSeqs);
               // Child reads become owner delivery only once their evidence has
               // actually been persisted into main's receipt. An interrupted
               // helper must not consume the owner's only completion notice.
@@ -3552,7 +3554,7 @@ export class Agent {
                   )
                     continue;
                   const jobId = result.output.value.match(/^jobId=([^\r\n]+)/)?.[1];
-                  if (jobId) await this.delegations.read(jobId, true, "notice");
+                  if (jobId) await host.delegations.read(jobId, true, "notice");
                 }
               }
               logger.info("orchestrator", "Returned helper evidence to main for acceptance", {
@@ -3569,10 +3571,10 @@ export class Agent {
           helperReceipt &&
           helperTurnSettled &&
           !helperController?.signal.aborted &&
-          this.session?.id === parentSessionId
+          host.session?.id === parentSessionId
         ) {
           yield { type: "toast", toastLevel: "info", content: "Main đang đánh giá kết quả từ helper..." };
-          const mainProcessor = new MessageProcessor(this._buildMessageProcessorDeps());
+          const mainProcessor = new MessageProcessor(host._buildMessageProcessorDeps());
           try {
             yield* withTurnWatchdog(
               mainProcessor.run(userMessage, observer, images, { retainModel: true, ...turnOptions }),
@@ -3588,12 +3590,12 @@ export class Agent {
             logger.error("orchestrator", "Main helper acceptance failed", { parentSessionId, error: String(err) });
             if (err instanceof TurnStallError) {
               helperController?.abort(new DOMException(err.message, "TimeoutError"));
-              if (this.session) {
-                logInteraction(this.session.id, "error", {
+              if (host.session) {
+                logInteraction(host.session.id, "error", {
                   eventSubtype: "watchdog",
                   data: { message: err.message, phase: "main-acceptance" },
                 });
-                markLatestPendingMessageErrored(this.session.id);
+                markLatestPendingMessageErrored(host.session.id);
               }
               yield {
                 type: "error",
@@ -3609,11 +3611,11 @@ export class Agent {
           }
         }
       } finally {
-        this._helperParentSessionId = previousHelperOwner;
-        this._helperParentCwd = previousHelperCwd;
+        host._helperParentSessionId = previousHelperOwner;
+        host._helperParentCwd = previousHelperCwd;
         if (ownsHelperController) {
-          this.externalAbortContext?.signal.removeEventListener("abort", forwardHelperAbort);
-          if (this.abortController === helperController) this.abortController = null;
+          host.externalAbortContext?.signal.removeEventListener("abort", forwardHelperAbort);
+          if (host.abortController === helperController) host.abortController = null;
         }
       }
     }
@@ -3624,8 +3626,8 @@ export class Agent {
     // product loop and stream its chunks into the same turn output. Cleared first
     // so a dispatch failure or re-entrancy cannot loop. The conversation context
     // flows automatically via Feature A inside runProductLoopV1.
-    const pendingEnterIdeal = this._pendingEnterIdeal;
-    this._pendingEnterIdeal = null;
+    const pendingEnterIdeal = host._pendingEnterIdeal;
+    host._pendingEnterIdeal = null;
     if (pendingEnterIdeal && isIdealToolEntryEnabled()) {
       logger.info("orchestrator", "enter_ideal tool — dispatching product loop after turn", {});
       try {
@@ -3634,7 +3636,7 @@ export class Agent {
           toastLevel: "info",
           content: "Đang vào chế độ /ideal để xây dựng những gì đã thảo luận...",
         };
-        yield* this.runProductLoopV1(
+        yield* host.runProductLoopV1(
           {
             subcommand: "start",
             idea: pendingEnterIdeal.idea,
@@ -3647,6 +3649,99 @@ export class Agent {
         yield { type: "toast", toastLevel: "warn", content: "Không thể vào /ideal — vui lòng chạy /ideal thủ công." };
       }
     }
+  }
+
+  /** Late-bound view of this Agent for the user-turn modules (turn-host.ts): fields as accessors, methods as closures. */
+  private turnHost(): TurnHost {
+    const self = this;
+    return {
+      get session() {
+        return self.session;
+      },
+      set session(value) {
+        self.session = value;
+      },
+      get modelId() {
+        return self.modelId;
+      },
+      set modelId(value) {
+        self.modelId = value;
+      },
+      get abortController() {
+        return self.abortController;
+      },
+      set abortController(value) {
+        self.abortController = value;
+      },
+      get _helperParentSessionId() {
+        return self._helperParentSessionId;
+      },
+      set _helperParentSessionId(value) {
+        self._helperParentSessionId = value;
+      },
+      get _helperParentCwd() {
+        return self._helperParentCwd;
+      },
+      set _helperParentCwd(value) {
+        self._helperParentCwd = value;
+      },
+      get _delegationLedgerRestorePending() {
+        return self._delegationLedgerRestorePending;
+      },
+      set _delegationLedgerRestorePending(value) {
+        self._delegationLedgerRestorePending = value;
+      },
+      get _steersInFlight() {
+        return self._steersInFlight;
+      },
+      set _steersInFlight(value) {
+        self._steersInFlight = value;
+      },
+      get _planReviewAllowance() {
+        return self._planReviewAllowance;
+      },
+      set _planReviewAllowance(value) {
+        self._planReviewAllowance = value;
+      },
+      get _pendingEnterIdeal() {
+        return self._pendingEnterIdeal;
+      },
+      set _pendingEnterIdeal(value) {
+        self._pendingEnterIdeal = value;
+      },
+      get conversation() {
+        return self.conversation;
+      },
+      get sessionStore() {
+        return self.sessionStore;
+      },
+      get bash() {
+        return self.bash;
+      },
+      get mode() {
+        return self.mode;
+      },
+      get executionRole() {
+        return self.executionRole;
+      },
+      get externalAbortContext() {
+        return self.externalAbortContext;
+      },
+      get delegations() {
+        return self.delegations;
+      },
+      get _lastTurnToolChars() {
+        return self._lastTurnToolChars;
+      },
+      get steerRestore() {
+        return self.steerRestore;
+      },
+      _buildMessageProcessorDeps: () => self._buildMessageProcessorDeps(),
+      _buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
+      estimateConversationChars: () => self.estimateConversationChars(),
+      yieldIdealAutopilot: (reason) => self.yieldIdealAutopilot(reason),
+      runProductLoopV1: (payload, options) => self.runProductLoopV1(payload, options),
+    };
   }
 
   /**
