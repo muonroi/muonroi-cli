@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { bestEffortRemoveSync } from "../../src/__test-stubs__/cleanup.js";
 import { spawnHarness } from "./helpers.js";
+import { type StatusReceipt, sendStatusCommand } from "./status-fixture-protocol.js";
 
 it("keeps the mounted Orchestrator label on the root model after compaction and auxiliary routing", async () => {
   const home = mkdtempSync(join(tmpdir(), "muonroi-root-status-"));
@@ -17,17 +18,13 @@ it("keeps the mounted Orchestrator label on the root model after compaction and 
       MUONROI_EE_BASE_URL: "http://127.0.0.1:1",
     },
   });
+  let lastResult: StatusReceipt | undefined;
   try {
     await ctx.driver.wait_for({ selector: "id=status", timeoutMs: 60_000 });
-    const receipt = join(home, "status-receipt.json");
-    for (const command of ["ready", "compaction", "router", "downgrade"]) {
-      writeFileSync(join(home, "status-trigger.txt"), command);
-      await expect
-        .poll(() => (existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")).command : null), {
-          timeout: 10_000,
-        })
-        .toBe(command);
-      const result = JSON.parse(readFileSync(receipt, "utf8"));
+    for (const [step, command] of ["ready", "compaction", "router", "downgrade"].entries()) {
+      const result = await sendStatusCommand(home, step, command);
+      lastResult = result;
+      expect(result.command).toBe(command);
       expect(result.error).toBeUndefined();
       expect(result.rootModel).not.toBe(result.helper);
       expect(result.displayed.model).toBe(result.rootModel);
@@ -42,8 +39,7 @@ it("keeps the mounted Orchestrator label on the root model after compaction and 
       if (command === "compaction") await ctx.driver.wait_for({ visualText: "↑777", timeoutMs: 10_000 });
     }
   } catch (err) {
-    const receipt = join(home, "status-receipt.json");
-    if (existsSync(receipt)) console.error("Last status receipt", readFileSync(receipt, "utf8"));
+    if (lastResult) console.error("Last status receipt", JSON.stringify(lastResult));
     console.error(
       `Orchestrator status fixture failed: ${err instanceof Error ? err.message : String(err)}\n${ctx.driver.render_visual()}`,
     );

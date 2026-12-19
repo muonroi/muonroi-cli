@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { bestEffortRemoveSync } from "../../src/__test-stubs__/cleanup.js";
 import { spawnHarness } from "./helpers.js";
+import { sendStatusCommand } from "./status-fixture-protocol.js";
 
 it.each([
   80, 120, 180,
@@ -30,11 +31,9 @@ it.each([
   });
   try {
     await ctx.driver.wait_for({ selector: "id=status", timeoutMs: 60_000 });
-    writeFileSync(join(home, "status-trigger.txt"), "footer");
-    const receipt = join(home, "status-receipt.json");
-    await expect
-      .poll(() => (existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")).command : null), { timeout: 10_000 })
-      .toBe("footer");
+    const receipt = await sendStatusCommand(home, 0, "footer");
+    expect(receipt.command).toBe("footer");
+    expect(receipt.error).toBeUndefined();
     ctx.driver.type(".");
     await ctx.driver.wait_for({ visualText: "Cache hit 52%", timeoutMs: 10_000 });
     const visual = ctx.driver.render_visual();

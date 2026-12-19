@@ -24,14 +24,24 @@ Agent.prototype.getModel = function () {
   return getModel.call(this);
 };
 await import("../../../src/index.ts");
-let last = "";
-const control = join(home, "status-trigger.txt");
-const receipt = join(home, "status-receipt.json");
+// Protocol and why: tests/harness/status-fixture-protocol.ts. Step N reads status-trigger-N.txt
+// and writes status-receipt-N.json; neither file is ever rewritten.
+let step = 0;
 setInterval(() => {
-  if (!owner || !existsSync(control)) return;
-  const command = readFileSync(control, "utf8").trim();
-  if (command === last) return;
-  last = command;
+  if (!owner) return;
+  const control = join(home, `status-trigger-${step}.txt`);
+  if (!existsSync(control)) return;
+  let command: string;
+  try {
+    command = readFileSync(control, "utf8").trim();
+  } catch (err) {
+    console.error(`Status fixture: trigger ${step} not readable yet, retrying:`, (err as Error).message);
+    return;
+  }
+  // The spec writes the command in one call; an empty read is a file seen before its write.
+  if (!command) return;
+  const receipt = join(home, `status-receipt-${step}.json`);
+  step++;
   try {
     // An explicit root selection can itself be the provider's fast model.
     const rootModel = owner.getModel();
