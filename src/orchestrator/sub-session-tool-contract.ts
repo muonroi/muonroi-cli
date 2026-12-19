@@ -34,3 +34,20 @@ export function refreshSubSessionToolContract(messages: readonly ModelMessage[])
     return content === message.content ? message : { ...message, content };
   });
 }
+
+/** The system message that opens a freshly forked helper sub-session for `userMessage`. */
+export function subSessionOverlayMessage(userMessage: string): ModelMessage {
+  return {
+    role: "system",
+    content:
+      `You are executing a sub-task delegated by the Main Session in an isolated, temporary Sub-Session.\n` +
+      `Your assignment is to gather evidence and perform the scoped work needed for: "${userMessage}"\n` +
+      `The Main Session owns the goal, acceptance decision and final user-facing answer. Return a concise deliverable to main, not a final answer on its behalf.\n\n` +
+      `Your Operating Boundaries & Rules:\n` +
+      `${SUB_SESSION_TOOL_BOUNDARY}\n` +
+      `2. Stay strictly focused on completing the request. Do not engage in social chat or pleasantries.\n` +
+      `${SUB_SESSION_COMPLETION_RULE}\n` +
+      `4. Your final response MUST contain a structured summary: Key Changes (file paths), Verification Details (commands and observed results), Remaining Blockers, and Result Summary. Cite tool/artifact IDs where available so main can retrieve full evidence.\n` +
+      `5. All intermediate tool calls, raw tool outputs, and diagnostic traces will remain isolated inside this sub-session and will not bloat the parent session.`,
+  };
+}
