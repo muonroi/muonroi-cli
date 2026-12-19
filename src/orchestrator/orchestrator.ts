@@ -36,7 +36,6 @@ import {
   appendSystemMessage,
   buildChatEntries,
   getLastTodoWriteArgs,
-  getNextMessageSequence,
   getSessionChainInfos,
   getSessionTotalTokens,
   loadRawTranscript,
@@ -85,7 +84,6 @@ import {
 } from "../utils/settings";
 import { runSideQuestion, type SideQuestionResult } from "../utils/side-question";
 import { runVerifyOrchestration } from "../verify/orchestrator";
-import { isIdealNlEntryEnabled } from "../workflow/flags.js";
 import { createPlanReviewBudget, type PlanReviewBudget } from "../workflow/review-budget.js";
 import type {
   AgentOptions,
@@ -96,13 +94,6 @@ import type {
 } from "./agent-options";
 import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
 import type { AskUserAskInfo } from "./ask-user.js";
-import {
-  AUTO_COMMIT_ATTRIBUTION,
-  type AutoCommitResult,
-  isAutoCommitEnabled,
-  maybeAutoCommitTurn,
-  snapshotDirtyPaths,
-} from "./auto-commit.js";
 import { createTools } from "./batch-api-stubs.js";
 import { BatchTurnRunner, type BatchTurnRunnerDeps } from "./batch-turn-runner.js";
 import { runCleanupSteps } from "./cleanup-steps.js";
@@ -129,12 +120,10 @@ import * as delegationGuards from "./delegation-guards.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
-import { acceptHelperEvidence } from "./helper-acceptance.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
 import { IdealCoordinator } from "./ideal-coordinator.js";
-import { dispatchPendingEnterIdeal, enterIdealFromRoute } from "./ideal-turn-entry.js";
 import {
   askSafetyOverride,
   askToolApproval,
@@ -142,7 +131,7 @@ import {
   askUser,
   type InteractiveHandlerHost,
 } from "./interactive-handlers.js";
-import { MessageProcessor, type MessageProcessorDeps } from "./message-processor.js";
+import type { MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
 import {
   type ExecutionRole,
@@ -165,25 +154,21 @@ import {
   resetSessionCost,
   seedSessionCost,
 } from "./session-cost.js";
-import { rotateSessionIfNeeded } from "./session-rotation.js";
 import { genTitle } from "./session-title.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
-import { absorbSubSession, releaseHelperOwnership } from "./sub-session-absorb.js";
-import { captureParentState, enterSubSession } from "./sub-session-fork.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
 import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
+import { runUserTurn } from "./turn-driver.js";
 import type { TurnHost } from "./turn-host.js";
 import { withTurnLogging } from "./turn-logging.js";
-import { decideTurnRoute } from "./turn-routing.js";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
 import { reportTurnToolLoad, type TurnToolLoadHost } from "./turn-tool-load.js";
 import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
-import { runWatchedTurn, type TurnWatchdogKit } from "./watched-turn.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
 
 export { fallbackTitle } from "./session-title.js";
@@ -2823,146 +2808,7 @@ export class Agent {
   private async *processMessageCore(
     ...[userMessage, observer, images, turnOptions]: Parameters<Agent["processMessage"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
-    const host = this.turnHost();
-    // The user always wins: a message they typed stops the /ideal autopilot. Host
-    // turns (background wake, autopilot continuation) are not the user, and
-    // `/ideal start|resume` own the autopilot they just armed.
-    if (!turnOptions?.internalActivity && !turnOptions?.autopilotContinuation && !turnOptions?.idealAutopilotOwner)
-      host.yieldIdealAutopilot("user_message");
-    // A background wake / autopilot continuation is not new user authorization to
-    // buy more reviews. Keep the same owner/cwd allowance across these host turns.
-    if (!turnOptions?.internalActivity && !turnOptions?.autopilotContinuation) host._planReviewAllowance = undefined;
-    else if (host._planReviewAllowance) host._planReviewAllowance.budget.stopRequested = false;
-    const route = await decideTurnRoute(host, userMessage);
-    const { currentChars, threshold, isMockMode, forceClassify, isTopLevelTurn } = route;
-    let routeAction = route.routeAction;
-
-    // Feature B1 — enter /ideal via natural language. When the router judged the
-    // user EXPLICITLY asked to enter ideal/product-loop/build mode to build what
-    // was discussed, dispatch the product loop for this turn and stream its chunks
-    // into the current output. The conversation context flows automatically via
-    // Feature A (runProductLoopV1 captures a recent-turns summary). Fail-open: on
-    // any dispatch error, fall through to the ordinary turn so the user is never
-    // stranded. Skipped when the flag is off (routes as a normal task instead).
-    if (routeAction === "ENTER_IDEAL") {
-      if (isIdealNlEntryEnabled()) {
-        if (yield* enterIdealFromRoute(host, userMessage, observer)) return;
-      } else {
-        // Flag off — treat as an ordinary multi-step task so the intent isn't lost.
-        routeAction = "SPAWN_SUB_SESSION";
-      }
-    }
-
-    yield* rotateSessionIfNeeded(host, routeAction, currentChars, threshold);
-
-    const parent = captureParentState(host);
-    const fork = yield* enterSubSession(host, userMessage, routeAction, parent, isMockMode, forceClassify);
-    const { isSubSessionForked, parentSessionId, subSessionId } = fork;
-
-    const processor = new MessageProcessor(host._buildMessageProcessorDeps());
-    // Persisted boundary for THIS helper turn. Sequence numbers survive the
-    // compaction that can replace/shrink the conversation before handoff. They also
-    // exclude earlier answers when a resumed child produces no new deliverable.
-    const preTurnFirstSeq = isSubSessionForked && subSessionId ? getNextMessageSequence(subSessionId) : undefined;
-    const autoCommitOn = host.executionRole !== "orchestrator" && isAutoCommitEnabled();
-    const cwd = host.bash.getCwd();
-    const dirtyBefore = autoCommitOn ? await snapshotDirtyPaths(cwd) : new Set<string>();
-
-    // Top-level turn watchdog. The per-chunk stall watchdog only covers
-    // streamText byte flow; it does NOT cover a turn generator that keeps the
-    // socket open but never RETURNS after the model is done. Observed live:
-    // xai/grok-composer-2.5-fast fires onFinish/llm-done (finishReason=stop) but
-    // its stream generator never terminates, so processor.run() hangs, the UI's
-    // `for await` never ends, finalizeActiveTurn never runs, and the TUI stays
-    // frozen in the "processing" state (partial/raw markdown) until the next
-    // message forces a new run. Mirrors the council-continuation guard (idle +
-    // hard total). On fire we abort the turn and emit a terminal `done` so the
-    // consumer finalizes cleanly instead of hanging forever. idleMs resets on
-    // every yielded chunk, so long legitimate tool calls are safe; totalMs is a
-    // hard ceiling (0 = disabled by default, since a big multi-tool turn is not a
-    // hang). Env-overridable.
-    const { withTurnWatchdog, TurnStallError } = await import("./turn-watchdog.js");
-    const turnIdleMs = Number(process.env.MUONROI_TURN_IDLE_MS ?? 120_000);
-    const turnTotalMs = Number(process.env.MUONROI_TURN_TOTAL_MS ?? 0);
-    const watchdog: TurnWatchdogKit = { withTurnWatchdog, TurnStallError, turnIdleMs, turnTotalMs };
-    // One controller owns helper execution AND main's acceptance step. Nested
-    // processors must not clear it between those two parts of the same turn.
-    const ownsHelperController = isSubSessionForked && !host.abortController;
-    if (ownsHelperController) host.abortController = new AbortController();
-    const helperController = isSubSessionForked ? host.abortController : null;
-    const forwardHelperAbort = () => helperController?.abort(host.externalAbortContext?.reason());
-    if (ownsHelperController && host.externalAbortContext) {
-      if (host.externalAbortContext.signal.aborted) forwardHelperAbort();
-      else host.externalAbortContext.signal.addEventListener("abort", forwardHelperAbort, { once: true });
-    }
-    let helperTurnSettled = false;
-    let helperFailure: string | undefined;
-    let helperReceipt: string | null = null;
-
-    try {
-      helperFailure = yield* runWatchedTurn(
-        host,
-        userMessage,
-        observer,
-        images,
-        turnOptions,
-        processor,
-        fork,
-        helperController,
-        isTopLevelTurn,
-        watchdog,
-      );
-      helperTurnSettled = true;
-
-      if (autoCommitOn) {
-        const auto = await maybeAutoCommitTurn({ cwd, dirtyBefore, userMessage }).catch((err) => {
-          logger.error("orchestrator", "auto-commit unexpected failure", { error: err });
-          return { committed: false } as AutoCommitResult;
-        });
-        if (auto.committed) {
-          yield {
-            type: "content",
-            content: `\n✓ Auto-committed ${auto.fileCount} file(s) → ${auto.sha} (${AUTO_COMMIT_ATTRIBUTION})\n`,
-          };
-        } else if (auto.reason === "outside-run-root") {
-          // A silently-skipped commit is exactly the "reported success for
-          // something that did not happen" shape this repo exists to remove —
-          // so a containment refusal is always visible, never just logged.
-          yield {
-            type: "content",
-            content: `\n⚠ Auto-commit REFUSED — ${auto.detail ?? "commit target is outside this run's directory."}\n`,
-          };
-        }
-      }
-    } finally {
-      try {
-        helperReceipt = await absorbSubSession(
-          host,
-          fork,
-          parent,
-          preTurnFirstSeq,
-          helperController,
-          helperTurnSettled,
-          helperFailure,
-        );
-        yield* acceptHelperEvidence(
-          host,
-          userMessage,
-          observer,
-          images,
-          turnOptions,
-          helperReceipt,
-          helperTurnSettled,
-          helperController,
-          parentSessionId,
-          watchdog,
-        );
-      } finally {
-        releaseHelperOwnership(host, parent, ownsHelperController, helperController, forwardHelperAbort);
-      }
-    }
-
-    yield* dispatchPendingEnterIdeal(host, observer);
+    yield* runUserTurn(this.turnHost(), userMessage, observer, images, turnOptions);
   }
 
   /** Late-bound view of this Agent for the user-turn modules (turn-host.ts): fields as accessors, methods as closures. */
