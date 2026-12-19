@@ -1,0 +1,309 @@
+/**
+ * src/product-loop/sprint-step-record.ts
+ *
+ * runSprint Step 8 (persist the iteration, its artifacts, role memory and the EE
+ * boundary) and Step 9 (the carry-over focus for the next sprint).
+ * Moved verbatim out of runSprint (phase 2, docs/superpowers/plans/2026-12-19-sprint-runner-phase2.md).
+ * Never imports ./sprint-runner.js.
+ */
+
+import { fireAndForgetWorkflowEvent } from "../ee/workflow-event.js";
+import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
+import { renderResumeDigest, writeSprintOutcome, writeSprintVerify } from "../flow/run-artifacts.js";
+import type { StreamChunk } from "../types/index.js";
+import { logger } from "../utils/logger.js";
+import { appendIteration } from "./artifact-io.js";
+import { readBacklog } from "./backlog-store.js";
+import { buildContinueFeedback } from "./feedback-routing.js";
+import { deriveNextAction } from "./next-action.js";
+import { postSprintBoundary } from "./phase-tracker-bridge.js";
+import { computeProgressSnapshot, renderSnapshotMarkdown } from "./progress-snapshot.js";
+import { appendRoleMemory } from "./role-memory.js";
+import { readRunSpendUsd } from "./run-spend.js";
+import { describeVerdictFailure } from "./run-verdict.js";
+import type { SprintEnv, SprintState } from "./sprint-state.js";
+import type { JudgeStageResult } from "./sprint-step-judge.js";
+import { measureTestRunnerEvidence } from "./test-runner-evidence.js";
+import type { IterationState } from "./types.js";
+import { buildVerifyReportBody } from "./verify-report.js";
+
+/**
+ * Steps 8-9: record this sprint and, when it did not pass, the focus the next sprint is
+ * planned against (`iter.nextFocus`). Returns the persisted IterationState.
+ */
+export async function* runRecordStage(
+  env: SprintEnv,
+  state: SprintState,
+  verdict: JudgeStageResult["verdict"],
+  currentCriteria: JudgeStageResult["currentCriteria"],
+): AsyncGenerator<StreamChunk, IterationState, unknown> {
+  const { sprintN, ctx, roleAssignments, history, runDir, cwd, sprintSpendStart } = env;
+  // ── Step 8: Persist iteration state, role memory, EE boundary ────────────
+  const scoreBefore = history.length > 0 ? history[history.length - 1].scoreAfter : 0;
+
+  // N4(a) — measured sprint spend (usage_events.cost_micros over this session's
+  // chain, sub-agents included). Unreadable at either boundary ⇒ 0 with a LOUD
+  // log, never a silent zero passed off as "this sprint was free".
+  const sprintSpendEnd = readRunSpendUsd(ctx.sessionId);
+  let sprintCostUsd = 0;
+  if (sprintSpendStart.known && sprintSpendEnd.known) {
+    sprintCostUsd = Math.max(0, sprintSpendEnd.usd - sprintSpendStart.usd);
+  } else {
+    logger.error("orchestrator", `[budget] sprint ${sprintN} cost is UNMEASURED — the gauge was blind`, {
+      runId: ctx.runId,
+      sprintN,
+      reason: sprintSpendStart.known ? (sprintSpendEnd as { reason: string }).reason : sprintSpendStart.reason,
+    });
+  }
+
+  const iter: IterationState = {
+    sprintN,
+    stage: verdict.pass ? "shipped" : "retrospective",
+    scoreBefore,
+    scoreAfter: verdict.score,
+    criteriaMet: currentCriteria.filter((c) => c.status === "met").length,
+    criteriaPartial: currentCriteria.filter((c) => c.status === "partial").length,
+    criteriaUnmet: currentCriteria.filter((c) => c.status === "unmet").length,
+    totalCriteria: currentCriteria.length,
+    costUsd: sprintCostUsd,
+    actualCost: sprintCostUsd,
+    score: verdict.score,
+    lastVerifyResult: state.verifyVerdict,
+  };
+
+  await appendIteration(ctx.flowDir, ctx.runId, iter);
+
+  // What would actually change this sprint's outcome. ONE derivation, read by
+  // every surface below: the resume digest (which `/ideal resume` prints back —
+  // src/product-loop/index.ts:2214-2220), the transcript line the user reads at
+  // this moment, and the carry-over focus the next sprint is planned against.
+  //
+  // It replaces `Retry sprint ${sprintN}: ${describeVerdictFailure(verdict)}`,
+  // which fired for EVERY non-pass verdict and named no action at all — run
+  // muc2joffe506 ended with "Next action: Retry sprint 2: engineering_floor:
+  // no_test_commands" while the real action was to declare pytest in
+  // `backend/requirements.txt`.
+  const nextActionAdvice = deriveNextAction({
+    sprintN,
+    verdict,
+    verifyVerdict: state.verifyVerdict,
+    floorDelta: state.floorDeltaFinal,
+    floorChecks: state.floorChecksFinal,
+    // The sub-agent's narration, so a floor-green/model-red sprint can have the
+    // un-runnable gate it hit named from the narration's own measured line rather
+    // than reported as a code failure. Read only in that branch — see
+    // `NextActionInput.verifyOutput`.
+    verifyOutput: state.verifyResult.output ?? undefined,
+    testRunnerEvidence: verdict.pass ? undefined : await measureTestRunnerEvidence(cwd),
+  });
+
+  // Update Resume Digest in state.md so PIL Layer 5 + future resume can pick it up
+  const stateMap = (await readArtifact(runDir, "state.md")) ?? { preamble: "", sections: new Map() };
+  stateMap.sections.set(
+    "Resume Digest",
+    renderResumeDigest({
+      stage: `sprint-${sprintN}`,
+      lastCompleted: `sprint-${sprintN} ${iter.stage}`,
+      nextAction: nextActionAdvice.action,
+      sprintN,
+      score: verdict.score,
+      verify: state.verifyVerdict,
+      updatedAt: new Date().toISOString(),
+    }),
+  );
+  await writeArtifact(runDir, "state.md", stateMap);
+
+  // Part A — persist a first-class per-sprint outcome record + verify report so
+  // `/ideal review` and cross-run memory render real sprint history (not just
+  // the fire-and-forget EE boundary event, which leaves nothing on disk).
+  try {
+    await writeSprintOutcome(ctx.flowDir, ctx.runId, {
+      sprintN,
+      pass: verdict.pass,
+      score: verdict.score,
+      verify: state.verifyVerdict,
+      failedCondition: verdict.failedCondition ?? undefined,
+      // F9 - the done-gate computed a precise cause (`no_recipe` |
+      // `no_test_commands` | `zero_coverage` | `verify_FAIL` for the
+      // engineering floor, and an equally specific string for every other
+      // condition) and this record used to drop it on the floor. A sprint that
+      // failed with verify=PASS and failedCondition=engineering_floor left the
+      // cause unrecoverable from the artifacts, the DB and the logs alike.
+      reason: verdict.reason ?? undefined,
+      // The same derivation `state.md`'s digest and the transcript line below
+      // show, persisted so the machine-readable record names an ACTION and not
+      // only a gate label. See `SprintOutcome.nextAction`.
+      nextAction: nextActionAdvice.action,
+      fixLocus: nextActionAdvice.locus,
+      sprintCanCarryIt: nextActionAdvice.sprintCanCarryIt,
+      // The floor's own verdict, alongside — never folded into `verify`, because
+      // `{"verify":"FAIL","floorVerdict":"pass"}` is a fact the reader needs.
+      // `floorDetailFinal` is set iff the floor RETURNED, and `runVerifyFloor`
+      // attaches a delta on exactly the pass/fail paths (the `unavailable` returns
+      // carry none), so the pair distinguishes all three outcomes from "no floor
+      // ran at all" without carrying a fourth parallel field.
+      floorVerdict:
+        state.floorDetailFinal === undefined ? undefined : (state.floorDeltaFinal?.verdict ?? "unavailable"),
+      criteriaMet: iter.criteriaMet,
+      criteriaPartial: iter.criteriaPartial,
+      criteriaUnmet: iter.criteriaUnmet,
+      finishedAt: new Date().toISOString(),
+    });
+    // BOTH channels, not either/or. A stage the watchdog cut still carries the work
+    // it had done in `output` (see `salvageAbortedVerifyOutput`); this used to take
+    // `error` and drop it, which is how run muc2joffe506's three verified phases
+    // became the single word ERROR. `buildVerifyReportBody` keeps a single-channel
+    // result byte-identical to before.
+    const verifyReport = buildVerifyReportBody({ error: state.verifyResult.error, output: state.verifyResult.output });
+    // S4 — only when the verify-fix loop actually ran something: with it
+    // disabled or never triggered, this report stays byte-identical to before
+    // S4 (no addendum line for a loop that never acted).
+    const verifyFixNote =
+      state.verifyFixRecord?.enabled && state.verifyFixRecord.triggered
+        ? `\nVerify-fix: ${state.verifyFixRecord.rounds.length} round(s), stopReason=${state.verifyFixRecord.stopReason}\n`
+        : "";
+    // S6 — a project-registration note, only when there is something to say
+    // (see formatProjectRegistrationNote); a sprint that added no new project
+    // manifest keeps this file byte-identical to before S6.
+    let structureNote = "";
+    try {
+      const { formatProjectRegistrationNote } = await import("./project-registration-check.js");
+      const note = formatProjectRegistrationNote(state.structureCheckFinal);
+      if (note) structureNote = `\n${note}\n`;
+    } catch (err) {
+      console.error(
+        `[sprint-runner] could not format the project-registration note (sprint ${sprintN}, run ${ctx.runId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    // The MEASUREMENT, in its own section, above the narration.
+    //
+    // Run muc2joffe506 sprint 1's report contains not one floor line — no
+    // `- [build]`, no `- [test]`, no `Rule applied` — because the floor's detail
+    // only ever reached this file through `verifyResult.error`, which is written
+    // on a DOWNGRADE alone. So a sprint whose gates ran green left no record of
+    // them having run, and a model-FAIL sprint ran no gates at all. Kept OUT of
+    // `verifyResult.error` on purpose: `parseVerifyResult` maps any non-empty
+    // error to ERROR, so a record routed through that field would rewrite the
+    // verdict it exists to stand beside.
+    const floorNote = state.floorDetailFinal
+      ? `\n## Deterministic verify floor\n\n\`\`\`\n${state.floorDetailFinal.slice(0, 4000)}\n\`\`\`\n`
+      : "";
+    await writeSprintVerify(
+      ctx.flowDir,
+      ctx.runId,
+      sprintN,
+      `# Sprint ${sprintN} verify — ${state.verifyVerdict} (score ${verdict.score.toFixed(2)})\n${verifyFixNote}${structureNote}${floorNote}\n\`\`\`\n${verifyReport.slice(0, 8000)}\n\`\`\`\n`,
+    );
+  } catch (err) {
+    // Non-critical — sprint artifacts are a review surface, never derail the loop.
+    // Still logged: a swallowed write is how a review surface goes quietly missing.
+    console.error(
+      `[sprint-runner] could not persist the sprint ${sprintN} outcome/verify artifacts (run ${ctx.runId}): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+
+  // Emit ProgressSnapshot on sprint boundary so the user sees rolling progress.
+  // Wrapped in try/catch — never crash sprint-runner because the snapshot failed.
+  try {
+    const backlogForSnap = await readBacklog(ctx.flowDir, ctx.runId);
+    const productSlug = backlogForSnap?.productSlug ?? ctx.runId;
+    const snapshot = await computeProgressSnapshot({
+      flowDir: ctx.flowDir,
+      runId: ctx.runId,
+      productSlug,
+    });
+    const snapshotMd = renderSnapshotMarkdown(snapshot);
+    yield { type: "content", content: `\n---\n${snapshotMd}\n` };
+  } catch {
+    /* snapshot failure must never crash sprint-runner */
+  }
+
+  // Per-role rolling memory (2KB hard cap, oldest-first truncation handled by helper)
+  for (const [slot] of roleAssignments.entries()) {
+    await appendRoleMemory(
+      ctx.flowDir,
+      ctx.runId,
+      slot,
+      sprintN,
+      `Sprint ${sprintN}: verify=${state.verifyVerdict}, score=${verdict.score.toFixed(2)}, pass=${verdict.pass}`,
+    ).catch(() => {
+      /* memory failure is non-fatal */
+    });
+  }
+
+  // Fire EE phase-outcome on the sprint boundary (fire-and-forget)
+  await postSprintBoundary({
+    sessionId: ctx.runId,
+    sprintN,
+    outcome: verdict.pass ? "pass" : "fail",
+    evidence: { score: verdict.score, verifyResult: state.verifyVerdict },
+  }).catch(() => {
+    /* EE failures must not derail the loop */
+  });
+
+  // Part C — write-during-execution: persist this sprint's outcome as a NEW
+  // workflow_sprint experience (not just reinforcement) so a later sprint in the
+  // SAME run — or a future run — can recall "how this kind of sprint went".
+  // gate-on-outcome (Kill #4): fired here, AFTER verify+judge produced a verdict.
+  fireAndForgetWorkflowEvent({
+    kind: "sprint-execution",
+    phaseRef: `runs/${ctx.runId}#sprint-${sprintN}`,
+    sessionId: ctx.runId,
+    text: `Sprint ${sprintN} ${verdict.pass ? "passed" : "failed"} (score ${verdict.score.toFixed(2)}, verify ${state.verifyVerdict})${describeVerdictFailure(verdict) ? ` — ${describeVerdictFailure(verdict)}` : ""}`,
+    payload: {
+      sprintN,
+      pass: verdict.pass,
+      score: verdict.score,
+      verify: state.verifyVerdict,
+      failedCondition: verdict.failedCondition ?? null,
+      reason: verdict.reason ?? null,
+    },
+  });
+
+  // ── Step 9: If not done, surface continue-feedback to the user ───────────
+  if (!verdict.pass) {
+    const fb = buildContinueFeedback(verdict, state.verifyResult, currentCriteria);
+    // Fold any residual plan deviations (surviving the adherence fixer) into the
+    // carry-over focus so the next sprint continues the non-adherent/risky parts.
+    const deviationNote =
+      state.residualPlanDeviations.length > 0
+        ? `\n\nPlan deviations still open (address these next):\n${state.residualPlanDeviations
+            .map((d) => `- ${d}`)
+            .join("\n")}`
+        : "";
+    // S3b — carry unfinished sprint tasks (the reviewer's own verdict, never
+    // diff-touch alone) into the next sprint's focus, same as plan deviations.
+    const taskCarryOverNote =
+      state.unfinishedTasks.length > 0
+        ? `\n\nUnfinished sprint tasks (continue these):\n${state.unfinishedTasks
+            .map((t) => `- [${t.id}] ${t.title}`)
+            .join("\n")}`
+        : "";
+    // S5 — carry a run-introduced/unattributable build break into the next
+    // sprint's focus as a must-fix item, same as plan deviations and tasks.
+    const floorMustFixText = state.floorMustFixNote ? `\n\n${state.floorMustFixNote}` : "";
+    // The next sprint is planned against this text, so it leads with the derived
+    // action rather than `fb.focus` alone. When the fix is not one a sprint owns
+    // (a manifest declaration, a missing dependency, a human decision) say so —
+    // otherwise the next sprint is told to "fix verify failures" over a log that
+    // never mentioned the cause, which is the same defect one layer down.
+    const cannotCarryNote = nextActionAdvice.sprintCanCarryIt
+      ? ""
+      : ` This is NOT something a sprint's code changes can resolve (${nextActionAdvice.locus}) — surface it rather than re-attempting the same work.`;
+    const nextActionNote = `What would change the outcome: ${nextActionAdvice.action}${cannotCarryNote}`;
+    iter.nextFocus = `${nextActionNote}\n\n${fb.focus}${deviationNote}${taskCarryOverNote}${floorMustFixText}`;
+    yield {
+      type: "content",
+      content: `\n> Sprint ${sprintN} did not satisfy Definition-of-Done (${describeVerdictFailure(verdict) ?? "unknown"}).\n> Next action: ${nextActionAdvice.action}\n`,
+    };
+  } else {
+    yield {
+      type: "content",
+      content: `\n> Sprint ${sprintN} passed Definition-of-Done (score ${(verdict.score * 100).toFixed(1)}%).\n`,
+    };
+  }
+
+  return iter;
+}
