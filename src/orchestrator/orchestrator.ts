@@ -81,7 +81,6 @@ import {
   parallelLimitRefusal,
   providerCapacityNote,
 } from "../utils/background-jobs.js";
-import { scopeGeneratorToIdealRun } from "../utils/ideal-run-scope.js";
 import { getLogContext, updateLogContext } from "../utils/log-context.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
@@ -100,11 +99,7 @@ import {
 } from "../utils/settings";
 import { runSideQuestion, type SideQuestionResult } from "../utils/side-question";
 import { runVerifyOrchestration } from "../verify/orchestrator";
-import {
-  isIdealConversationHandoffEnabled,
-  isIdealNlEntryEnabled,
-  isIdealToolEntryEnabled,
-} from "../workflow/flags.js";
+import { isIdealNlEntryEnabled, isIdealToolEntryEnabled } from "../workflow/flags.js";
 import { createPlanReviewBudget, type PlanReviewBudget } from "../workflow/review-budget.js";
 import type {
   AgentOptions,
@@ -137,12 +132,17 @@ import {
 import { HOST_COMPACTION_STUB_PREFIX } from "./compaction-budget.js";
 import { CompactionRunner } from "./compaction-runner.js";
 import { ConversationState } from "./conversation-state.js";
-import { type CouncilFlowHost, runCouncilV2Flow } from "./council-flows.js";
+import {
+  type CouncilFlowHost,
+  type ProductLoopFlowHost,
+  runCouncilV2Flow,
+  runProductLoopFlow,
+} from "./council-flows.js";
 import { CouncilManager } from "./council-manager.js";
 import { CrossTurnDedup, isCrossTurnDedupEnabled } from "./cross-turn-dedup.js";
 import { isDelegationLedgerMessage } from "./delegation-ledger.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
-import { type DeliverableReport, readHeadCommit } from "./deliverable-gate.js";
+import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
 import { buildHelperReceipt } from "./helper-receipt.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
@@ -2592,393 +2592,21 @@ export class Agent {
   private async *runProductLoopV1Core(
     ...[payload, options]: Parameters<Agent["runProductLoopV1"]>
   ): AsyncGenerator<StreamChunk, void, unknown> {
-    if (this.executionRole === "orchestrator") {
-      // status/abort read or stop state the host already holds — answered here,
-      // never forwarded to the model (see ideal-coordination.ts).
-      if (payload.subcommand === "status") {
-        yield { type: "content", content: await this.renderIdealCoordinationStatus() };
-        yield { type: "done" };
-        return;
-      }
-      if (payload.subcommand === "abort") {
-        yield { type: "content", content: await this.abortIdealCoordination() };
-        yield { type: "done" };
-        return;
-      }
-      const goal = payload.idea?.trim();
-      if (payload.subcommand === "start") {
-        // Arming persists the record (with the autopilot state) in one write.
-        const startHead = readHeadCommit(this.bash.getCwd());
-        const run = await this.idealAutopilot.arm({
-          goal: goal || "(the current conversation's goal)",
-          startedAt: new Date().toISOString(),
-          ...(startHead ? { baseCommit: startHead } : {}),
-        });
-        let saved = true;
-        try {
-          saved = this.readIdealRun()?.startedAt === run.startedAt;
-        } catch (err) {
-          logger.warn("orchestrator", "/ideal: run record unreadable after saving", { error: String(err) });
-          saved = false;
-        }
-        if (!saved) {
-          yield {
-            type: "content",
-            content:
-              "Warning: the /ideal run record could not be saved; /ideal status and /ideal abort will not find this run after a restart.\n",
-          };
-        }
-      } else if (payload.subcommand === "resume") {
-        // The user re-authorises the run: a fresh budget window, the turn count carries on.
-        let open: IdealCoordinationRun | null = null;
-        try {
-          open = this.readIdealRun();
-        } catch (err) {
-          logger.warn("orchestrator", "/ideal resume: run record unreadable; autopilot not re-armed", {
-            error: String(err),
-          });
-        }
-        if (open) await this.idealAutopilot.arm(open, open.autopilot);
-      }
-      let councilReceipt = "";
-      if (payload.flags.forceCouncil) {
-        const receipt = await this.startCouncil({
-          topic: goal || `/ideal ${payload.subcommand}${payload.runId ? ` ${payload.runId}` : ""}`,
-          reason: "User explicitly requested --force-council",
-          context: JSON.stringify({ subcommand: payload.subcommand, runId: payload.runId, flags: payload.flags }),
-          outputContract:
-            "Return council advice with evidence, unresolved questions and limitations. Do not implement or accept work.",
-        });
-        councilReceipt = `\nCouncil launch receipt (consume its durable result; do not poll):\n${receipt.output ?? receipt.error ?? "Council launch failed."}\n`;
-        yield {
-          type: receipt.success ? "content" : "error",
-          content: receipt.output ?? receipt.error ?? "Council launch failed.",
-        };
-      }
-      // The host runs the loop (ideal-autopilot.ts): it starts the next turn while
-      // the root goal is open, so this prompt states the task and the fact that the
-      // host continues — it does not ask the model to keep going.
-      let autopilotNote = "";
-      try {
-        if (this.readIdealRun()?.autopilot?.status === "running")
-          autopilotNote =
-            "\nHost autopilot is on: while the root goal is open the host starts your next turn itself; it stops when root_status=complete is accepted (needs a recorded flow_verify pass), at a budget limit, or when you ask the user.";
-      } catch (err) {
-        logger.warn("orchestrator", "/ideal: run record unreadable for the autopilot note", { error: String(err) });
-      }
-      yield* this.processMessage(
-        `Coordinate the user's /ideal ${payload.subcommand} request using planning tools and explicit bounded workers, followed by independent review.\n` +
-          `Request: ${JSON.stringify({ subcommand: payload.subcommand, runId: payload.runId, flags: payload.flags })}\n` +
-          (goal
-            ? `User goal (preserve its language and scope):\n${goal}`
-            : "Use the current conversation's goal; ask the user only if it is missing.") +
-          autopilotNote +
-          councilReceipt,
-        options?.observer,
-        undefined,
-        { idealAutopilotOwner: true },
-      );
-      return;
-    }
-    const { runProductLoop } = await import("../product-loop/index.js");
-    const { createCouncilLLM } = await import("../council/llm.js");
-    const { withCouncilSignal } = await import("../council/index.js");
-    const nodePath = await import("node:path");
+    yield* runProductLoopFlow(this.productLoopFlowHost(), payload, options);
+  }
 
-    // P0-4 remainder — make Esc reach a PENDING council on the `/ideal` path.
-    // Re-arming `isProcessingRef` (use-app-logic.tsx) got the keypress as far as
-    // `agent.abort()`, but abort() is `this.abortController?.abort()` (:882) and
-    // the `/ideal` SLASH path never created one: unlike the auto-council path,
-    // it does NOT run inside processMessage (which sets it at :4262) — the TUI
-    // calls `agent.runProductLoopV1(payload)` directly. So `abort()` hit a null
-    // controller and was a total no-op, and the two `runIsolatedTask` sites
-    // below that already read `this.abortController?.signal` got `undefined`.
-    // Identical defect and identical fix to `runCouncilV2` (:2183-2187); only
-    // tear down a controller we own.
-    const ownsController = !this.abortController;
-    if (ownsController) {
-      this.abortController = new AbortController();
-    }
-    const signal = this.abortController?.signal;
-
-    const productStats = {
-      calls: 0,
-      startMs: Date.now(),
-      phases: [] as Array<{ name: string; durationMs: number }>,
-    };
-    // Second half of the same defect: even WITH a controller, no product-loop
-    // call site passes a signal — `llm.generate(...)` (loop-driver, sprint-
-    // planner, done-gate, gather, backlog-builder, criteria-seed, cross-run-
-    // memory, assumption-ledger), `runDebate(spec, config, ctx.llm)` with no
-    // `config.signal` (loop-driver.ts:761 vs debate.ts:692) and the sprint-
-    // planning `runCouncil` with no `options.signal` (sprint-runner.ts:821).
-    // `withCouncilSignal` is the council's existing one-place injector for
-    // exactly this; reuse it rather than threading a signal through ten
-    // product-loop modules. `runCouncil` re-wraps with its own (undefined)
-    // signal downstream, which is a no-op passthrough that keeps ours.
-    const llm = withCouncilSignal(
-      createCouncilLLM(this.bash, this.mode, this.session?.id, productStats, undefined, this.getPromptCacheSessionId()),
-      signal,
-    );
-    // Autonomous-execution permission for the product loop. Both closures below
-    // elevate through the SAME depth-counted pair — rationale, the live evidence
-    // for it (impl turn wedging at tool_approval_request; the abandoned child
-    // that outlives the sprint deadline) and why it must not be per-call
-    // save/restore all live on `beginAutonomousElevation`. Keep it one
-    // mechanism: fixing only one of these two sites leaves the leak alive across
-    // the cross-site interleaving, which is the reachable one.
-    const self = this;
-    const processMessageFn = (m: string): AsyncGenerator<StreamChunk, void, unknown> =>
-      (async function* () {
-        self.beginAutonomousElevation();
-        try {
-          yield* self.processMessage(m, options?.observer);
-        } finally {
-          self.endAutonomousElevation();
-        }
-      })();
-    // Isolated bounded task-runner bridge for the sprint implement stage: a fresh
-    // child context (getSubAgentBudgetChars cap, independent compaction) that does
-    // NOT inherit this turn's council-debate history — the root fix for the live
-    // ctx-overflow wedge. Returns a compact ToolResult (absorbed, no parent bloat).
-    // Same autonomous-permission elevation as the streamed path above.
-    const runIsolatedTask = async (
-      request: import("../types/index.js").TaskRequest,
-      // N3 — per-call cancellation + activity relay. Without `abortSignal` the
-      // sprint's total-elapsed deadline could only stop AWAITING the child; the
-      // child itself kept streaming and billing (measured: 220s / 32 steps /
-      // 29.8% of a run's spend after the run was declared dead).
-      opts?: { abortSignal?: AbortSignal; onActivity?: (detail: string) => void },
-    ) => {
-      self.beginAutonomousElevation();
-      try {
-        // Live activity bridge: the isolated implement stage absorbs its own
-        // stream (compact ToolResult only at the END), which left the main
-        // panel silent for the whole stage. Relay per-tool activity through
-        // the SubagentStatus channel the UI already renders (SubagentActivity
-        // line + /ideal sprint status strip).
-        return await this.runTaskRequest(
-          request,
-          (detail) => {
-            if (this.abortController?.signal.aborted) return;
-            self.emitSubagentStatus({ agent: request.agent, description: request.description, detail });
-            opts?.onActivity?.(detail);
-          },
-          combineAbortSignals(this.abortController?.signal, opts?.abortSignal),
-        );
-      } finally {
-        // Release the permission FIRST. `emitSubagentStatus` synchronously calls
-        // externally-registered UI listeners (`subagentStatusListeners`) with no
-        // guard, so one throwing listener propagates out of this `finally` — and
-        // in the previous order that skipped the restore entirely, stranding the
-        // session in `auto-edit` for the rest of its life. Clearing a status line
-        // is cosmetic; dropping back out of an elevated permission mode is not,
-        // so it must not be downstream of anything that can throw.
-        self.endAutonomousElevation();
-        self.emitSubagentStatus(null);
-      }
-    };
-    // F7 — the flow dir belongs to the RUN, not to the tool cwd, which the bash
-    // `cd` handler mutates permanently. See src/flow/run-root.ts.
-    const flowDir = nodePath.join(runAnchoredStateRoot(this.bash.getCwd()), ".muonroi-flow");
-
-    // P2.7 (LLM-first — no-regex routing): the work-depth tier that decides
-    // /ideal's route is judged by the MODEL (the same depthTier the PIL Layer-1
-    // classifier emits for chat turns), NOT by a keyword scorer. The old regex
-    // `scoreComplexity` mis-tiered plainly-phrased heavy work — a "merge / vendor
-    // / rename" refactor scored LOW because it lacked the FORCE_HIGH keywords —
-    // which hot-pathed genuinely heavy tasks with zero interview/council. Only
-    // meaningful for "start"; other subcommands ignore it.
-    let complexity: "low" | "medium" | "high" | undefined;
-    let needsClarification: boolean | undefined;
-    let sufficiencyMissing: readonly import("../pil/layer1-intent.js").SufficiencyMissing[] | undefined;
-    let routeForceCouncil = payload.flags.forceCouncil;
-    if (payload.subcommand === "start" && payload.idea) {
-      let depth: import("../pil/llm-classify.js").DepthTier = "standard";
-      try {
-        const { createLlmClassifier } = await import("../pil/llm-classify.js");
-        const { probeRepoGrounding } = await import("../pil/repo-grounding-probe.js");
-        const { getRepoStructureHints } = await import("../pil/repo-structure-hints.js");
-        const classify = createLlmClassifier(this.modelId, {
-          routeFastTier: true,
-          // /ideal routing needs a reliable depth verdict; allow cross-provider
-          // fallback so an agentic/no-fast-tier session model (e.g. xai) doesn't
-          // strand the classify at fail-open. Bounded by CLASSIFY_TOTAL_BUDGET_MS.
-          crossProviderFallback: true,
-        });
-        const res = await classify(payload.idea);
-        if (res?.depthTier) {
-          depth = res.depthTier;
-        } else {
-          // Same convention as PIL Layer 1: a null/garbled depth defaults to the
-          // safe middle. Logged so a persistently-null classifier is diagnosable.
-          console.error(
-            `[ideal/route] model depth classify returned no depthTier — defaulting to "standard". idea=${JSON.stringify(payload.idea.slice(0, 80))}`,
-          );
-        }
-        // LLM-first clarity signal — feeds the downstream interview as a hint.
-        if (res?.needsClarification === true) needsClarification = true;
-
-        // Design B — deterministic repo-grounding probe. Trigger on Layer-1
-        // OUTPUT (ambiguity), NOT a prompt regex: run only when the verdict is
-        // non-trivial (depth !== "quick") OR low-confidence, so a well-specified
-        // trivial task still hot-paths on one cheap call. The probe itself is
-        // deterministic (REPO_DEEP_MAP index + bounded on-disk reads, no LLM).
-        // Once it runs its MEASURED facts drive routing — confidence is
-        // trigger-only and can no longer override grounding.
-        const lowConfidence = (res?.confidence ?? 1) < 0.7;
-        if (depth !== "quick" || lowConfidence) {
-          try {
-            const hints = getRepoStructureHints(process.cwd());
-            const probe = probeRepoGrounding(payload.idea, hints, { cwd: process.cwd() });
-            if (probe.ran) {
-              // Invariant: probe ran AND zero matched files, or a symbol
-              // collision → route INTO Council (the arbiter). Never direct-
-              // dispatch from weak grounding.
-              if (probe.groundingUncertainty) {
-                needsClarification = true;
-                depth = depth === "quick" ? "standard" : depth;
-              }
-              // Measured size escalation: a large grounded surface routes heavy
-              // regardless of the sentence-level classify verdict.
-              if (probe.bucket === "large") depth = "heavy";
-              console.error(
-                `[ideal/route] grounding probe: files=${probe.matchedFiles} loc=${probe.totalLoc} ` +
-                  `dirs=${probe.matchedDirs} collision=${probe.collision} bucket=${probe.bucket} ` +
-                  `uncertainty=${probe.groundingUncertainty} → depth=${depth}`,
-              );
-            }
-          } catch (err) {
-            // Fail-open: a probe hiccup must never block /ideal (No-Silent-Catch).
-            console.error(`[ideal/route] grounding probe failed, ignoring: ${(err as Error)?.message}`);
-          }
-        }
-      } catch (err) {
-        // Fail-open: never block /ideal on a classify hiccup (No-Silent-Catch).
-        console.error(`[ideal/route] depth classify failed, defaulting to "standard": ${(err as Error)?.message}`);
-      }
-
-      // Council routing gate (model-signal, no hardcoded depth→council table).
-      //
-      // History: /ideal used to force Council UNCONDITIONALLY because the cheap
-      // classify was too noisy to gate on — the SAME architectural prompt scored
-      // `heavy` on one run and `standard` the next, so routing flip-flopped. That
-      // noise was root-caused (2026-07-15, harness-measured): the session model
-      // could be an agentic model (e.g. grok-composer) that ignores the terse
-      // 8-word classify contract and emits task-planning prose → null → fail-open
-      // "standard"; and stream errors were swallowed into the same null. Both are
-      // now fixed in llm-classify.ts (cross-provider route to a keyed instruction-
-      // follower + No-Silent-Catch error surfacing), so the depth/clarity signal
-      // is reliable enough to gate on.
-      //
-      // Gate: only a genuinely TRIVIAL /ideal — the model says depth=quick AND
-      // not-underspecified — skips Council and takes the product-loop hot-path
-      // (single sprint, no debate; index.ts complexity==="low" branch). Anything
-      // else (standard, heavy, or any underspecified request) still runs the full
-      // Council/loop-driver pipeline: scan source → adaptive interview → leader-
-      // tier assessment + debate AFTER scope is understood. When the model is
-      // uncertain (null depth → "medium") it routes INTO Council, the arbiter —
-      // never a hardcoded default. Explicit `--maintain` still opts out entirely.
-      complexity = depth === "heavy" ? "high" : depth === "quick" ? "low" : "medium";
-      sufficiencyMissing = undefined;
-      if (payload.flags.mode !== "maintain") {
-        const trivial = depth === "quick" && needsClarification !== true;
-        if (!trivial) routeForceCouncil = true;
-      }
-    }
-
-    // Feature A — conversation handoff. When the user discussed a topic in chat
-    // and then ran `/ideal <vague reference>` (or entered ideal via NL/tool),
-    // capture a recent-turns summary and ride it on a separate channel into the
-    // loop so the clarifier + council debate inherit the discussion. The idea
-    // stays the user's literal text (payload.idea). Only meaningful for "start".
-    const conversationContext =
-      payload.subcommand === "start" && isIdealConversationHandoffEnabled()
-        ? (this._buildRecentTurnsSummary() ?? undefined)
-        : undefined;
-
-    // The run-scoped "no limits" switch (src/utils/ideal-run-scope.ts). Every
-    // resumption of the product loop — and everything it reaches through
-    // processMessageFn, runIsolatedTask and the council LLM — runs inside the
-    // scope. This method's own `for await` below does not, so neither does the
-    // TUI that drives it, nor any chat turn it starts concurrently or afterwards.
-    const gen = scopeGeneratorToIdealRun(
-      runProductLoop({
-        subcommand: payload.subcommand,
-        idea: payload.idea ?? "",
-        runId: payload.runId,
-        flowDir,
-        sessionModelId: this.modelId,
-        llm,
-        // No maxCost / budgetTokens: `/ideal` has no spend cap and no token budget
-        // (user decision). maxSprints is set only when the user typed it.
-        flags: {
-          maxSprints: payload.flags.maxSprints,
-          doneThreshold: payload.flags.doneThreshold,
-          stack: payload.flags.stack,
-          forceCouncil: routeForceCouncil,
-        },
-        respondToQuestion: this.councilManager.createQuestionResponder(),
-        respondToPreflight: this.councilManager.createPreflightResponder(),
-        cwd: this.bash.getCwd(),
-        processMessageFn,
-        runIsolatedTask,
-        // Mode C — wire verify-recipe detector so runProductLoop auto-detect can probe cwd.
-        detectVerifyRecipe: () => this.detectVerifyRecipe(),
-        skipPriorContext: payload.flags.noPriorContext === true,
-        conversationContext,
-        complexity,
-        needsClarification,
-        sufficiencyMissing,
-        // Mode C explicit override + gh pr create opt-in (see .planning/MAINTAIN-MODE.md).
-        mode: payload.flags.mode,
-        ghPr: payload.flags.ghPr === true,
-        // Chat session id — used as the FK key for interaction_logs telemetry.
-        // The /ideal runId is NOT a sessions.id and would silently fail FK insert.
-        sessionId: this.session?.id,
-        // S4 — the SAME controller that already gates `runIsolatedTask` (via
-        // `combineAbortSignals` above) and this method's own `for await`
-        // teardown below. Threaded into DriverContext so the sprint-level
-        // verify-fix loop can check `.aborted` directly instead of only
-        // learning about an abort indirectly through a failed isolated call.
-        abortSignal: signal,
-      } as Parameters<typeof runProductLoop>[0]),
-      `ideal:${payload.subcommand}`,
-    );
-
-    try {
-      for await (const chunk of gen) {
-        yield chunk;
-        // Hard-stop guard, same shape as runCouncil's `userAborted()` phase
-        // check (council/index.ts). Aborting the in-flight model call is not by
-        // itself enough to end the turn: every product-loop phase wraps its work
-        // in fail-open try/catch (e.g. the debate retry at loop-driver.ts:1119),
-        // so a swallowed AbortError would let the loop march into the NEXT phase
-        // and keep spending. Breaking here unwinds `gen` via its `return()`, so
-        // the TUI's own `for await` ends and the turn is actually cancelled.
-        // Latency is bounded by one in-flight sub-call.
-        if (signal?.aborted) break;
-      }
-    } finally {
-      // Release the controller we created above so the next turn starts clean.
-      // Guarded on ownsController + identity so an abort during a nested run
-      // cannot null out a controller that belongs to an enclosing processMessage
-      // turn. Mirrors runCouncilV2 (:2405-2407).
-      if (ownsController && this.abortController?.signal === signal) {
-        this.abortController = null;
-      }
-      // Same invariant runCouncilV2 already enforces (:2404). `/ideal` uses the
-      // SAME `createQuestionResponder` / `createPreflightResponder` closures, and
-      // those bracket every open card with `beginInteractivePause()`. A card
-      // abandoned mid-run — the user hits Esc, the UI breaks out of its
-      // `for await` (which unwinds this generator via `gen.return()`), or the
-      // run throws while a card is open — never resolves, so its pause would
-      // leak. `pauseDepth` is process-global, so ONE leak permanently disarms
-      // `shouldSuppressFire` for the top-level turn watchdog (:3568) and the
-      // provider stall watchdog (tool-engine.ts:1977) for every LATER chat turn
-      // in the process. Runs on every exit path — normal, throw, unwind.
-      this.councilManager.releasePendingWaits();
-    }
+  /** The council host plus what the product loop reads (late-bound, like councilFlowHost). */
+  private productLoopFlowHost(): ProductLoopFlowHost {
+    return Object.defineProperties(this.councilFlowHost(), {
+      idealAutopilot: { get: () => this.idealAutopilot, enumerable: true },
+      renderIdealCoordinationStatus: { value: () => this.renderIdealCoordinationStatus(), enumerable: true },
+      abortIdealCoordination: { value: () => this.abortIdealCoordination(), enumerable: true },
+      readIdealRun: { value: () => this.readIdealRun(), enumerable: true },
+      detectVerifyRecipe: { value: () => this.detectVerifyRecipe(), enumerable: true },
+      _buildRecentTurnsSummary: { value: () => this._buildRecentTurnsSummary(), enumerable: true },
+      beginAutonomousElevation: { value: () => this.beginAutonomousElevation(), enumerable: true },
+      endAutonomousElevation: { value: () => this.endAutonomousElevation(), enumerable: true },
+    }) as ProductLoopFlowHost;
   }
 
   // ========================================================================
