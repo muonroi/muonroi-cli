@@ -1,0 +1,1941 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`createCouncilLLM call goldens — block warnings and identities > G21 isModelBlocked / takeModelBlockWarning read the session scope once 1`] = `"Model "golden-model" is unavailable this session (HTTP 403): not entitled — skipping it for the rest of this run."`;
+
+exports[`createCouncilLLM call goldens — block warnings and identities > G22 detached council: cache seed from cacheSessionId, no usage row, cost still billed 1`] = `
+{
+  "bashCleanupCalls": 1,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.generate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": undefined,
+      "stepCount": undefined,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 0,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.research",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 57,
+      "provider": "openai",
+      "role": "researcher",
+      "stepCount": 0,
+      "systemChars": 2037,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": [
+    "a",
+    {
+      "text": "b",
+      "toolCalls": [],
+    },
+    "c",
+  ],
+  "stats": {
+    "calls": 3,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+        "generate": {
+          "calls": 1,
+          "usd": 0,
+        },
+        "research": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 60,
+      "inputTokens": 360,
+      "outputTokens": 90,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "373e35f4a99b7592991eaa39940ff11c",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "373e35f4a99b7592991eaa39940ff11c",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "## Research Topic
+TOPIC
+
+Investigate and report findings.",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "373e35f4a99b7592991eaa39940ff11c",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": true,
+        "at2": false,
+      },
+      "system": "You are a research specialist. Gather FACTS using available tools.
+
+## Research Mode: CODEBASE-FIRST
+The workspace contains source code. Ground every claim about THIS system in it first (grep, read_file, repo-deep-map) and cite a concrete file:line.
+### External sources — when to reach for them
+Reach for an external source, instead of answering from memory, the moment a claim is about a third-party API, framework, SDK, package name or package version — that is, anything you cannot cite as a \`file:line\` in THIS repo. Those facts live in documentation, not in this repo, and guessing them produces a confident, wrong answer (a fabricated package id carrying an invented version number is exactly this failure).
+- The question names a library, framework, SDK or package → prefer the library-documentation MCP tool (context7, exposed as \`mcp_context7__*\`) over generic search; it is version-accurate where search is not. If context7 is not in your tool list, use \`web_search\` and say so.
+- Anything else → \`web_search\` for an open-ended lookup, \`fetch_url\` for a known documentation URL. Both are always available to you.
+Never assert a package id, version, API signature or config key that you have neither read in this repo nor confirmed from a source you cite.
+
+## Output Format (MANDATORY — 3 sections, no exceptions)
+
+## Source Code Findings
+Each finding must cite [file:line]. Example: \`src/council/index.ts:43\`.
+If nothing found, write: _No relevant source code found._
+
+## Internet Findings
+Each finding must cite [url]. Example: \`[https://example.com/page]\`.
+If no internet search was performed, write: _No internet research performed (tavily/web-fetch unavailable or not needed)._
+
+## Frontend Findings (live)
+Each finding must cite [snapshot:uid] from a Playwright/Chrome-DevTools screenshot/inspection **if** a browser tool was used.
+For ordinary pages, cite the result of fetch_url. If no URL inspection happened, write: _No live frontend inspection performed._
+
+Do NOT speculate. Only report what you verified with tools.",
+      "temperature": 0.3,
+      "tools": [
+        "bash",
+        "fetch_url",
+        "grep",
+        "read_file",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G9 success without tools 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 0,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": {
+    "text": "argument",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G10 verification tools: builtin allowlist + MCP web filter, tool evidence + traces 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 1,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [
+    [
+      "mcp",
+      "council debate MCP bundle close failed",
+      {
+        "error": "close failed",
+      },
+    ],
+  ],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": {
+    "text": "verified",
+    "toolCalls": [
+      {
+        "input": {
+          "pattern": "x",
+        },
+        "result": "hit",
+        "toolCallId": "c1",
+        "toolName": "grep",
+      },
+    ],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": false,
+        "at2": true,
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+      "tools": [
+        "grep",
+        "read_file",
+        "tavily_search",
+      ],
+    },
+  ],
+  "toolResults": [
+    {
+      "input": {
+        "pattern": "x",
+      },
+      "modelId": "golden-model",
+      "output": "hit",
+      "phase": "debate",
+      "toolCallId": "c1",
+      "toolName": "grep",
+    },
+  ],
+  "traces": [
+    "[Council Tool Trace] tool=grep args={"pattern":"x"} result=hit",
+  ],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G11 MCP discovery failure keeps builtins 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [
+    [
+      "[council/llm] debate MCP tool discovery failed, continuing with builtins only: mcp spawn failed",
+      {
+        "modelId": "golden-model",
+        "provider": "openai",
+      },
+    ],
+  ],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 0,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": {
+    "text": "ok",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": false,
+        "at2": true,
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+      "tools": [
+        "grep",
+        "read_file",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G12 toolset build failure runs without tools 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [
+    [
+      "[council/llm] debate verification toolset build failed, running without tools: registry exploded",
+      {
+        "modelId": "golden-model",
+        "provider": "openai",
+      },
+    ],
+  ],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 0,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": {
+    "text": "ok",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G13 provider error degrades to a failed-turn string 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [
+    [
+      "sess-g",
+      "error",
+      {
+        "data": {
+          "aborted": false,
+          "code": undefined,
+          "errorType": undefined,
+          "message": "upstream refused the turn",
+          "provider": "openai",
+          "resolvedModelId": "golden-model-resolved",
+          "status": undefined,
+        },
+        "durationMs": "<n>",
+        "eventSubtype": "council_debate_api",
+        "model": "golden-model",
+      },
+    ],
+  ],
+  "loggerDebug": [],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.debate] call failed — panelist turn degraded",
+      {
+        "aborted": false,
+        "durationMs": "<n>",
+        "error": "upstream refused the turn",
+        "errorCode": undefined,
+        "errorType": undefined,
+        "modelId": "golden-model",
+        "provider": "openai",
+        "resolvedModelId": "golden-model-resolved",
+        "status": undefined,
+      },
+    ],
+  ],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": {
+    "text": "[debate failed: upstream refused the turn]",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 0,
+    "cost": undefined,
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": false,
+        "at2": true,
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+      "tools": [
+        "grep",
+        "read_file",
+        "tavily_search",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G14 mock bypass 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": {
+    "text": "mock debate",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": undefined,
+  },
+  "streamText": [],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — debate > G15 inside /ideal: no-progress stopWhen 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.debate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": "debater",
+      "stepCount": 0,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": {
+    "text": "ok",
+    "toolCalls": [],
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "debate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 6144,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": false,
+        "at2": false,
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+      "tools": [
+        "grep",
+        "read_file",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generate > G1 success: stream args, billing, diagnostics 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.generate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": undefined,
+      "stepCount": undefined,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "diagnostics": [
+    {
+      "durationMs": "<n>",
+      "finishReason": "stop",
+      "outputTokens": 30,
+      "rawTextChars": 21,
+      "requestIssued": true,
+      "sdkAttempts": 1,
+      "signalAbortedAtEnd": false,
+      "signalAbortedAtStart": false,
+      "streamedChars": 24,
+      "textChars": 5,
+      "viaMock": false,
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": "hello",
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "generate": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 2048,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generate > G2 mock bypass 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "diagnostics": [
+    {
+      "durationMs": "<n>",
+      "rawTextChars": 22,
+      "requestIssued": false,
+      "sdkAttempts": 0,
+      "signalAbortedAtEnd": false,
+      "signalAbortedAtStart": false,
+      "streamedChars": 0,
+      "textChars": 6,
+      "viaMock": true,
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "mocked",
+  "stats": {
+    "calls": 1,
+    "cost": undefined,
+  },
+  "streamText": [],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generate > G3 provider error: throws, diagnostics + failure records; a throwing onDiagnostics is logged 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [
+    [
+      "sess-g",
+      "error",
+      {
+        "data": {
+          "aborted": false,
+          "code": undefined,
+          "errorType": undefined,
+          "message": "upstream 400 bad request",
+          "provider": "openai",
+          "resolvedModelId": "golden-model-resolved",
+          "status": undefined,
+        },
+        "durationMs": "<n>",
+        "eventSubtype": "council_generate_api",
+        "model": "golden-model",
+      },
+    ],
+  ],
+  "loggerDebug": [],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.generate] onDiagnostics callback threw",
+      {
+        "message": "sink broke",
+        "modelId": "golden-model",
+      },
+    ],
+    [
+      "orchestrator",
+      "[council.generate] call failed",
+      {
+        "aborted": false,
+        "durationMs": "<n>",
+        "error": "upstream 400 bad request",
+        "errorCode": undefined,
+        "errorType": undefined,
+        "modelId": "golden-model",
+        "provider": "openai",
+        "resolvedModelId": "golden-model-resolved",
+        "status": undefined,
+      },
+    ],
+  ],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "<Error: upstream 400 bad request>",
+  "stats": {
+    "calls": 0,
+    "cost": undefined,
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generate > G4 billing failure is logged, the call still returns 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.generate",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": undefined,
+      "stepCount": undefined,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.cost] per-council cost accumulation failed",
+      {
+        "message": "cost table missing",
+        "modelId": "golden-model",
+        "phase": "generate",
+      },
+    ],
+  ],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "fine",
+  "stats": {
+    "calls": 1,
+    "cost": undefined,
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+      "temperature": 0.7,
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generateStructured > G5 success 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.generateStructured",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": undefined,
+      "stepCount": undefined,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": {
+    "verdict": "ok",
+  },
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "structured": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxRetries": 0,
+      "model": "<model>",
+      "output": "<output>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generateStructured > G6 schema failure after a finished stream is billed, then thrown 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.generateStructured",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 6,
+      "provider": "openai",
+      "role": undefined,
+      "stepCount": undefined,
+      "systemChars": 3,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [
+    [
+      "sess-g",
+      "error",
+      {
+        "data": {
+          "aborted": false,
+          "code": undefined,
+          "errorType": "NoObjectGeneratedError",
+          "message": "No object generated",
+          "provider": "openai",
+          "resolvedModelId": "golden-model-resolved",
+          "status": undefined,
+        },
+        "durationMs": "<n>",
+        "eventSubtype": "council_generate_api",
+        "model": "golden-model",
+      },
+    ],
+  ],
+  "loggerDebug": [],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.generateStructured] call failed",
+      {
+        "aborted": false,
+        "durationMs": "<n>",
+        "error": "No object generated",
+        "errorCode": undefined,
+        "errorType": "NoObjectGeneratedError",
+        "modelId": "golden-model",
+        "provider": "openai",
+        "resolvedModelId": "golden-model-resolved",
+        "status": undefined,
+      },
+    ],
+  ],
+  "mcpCloseCalls": 0,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": "<NoObjectGeneratedError: No object generated>",
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "structured": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxRetries": 0,
+      "model": "<model>",
+      "output": "<output>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generateStructured > G7 stream error is not billed, then thrown 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [
+    [
+      "sess-g",
+      "error",
+      {
+        "data": {
+          "aborted": false,
+          "code": undefined,
+          "errorType": undefined,
+          "message": "socket reset",
+          "provider": "openai",
+          "resolvedModelId": "golden-model-resolved",
+          "status": undefined,
+        },
+        "durationMs": "<n>",
+        "eventSubtype": "council_generate_api",
+        "model": "golden-model",
+      },
+    ],
+  ],
+  "loggerDebug": [],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.generateStructured] call failed",
+      {
+        "aborted": false,
+        "durationMs": "<n>",
+        "error": "socket reset",
+        "errorCode": undefined,
+        "errorType": undefined,
+        "modelId": "golden-model",
+        "provider": "openai",
+        "resolvedModelId": "golden-model-resolved",
+        "status": undefined,
+      },
+    ],
+  ],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "<Error: socket reset>",
+  "stats": {
+    "calls": 0,
+    "cost": undefined,
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxRetries": 0,
+      "model": "<model>",
+      "output": "<output>",
+      "prompt": "PROMPT",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "system": "SYS",
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — generateStructured > G8 mock bypass throws 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "<Error: structured output is unavailable on the mock council LLM>",
+  "stats": {
+    "calls": 0,
+    "cost": undefined,
+  },
+  "streamText": [],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — research > G16 success with context, internet-first gap warning 1`] = `
+{
+  "bashCleanupCalls": 1,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.research",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 78,
+      "provider": "openai",
+      "role": "researcher",
+      "stepCount": 1,
+      "systemChars": 2090,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [
+    {
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+    },
+  ],
+  "result": "findings
+
+## Research Gap
+- Internet-first mode requested but no working web-search capability (a Tavily API key or an MCP search/browser tool) is available. \`fetch_url\` still works for explicit URLs, but open-ended search is unavailable — findings will be limited to what the model already knows.",
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "research": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "## Context
+CTX
+
+---
+
+## Research Topic
+TOPIC
+
+Investigate and report findings.",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": true,
+        "at2": false,
+      },
+      "system": "You are a research specialist. Gather FACTS using available tools.
+
+## Research Mode: INTERNET-FIRST
+The workspace has little or no existing source code, so there is nothing local to ground in. Lead with documentation and search. Do NOT spend cycles grep-ing an empty repo.
+### External sources — when to reach for them
+Reach for an external source, instead of answering from memory, the moment a claim is about a third-party API, framework, SDK, package name or package version — that is, anything you cannot cite as a \`file:line\` in THIS repo. Those facts live in documentation, not in this repo, and guessing them produces a confident, wrong answer (a fabricated package id carrying an invented version number is exactly this failure).
+- The question names a library, framework, SDK or package → prefer the library-documentation MCP tool (context7, exposed as \`mcp_context7__*\`) over generic search; it is version-accurate where search is not. If context7 is not in your tool list, use \`web_search\` and say so.
+- Anything else → \`web_search\` for an open-ended lookup, \`fetch_url\` for a known documentation URL. Both are always available to you.
+Never assert a package id, version, API signature or config key that you have neither read in this repo nor confirmed from a source you cite.
+
+## Output Format (MANDATORY — 3 sections, no exceptions)
+
+## Source Code Findings
+Each finding must cite [file:line]. Example: \`src/council/index.ts:43\`.
+If the workspace is empty, write: _No source code in workspace — internet-first mode._
+
+## Internet Findings
+Each finding must cite [url]. Example: \`[https://example.com/page]\`.
+If no internet search was performed, write: _No internet research performed (tavily/web-fetch unavailable or not needed)._
+
+## Frontend Findings (live)
+Each finding must cite [snapshot:uid] from a Playwright/Chrome-DevTools screenshot/inspection **if** a browser tool was used.
+For ordinary pages, cite the result of fetch_url. If no URL inspection happened, write: _No live frontend inspection performed._
+
+Do NOT speculate. Only report what you verified with tools.",
+      "temperature": 0.3,
+      "tools": [
+        "bash",
+        "fetch_url",
+        "grep",
+        "read_file",
+      ],
+    },
+  ],
+  "toolResults": [
+    {
+      "input": {
+        "path": "a.ts",
+      },
+      "modelId": "golden-model",
+      "output": "body",
+      "phase": "research",
+      "toolCallId": "r1",
+      "toolName": "read_file",
+    },
+  ],
+  "traces": [
+    "[Council Tool Trace] tool=read_file args={"path":"a.ts"} result=body",
+  ],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — research > G17 URL topic without a browser tool appends the URL gap 1`] = `
+{
+  "bashCleanupCalls": 1,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.research",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 83,
+      "provider": "openai",
+      "role": "researcher",
+      "stepCount": 1,
+      "systemChars": 2377,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": "<think>u</think>url findings
+
+## Research Gap
+- URL was present in topic but no browser tool was invoked. Frontend findings unverified.",
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "research": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "## Research Topic
+check https://example.test/page
+
+Investigate and report findings.",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": true,
+        "at2": false,
+      },
+      "system": "You are a research specialist. Gather FACTS using available tools.
+
+## Research Mode: INTERNET-FIRST
+The workspace has little or no existing source code, so there is nothing local to ground in. Lead with documentation and search. Do NOT spend cycles grep-ing an empty repo.
+### External sources — when to reach for them
+Reach for an external source, instead of answering from memory, the moment a claim is about a third-party API, framework, SDK, package name or package version — that is, anything you cannot cite as a \`file:line\` in THIS repo. Those facts live in documentation, not in this repo, and guessing them produces a confident, wrong answer (a fabricated package id carrying an invented version number is exactly this failure).
+- The question names a library, framework, SDK or package → prefer the library-documentation MCP tool (context7, exposed as \`mcp_context7__*\`) over generic search; it is version-accurate where search is not. If context7 is not in your tool list, use \`web_search\` and say so.
+- Anything else → \`web_search\` for an open-ended lookup, \`fetch_url\` for a known documentation URL. Both are always available to you.
+Never assert a package id, version, API signature or config key that you have neither read in this repo nor confirmed from a source you cite.
+
+## URL Research Requirement
+This topic contains a URL. You MUST use the native fetch_url tool (preferred for most pages) or a browser tool (playwright/chrome-devtools when you need screenshots, rendered layout, or interaction) before reporting Frontend Findings. Do not skip this step.
+
+## Output Format (MANDATORY — 3 sections, no exceptions)
+
+## Source Code Findings
+Each finding must cite [file:line]. Example: \`src/council/index.ts:43\`.
+If the workspace is empty, write: _No source code in workspace — internet-first mode._
+
+## Internet Findings
+Each finding must cite [url]. Example: \`[https://example.com/page]\`.
+If no internet search was performed, write: _No internet research performed (tavily/web-fetch unavailable or not needed)._
+
+## Frontend Findings (live)
+Each finding must cite [snapshot:uid] from a Playwright/Chrome-DevTools screenshot/inspection **if** a browser tool was used.
+For ordinary pages, cite the result of fetch_url. If no URL inspection happened, write: _No live frontend inspection performed._
+
+Do NOT speculate. Only report what you verified with tools.",
+      "temperature": 0.3,
+      "tools": [
+        "bash",
+        "fetch_url",
+        "github_issue",
+        "grep",
+        "read_file",
+        "tavily_search",
+      ],
+    },
+  ],
+  "toolResults": [
+    {
+      "input": {
+        "pattern": "page",
+      },
+      "modelId": "golden-model",
+      "output": "none",
+      "phase": "research",
+      "toolCallId": "u1",
+      "toolName": "grep",
+    },
+  ],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
+
+exports[`createCouncilLLM call goldens — research > G18 provider error degrades to the findings template; cleanup failures are logged 1`] = `
+{
+  "bashCleanupCalls": 1,
+  "consoleError": [
+    [
+      "[council/llm] research bash fork cleanup failed: fork cleanup failed",
+      {
+        "modelId": "golden-model",
+      },
+    ],
+  ],
+  "costLog": [],
+  "interactions": [
+    [
+      "sess-g",
+      "error",
+      {
+        "data": {
+          "aborted": false,
+          "code": undefined,
+          "errorType": undefined,
+          "message": "gateway down",
+          "provider": "openai",
+          "resolvedModelId": "golden-model-resolved",
+          "status": undefined,
+        },
+        "durationMs": "<n>",
+        "eventSubtype": "council_research_api",
+        "model": "golden-model",
+      },
+    ],
+  ],
+  "loggerDebug": [
+    [
+      "mcp",
+      "council research MCP bundle close failed",
+      {
+        "error": "close failed",
+      },
+    ],
+  ],
+  "loggerError": [
+    [
+      "orchestrator",
+      "[council.research] call failed — research phase degraded",
+      {
+        "aborted": false,
+        "durationMs": "<n>",
+        "error": "gateway down",
+        "errorCode": undefined,
+        "errorType": undefined,
+        "modelId": "golden-model",
+        "provider": "openai",
+        "resolvedModelId": "golden-model-resolved",
+        "status": undefined,
+      },
+    ],
+  ],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": "## Source Code Findings
+[Research failed: gateway down]
+
+## Internet Findings
+_Not performed._
+
+## Frontend Findings (live)
+_Not performed._",
+  "stats": {
+    "calls": 0,
+    "cost": undefined,
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "## Research Topic
+TOPIC
+
+Investigate and report findings.",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": true,
+        "at2": false,
+      },
+      "system": "You are a research specialist. Gather FACTS using available tools.
+
+## Research Mode: CODEBASE-FIRST
+The workspace contains source code. Ground every claim about THIS system in it first (grep, read_file, repo-deep-map) and cite a concrete file:line.
+### External sources — when to reach for them
+Reach for an external source, instead of answering from memory, the moment a claim is about a third-party API, framework, SDK, package name or package version — that is, anything you cannot cite as a \`file:line\` in THIS repo. Those facts live in documentation, not in this repo, and guessing them produces a confident, wrong answer (a fabricated package id carrying an invented version number is exactly this failure).
+- The question names a library, framework, SDK or package → prefer the library-documentation MCP tool (context7, exposed as \`mcp_context7__*\`) over generic search; it is version-accurate where search is not. If context7 is not in your tool list, use \`web_search\` and say so.
+- Anything else → \`web_search\` for an open-ended lookup, \`fetch_url\` for a known documentation URL. Both are always available to you.
+Never assert a package id, version, API signature or config key that you have neither read in this repo nor confirmed from a source you cite.
+
+## Output Format (MANDATORY — 3 sections, no exceptions)
+
+## Source Code Findings
+Each finding must cite [file:line]. Example: \`src/council/index.ts:43\`.
+If nothing found, write: _No relevant source code found._
+
+## Internet Findings
+Each finding must cite [url]. Example: \`[https://example.com/page]\`.
+If no internet search was performed, write: _No internet research performed (tavily/web-fetch unavailable or not needed)._
+
+## Frontend Findings (live)
+Each finding must cite [snapshot:uid] from a Playwright/Chrome-DevTools screenshot/inspection **if** a browser tool was used.
+For ordinary pages, cite the result of fetch_url. If no URL inspection happened, write: _No live frontend inspection performed._
+
+Do NOT speculate. Only report what you verified with tools.",
+      "temperature": 0.3,
+      "tools": [
+        "bash",
+        "fetch_url",
+        "github_issue",
+        "grep",
+        "read_file",
+        "tavily_search",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — research > G19 mock bypass 1`] = `
+{
+  "bashCleanupCalls": 0,
+  "consoleError": [],
+  "costLog": [],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 0,
+  "onUsage": [],
+  "result": "mock research",
+  "stats": {
+    "calls": 1,
+    "cost": undefined,
+  },
+  "streamText": [],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [],
+}
+`;
+
+exports[`createCouncilLLM call goldens — research > G20 inside /ideal: no deadline, no-progress stopWhen 1`] = `
+{
+  "bashCleanupCalls": 1,
+  "consoleError": [],
+  "costLog": [
+    {
+      "actualInputTokens": 120,
+      "actualOutputTokens": 30,
+      "cachedInputTokens": 20,
+      "callsite": "council.research",
+      "durationMs": "<n>",
+      "estimatedUsd": 0,
+      "model": "golden-model",
+      "phase": "council",
+      "promptChars": 57,
+      "provider": "openai",
+      "role": "researcher",
+      "stepCount": 0,
+      "systemChars": 2037,
+      "ts": "<n>",
+    },
+  ],
+  "interactions": [],
+  "loggerDebug": [],
+  "loggerError": [],
+  "mcpCloseCalls": 1,
+  "onUsage": [],
+  "result": "ok",
+  "stats": {
+    "calls": 1,
+    "cost": {
+      "byPhase": {
+        "research": {
+          "calls": 1,
+          "usd": 0,
+        },
+      },
+      "cachedInputTokens": 20,
+      "inputTokens": 120,
+      "outputTokens": 30,
+      "usd": 0,
+    },
+  },
+  "streamText": [
+    {
+      "abortSignal": "<signal aborted=false>",
+      "maxOutputTokens": 4096,
+      "maxRetries": 0,
+      "model": "<model>",
+      "prepareStep": {
+        "step0": {},
+        "step1": {},
+      },
+      "prompt": "## Research Topic
+TOPIC
+
+Investigate and report findings.",
+      "providerOptions": {
+        "openai": {
+          "promptCacheKey": "fb8fab0173202f78ac1defd8504d2531",
+          "store": false,
+        },
+      },
+      "stopWhen": {
+        "at15": false,
+        "at2": false,
+      },
+      "system": "You are a research specialist. Gather FACTS using available tools.
+
+## Research Mode: CODEBASE-FIRST
+The workspace contains source code. Ground every claim about THIS system in it first (grep, read_file, repo-deep-map) and cite a concrete file:line.
+### External sources — when to reach for them
+Reach for an external source, instead of answering from memory, the moment a claim is about a third-party API, framework, SDK, package name or package version — that is, anything you cannot cite as a \`file:line\` in THIS repo. Those facts live in documentation, not in this repo, and guessing them produces a confident, wrong answer (a fabricated package id carrying an invented version number is exactly this failure).
+- The question names a library, framework, SDK or package → prefer the library-documentation MCP tool (context7, exposed as \`mcp_context7__*\`) over generic search; it is version-accurate where search is not. If context7 is not in your tool list, use \`web_search\` and say so.
+- Anything else → \`web_search\` for an open-ended lookup, \`fetch_url\` for a known documentation URL. Both are always available to you.
+Never assert a package id, version, API signature or config key that you have neither read in this repo nor confirmed from a source you cite.
+
+## Output Format (MANDATORY — 3 sections, no exceptions)
+
+## Source Code Findings
+Each finding must cite [file:line]. Example: \`src/council/index.ts:43\`.
+If nothing found, write: _No relevant source code found._
+
+## Internet Findings
+Each finding must cite [url]. Example: \`[https://example.com/page]\`.
+If no internet search was performed, write: _No internet research performed (tavily/web-fetch unavailable or not needed)._
+
+## Frontend Findings (live)
+Each finding must cite [snapshot:uid] from a Playwright/Chrome-DevTools screenshot/inspection **if** a browser tool was used.
+For ordinary pages, cite the result of fetch_url. If no URL inspection happened, write: _No live frontend inspection performed._
+
+Do NOT speculate. Only report what you verified with tools.",
+      "temperature": 0.3,
+      "tools": [
+        "bash",
+        "fetch_url",
+        "grep",
+        "read_file",
+      ],
+    },
+  ],
+  "toolResults": [],
+  "traces": [],
+  "usageEvents": [
+    [
+      "sess-g",
+      "council",
+      "golden-model",
+      {
+        "cacheReadTokens": 20,
+        "inputTokens": 120,
+        "outputTokens": 30,
+      },
+    ],
+  ],
+}
+`;
