@@ -174,7 +174,7 @@ describe("C2 — the agent's focus reaches the summarizing compaction", () => {
   });
 
   it("is wired into Orchestrator.compactForContext", () => {
-    const src = readFileSync(join(process.cwd(), "src/orchestrator/orchestrator.ts"), "utf8");
+    const src = readFileSync(join(process.cwd(), "src/orchestrator/compaction-runner.ts"), "utf8");
     expect(src).toContain("buildCompactionCustomInstructions({ isSubSession, agentFocus: getCompactionFocus() })");
     // ...and the result is what generateCompactionSummary receives, on EVERY
     // model attempt in round 10's retry chain (compact model, then the main
