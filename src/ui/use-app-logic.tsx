@@ -112,8 +112,18 @@ import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.j
 import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
 import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaffold.js";
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
-import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
+import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
+import {
+  approvePairingCode,
+  createTelegramBridge,
+  createTurnCoordinator,
+  decorateTelegramEntries,
+  getTelegramSourceLabel,
+  getUnflushedTelegramAssistantContent,
+  replaceTurnEntries,
+  type TelegramBridgeHandle,
+} from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import { runTurn } from "./app-logic/turn/run-turn.js";
@@ -239,42 +249,6 @@ import { sanitizeContent } from "./utils/text.js";
 import { SPRINT_FAILED_RECOVERY_OPTIONS } from "./sprint-failed-halt.js";
 
 const DEFAULT_MODEL = getCurrentModel();
-
-// ---------------------------------------------------------------------------
-// Telegram stubs — removed feature, compile-only placeholders
-// ---------------------------------------------------------------------------
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type TelegramBridgeHandle = any;
-function createTelegramBridge(_opts: unknown): TelegramBridgeHandle {
-  return null as TelegramBridgeHandle;
-}
-function approvePairingCode(_code: string): { ok: true; userId: number } | { ok: false; error: string } {
-  return { ok: false, error: "Telegram bridge not available." };
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function createTurnCoordinator(): any {
-  return {
-    reset: () => {},
-    handleEvent: () => {},
-    run: async (fn: () => Promise<void>) => fn(),
-  };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function decorateTelegramEntries(_entries: any[], _userId: number, _remoteKey: string): any[] {
-  return [];
-}
-function getTelegramSourceLabel(_role?: string, _userId?: number): string {
-  return "";
-}
-function getUnflushedTelegramAssistantContent(_content: string, _flushedChars: number): string {
-  return "";
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function replaceTurnEntries(_prev: any[], _remoteKey: string, _delta: any[]): any[] {
-  return _prev;
-}
 
 // STAR_PALETTE, LOADING_SPINNER_FRAMES, PROMPT_LOADING_FRAMES, Star, Row extracted to ./constants.ts
 // ContextStats, PasteBlock, FileMentionBlock, QueuedMessage extracted to ./types.ts
