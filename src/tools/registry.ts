@@ -39,9 +39,14 @@ import { isIdealToolEntryEnabled } from "../workflow/flags.js";
 import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
 import type { BashTool } from "./bash.js";
-import { type BashSliceMode, bashOutputNotFoundMessage, getBashRun, sliceBashOutput } from "./bash-output-cache.js";
 import { createBuiltinToolContext } from "./builtin-context.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
+import {
+  buildBashOutputGetTool,
+  buildProcessListTool,
+  buildProcessLogsTool,
+  buildProcessStopTool,
+} from "./builtin-process-tools.js";
 import { buildBashTool } from "./builtin-shell-tool.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
 import { countUncommittedChanges, emptyLedgerRefusalMessage } from "./commit-ledger-refusal.js";
@@ -470,95 +475,13 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
   tools.bash = buildBashTool(ctx);
 
-  // bash_output_get — re-query the cached full output of a previous bash run.
-  // Designed to break the "re-run vitest with different pipe flags" loop by
-  // letting the agent slice cached stdout/stderr instead.
-  tools.bash_output_get = dynamicTool({
-    description:
-      "Re-query the full (untruncated, ANSI-stripped) stdout+stderr of a previous bash run by run_id. " +
-      "Use this INSTEAD of re-running the same command with different `| tail`, `| head`, `| grep`, or " +
-      "`> file` flags. Modes: head/tail (first/last N lines), grep (regex filter), lines (range N-M).",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        run_id: { type: "string", description: "Run ID from a previous bash result, e.g. 'bash-42'" },
-        mode: { type: "string", enum: ["head", "tail", "grep", "lines", "full"] },
-        lines: { type: "number", description: "Line count for head/tail (default 50)" },
-        pattern: { type: "string", description: "Regex pattern for grep mode" },
-        range: { type: "string", description: "Line range 'N-M' (1-based, inclusive) for lines mode" },
-        case_insensitive: { type: "boolean", description: "Case-insensitive grep (default false)" },
-      },
-      required: ["run_id", "mode"],
-    }),
-    execute: async (input: any) => {
-      const record = getBashRun(input.run_id);
-      if (!record) {
-        // Actionable recovery, not a dead end — see bashOutputNotFoundMessage.
-        return truncateOutput(bashOutputNotFoundMessage(input.run_id));
-      }
-      const slice = sliceBashOutput(record, {
-        mode: input.mode as BashSliceMode,
-        lines: input.lines,
-        pattern: input.pattern,
-        range: input.range,
-        caseInsensitive: input.case_insensitive,
-      });
-      if (!slice.ok) {
-        return truncateOutput(`ERROR: ${slice.text}`);
-      }
-      const meta = `[${input.run_id} mode=${input.mode} total_lines=${slice.totalLines}${
-        slice.matchedLines !== undefined ? ` matched=${slice.matchedLines}` : ""
-      } exit=${record.exitCode ?? "?"}]`;
-      return truncateOutput(`${meta}\n${slice.text}`);
-    },
-  });
+  tools.bash_output_get = buildBashOutputGetTool();
 
-  // process_logs
-  tools.process_logs = dynamicTool({
-    description: "View recent output from a background process by ID.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        id: { type: "number", description: "Background process ID" },
-        tail: { type: "number", description: "Number of lines to show (default: 50)" },
-      },
-      required: ["id"],
-    }),
-    execute: async (input: any) => {
-      const result = await bash.getProcessLogs(input.id, input.tail);
-      return formatResult(result);
-    },
-  });
+  tools.process_logs = buildProcessLogsTool(ctx);
 
-  // process_stop
-  tools.process_stop = dynamicTool({
-    description:
-      "Stop a background process owned by this tool instance. Use its native ID from process_list, not an OS PID.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        id: { type: "number", description: "Owned native background ID from process_list (not an OS PID)" },
-      },
-      required: ["id"],
-    }),
-    execute: async (input: any) => {
-      const result = await bash.stopProcess(input.id);
-      return formatResult(result);
-    },
-  });
+  tools.process_stop = buildProcessStopTool(ctx);
 
-  // process_list
-  tools.process_list = dynamicTool({
-    description: "List all background processes with status and uptime.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {},
-    }),
-    execute: async () => {
-      const result = bash.listProcesses();
-      return formatResult(result);
-    },
-  });
+  tools.process_list = buildProcessListTool(ctx);
 
   // Agent mode gets write/edit/task/delegate tools
   if (mode === "agent" || opts?.executionRole === "orchestrator") {
