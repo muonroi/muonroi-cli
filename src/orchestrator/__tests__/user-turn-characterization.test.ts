@@ -14,6 +14,8 @@ import { IDEAL_LOOP_DEFAULTS } from "../../product-loop/loop-defaults.js";
 import type { StreamChunk } from "../../types/index.js";
 import { logger } from "../../utils/logger.js";
 import * as flags from "../../workflow/flags.js";
+import { type AbortContext, createAbortContext } from "../abort.js";
+import * as autoCommit from "../auto-commit.js";
 import { Agent } from "../orchestrator.js";
 
 const PARENT = "session-parent";
@@ -361,6 +363,172 @@ describe("user turn characterization", () => {
 
       expect(seen).toEqual([[], ["stale"]]);
       expect((agent as any).abortController).toBe(owner);
+    });
+  });
+
+  describe("post-turn enter_ideal", () => {
+    const requestIdeal = () => {
+      route("DIRECT_ANSWER");
+      h.script = async function* ({ deps }) {
+        deps.enterIdeal("idea from the tool");
+        yield { type: "done" };
+      };
+    };
+
+    it("dispatches the product loop after the turn and clears the request", async () => {
+      requestIdeal();
+      vi.spyOn(flags, "isIdealToolEntryEnabled").mockReturnValue(true);
+      const agent = newAgent();
+      const loop = loopRan(agent);
+
+      const chunks = await drain(agent.processMessage("let's build"));
+
+      expect(loop).toHaveBeenCalledWith(
+        { subcommand: "start", idea: "idea from the tool", flags: { ...IDEAL_LOOP_DEFAULTS } },
+        { observer: undefined },
+      );
+      expect(chunks.slice(-2)).toEqual([
+        expect.objectContaining({ type: "toast", toastLevel: "info" }),
+        { type: "content", content: "LOOP_RAN" },
+      ]);
+      expect((agent as any)._pendingEnterIdeal).toBeNull();
+    });
+
+    it("with tool entry off the request is dropped, not dispatched", async () => {
+      requestIdeal();
+      vi.spyOn(flags, "isIdealToolEntryEnabled").mockReturnValue(false);
+      const agent = newAgent();
+      const loop = loopRan(agent);
+
+      await drain(agent.processMessage("let's build"));
+
+      expect(loop).not.toHaveBeenCalled();
+      expect((agent as any)._pendingEnterIdeal).toBeNull();
+    });
+
+    it("a failed dispatch is logged and surfaced as a warning toast", async () => {
+      requestIdeal();
+      vi.spyOn(flags, "isIdealToolEntryEnabled").mockReturnValue(true);
+      const error = vi.spyOn(logger, "error");
+      const agent = newAgent();
+      loopRan(agent, async function* () {
+        yield* [];
+        throw new Error("loop exploded");
+      });
+
+      const chunks = await drain(agent.processMessage("let's build"));
+
+      expect(chunks.at(-1)).toEqual({
+        type: "toast",
+        toastLevel: "warn",
+        content: "Không thể vào /ideal — vui lòng chạy /ideal thủ công.",
+      });
+      expect(error).toHaveBeenCalledWith("orchestrator", "enter_ideal dispatch failed", {
+        error: expect.any(Error),
+      });
+    });
+  });
+
+  describe("auto-commit", () => {
+    const enable = (result: Promise<autoCommit.AutoCommitResult>) => {
+      route("DIRECT_ANSWER");
+      vi.spyOn(autoCommit, "isAutoCommitEnabled").mockReturnValue(true);
+      const snapshot = vi.spyOn(autoCommit, "snapshotDirtyPaths").mockResolvedValue(new Set(["dirty.ts"]));
+      const commit = vi.spyOn(autoCommit, "maybeAutoCommitTurn").mockReturnValue(result);
+      return { snapshot, commit };
+    };
+    const autoLines = (chunks: StreamChunk[]) => contents(chunks, "content").filter((c) => c.includes("Auto-commit"));
+
+    it("reports a commit with the dirty-before snapshot of the turn's cwd", async () => {
+      const { commit } = enable(Promise.resolve({ committed: true, fileCount: 2, sha: "abc1234" }));
+      const agent = newAgent();
+      const cwd = (agent as any).bash.getCwd();
+
+      const chunks = await drain(agent.processMessage("change files"));
+
+      expect(commit).toHaveBeenCalledWith({ cwd, dirtyBefore: new Set(["dirty.ts"]), userMessage: "change files" });
+      expect(autoLines(chunks)).toEqual([
+        `\n✓ Auto-committed 2 file(s) → abc1234 (${autoCommit.AUTO_COMMIT_ATTRIBUTION})\n`,
+      ]);
+    });
+
+    it("always shows an outside-run-root refusal, with or without detail", async () => {
+      enable(Promise.resolve({ committed: false, reason: "outside-run-root", detail: "target is elsewhere" }));
+      const chunks = await drain(newAgent().processMessage("change files"));
+      expect(autoLines(chunks)).toEqual(["\n⚠ Auto-commit REFUSED — target is elsewhere\n"]);
+
+      enable(Promise.resolve({ committed: false, reason: "outside-run-root" }));
+      const bare = await drain(newAgent().processMessage("change files"));
+      expect(autoLines(bare)).toEqual(["\n⚠ Auto-commit REFUSED — commit target is outside this run's directory.\n"]);
+    });
+
+    it("stays silent for other non-commits and logs an unexpected failure", async () => {
+      enable(Promise.resolve({ committed: false, reason: "nothing-to-commit" }));
+      expect(autoLines(await drain(newAgent().processMessage("noop")))).toEqual([]);
+
+      const error = vi.spyOn(logger, "error");
+      enable(Promise.reject(new Error("git exploded")));
+      const chunks = await drain(newAgent().processMessage("noop"));
+      expect(autoLines(chunks)).toEqual([]);
+      expect(contents(chunks, "content")).toEqual(["DIRECT_ANSWERED"]);
+      expect(error).toHaveBeenCalledWith("orchestrator", "auto-commit unexpected failure", {
+        error: expect.any(Error),
+      });
+    });
+
+    it("never runs for the orchestrator role", async () => {
+      const { snapshot, commit } = enable(Promise.resolve({ committed: true, fileCount: 1, sha: "x" }));
+      await drain(newAgent("orchestrator").processMessage("change files"));
+      expect(snapshot).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("external abort forwarding to the helper", () => {
+    const helperSeesAbort = (ctx: AbortContext) => {
+      route("SPAWN_SUB_SESSION");
+      const seen: Array<{ aborted?: boolean; reason?: unknown }> = [];
+      h.script = async function* ({ deps }) {
+        if (deps.session?.id === CHILD) {
+          if (ctx.signal.aborted === false) ctx.abort("late stop");
+          const signal = deps.getAbortController()?.signal;
+          seen.push({ aborted: signal?.aborted, reason: signal?.reason });
+          yield* helperDeliverable(deps);
+          return;
+        }
+        yield* defaultScript({ deps, userMessage: "", opts: { retainModel: true } });
+      };
+      return seen;
+    };
+
+    it("an already-aborted context aborts the helper before it runs and skips acceptance", async () => {
+      const ctx = createAbortContext();
+      ctx.abort("user stop");
+      const seen = helperSeesAbort(ctx);
+      const agent = newAgent("infrastructure", { abortContext: ctx });
+
+      await drain(agent.processMessage("delegate this"));
+
+      expect(seen).toEqual([{ aborted: true, reason: "user stop" }]);
+      expect(h.runs.map((r) => r.sessionId)).toEqual([CHILD]);
+      expect((agent as any).abortController).toBeNull();
+    });
+
+    it("a later abort is forwarded once and the listener is removed after the turn", async () => {
+      const ctx = createAbortContext();
+      const add = vi.spyOn(ctx.signal, "addEventListener");
+      const remove = vi.spyOn(ctx.signal, "removeEventListener");
+      const seen = helperSeesAbort(ctx);
+      const agent = newAgent("infrastructure", { abortContext: ctx });
+
+      await drain(agent.processMessage("delegate this"));
+
+      expect(seen).toEqual([{ aborted: true, reason: "late stop" }]);
+      const forwarded = add.mock.calls.find((c) => c[0] === "abort" && (c[2] as any)?.once === true)?.[1];
+      expect(forwarded).toBeTypeOf("function");
+      expect(remove).toHaveBeenCalledWith("abort", forwarded);
+      expect(h.runs.map((r) => r.sessionId)).toEqual([CHILD]);
+      expect((agent as any).abortController).toBeNull();
     });
   });
 });
