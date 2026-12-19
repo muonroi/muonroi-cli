@@ -106,23 +106,18 @@ import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { classifyStreamError } from "./retry-classifier.js";
-import {
-  buildToolFailureLoopMessage,
-  createStallWatchdog,
-  STALL_ERROR_MESSAGE,
-  TOOL_FAILURE_LOOP_ABORT_REASON,
-} from "./stall-watchdog.js";
+import { createStallWatchdog, STALL_ERROR_MESSAGE } from "./stall-watchdog.js";
 import type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
 import { workerToolBudgetExhausted, wrapToolSetWithCap, wrapWorkerToolBudget } from "./sub-agent-cap.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
-import { noteToolActivityProgress } from "./tool-activity.js";
-import { combineAbortSignals, firstLine, formatSubagentActivity } from "./tool-utils";
+import { combineAbortSignals, firstLine } from "./tool-utils";
 import { gateWorkerTools, requestWorkerApproval, WORKER_APPROVAL_LIMITS } from "./worker-approval.js";
 import {
   type BilledUsage,
   createWorkerCallState,
   type WorkerBilling,
   type WorkerCallEnv,
+  type WorkerRunResult,
 } from "./worker-call-state.js";
 import { createWorkerContextFit } from "./worker-context-fit.js";
 import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
@@ -130,6 +125,7 @@ import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./work
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
 import { createWorkerStepTelemetry } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
+import { drainWorkerStream } from "./worker-stream-drain.js";
 import {
   LENGTH_CONTINUATION_PROMPT,
   MAX_LENGTH_CONTINUATIONS,
@@ -950,17 +946,7 @@ export class StreamRunner {
     onActivity?: (detail: string) => void,
     signal?: AbortSignal,
     progress?: { text: string; toolCalls: number },
-  ): Promise<{
-    output: string;
-    lastActivity: string;
-    cancelled: boolean;
-    assistantText: string;
-    stalled?: boolean;
-    /** Set when the failing-tool-loop guard terminated the turn; carries the reason. */
-    failureLoop?: string;
-    budgetExhausted?: boolean;
-    incomplete?: string;
-  }> {
+  ): Promise<WorkerRunResult> {
     const { childRuntime, childSystem, childMessages, childTools, maxSteps } = prepared;
     const taskContext = prepared.taskContext ?? new TaskContext(crypto.randomUUID(), prepared.childBash.getCwd());
     // F1 — per-turn options (with promptCacheKey) built in setup(); falls back
@@ -1111,220 +1097,12 @@ export class StreamRunner {
       onFinish: telemetry.onFinish,
     });
 
-    let subTokenIndex = 0;
-    const partCounts: Record<string, number> = {};
-    let textDeltaCount = 0;
-    const wireProviderIdSub = childRuntime.modelInfo?.provider ?? "unknown";
-    try {
-      for await (const part of result.fullStream) {
-        stall.pet(); // chunk arrived — reset the stall watchdog
-        if (signal?.aborted) {
-          break;
-        }
-
-        if (part.type === "start-step") {
-          st.terminalStepText = "";
-          st.terminalStepHadTools = false;
-        }
-        if (part.type === "finish") st.finalFinishReason = part.finishReason;
-        if (debugSubagent) {
-          partCounts[part.type] = (partCounts[part.type] ?? 0) + 1;
-        }
-
-        if (wireDebug.enabled) {
-          wireDebug.logChunk(wireProviderIdSub, String(part.type ?? "unknown"), {
-            hasText:
-              typeof (part as { text?: string }).text === "string" ? (part as { text: string }).text.length : undefined,
-            hasReasoning:
-              typeof (part as unknown as { reasoning?: string }).reasoning === "string"
-                ? (part as unknown as { reasoning: string }).reasoning.length
-                : undefined,
-            errorMsg:
-              part.type === "error"
-                ? (() => {
-                    const e = (part as { error?: unknown }).error;
-                    wireDebug.logError(wireProviderIdSub, e);
-                    return typeof (e as Error)?.message === "string" ? (e as Error).message : String(e);
-                  })()
-                : undefined,
-          });
-        }
-
-        // Preserve the provider error before response rejects with the SDK's
-        // generic NoOutputGeneratedError (or an empty response looks successful).
-        if (part.type === "error") throw part.error;
-
-        if (part.type === "text-delta") {
-          stall.petProgress(); // real forward progress — reset the no-progress guard
-          if (part.text.length > 0) noteToolActivityProgress();
-          textDeltaCount++;
-          st.assistantText += part.text;
-          st.terminalStepText += part.text;
-          if (progress) progress.text += part.text;
-          // Task 2.6b — emit llm-token (agent-mode only; high-volume, default-off per Phase 4).
-          try {
-            const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-              | { emitEvent: (e: unknown) => void }
-              | undefined;
-            _ar?.emitEvent({
-              t: "event",
-              kind: "llm-token",
-              correlationId: subCallId,
-              delta: part.text,
-              tokenIndex: subTokenIndex++,
-            });
-          } catch (err) {
-            // Best-effort, per token — debug only so a broken runtime cannot flood the log.
-            logger.debug("orchestrator", "agent-runtime llm-token emit failed", {
-              correlationId: subCallId,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-          continue;
-        }
-
-        if (part.type === "tool-call") {
-          stall.petProgress(); // real forward progress — reset the no-progress guard
-          noteToolActivityProgress();
-          st.toolCallCount++;
-          st.terminalStepHadTools = true;
-          if (progress) progress.toolCalls++;
-          st.lastActivity = formatSubagentActivity(part.toolName, part.input);
-          onActivity?.(st.lastActivity);
-          continue;
-        }
-
-        // N3 — feed the usefulness guard. NOTE: deliberately NOT petProgress().
-        // A tool RESULT is only forward progress when it is not a repeat of the
-        // same failure; the detector decides, and the timers stay driven by
-        // emission (unchanged behaviour for every non-looping turn).
-        if (part.type === "tool-result" || part.type === "tool-error") {
-          const isErrorPart = part.type === "tool-error";
-          const payload = isErrorPart
-            ? (part as unknown as { error?: unknown }).error
-            : (part as unknown as { output?: unknown }).output;
-          const toolName = (part as unknown as { toolName?: string }).toolName ?? "unknown";
-          const errorText =
-            payload instanceof Error
-              ? payload.message
-              : typeof payload === "string"
-                ? payload
-                : JSON.stringify(payload);
-          if (isErrorPart && errorText?.includes("permission_required:")) {
-            st.failureLoopMessage = `Worker stopped after permission refusal: ${errorText}. No automatic tool retry. The user can select /permissions auto|yolo or relaunch after repairing the approval channel; expired/denied requests are not renewed.`;
-            logger.file("warn", "orchestrator", "Worker permission failure is terminal for this attempt", {
-              tool: toolName,
-              error: errorText,
-            });
-            failureLoopController.abort(new DOMException(TOOL_FAILURE_LOOP_ABORT_REASON, "AbortError"));
-            break;
-          }
-          if (prepared.subAgentCapState?.hardRefusals && errorText?.startsWith("[sub-agent tool budget exhausted"))
-            continue;
-          const outcome = failureLoopDetector.record(toolName, payload, isErrorPart);
-          if (outcome.tripped) {
-            st.failureLoopMessage = buildToolFailureLoopMessage(
-              toolName,
-              outcome.runLength,
-              failureLoopDetector.lastFailureText(),
-            );
-            logger.error("orchestrator", "[stream-runner] sub-agent terminated: failing-tool-loop guard fired", {
-              tool: toolName,
-              runLength: outcome.runLength,
-              failureClass: outcome.failureClass ?? undefined,
-              model: childRuntime.modelId,
-            });
-            onActivity?.(`tool-failure-loop: ${toolName} failed ${outcome.runLength}x identically`);
-            // Cancel the in-flight provider request instead of abandoning it.
-            failureLoopController.abort(new DOMException(TOOL_FAILURE_LOOP_ABORT_REASON, "AbortError"));
-            break;
-          }
-          // A parent FLOW/council tool owns this nested worker's idle lease.
-          // Successful reads/results are progress even before any council text
-          // streams. The scoped registry never extends an explicit deadline,
-          // renews another request or revives an already expired lease.
-          if (!isErrorPart && !outcome.failureClass) noteToolActivityProgress();
-          continue;
-        }
-
-        if (debugSubagent) {
-          // Capture finish reasons + error parts that we'd otherwise swallow.
-          if ((part as { type: string }).type === "error") {
-            const errPart = (part as { error?: unknown }).error;
-            debugLog("Sub-agent stream error", { errorName: errPart instanceof Error ? errPart.name : typeof errPart });
-          }
-          if ((part as { type: string }).type === "finish") {
-            const reason = (part as { finishReason?: string }).finishReason ?? null;
-            debugLog("Sub-agent stream finished", { reason });
-          }
-        }
-      }
-
-      // N3 — the guard broke out of the drain loop; return BEFORE awaiting
-      // `result.response`, which would reject on the abort we just issued.
-      if (st.failureLoopMessage) {
-        return {
-          output: st.failureLoopMessage,
-          lastActivity: st.lastActivity,
-          cancelled: false,
-          assistantText: st.assistantText,
-          failureLoop: st.failureLoopMessage,
-        };
-      }
-
-      if (signal?.aborted) {
-        return {
-          output: "[Cancelled]",
-          lastActivity: st.lastActivity,
-          cancelled: true,
-          assistantText: st.assistantText,
-        };
-      }
-
-      if (debugSubagent) {
-        debugLog("Sub-agent stream ended", {
-          textDeltaCount,
-          toolCallCount: st.toolCallCount,
-          assistantTextLen: st.assistantText.length,
-          partCounts,
-        });
-      }
-
-      // A stall abort normally ENDS the stream (an `abort` part) instead of
-      // throwing, so it used to fall through to "worker_incomplete: no final
-      // answer was produced" with synthesis skipped — the stall was never named
-      // (5 of 6 such TCIS jobs). Handle it explicitly below.
-      if (!st.stallTriggered) await result.response;
-    } catch (err) {
-      // Provider stalled (no chunk within the stall timeout): surface a clear
-      // error toast + a failed ToolResult instead of an opaque hang/throw.
-      // Returning (not throwing) means run()'s transient-retry path is skipped
-      // — a stalled provider would just stall again for another full timeout.
-      // (retry-classifier also marks provider-stall non-transient as defence.)
-      // N3 — our own cancellation surfaced as a throw (the SDK rejected the
-      // stream on the abort). Report the guard's reason, not the abort error.
-      if (st.failureLoopMessage) {
-        logger.error("orchestrator", "[stream-runner] failing-tool-loop abort surfaced as a stream rejection", {
-          error: err instanceof Error ? err.message : String(err),
-          model: childRuntime.modelId,
-        });
-        return {
-          output: st.failureLoopMessage,
-          lastActivity: st.lastActivity,
-          cancelled: false,
-          assistantText: st.assistantText,
-          failureLoop: st.failureLoopMessage,
-        };
-      }
-      if (!st.stallTriggered) throw err;
-      logger.file("warn", "orchestrator", "Worker stream rejected after a provider-stall abort", {
-        model: childRuntime.modelId,
-        artifactJobPath: prepared.request.artifactJobPath,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      stall.dispose();
-    }
+    const drained = await drainWorkerStream(env, st, result, {
+      stall,
+      failureLoopDetector,
+      failureLoopController,
+    });
+    if (drained.kind === "returned") return drained.result;
 
     if (workerToolBudgetExhausted(prepared.subAgentCapState)) {
       const output = "budget_exhausted: Worker stopped after repeated tool-output budget refusals.";

@@ -100,3 +100,16 @@ export interface WorkerBilling {
   get(): BilledUsage | undefined;
   set(usage: BilledUsage): void;
 }
+
+/** What runStream returns (was its inline return type). */
+export interface WorkerRunResult {
+  output: string;
+  lastActivity: string;
+  cancelled: boolean;
+  assistantText: string;
+  stalled?: boolean;
+  /** Set when the failing-tool-loop guard terminated the turn; carries the reason. */
+  failureLoop?: string;
+  budgetExhausted?: boolean;
+  incomplete?: string;
+}
