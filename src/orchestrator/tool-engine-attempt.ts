@@ -52,12 +52,8 @@ import { initCompactionHysteresisState } from "./subagent-compactor.js";
 import type { TaskContext } from "./task-context.js";
 import { projectTaskContext } from "./task-context.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
-import {
-  type FinalizeContext,
-  finalizeResponse,
-  runAttemptEpilogue,
-  runPostDrainTransitions,
-} from "./tool-engine-finalize.js";
+import { type FinalizeContext, finalizeResponse, runAttemptEpilogue } from "./tool-engine-finalize.js";
+import { runPostDrainTransitions } from "./tool-engine-post-drain.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
 import { handleAttemptError } from "./tool-engine-recovery.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";

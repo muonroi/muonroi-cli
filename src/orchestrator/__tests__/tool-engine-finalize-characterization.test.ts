@@ -22,12 +22,8 @@ import { ToolCallMarkupLeakError } from "../../providers/tool-markup-guard.js";
 import type { StreamChunk } from "../../types/index.js";
 import { logger } from "../../utils/logger.js";
 import { __resetCouncilConveneForTests, hasPendingCouncilConvene, requestCouncilConvene } from "../council-request.js";
-import {
-  type FinalizeContext,
-  finalizeResponse,
-  runAttemptEpilogue,
-  runPostDrainTransitions,
-} from "../tool-engine-finalize.js";
+import { type FinalizeContext, finalizeResponse, runAttemptEpilogue } from "../tool-engine-finalize.js";
+import { runPostDrainTransitions } from "../tool-engine-post-drain.js";
 import type { AttemptState, StreamCallState, TurnState } from "../tool-engine-state.js";
 
 const h = vi.hoisted(() => ({
