@@ -1,3 +1,6 @@
+// One job: assemble a council's CouncilLLM — stamp the breadcrumb session, build the billing
+// closure and the per-council call context, and delegate each call kind to its module
+// (llm-generate, llm-debate, llm-research); re-exports the llm-* support API.
 import type { BashTool } from "../tools/bash.js";
 import type { AgentMode } from "../types/index.js";
 import { logger } from "../utils/logger.js";

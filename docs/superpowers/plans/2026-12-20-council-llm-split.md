@@ -80,15 +80,42 @@ functions 21/31, lines 169/224. Uncovered, by arm (LL line numbers):
 
 ## Tasks
 
-- [ ] 1 test: call goldens G1-G22 (+ mutation checks).
-- [ ] 2 refactor: `CouncilCallContext` (llm-call-context.ts); hoist the four method bodies in place to
+- [x] 1 test: call goldens G1-G22 (+ mutation checks).
+- [x] 2 refactor: `CouncilCallContext` (llm-call-context.ts); hoist the four method bodies in place to
   module-level `councilGenerate` / `councilGenerateStructured` / `councilDebate` / `councilResearch`
   taking `ctx`; `createCouncilLLM` builds `ctx` and delegates.
-- [ ] 3 move: mock bypass (LL:79-94) → llm-mock.ts (`export` on `getMockLlm`).
-- [ ] 4 move: `councilGenerate` + `councilGenerateStructured` → llm-generate.ts.
-- [ ] 5 move: `councilDebate` → llm-debate.ts.
-- [ ] 6 move: `councilResearch` → llm-research.ts.
-- [ ] 7 cleanup: llm.ts one-job header, import tidy, plan outcome; harness subset.
+- [x] 3 move: mock bypass (LL:79-94) → llm-mock.ts (`export` on `getMockLlm`).
+- [x] 4 move: `councilGenerate` + `councilGenerateStructured` → llm-generate.ts.
+- [x] 5 move: `councilDebate` → llm-debate.ts.
+- [x] 6 move: `councilResearch` → llm-research.ts.
+- [x] 7 cleanup: llm.ts one-job header, import tidy, plan outcome; harness subset.
+
+## Outcome
+
+| Commit | Subject | dimmed-zebra moved | non-moved |
+|---|---|---|---|
+| 977cdb33 | call goldens G1-G22 | test only | test only |
+| 6b808b80 | CouncilCallContext + in-place hoist | +779/-777 | +63/-26 (`git diff -w`: wrappers, signatures, destructure lines only) |
+| bdfecda1 | llm-mock.ts | +15/-15 | +5/-2 |
+| 084c7115 | llm-generate.ts | +340/-340 | +38/-15 |
+| 02046718 | llm-debate.ts | +234/-234 | +38/-2 |
+| 7569b295 | llm-research.ts | +293/-293 | +12/-10 |
+
+Goldens: llm.ts coverage 175/234 -> 233/234 stmts before the moves; mutation checks
+(billing phase `debate`->`debatex`: 6 goldens red; debate cache seed `cacheSessionId`->`sessionId`:
+G22 red). Per-commit gate green each time (tsc 0; src/council + 5 outside callers 150 files /
+1314 tests; silent-catch 495 = baseline; reachability clean; biome clean). Harness
+council-surface + council-plan-gate (WORKERS=1, RETRY=0): 2 files / 7 tests passed.
+No string literal changed; sessionless-interaction-log list unchanged (no `logInteraction(` in
+any llm*.ts).
+
+Full suites at the cleanup commit: `bunx vitest run` (WORKERS=2) 1275 files passed / 7 skipped,
+12412 tests passed, 1 expected fail, 19 skipped, 2 todo, 0 failed; `bun run test:bun` 15 pass / 0 fail;
+harness (WORKERS=1) 100 files passed / 3 skipped, 349 tests passed, 16 skipped, 3 todo, 0 failed.
+
+Line counts: llm.ts 976 -> 94 (createCouncilLLM 55); llm-generate.ts 373 (councilGenerate 234,
+councilGenerateStructured 91); llm-debate.ts 271 (councilDebate 235); llm-research.ts 302
+(councilResearch 264); llm-mock.ts 19; llm-call-context.ts 23. No file > 1000, no function > 300.
 
 ## Known product bugs (flag only)
 
