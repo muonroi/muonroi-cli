@@ -72,32 +72,18 @@ export async function* runUserTurn(
   const fork = yield* enterSubSession(host, userMessage, routeAction, parent, isMockMode, forceClassify);
   const { isSubSessionForked, parentSessionId, subSessionId } = fork;
 
-  const processor = new MessageProcessor(host._buildMessageProcessorDeps());
-  // Persisted boundary for THIS helper turn. Sequence numbers survive the
-  // compaction that can replace/shrink the conversation before handoff. They also
-  // exclude earlier answers when a resumed child produces no new deliverable.
-  const preTurnFirstSeq = isSubSessionForked && subSessionId ? getNextMessageSequence(subSessionId) : undefined;
-  const autoCommitOn = host.executionRole !== "orchestrator" && isAutoCommitEnabled();
-  const cwd = host.bash.getCwd();
-  const dirtyBefore = autoCommitOn ? await snapshotDirtyPaths(cwd) : new Set<string>();
-
-  // Top-level turn watchdog. The per-chunk stall watchdog only covers
-  // streamText byte flow; it does NOT cover a turn generator that keeps the
-  // socket open but never RETURNS after the model is done. Observed live:
-  // xai/grok-composer-2.5-fast fires onFinish/llm-done (finishReason=stop) but
-  // its stream generator never terminates, so processor.run() hangs, the UI's
-  // `for await` never ends, finalizeActiveTurn never runs, and the TUI stays
-  // frozen in the "processing" state (partial/raw markdown) until the next
-  // message forces a new run. Mirrors the council-continuation guard (idle +
-  // hard total). On fire we abort the turn and emit a terminal `done` so the
-  // consumer finalizes cleanly instead of hanging forever. idleMs resets on
-  // every yielded chunk, so long legitimate tool calls are safe; totalMs is a
-  // hard ceiling (0 = disabled by default, since a big multi-tool turn is not a
-  // hang). Env-overridable.
-  const { withTurnWatchdog, TurnStallError } = await import("./turn-watchdog.js");
-  const turnIdleMs = Number(process.env.MUONROI_TURN_IDLE_MS ?? 120_000);
-  const turnTotalMs = Number(process.env.MUONROI_TURN_TOTAL_MS ?? 0);
-  const watchdog: TurnWatchdogKit = { withTurnWatchdog, TurnStallError, turnIdleMs, turnTotalMs };
+  let setup: Awaited<ReturnType<typeof prepareTurnRun>>;
+  try {
+    setup = await prepareTurnRun(host, isSubSessionForked, subSessionId);
+  } catch (err) {
+    // The fork already moved the Agent onto the child, and the try/finally below that
+    // absorbs it has not started: restore the parent here, or the child's session,
+    // model and conversation would stay on the Agent for every later turn.
+    logger.error("orchestrator", "Turn setup failed before the watched run; restoring the parent", { error: err });
+    await absorbSubSession(host, fork, parent, undefined, null, false, undefined);
+    throw err;
+  }
+  const { processor, preTurnFirstSeq, autoCommitOn, cwd, dirtyBefore, watchdog } = setup;
   // One controller owns helper execution AND main's acceptance step. Nested
   // processors must not clear it between those two parts of the same turn.
   const ownsHelperController = isSubSessionForked && !host.abortController;
@@ -176,4 +162,35 @@ export async function* runUserTurn(
   }
 
   yield* dispatchPendingEnterIdeal(host, observer);
+}
+
+/** What the watched run needs, prepared after the fork: every step here can throw. */
+async function prepareTurnRun(host: TurnHost, isSubSessionForked: boolean, subSessionId: string | null) {
+  const processor = new MessageProcessor(host._buildMessageProcessorDeps());
+  // Persisted boundary for THIS helper turn. Sequence numbers survive the
+  // compaction that can replace/shrink the conversation before handoff. They also
+  // exclude earlier answers when a resumed child produces no new deliverable.
+  const preTurnFirstSeq = isSubSessionForked && subSessionId ? getNextMessageSequence(subSessionId) : undefined;
+  const autoCommitOn = host.executionRole !== "orchestrator" && isAutoCommitEnabled();
+  const cwd = host.bash.getCwd();
+  const dirtyBefore = autoCommitOn ? await snapshotDirtyPaths(cwd) : new Set<string>();
+
+  // Top-level turn watchdog. The per-chunk stall watchdog only covers
+  // streamText byte flow; it does NOT cover a turn generator that keeps the
+  // socket open but never RETURNS after the model is done. Observed live:
+  // xai/grok-composer-2.5-fast fires onFinish/llm-done (finishReason=stop) but
+  // its stream generator never terminates, so processor.run() hangs, the UI's
+  // `for await` never ends, finalizeActiveTurn never runs, and the TUI stays
+  // frozen in the "processing" state (partial/raw markdown) until the next
+  // message forces a new run. Mirrors the council-continuation guard (idle +
+  // hard total). On fire we abort the turn and emit a terminal `done` so the
+  // consumer finalizes cleanly instead of hanging forever. idleMs resets on
+  // every yielded chunk, so long legitimate tool calls are safe; totalMs is a
+  // hard ceiling (0 = disabled by default, since a big multi-tool turn is not a
+  // hang). Env-overridable.
+  const { withTurnWatchdog, TurnStallError } = await import("./turn-watchdog.js");
+  const turnIdleMs = Number(process.env.MUONROI_TURN_IDLE_MS ?? 120_000);
+  const turnTotalMs = Number(process.env.MUONROI_TURN_TOTAL_MS ?? 0);
+  const watchdog: TurnWatchdogKit = { withTurnWatchdog, TurnStallError, turnIdleMs, turnTotalMs };
+  return { processor, preTurnFirstSeq, autoCommitOn, cwd, dirtyBefore, watchdog };
 }

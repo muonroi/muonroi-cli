@@ -79,26 +79,73 @@ The deps builders stay on Agent as adapters (they are spied/called directly by t
 
 ## Tasks
 
-- [ ] 1. test routing: ENTER_IDEAL dispatch/fallthrough/flag-off, reactive escalation, classifier failure vs cancel, top-level steer reset.
-- [ ] 2. test post-turn enter_ideal, auto-commit arms, external abort forwarding.
-- [ ] 3. test stall arms, acceptance stall + rethrow, absorb cwd failure, ledger re-arm, resume rollback.
-- [ ] 4. test deps closures (processor + batch builders).
-- [ ] 5. extract interactive-handlers.ts.
-- [ ] 6. extract consult-parent.ts + turn-tool-load.ts.
-- [ ] 7. shared deps base `_turnRunnerDepsBase()`.
-- [ ] 8. `turnHost()` + `TurnHost` type (turn-host.ts). Full suites.
-- [ ] 9. turn-routing.ts.
-- [ ] 10. ideal-turn-entry.ts.
-- [ ] 11. session-rotation.ts.
-- [ ] 12. sub-session-fork.ts.
-- [ ] 13. sub-session-absorb.ts.
-- [ ] 14. watched-turn.ts + turn-stall-finalize.ts + helper-acceptance.ts.
-- [ ] 15. turn-driver.ts, prune imports. Full suites.
-- [ ] 16. test-first fix for the pre-try gap (a throw between the fork's end and the absorb `try`
+- [x] 1. test routing: ENTER_IDEAL dispatch/fallthrough/flag-off, reactive escalation, classifier failure vs cancel, top-level steer reset.
+- [x] 2. test post-turn enter_ideal, auto-commit arms, external abort forwarding.
+- [x] 3. test stall arms, acceptance stall + rethrow, absorb cwd failure, ledger re-arm, resume rollback.
+- [x] 4. test deps closures (processor + batch builders).
+- [x] 5. extract interactive-handlers.ts.
+- [x] 6. extract consult-parent.ts + turn-tool-load.ts.
+- [x] 7. shared deps base `_turnRunnerDepsBase()`.
+- [x] 8. `turnHost()` + `TurnHost` type (turn-host.ts). Full suites.
+- [x] 9. turn-routing.ts.
+- [x] 10. ideal-turn-entry.ts.
+- [x] 11. session-rotation.ts.
+- [x] 12. sub-session-fork.ts.
+- [x] 13. sub-session-absorb.ts.
+- [x] 14. watched-turn.ts + turn-stall-finalize.ts + helper-acceptance.ts.
+- [x] 15. turn-driver.ts, prune imports. Full suites.
+- [x] 16. test-first fix for the pre-try gap (a throw between the fork's end and the absorb `try`
   leaves the child session/model on the Agent) + this plan's outcome.
 
 Line numbers are OT at e3755b00; re-locate by name after each commit.
 
+## Outcome (2026-12-20)
+
+All 16 commits landed on `refactor/process-message-core` (not pushed). `Agent.processMessageCore` is a
+3-line delegator `yield* runUserTurn(this.turnHost(), …)`; orchestrator.ts 4171 -> 3306 lines.
+
+| Module | Lines | dimmed-zebra moved / non-moved |
+|---|---|---|
+| interactive-handlers.ts | 107 | 57 / OT -13 +31, module +50 (4 body lines `self.` -> `host.`) |
+| consult-parent.ts + turn-tool-load.ts | 63 + 55 | 62 / OT -19 +33, modules +56 (13 body lines `self.` -> `host.`) |
+| shared deps base (in OT) | — | 23 + 21 / -62 (processor duplicates deleted) +26 |
+| turn-host.ts | 80 | types only; commit 8 rewrote 138 code lines `this.` -> `host.` in place (proof: every removed line equals an added line after the substitution) |
+| turn-routing.ts | 117 | 92 / OT +4, module +27 |
+| ideal-turn-entry.ts | 82 | 50 / OT -2 +4, module +32 (`return;` -> `return true;`, final `return false;`) |
+| session-rotation.ts | 67 | 46 / OT +2, module +21 |
+| sub-session-fork.ts (+ overlay in sub-session-tool-contract.ts) | 289 | 249 / OT -9 +7, modules +57 (1 body line: the overlay call) |
+| sub-session-absorb.ts | 120 | 86 / OT +12, module +38 |
+| watched-turn.ts, turn-stall-finalize.ts, helper-acceptance.ts | 117, 133, 52 | 200 / OT -8 +28, modules +107 (2 `yield*` calls, 1 suppression dropped) |
+| turn-driver.ts | 196 | 154 / OT -3 +3, module +25; commit 16 added prepareTurnRun + the restore catch |
+
+Deps builders: `_buildMessageProcessorDeps` 355 -> 153 lines, `_buildBatchTurnRunnerDeps` 88 -> 26, plus the
+shared `_turnRunnerDepsBase()` (67) composed with `withMembers()` (property descriptors, never a spread).
+
+Decisions that differ from the design, with evidence:
+- No TurnRunState object. `helperFailure` is returned by `runWatchedTurn` and `helperReceipt` by
+  `absorbSubSession`: a value written before a throw is never read, because the absorb only builds a
+  receipt when `helperTurnSettled` is true, which needs the watched run to return normally (OT:3434,
+  3502 at e3755b00), and acceptance needs a receipt (OT:3533-3537).
+- `enterSubSession` always returns `{isSubSessionForked, parentSessionId, subSessionId,
+  parentCarriedDelegationLedger}` (the exact values the locals held), not `handle | null`.
+- Auto-commit (OT:3436-3455) stays in turn-driver.ts: the design named no module for it.
+- The dynamic `import("./turn-watchdog.js")` stays one call in the turn; its exports travel as a
+  `TurnWatchdogKit`.
+
+Commit 16 (the only behaviour change): a throw between the end of the fork and the absorb `try`
+(MessageProcessor construction, `getNextMessageSequence`, `snapshotDirtyPaths`, the watchdog import) left
+the child's session/model/conversation and helper ownership on the Agent. Test first
+(user-turn-characterization.test.ts, "setup between the fork and the watched run": red with
+`expected 'session-active-child' to be 'session-parent'`), then the fix: the setup runs in
+`prepareTurnRun`; on a throw the driver logs, runs `absorbSubSession` without a receipt, and rethrows.
+
+Coverage of the new modules under the 11 turn test files: statements 100% for every turn module except
+sub-session-absorb.ts 97.7% (the non-`delegation_read` `continue`, uncovered in OT too) and
+turn-driver.ts 96.8% (the host-turn allowance line, covered by the wider orchestrator suite at e3755b00).
+
+Notes for a phase 4 (OT >= 1500 needs it): delegation tool surface, permission elevation, session
+persistence, background notifications (see design-pmc-phase3 "Expected").
+
 ## Status
 
-In progress.
+Done.

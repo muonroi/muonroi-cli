@@ -216,6 +216,7 @@ describe("user turn characterization", () => {
     h.script = null;
     h.logInteraction.mockReset();
     h.markLatestPendingMessageErrored.mockReset();
+    h.getNextMessageSequence.mockImplementation(() => 1);
     h.relatedness.mockResolvedValue({ related: true, confidence: 0.9 });
     h.deliberateCompact.mockResolvedValue({ summary: "Compact summary", tokensBeforeCompress: 100 });
     h.dbPrepare.mockReturnValue({ run: () => ({ changes: 1 }), get: () => undefined, all: () => [] });
@@ -795,6 +796,41 @@ describe("user turn characterization", () => {
       expect(h.classify).not.toHaveBeenCalled();
       expect(h.relatedness).not.toHaveBeenCalled();
       expect(h.runs[0]?.sessionId).toBe(CHILD);
+    });
+  });
+
+  describe("setup between the fork and the watched run", () => {
+    it("a throw there puts the parent session, model and conversation back before failing", async () => {
+      route("SPAWN_SUB_SESSION");
+      h.dbPrepare.mockImplementation((sql: string) => ({
+        get: () =>
+          sql.includes("status = 'active'")
+            ? { id: "session-active-child", title: "previous goal", updated_at: new Date().toISOString() }
+            : undefined,
+        run: () => ({ changes: 1 }),
+        all: () => [],
+      }));
+      h.sessionModels.set("session-active-child", "child-only-model");
+      h.loadSessionChainTranscriptState.mockImplementation((id: string) =>
+        id === "session-active-child"
+          ? { messages: [{ role: "user", content: "child history" }], seqs: [7] }
+          : { messages: [], seqs: [] },
+      );
+      (h.getNextMessageSequence as any).mockImplementation((id: string) => {
+        if (id === "session-active-child") throw new Error("seq read failed");
+        return 1;
+      });
+      const agent = newAgent();
+      agent.getConversationForTest().replaceAll([{ role: "user", content: "before fork" }]);
+
+      await expect(drain(agent.processMessage("previous goal"))).rejects.toThrow("seq read failed");
+
+      expect(agent.getSessionId()).toBe(PARENT);
+      expect((agent as any).modelId).toBe(MODEL);
+      expect(agent.getConversationForTest().view()).toEqual([{ role: "user", content: "Hello parent" }]);
+      expect((agent as any)._helperParentSessionId).toBeNull();
+      expect((agent as any)._helperParentCwd).toBeNull();
+      expect(h.runs).toEqual([]);
     });
   });
 });
