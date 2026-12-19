@@ -151,24 +151,24 @@ debate planner, planner, plan phase, plan execution, judge, PIL, storage.
 
 ## Tasks
 
-- [ ] 1 test: goldens G1-G6 (+ mutation checks).
-- [ ] 2 test: source-list helper for `sessionless-interaction-log.test.ts`.
-- [ ] 3 `CouncilRunState` in `council-run-state.ts`; route the multi-writer locals through `state` in IX.
-- [ ] 4 `CouncilRunEnv` + `createCouncilRunEnv` (R0 moves in); `runCouncil` destructures it.
-- [ ] 5 R1 → `council-step-roster.ts`.
-- [ ] 6 R2-R3 → `council-step-brief.ts`.
-- [ ] 7 R4-R5 → `council-step-debate-plan.ts`.
-- [ ] 8 R6 → `council-step-launch.ts` (+ harness subset).
-- [ ] 9 R7-R8 → `council-step-debate.ts` (silent-catch baseline; full suite).
-- [ ] 10 R9 → `council-step-synthesis.ts`.
-- [ ] 11 10a → `council-post-debate-card.ts`.
-- [ ] 12 10b → `council-post-debate-ask.ts`.
-- [ ] 13 10c routes + action-item helpers → `council-post-debate-routes.ts`.
-- [ ] 14 implement flow → `council-plan-handoff.ts`.
-- [ ] 15 R10 shell → `council-step-post-debate.ts` (+ harness subset).
-- [ ] 16 R11 → `council-step-persist.ts`.
-- [ ] 17 R12 → `council-step-finish.ts` (silent-catch baseline).
-- [ ] 18 cleanup (imports, header, this plan's Result, baselines), full suite + harness.
+- [x] 1 test: goldens G1-G6 (+ mutation checks).
+- [x] 2 test: source-list helper for `sessionless-interaction-log.test.ts`.
+- [x] 3 `CouncilRunState` in `council-run-state.ts`; route the multi-writer locals through `state` in IX.
+- [x] 4 `CouncilRunEnv` + `createCouncilRunEnv` (R0 moves in); `runCouncil` destructures it.
+- [x] 5 R1 → `council-step-roster.ts`.
+- [x] 6 R2-R3 → `council-step-brief.ts`.
+- [x] 7 R4-R5 → `council-step-debate-plan.ts`.
+- [x] 8 R6 → `council-step-launch.ts` (+ harness subset).
+- [x] 9 R7-R8 → `council-step-debate.ts` (silent-catch baseline; full suite).
+- [x] 10 R9 → `council-step-synthesis.ts`.
+- [x] 11 10a → `council-post-debate-card.ts`.
+- [x] 12 10b → `council-post-debate-ask.ts`.
+- [x] 13 10c routes + action-item helpers → `council-post-debate-routes.ts`.
+- [x] 14 implement flow → `council-plan-handoff.ts`.
+- [x] 15 R10 shell → `council-step-post-debate.ts` (+ harness subset).
+- [x] 16 R11 → `council-step-persist.ts`.
+- [x] 17 R12 → `council-step-finish.ts` (silent-catch baseline).
+- [x] 18 cleanup (imports, header, this plan's Result, baselines), full suite + harness.
 
 ## Review Focus
 
@@ -181,6 +181,81 @@ debate planner, planner, plan phase, plan execution, judge, PIL, storage.
 
 Line numbers are IX at 65916bc0 and shift after each move: re-locate by symbol name.
 
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/council production files, tests excluded).
+Non-moved lines are the declared substitutions: module headers/imports, signatures, the env /
+step-result destructures, call sites, `return { halted: true }`, the result interfaces, and
+(commit 3) the `state.` routing; biome reflowed a few lines whose indentation changed.
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 1 | bf689803 | goldens G1-G6 (test only) | - | - |
+| 2 | 1fd23721 | sessionless source-list helper (test only) | - | - |
+| 3 | f1341528 | CouncilRunState + in-place routing | +40 -40 | +140 -91 |
+| 4 | 8229266a | R0 -> createCouncilRunEnv | +71 -71 | +98 -17 |
+| 5 | 1d815fd6 | R1 roster | +118 -118 | +56 -3 |
+| 6 | 7e49e311 | R2-R3 brief | +232 -231 | +84 -10 |
+| 7 | 058a473e | R4-R5 debate plan | +173 -172 | +47 -17 |
+| 8 | a722da0b | R6 launch card | +175 -175 | +46 -8 |
+| 9 | 1a7ae372 | R7-R8 debate | +176 -175 | +51 -5 |
+| 10 | 908c62ff | R9 synthesis | +123 -123 | +49 -16 |
+| 11 | 44efbed9 | R10a card data | +420 -420 | +192 -6 |
+| 12 | d2a1440c | R10b ask | +183 -183 | +37 -10 |
+| 13 | a24ff189 | R10c routes + P7 helpers | +275 -275 | +56 -3 |
+| 14 | e2a199bb | implement handoff | +263 -263 | +31 -11 |
+| 15 | 7596edd0 | R10 shell | +99 -99 | +36 -3 |
+| 16 | c418a096 | R11 persist | +158 -158 | +37 -3 |
+| 17 | 0adac5b8 | R12 finish | +167 -167 | +25 -2 |
+
+Deviations from the design, each for a measured reason:
+- The card has FOUR builders + an assembler, not three: the options block is 300 lines
+  (IX 1325-1615), so with a signature it would break the 300-line limit. It is split at the
+  F1 pin into `buildPostDebateOptions` (193 lines) and `pinPostDebateDefault` (134).
+- `CouncilPostDebateContext` lives in council-run-state.ts (the card, ask, routes and handoff
+  all read it; the card landed first, before the shell that builds it).
+- The routes are four exported generators; the if/else-if dispatch (conditions unchanged)
+  stayed in the post-debate shell, which owns `resolvedPostDebateAction`. The handoff returns
+  the terminal action and the branch assigns it.
+- council-run-state.ts joined the sessionless source list in commit 4 (when R0 moved in), not 3.
+- Goldens drive runCouncil through scripted fakes (debate, planner, plan phase, PIL, storage);
+  existing real-runDebate tests stay the integration guard. No council-failure golden uses
+  retryable wording (the fakes bypass withVisibleRetry entirely).
+
+Findings recorded by the goldens (not fixed here — move commits only):
+1. The preflight brief always says research will run: `const researchNeeded = true;`
+   (council-step-brief.ts:257, IX:519 at base) feeds runPreflight, so with `skipResearch` the
+   card shows "Research phase: Yes — internet-first (empty workspace)" while runDebate gets
+   `researchSkipOverride: true` (golden "auto-promoted leader, healthy run": brief card vs
+   `"research":[true,false]`).
+2. The judge's "[NEEDS HUMAN REVIEW]" lands AFTER the turn ended: it is fire-and-forget, so it
+   is appended after `done` and after the session was marked completed (golden "low judge
+   confidence": `setStatus:…:completed` precedes the `[NEEDS HUMAN REVIEW]` write).
+3. Cancels before the debate (roster/brief/debate-plan bails, "Council cancelled by user.")
+   leave `stats.bailReason` unset, while later cancels set `kind: "aborted"` — a caller reading
+   councilStats sees a bare null (golden "cancelled before the brief").
+4. `_SYNTH_RERUN_COST_SECONDS` (council-post-debate-routes.ts) is dead: documented as "used in
+   the UX note", read nowhere.
+
+Sizes: index.ts 2717 -> 97 (runCouncil 52 lines). Modules: council-post-debate-card 555,
+-routes 320, council-step-brief 300, council-plan-handoff 289, council-run-state 251,
+council-step-debate 220, council-post-debate-ask 215, council-step-launch 214,
+-debate-plan 213, -finish 190, -persist 189, -synthesis 165, -roster 160, -post-debate 131.
+Largest function: runBriefStep 261 lines (then runPlanHandoff 258); none over 300.
+
+Baselines: silent-catch total 495 throughout (index.ts 3 -> 0; council-step-debate 1,
+council-step-finish 2; `--update-baseline`, never `--force`). Reachability `--rev HEAD`
+clean on every commit. Biome clean on every touched file (format checked with LF).
+
 ## Status
 
-Planned 2026-12-20 on `refactor/council-index-split` (base develop 65916bc0).
+Done 2026-12-20 on `refactor/council-index-split` (base develop 65916bc0): tasks 1-18.
+Verification at HEAD: tsc 0; `bunx vitest run` (MUONROI_TEST_WORKERS=2) 1276 files passed,
+7 skipped / 12440 tests passed, 1 expected fail, 19 skipped, 2 todo (1089 s) — same totals as at
+commit 9 and +2 files / +50 tests over base (the goldens); `bun run test:bun` 15 pass;
+`bun run test:harness` (MUONROI_HARNESS_WORKERS=1) 100 files passed, 3 skipped / 349 tests passed,
+16 skipped, 3 todo (712 s). Every move commit: goldens 50/50 unchanged and `src/council`
+146 files / 1306 tests green; harness subset (council-surface, council-plan-gate,
+plan-review-convergence, flow-hard-gate, ideal-autopilot; RETRY=0) 5 files / 14 tests green at
+commits 8 and 15.

@@ -1,3 +1,12 @@
+/**
+ * The council's public surface.
+ *
+ * ONE job: drive `runCouncil` — build the run environment and state
+ * (council-run-state.ts), then run each council step in order (council-step-*.ts),
+ * returning null when a step halts — and re-export the council helpers callers
+ * import from here. Test files replace this module wholesale
+ * (`{ runCouncil: vi.fn() }`), so no step module may import it.
+ */
 import type { StreamChunk } from "../types/index.js";
 import type { RunCouncilOptions } from "./council-run-setup.js";
 import { createCouncilRunEnv, createCouncilRunState } from "./council-run-state.js";
