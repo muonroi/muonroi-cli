@@ -5,7 +5,7 @@ import {
   setActiveCouncilRun,
   shouldCouncilConverge,
 } from "../state/council-steer.js";
-import type { CouncilPanelLedgerEntry, CouncilStanceRow, StreamChunk } from "../types/index.js";
+import type { CouncilPanelLedgerEntry, StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
 import { getCouncilLanguage } from "../utils/settings.js";
@@ -70,6 +70,7 @@ import {
   evaluateDebate,
   evaluateResearchNeed,
 } from "./debate-eval.js";
+import { createDebateRunState } from "./debate-run-state.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import {
   buildLeaderEvidenceBundle,
@@ -91,7 +92,6 @@ import type {
   ClarifiedSpec,
   CouncilBudgetGuard,
   CouncilConfig,
-  CouncilGroundingVerifyTrace,
   CouncilLLM,
   CouncilParticipant,
   DebateState,
@@ -220,33 +220,13 @@ export async function* runDebate(
   const openingFailures: Array<{ model: string; role: string; error: string }> = [];
   const exchangeLogs: Map<string, string[]> = new Map();
   const archive: import("./types.js").DebateArchiveEntry[] = [];
-  let runningSummary = "";
-  let researchFindings: string | undefined;
-  let lastEvidenceDensity: number | undefined;
-  // #3 + S1c — grounding-verify. When the debate produced weak evidence density
-  // (debaters barely tagged claims, since each is capped at stepCountIs(2)), an
-  // isolated explore sub-agent fact-checks the load-bearing claims and emits
-  // [CONFIRMED]/[REFUTED] tags. S1c: the pass runs BEFORE the final round
-  // evaluation (see the round loop) so the leader judges verified claims, and
-  // its rows are fed to that evaluation and to synthesis as a separate
-  // "Verified evidence" section. R29: every citation is first validated against
-  // the repo (citation-validate.ts) — an unresolvable one is dropped and logged,
-  // never counted toward density/tagged claims nor fed. The validated text is
-  // folded into the density INPUT only (NOT into exchangeLogs, keeping the
-  // persisted transcript clean). Runs at most once per debate; fires only when a
-  // bridge is wired, the flag is on, the topic is in-repo, we're not aborting,
-  // and grounding is genuinely weak.
-  let groundingVerifyRan = false;
-  let groundingVerifyText = "";
-  let verifiedEvidence: string | undefined;
-  // T-obs — audit record of the pass, returned on the state for the council trace.
-  let groundingVerifyTrace: CouncilGroundingVerifyTrace | undefined;
+  const state = createDebateRunState();
   const citationCwd = config.cwd ?? process.cwd();
   /** `ranAtRound`: the round whose evaluation follows, or "post" after the round loop. */
   const runGroundingVerifyPass = async function* (
     ranAtRound: number | "post",
   ): AsyncGenerator<StreamChunk, void, unknown> {
-    if (groundingVerifyRan) return;
+    if (state.groundingVerifyRan) return;
     const preText = [...exchangeLogs.values()].flat().join("\n\n");
     if (
       !isolatedTask ||
@@ -257,7 +237,7 @@ export async function* runDebate(
     ) {
       return;
     }
-    groundingVerifyRan = true;
+    state.groundingVerifyRan = true;
     if (budgetBlocks("grounding_verify")) return;
     const runIsolatedTask = isolatedTask;
     const gvStart = Date.now();
@@ -294,7 +274,7 @@ export async function* runDebate(
       startedAt: gvStart,
     });
     if (!gvOut) {
-      groundingVerifyTrace = summarizeGroundingVerify(
+      state.groundingVerifyTrace = summarizeGroundingVerify(
         undefined,
         ranAtRound,
         gvModel,
@@ -304,7 +284,7 @@ export async function* runDebate(
     }
     // R29 — validate citations before anything counts or is fed.
     const validated = validateGroundingCitations(gvOut, citationCwd);
-    groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel, "ok");
+    state.groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel, "ok");
     if (validated.dropped.length > 0) {
       logDroppedCitations(validated, gvModel, citationCwd);
       yield {
@@ -321,13 +301,13 @@ export async function* runDebate(
     // citations — appending pure [UNVERIFIED] output would LOWER density, and
     // URL-only rows are unchecked so they never count (fix round 1, I3).
     if (countCitations(validated.text) > 0) {
-      groundingVerifyText = validated.text;
+      state.groundingVerifyText = validated.text;
     }
     // Fed to the evaluations + synthesis: file-verified rows, plus URL-only rows
     // under an explicit "unchecked web evidence" label.
     const fed = formatVerifiedEvidence(validated);
     if (fed) {
-      verifiedEvidence = fed;
+      state.verifiedEvidence = fed;
       yield {
         type: "council_message" as const,
         councilMessage: {
@@ -348,19 +328,14 @@ export async function* runDebate(
   // Track which models we've already announced as tool-disabled so we don't
   // emit the same "circuit breaker tripped" message every round.
   const announcedDisabled = new Set<string>();
-  // Owner's Part E rule — warn at most once per debate run when NEITHER a
-  // native-web model nor a Tavily key is reachable (initial research + any
-  // number of mid-debate research calls would otherwise repeat the identical
-  // warning every round).
-  let researchWebWarned = false;
 
   // C — restore accumulated state before any phase runs when resuming.
   if (resumeCp) {
     for (const p of resumeCp.active) active.push(p);
     for (const [k, v] of restoreExchangeLogs(resumeCp)) exchangeLogs.set(k, v);
     for (const a of resumeCp.archive) archive.push(a);
-    runningSummary = resumeCp.runningSummary;
-    researchFindings = resumeCp.researchFindings;
+    state.runningSummary = resumeCp.runningSummary;
+    state.researchFindings = resumeCp.researchFindings;
     yield {
       type: "content",
       content: `\n> Resuming debate from round ${resumeCp.roundCount + 1} — restored ${resumeCp.roundCount} completed round(s), ${active.length} participant(s), skipping research + opening statements.\n`,
@@ -410,8 +385,8 @@ export async function* runDebate(
     // `participants`) is intentionally left untouched: the swap applies to the
     // research call only, not to the stance's model for the rest of the debate.
     const { model: researchModel, webTier } = await pickResearchWebModel(researchCandidate.model, fallbackPool, llm);
-    if (webTier === "none" && !researchWebWarned) {
-      researchWebWarned = true;
+    if (webTier === "none" && !state.researchWebWarned) {
+      state.researchWebWarned = true;
       yield {
         type: "content",
         content:
@@ -433,7 +408,7 @@ export async function* runDebate(
 
     const researchTraces: string[] = [];
     const researchStartedAt = Date.now();
-    researchFindings = yield* tracedAsync(
+    state.researchFindings = yield* tracedAsync(
       () =>
         researchWithFallback(
           llm,
@@ -473,7 +448,7 @@ export async function* runDebate(
     // so injecting it verbatim (below) would plant a fake "Research Findings"
     // block into every opening/round prompt. Detect it and show a clean status
     // note instead of the raw placeholder.
-    const researchFailed = !!researchFindings && researchFindings.includes(RESEARCH_FAILED_MARKER);
+    const researchFailed = !!state.researchFindings && state.researchFindings.includes(RESEARCH_FAILED_MARKER);
     yield {
       type: "council_message" as const,
       councilMessage: {
@@ -481,7 +456,7 @@ export async function* runDebate(
         speaker: { role: researchCandidate.role, model: researchModel },
         text: researchFailed
           ? "⚠ Research unavailable — both providers failed. The council proceeds on the panel's own knowledge (no external findings injected)."
-          : (researchFindings ?? ""),
+          : (state.researchFindings ?? ""),
         // Spans researchWithFallback including any fallback provider attempt.
         // Measured per-speaker debate turns summed to only ~3.7 min against a
         // ~507s historical `debate_complete`, so the balance is here.
@@ -493,8 +468,8 @@ export async function* runDebate(
   // Only enrich when research actually produced findings — never fold the
   // "[Research failed: …]" placeholder into the debate context.
   const enrichedContext =
-    researchFindings && !researchFindings.includes(RESEARCH_FAILED_MARKER)
-      ? `${conversationContext}\n\n---\n\n## Research Findings\n${researchFindings}`
+    state.researchFindings && !state.researchFindings.includes(RESEARCH_FAILED_MARKER)
+      ? `${conversationContext}\n\n---\n\n## Research Findings\n${state.researchFindings}`
       : conversationContext;
 
   // Per-speaker turns + real spend for the rail's panel block. Accumulated from
@@ -666,7 +641,7 @@ export async function* runDebate(
       exchangeLogs,
       runningSummary: resolveDebateSummary({ runningSummary: "", active, archive }),
       roundCount: 0,
-      researchFindings,
+      researchFindings: state.researchFindings,
       active,
       archive,
       openingFailures,
@@ -684,14 +659,13 @@ export async function* runDebate(
   // loss on this kind. Other kinds (investigation, exploration) may
   // legitimately benefit from a 4th round of evidence-gathering, so the
   // absolute ceiling still applies there.
-  let roundCount = 0;
   const planKind = debatePlan?.outputShape?.kind;
   const {
     maxRounds: plannedMaxRounds,
     effectiveCeiling,
     kindCapped,
   } = resolveDebateRoundBudget(planKind, debatePlan?.plannedRounds);
-  let maxRounds = plannedMaxRounds;
+  state.maxRounds = plannedMaxRounds;
   // C2 — per-round item scoping (CouncilConfig.perRoundFocus). Resolved right
   // after the normal round-budget resolution and BEFORE anything below reads
   // `maxRounds`, so the no-override path (field absent, or every entry
@@ -716,8 +690,8 @@ export async function* runDebate(
   // extension) counts as emergent, same as the unscoped meaning of the flag.
   let effectivePlannedRounds = plannedMaxRounds;
   if (perRoundFocus.length > 0) {
-    maxRounds = Math.min(perRoundFocus.length, effectiveCeiling);
-    effectivePlannedRounds = maxRounds;
+    state.maxRounds = Math.min(perRoundFocus.length, effectiveCeiling);
+    effectivePlannedRounds = state.maxRounds;
   }
   const ceilingNote = kindCapped
     ? ` (hard ceiling ${effectiveCeiling} for ${planKind})`
@@ -726,7 +700,7 @@ export async function* runDebate(
       : " (no round ceiling)";
   yield {
     type: "content",
-    content: `\n> Leader-proposed debate budget: ${maxRounds} round${maxRounds === 1 ? "" : "s"}${ceilingNote}.\n`,
+    content: `\n> Leader-proposed debate budget: ${state.maxRounds} round${state.maxRounds === 1 ? "" : "s"}${ceilingNote}.\n`,
   };
   // P3 — structured budget/ceiling for the context rail. These are locals here,
   // invisible to the council entrypoint, so they ride a separate council_meta
@@ -734,7 +708,7 @@ export async function* runDebate(
   yield {
     type: "council_meta",
     councilMeta: {
-      roundBudget: maxRounds,
+      roundBudget: state.maxRounds,
       // Inside `/ideal` there is no ceiling: omit it rather than send Infinity to
       // the UI (app.tsx renders any number as "up to N").
       roundCeiling: kindCapped
@@ -754,8 +728,8 @@ export async function* runDebate(
     yield {
       type: "content",
       content:
-        `\n> ${perRoundFocus.length} items selected but this debate's round ceiling allows only ${maxRounds} — ` +
-        `arguing the first ${maxRounds}.\n`,
+        `\n> ${perRoundFocus.length} items selected but this debate's round ceiling allows only ${state.maxRounds} — ` +
+        `arguing the first ${state.maxRounds}.\n`,
     };
   }
 
@@ -764,49 +738,6 @@ export async function* runDebate(
   // the persistent transcript with failure noise.
   const consecutivePairFailures = new Map<string, number>();
   const droppedPairKeys = new Set<string>();
-  // Stop debate entirely after two consecutive rounds where ≥50% of pairs fail
-  // — the LLM is clearly under provider stress and more rounds won't help.
-  let consecutiveRoundFailures = 0;
-  // P5 — topic carried from the prior round's leader nextRoundFocus, shown as the
-  // next round's heading in the round-grouped transcript.
-  let nextTopic: string | undefined;
-  // B5 — prior round's aligned criteriaMet, so each round's directive/verdict
-  // and the post-debate unmet-flag know what is still open. Empty before round 1
-  // → the round-1 directive treats every criterion as unmet.
-  let lastCriteriaMet: boolean[] = [];
-  // Index-aligned to spec.successCriteria: criteria the leader judged closable
-  // only AFTER the debate. Kept beside lastCriteriaMet so the escalation
-  // boundary, the round receipt and the post-debate card all read one source.
-  let lastCriteriaDeferred: boolean[] = [];
-  // B1 — the REASON the leader gave for each criterion's last verdict, index-
-  // aligned to spec.successCriteria. Fed back into the next round's evaluation so
-  // the judge grades against what it already concluded instead of re-deriving
-  // every criterion from a tail of the transcript. Not restored from a checkpoint
-  // (the checkpoint carries the flags, not the prose) — a resumed run simply
-  // shows "(no reason recorded)" until the first fresh evaluation refills it.
-  let lastCriteriaEvidence: string[] = [];
-  // Latest per-criterion stance rows, refreshed after each leader evaluation.
-  // Carried out of the loop so the closing synthesis can name who ended the run
-  // still opposing (the conclusion card's Dissent section) — a converged verdict
-  // otherwise erases the position the council existed to hear argued.
-  let lastStanceRows: CouncilStanceRow[] = [];
-  // C2b fix — a SEPARATE, NEVER-carried deferred projection, refreshed
-  // alongside `lastStanceRows` from the same (pinned, criteriaStatus) pair.
-  // `lastCriteriaDeferred` below carries a prior round's `deferred:true`
-  // forward when a round omits a criterion (continuity for the leader's
-  // prompt, `pinnedUnmet`, the escalation open-lists, and the final
-  // `finalCriteriaDeferred` output — all of which ask "is this criterion
-  // still considered closable only after the debate", where persisting the
-  // flag until explicitly revised is correct). `zeroEngagementCriteria` asks
-  // a DIFFERENT question — "did THIS round's leader grade this criterion
-  // deferred" — and needs an answer that resets to false on omission exactly
-  // like `lastStanceRows`' all-null row does, or a criterion deferred once
-  // would mask every later round's zero-engagement row as "excluded, not a
-  // coverage miss", defeating the undebated-criteria gate F8 built. Fed only
-  // to `zeroEngagementCriteria`'s two call sites below — nowhere else.
-  let lastRoundOwnDeferred: boolean[] = [];
-  // Defect (b) — the coverage extension is granted at most once per debate.
-  let coverageExtensionUsed = false;
   // S5 — announce this run as the one accepting steering. The UI has no other
   // way to learn the key: /council uses the session id, /ideal's loop-driver
   // passes its own run id.
@@ -815,17 +746,6 @@ export async function* runDebate(
   // council entrypoint so it measures the DEBATE, not the clarify interview the
   // user was answering (which can idle for minutes on a human).
   const debateStartedAt = Date.now();
-  // B4 — leader auto-remedy progress tracking. `bestCriteriaMetCount` is the
-  // high-water mark of pinned criteria met; `roundsSinceProgress` counts
-  // consecutive evaluated rounds that produced no NEW met criterion. Auto-extend
-  // fires only while progress is being made; a stuck criterion (no progress for
-  // 2 rounds) stops the budget burn and drops to a diagnostic closing verdict.
-  let bestCriteriaMetCount = 0;
-  let roundsSinceProgress = 0;
-  // B4 interactive escalation — fires at most once per debate. `escalation`
-  // records the user's choice at a stop-with-unmet boundary for the DebateState.
-  let escalated = false;
-  let escalation: DebateState["escalation"] | undefined;
 
   // C — restore round-loop continuity from the checkpoint. `maxRounds` takes the
   // checkpointed budget (which may have been extended past the plan). The within-
@@ -834,12 +754,12 @@ export async function* runDebate(
   // start for them at most re-tries a previously-dropped pair, never corrupts
   // state. The loop start is derived below from `roundCount`.
   if (resumeCp) {
-    roundCount = resumeCp.roundCount;
-    maxRounds = Math.max(maxRounds, resumeCp.maxRounds);
-    lastCriteriaMet = [...resumeCp.lastCriteriaMet];
-    bestCriteriaMetCount = resumeCp.bestCriteriaMetCount;
-    roundsSinceProgress = resumeCp.roundsSinceProgress;
-    nextTopic = resumeCp.nextTopic;
+    state.roundCount = resumeCp.roundCount;
+    state.maxRounds = Math.max(state.maxRounds, resumeCp.maxRounds);
+    state.lastCriteriaMet = [...resumeCp.lastCriteriaMet];
+    state.bestCriteriaMetCount = resumeCp.bestCriteriaMetCount;
+    state.roundsSinceProgress = resumeCp.roundsSinceProgress;
+    state.nextTopic = resumeCp.nextTopic;
   }
 
   // Shared applier for the two stop-with-unmet boundaries (leader voluntarily
@@ -867,7 +787,7 @@ export async function* runDebate(
     pinnedUnmet: number,
     openList: string[],
   ): AsyncGenerator<StreamChunk, "extend" | "stop", unknown> {
-    escalated = true;
+    state.escalated = true;
     // No interactive user is answering mid-tool-call (agent-convened run), so a
     // blocking escalation card would hang the council. Auto-accept (= conclude
     // with the best synthesis so far) without emitting the card. Mirrors the
@@ -876,7 +796,7 @@ export async function* runDebate(
       // D6 — `auto: true` records that NO card was shown, so a persisted
       // artifact can say honestly "auto-accepted" instead of implying a
       // human made this choice.
-      escalation = { action: "accept", auto: true };
+      state.escalation = { action: "accept", auto: true };
       return "stop";
     }
     const dec = yield* runEscalationPrompt({
@@ -884,14 +804,14 @@ export async function* runDebate(
       openCriteria: openList,
       pinnedUnmet,
       stuck,
-      atAbsoluteMax: maxRounds >= absoluteMaxRounds(),
-      currentMax: maxRounds,
+      atAbsoluteMax: state.maxRounds >= absoluteMaxRounds(),
+      currentMax: state.maxRounds,
     });
-    escalation = { action: dec.action, grantedRounds: dec.grantedRounds || undefined };
+    state.escalation = { action: dec.action, grantedRounds: dec.grantedRounds || undefined };
     if (dec.action === "extend" && dec.grantedRounds > 0) {
-      maxRounds += dec.grantedRounds;
-      roundsSinceProgress = 0;
-      if (!nextTopic) nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
+      state.maxRounds += dec.grantedRounds;
+      state.roundsSinceProgress = 0;
+      if (!state.nextTopic) state.nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
       return "extend";
     }
     return "stop";
@@ -899,7 +819,7 @@ export async function* runDebate(
 
   // C — on resume, `roundCount` was seeded to the last completed round so the
   // loop continues at roundCount+1; a fresh run starts at 1 (roundCount=0).
-  for (let round = roundCount + 1; round <= maxRounds; round++) {
+  for (let round = state.roundCount + 1; round <= state.maxRounds; round++) {
     // User cancelled mid-debate — stop before spending another round of
     // parallel pair LLM calls. The caller (runCouncil) re-checks the signal at
     // its next phase boundary and skips synthesis too.
@@ -922,7 +842,7 @@ export async function* runDebate(
     // FC3 — a round past the planned ones is optional work; with the budget spent
     // none starts, whichever path granted it (leader, coverage, auto-remedy, user).
     if (round > effectivePlannedRounds && budgetBlocks("extra_round")) break;
-    roundCount = round;
+    state.roundCount = round;
     // Set when the user extends the debate at this round's stop boundary (B4
     // escalation). Guards the convergence-exit below so a user "extend" isn't
     // immediately overridden by a lock-phrase convergence break.
@@ -957,7 +877,7 @@ export async function* runDebate(
         type: "content",
         content: `\n> All debate pairs disabled by circuit breaker — ending debate at round ${round - 1}.\n`,
       };
-      roundCount = round - 1;
+      state.roundCount = round - 1;
       break;
     }
 
@@ -976,7 +896,7 @@ export async function* runDebate(
     // a different color from the speaker bar it refers to.
     const stanceRoster = active.map((p) => p.stance?.name ?? p.role);
     const roundEmergent = round > effectivePlannedRounds;
-    const roundTopic = nextTopic;
+    const roundTopic = state.nextTopic;
     // C2 — this round's item scoping, when the debate was scoped
     // (CouncilConfig.perRoundFocus). undefined once every entry has already
     // been argued (e.g. the leader extended past the scoped rounds) — those
@@ -1030,7 +950,7 @@ export async function* runDebate(
     if (steerBlock || (leaderConductorEnabled() && spec.successCriteria.length > 0)) {
       const base =
         leaderConductorEnabled() && spec.successCriteria.length > 0
-          ? buildLeaderDirective(round, spec.successCriteria, lastCriteriaMet, roundTopic)
+          ? buildLeaderDirective(round, spec.successCriteria, state.lastCriteriaMet, roundTopic)
           : "";
       leaderDirectiveBlock = base;
       roundDirective = [steerBlock, base].filter(Boolean).join("\n\n");
@@ -1156,7 +1076,7 @@ export async function* runDebate(
                   partnerPosition: b.position,
                   speakerLastPosition: a.position,
                   round,
-                  runningSummary,
+                  runningSummary: state.runningSummary,
                   spec,
                   language: debateLanguage,
                   steering: steerBlock || undefined,
@@ -1197,7 +1117,7 @@ export async function* runDebate(
                   partnerPosition: aResponse,
                   speakerLastPosition: b.position,
                   round,
-                  runningSummary,
+                  runningSummary: state.runningSummary,
                   spec,
                   language: debateLanguage,
                   steering: steerBlock || undefined,
@@ -1382,15 +1302,15 @@ export async function* runDebate(
     // ── Circuit breaker: stop early on sustained provider failure ─────────────
     const failureRatio = pairs.length > 0 ? failedPairCount / pairs.length : 0;
     if (failureRatio >= 0.5) {
-      consecutiveRoundFailures++;
+      state.consecutiveRoundFailures++;
       yield {
         type: "content",
-        content: `\n> Round ${round}: ${failedPairCount}/${pairs.length} pairs failed (provider stress). Consecutive bad rounds: ${consecutiveRoundFailures}.\n`,
+        content: `\n> Round ${round}: ${failedPairCount}/${pairs.length} pairs failed (provider stress). Consecutive bad rounds: ${state.consecutiveRoundFailures}.\n`,
       };
-      if (consecutiveRoundFailures >= 2) {
+      if (state.consecutiveRoundFailures >= 2) {
         yield {
           type: "content",
-          content: `\n> Circuit breaker: aborting debate after ${consecutiveRoundFailures} consecutive failure-heavy rounds — proceeding to synthesis with what we have.\n`,
+          content: `\n> Circuit breaker: aborting debate after ${state.consecutiveRoundFailures} consecutive failure-heavy rounds — proceeding to synthesis with what we have.\n`,
         };
         yield roundRec("done", {
           leaderDecision: "circuit-break",
@@ -1400,7 +1320,7 @@ export async function* runDebate(
         break;
       }
     } else {
-      consecutiveRoundFailures = 0;
+      state.consecutiveRoundFailures = 0;
     }
 
     // S1c (fix round 1, I1) — verify the debate's load-bearing claims BEFORE
@@ -1427,6 +1347,7 @@ export async function* runDebate(
       yield { type: "council_meta" as const, councilMeta: { panelLedger: panelLedger.snapshot() } };
     }
     const flatExchanges = [...exchangeLogs.values()].flat();
+    const { runningSummary } = state;
     // B2 — the judge gets the condensed state of the debate PLUS the widest
     // verbatim tail that fits the budget, not just the last 8 chunks. Fail open:
     // any fault here degrades to exactly today's bundle rather than failing the
@@ -1451,9 +1372,9 @@ export async function* runDebate(
     // are pinned), which renders nothing.
     const priorVerdicts = buildPriorVerdicts(
       spec.successCriteria,
-      lastCriteriaMet,
-      lastCriteriaDeferred,
-      lastCriteriaEvidence,
+      state.lastCriteriaMet,
+      state.lastCriteriaDeferred,
+      state.lastCriteriaEvidence,
     );
     // F3 — the leader's own evaluation failure, if any (reported once the
     // fallback loop below has run, so the entry says whether it recovered).
@@ -1476,8 +1397,8 @@ export async function* runDebate(
         leaderEvalFailed = true;
         leaderEvalFailure = err;
       },
-      verifiedEvidence,
-      round >= maxRounds,
+      state.verifiedEvidence,
+      round >= state.maxRounds,
     );
     panelLedger.recordTurn(LEADER_LEDGER_ROLE, leaderModelId);
     // Eval robustness: the leader's cost-tier eval model can be on a flaky proxy
@@ -1522,8 +1443,8 @@ export async function* runDebate(
             priorVerdicts,
             roundItemFocus?.text,
             undefined,
-            verifiedEvidence,
-            round >= maxRounds,
+            state.verifiedEvidence,
+            round >= state.maxRounds,
           );
           if (evaluation) break;
         }
@@ -1544,7 +1465,7 @@ export async function* runDebate(
 
     if (evaluation) {
       if (typeof evaluation.evidenceDensity === "number") {
-        lastEvidenceDensity = evaluation.evidenceDensity;
+        state.lastEvidenceDensity = evaluation.evidenceDensity;
       }
       const metCount = evaluation.criteriaStatus.filter((c) => c.met).length;
       const total = evaluation.criteriaStatus.length;
@@ -1555,7 +1476,7 @@ export async function* runDebate(
       const hasPinned = spec.successCriteria.length > 0;
       // Snapshot the met-set as it stood ENTERING this round, before the
       // assignment below overwrites it. This is the round receipt's delta base.
-      const prevRoundMet = lastCriteriaMet.slice();
+      const prevRoundMet = state.lastCriteriaMet.slice();
       // C2b — thread THIS round's entering state through as `prior` so a
       // criterion the reply never touches carries forward instead of resetting
       // (see alignCriteriaField). `lastCriteriaMet`/`lastCriteriaDeferred`/
@@ -1571,7 +1492,7 @@ export async function* runDebate(
             spec.successCriteria,
             evaluation.criteriaStatus,
             (s) => s?.met === true,
-            lastCriteriaMet.length > 0 ? lastCriteriaMet : undefined,
+            state.lastCriteriaMet.length > 0 ? state.lastCriteriaMet : undefined,
           )
         : undefined;
       const aligned = metResult ? metResult.values : [];
@@ -1585,10 +1506,10 @@ export async function* runDebate(
         ? alignCriteriaDeferred(
             spec.successCriteria,
             evaluation.criteriaStatus,
-            lastCriteriaDeferred.length > 0 ? lastCriteriaDeferred : undefined,
+            state.lastCriteriaDeferred.length > 0 ? state.lastCriteriaDeferred : undefined,
           )
         : [];
-      if (hasPinned) lastCriteriaDeferred = alignedDeferred;
+      if (hasPinned) state.lastCriteriaDeferred = alignedDeferred;
       // C2b fix — recompute WITHOUT a prior: this is deliberately the same
       // call `alignCriteriaDeferred` made pre-C2b, so `lastRoundOwnDeferred`
       // answers "did this round's own reply grade it deferred" and never
@@ -1597,16 +1518,16 @@ export async function* runDebate(
       const thisRoundOwnDeferred = hasPinned
         ? alignCriteriaDeferred(spec.successCriteria, evaluation.criteriaStatus)
         : [];
-      if (hasPinned) lastRoundOwnDeferred = thisRoundOwnDeferred;
+      if (hasPinned) state.lastRoundOwnDeferred = thisRoundOwnDeferred;
       // B1 — carry the leader's stated REASON per criterion into the next round's
       // prompt, so a verdict can be defended or explicitly revised rather than
       // silently re-rolled. C2b: also carries forward an omitted criterion's own
       // prior evidence text (rather than resetting to "") for the same reason.
       if (hasPinned) {
-        lastCriteriaEvidence = alignCriteriaEvidence(
+        state.lastCriteriaEvidence = alignCriteriaEvidence(
           spec.successCriteria,
           evaluation.criteriaStatus,
-          lastCriteriaEvidence.length > 0 ? lastCriteriaEvidence : undefined,
+          state.lastCriteriaEvidence.length > 0 ? state.lastCriteriaEvidence : undefined,
         );
       }
       // Count of pinned criteria still open this round AND still movable by more
@@ -1626,7 +1547,7 @@ export async function* runDebate(
           criteriaStatus: evaluation.criteriaStatus,
           roster: stanceRoster,
         });
-        lastStanceRows = stanceRows;
+        state.lastStanceRows = stanceRows;
         yield {
           type: "council_meta" as const,
           councilMeta: { criteriaMet: aligned, stanceRows },
@@ -1646,16 +1567,16 @@ export async function* runDebate(
         // produced it (B1 + B2), and is instructed that reversing MET requires
         // naming what un-did it. Regression stays possible; it just has to be
         // argued.
-        lastCriteriaMet = aligned;
+        state.lastCriteriaMet = aligned;
         // B4: track progress against the PINNED criteria. A round that meets a new
         // criterion resets the stuck counter; a round that meets nothing new
         // increments it. Auto-remedy reads these to decide extend-vs-give-up.
         const pinnedMetNow = aligned.filter(Boolean).length;
-        if (pinnedMetNow > bestCriteriaMetCount) {
-          bestCriteriaMetCount = pinnedMetNow;
-          roundsSinceProgress = 0;
+        if (pinnedMetNow > state.bestCriteriaMetCount) {
+          state.bestCriteriaMetCount = pinnedMetNow;
+          state.roundsSinceProgress = 0;
         } else {
-          roundsSinceProgress++;
+          state.roundsSinceProgress++;
         }
       }
       yield phaseDone({
@@ -1708,13 +1629,13 @@ export async function* runDebate(
         // Receipt inputs, frozen at grading time. `prevRoundMet` is captured
         // BEFORE `lastCriteriaMet` was overwritten above, so the delta reflects
         // what THIS round moved rather than the running total.
-        stanceRows: lastStanceRows.length > 0 ? lastStanceRows : undefined,
+        stanceRows: state.lastStanceRows.length > 0 ? state.lastStanceRows : undefined,
         prevCriteriaMet: prevRoundMet.length > 0 ? prevRoundMet : undefined,
         // C2b — which pinned criteria (by index) this round's evaluation did
         // NOT address, so their status above was carried rather than judged.
         carriedCriteria: carriedCriteria.length > 0 ? carriedCriteria : undefined,
       });
-      nextTopic = evaluation.nextRoundFocus;
+      state.nextTopic = evaluation.nextRoundFocus;
 
       if (evaluation.needsResearch && evaluation.researchQuery && !externalTopic && !budgetBlocks("mid_research")) {
         const midPhaseId = `phase:mid-research-${round}`;
@@ -1728,8 +1649,8 @@ export async function* runDebate(
           fallbackPool,
           llm,
         );
-        if (midWebTier === "none" && !researchWebWarned) {
-          researchWebWarned = true;
+        if (midWebTier === "none" && !state.researchWebWarned) {
+          state.researchWebWarned = true;
           yield {
             type: "content",
             content:
@@ -1816,30 +1737,30 @@ export async function* runDebate(
       // stops at the kind cap is a no-op in exactly the configuration that
       // produced the defect. See COVERAGE_EXTEND_ROUNDS for the bound's defence.
       let coverageExtendedThisRound = false;
-      const debateWouldEndNow = !evaluation.shouldContinue || round >= maxRounds;
+      const debateWouldEndNow = !evaluation.shouldContinue || round >= state.maxRounds;
       if (
         debateWouldEndNow &&
         hasPinned &&
-        !coverageExtensionUsed &&
+        !state.coverageExtensionUsed &&
         coverageExtensionEnabled() &&
-        maxRounds < absoluteMaxRounds()
+        state.maxRounds < absoluteMaxRounds()
       ) {
         // C2b fix — `lastRoundOwnDeferred`, not the carried `lastCriteriaDeferred`
         // (see its declaration above): this gate needs THIS round's own verdict.
-        const untouched = zeroEngagementCriteria(lastStanceRows, lastRoundOwnDeferred);
+        const untouched = zeroEngagementCriteria(state.lastStanceRows, state.lastRoundOwnDeferred);
         if (untouched.length > 0 && !budgetBlocks("coverage_extension")) {
-          coverageExtensionUsed = true;
+          state.coverageExtensionUsed = true;
           coverageExtendedThisRound = true;
-          const newMax = Math.min(absoluteMaxRounds(), Math.max(maxRounds, round) + COVERAGE_EXTEND_ROUNDS);
-          const granted = newMax - maxRounds;
-          maxRounds = newMax;
+          const newMax = Math.min(absoluteMaxRounds(), Math.max(state.maxRounds, round) + COVERAGE_EXTEND_ROUNDS);
+          const granted = newMax - state.maxRounds;
+          state.maxRounds = newMax;
           const names = untouched.map((i) => shortCriterion(spec.successCriteria[i], 56));
           const noun = names.length === 1 ? "criterion" : "criteria";
-          nextTopic = `No panelist has argued these yet — take them head-on: ${names.join("; ")}`;
+          state.nextTopic = `No panelist has argued these yet — take them head-on: ${names.join("; ")}`;
           yield {
             type: "content",
             content:
-              `\n> Leader extending debate by ${granted} round (now ${roundOfCeiling(maxRounds, absoluteMaxRounds())}) — ` +
+              `\n> Leader extending debate by ${granted} round (now ${roundOfCeiling(state.maxRounds, absoluteMaxRounds())}) — ` +
               `${names.length} pinned ${noun} had zero engagement from the whole panel: ${names.join("; ")}.\n`,
           };
           logger.info("orchestrator", "[council] coverage extension granted", {
@@ -1859,7 +1780,7 @@ export async function* runDebate(
         if (
           config.respondToQuestion &&
           leaderEscalationEnabled() &&
-          !escalated &&
+          !state.escalated &&
           hasPinned &&
           pinnedUnmet > 0 &&
           // Respect the leader's own verdict: if it declared every criterion met,
@@ -1876,7 +1797,7 @@ export async function* runDebate(
           const openList = spec.successCriteria
             .filter((_, i) => !aligned[i] && !alignedDeferred[i])
             .map((c) => shortCriterion(c, 56));
-          const outcome = yield* escalateStop(roundsSinceProgress >= 2, pinnedUnmet, openList);
+          const outcome = yield* escalateStop(state.roundsSinceProgress >= 2, pinnedUnmet, openList);
           if (outcome === "extend") {
             userExtendedThisRound = true;
             // Fall through — the loop runs the user-granted rounds. Skip the
@@ -1934,21 +1855,21 @@ export async function* runDebate(
       // ceiling AND the kind cap still apply (leader can't push an
       // implementation_plan cap of 3 to 4).
       const leaderAskedExtend = typeof evaluation.extendRounds === "number" && evaluation.extendRounds > 0;
-      const autoRemedy = leaderAutoRemedyEnabled() && autoRemedyWantsExtend(pinnedUnmet, roundsSinceProgress);
+      const autoRemedy = leaderAutoRemedyEnabled() && autoRemedyWantsExtend(pinnedUnmet, state.roundsSinceProgress);
       if (
         shouldGrantRoundExtension({
           round,
-          maxRounds,
+          maxRounds: state.maxRounds,
           effectiveCeiling,
           leaderAskedExtend,
           autoRemedy,
-          roundsSinceProgress,
+          roundsSinceProgress: state.roundsSinceProgress,
         }) &&
         !budgetBlocks("round_extension")
       ) {
         const requested = leaderAskedExtend ? Math.max(1, Math.floor(evaluation.extendRounds as number)) : 1;
-        const newMax = Math.min(effectiveCeiling, maxRounds + requested);
-        const grantedExtra = newMax - maxRounds;
+        const newMax = Math.min(effectiveCeiling, state.maxRounds + requested);
+        const grantedExtra = newMax - state.maxRounds;
         if (grantedExtra > 0) {
           const why = leaderAskedExtend
             ? "unresolved points remain"
@@ -1957,12 +1878,12 @@ export async function* runDebate(
             type: "content",
             content: `\n> Leader extending debate by ${grantedExtra} round${grantedExtra === 1 ? "" : "s"} (now ${roundOfCeiling(newMax, absoluteMaxRounds())}) — ${why}.\n`,
           };
-          maxRounds = newMax;
+          state.maxRounds = newMax;
           // Steer the extra round at the open criteria when auto-remedy fired and
           // the leader set no focus of its own.
-          if (autoRemedy && !leaderAskedExtend && !nextTopic) {
+          if (autoRemedy && !leaderAskedExtend && !state.nextTopic) {
             const openList = spec.successCriteria.filter((_, i) => !aligned[i]).map((c) => shortCriterion(c, 48));
-            nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
+            state.nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
           }
         }
       }
@@ -1974,21 +1895,21 @@ export async function* runDebate(
       // rescope let it exit naturally. `!escalated` already prevents a double-ask
       // if site 1 fired this round.
       if (
-        round === maxRounds &&
+        round === state.maxRounds &&
         config.respondToQuestion &&
         leaderEscalationEnabled() &&
-        !escalated &&
+        !state.escalated &&
         hasPinned &&
         !evaluation.allCriteriaMet &&
         escalationWanted({
           pinnedUnmet,
-          stuck: roundsSinceProgress >= 2,
-          atCeiling: maxRounds >= effectiveCeiling,
+          stuck: state.roundsSinceProgress >= 2,
+          atCeiling: state.maxRounds >= effectiveCeiling,
         }) &&
         (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))
       ) {
         const openList = spec.successCriteria.filter((_, i) => !aligned[i]).map((c) => shortCriterion(c, 56));
-        yield* escalateStop(roundsSinceProgress >= 2, pinnedUnmet, openList);
+        yield* escalateStop(state.roundsSinceProgress >= 2, pinnedUnmet, openList);
       }
     } else {
       yield phaseDone({
@@ -2004,7 +1925,7 @@ export async function* runDebate(
       // it, and a redundant reason line rendered the message twice on the card
       // (observed session dd34c59c63e9).
       yield roundRec("done", { leaderDecision: "eval-unavailable", directive: roundDirective });
-      nextTopic = undefined;
+      state.nextTopic = undefined;
 
       // F2 — final-round eval-unavailable must not silently drop an unmet
       // outcome. The eval failed to parse even after the cross-provider fallback
@@ -2016,15 +1937,15 @@ export async function* runDebate(
       // gives no progress signal, so the diagnostic frames the criteria as
       // needing evidence/rescope rather than "more debate".
       if (
-        round === maxRounds &&
+        round === state.maxRounds &&
         config.respondToQuestion &&
         leaderEscalationEnabled() &&
-        !escalated &&
+        !state.escalated &&
         spec.successCriteria.length > 0
       ) {
         const unmetIdx = spec.successCriteria
           .map((_, i) => i)
-          .filter((i) => lastCriteriaMet[i] !== true && lastCriteriaDeferred[i] !== true);
+          .filter((i) => state.lastCriteriaMet[i] !== true && state.lastCriteriaDeferred[i] !== true);
         if (unmetIdx.length > 0 && (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))) {
           const openList = unmetIdx.map((i) => shortCriterion(spec.successCriteria[i], 56));
           yield* escalateStop(true, unmetIdx.length, openList);
@@ -2033,7 +1954,7 @@ export async function* runDebate(
     }
 
     // Generate inter-round summary
-    if (round < maxRounds) {
+    if (round < state.maxRounds) {
       const sumPhaseId = `phase:summary-${round}`;
       const sumStart = Date.now();
       yield phaseStart({
@@ -2048,7 +1969,7 @@ export async function* runDebate(
         // provider when cost-aware. Fall back to the first participant's model otherwise
         // (matches the pre-cost-aware behavior).
         const summaryModel = pickCouncilTaskModel("round_summary", leaderModelId, costAware);
-        runningSummary = yield* tracedGenerate(llm, {
+        state.runningSummary = yield* tracedGenerate(llm, {
           phase: "summary",
           label: `Summarizing round ${round}`,
           modelId: costAware ? summaryModel : active[0].model,
@@ -2056,7 +1977,7 @@ export async function* runDebate(
           prompt,
           maxTokens: 512,
         });
-        const headline = runningSummary
+        const headline = state.runningSummary
           .split("\n")
           .filter((l) => l.trim())
           .slice(0, 1)
@@ -2093,17 +2014,17 @@ export async function* runDebate(
         config.checkpointDir,
         buildDebateCheckpoint({
           problemStatement: spec.problemStatement,
-          roundCount,
-          maxRounds,
+          roundCount: state.roundCount,
+          maxRounds: state.maxRounds,
           exchangeLogs,
-          runningSummary,
-          researchFindings,
+          runningSummary: state.runningSummary,
+          researchFindings: state.researchFindings,
           active,
           archive,
-          lastCriteriaMet,
-          bestCriteriaMetCount,
-          roundsSinceProgress,
-          nextTopic,
+          lastCriteriaMet: state.lastCriteriaMet,
+          bestCriteriaMetCount: state.bestCriteriaMetCount,
+          roundsSinceProgress: state.roundsSinceProgress,
+          nextTopic: state.nextTopic,
           savedAt: new Date().toISOString(),
         }),
       );
@@ -2119,27 +2040,28 @@ export async function* runDebate(
   // escalation) and chose to accept/rescope, the remedy reflects that decision
   // instead of a generic "re-run" shrug.
   if (leaderConductorEnabled() && spec.successCriteria.length > 0) {
-    const unmet = spec.successCriteria.filter((_, i) => !lastCriteriaMet[i]);
+    const unmet = spec.successCriteria.filter((_, i) => !state.lastCriteriaMet[i]);
     if (unmet.length > 0) {
-      const atCeiling = maxRounds >= effectiveCeiling;
-      const stuck = roundsSinceProgress >= 2;
+      const atCeiling = state.maxRounds >= effectiveCeiling;
+      const stuck = state.roundsSinceProgress >= 2;
       const remedy =
-        escalation?.action === "accept"
+        state.escalation?.action === "accept"
           ? "you accepted these as open — synthesis proceeds with them noted as unresolved."
-          : escalation?.action === "rescope"
+          : state.escalation?.action === "rescope"
             ? "you asked to narrow the scope — re-run the council on just these criteria with a tighter problem statement."
             : diagnoseUnmetRemedy({
                 stuck,
                 atCeiling,
                 effectiveCeiling,
-                roundsSinceProgress,
+                roundsSinceProgress: state.roundsSinceProgress,
                 // Only "exhausted" when the extra round was actually spent AND
                 // the criteria it targeted are still untouched. C2b fix —
                 // `lastRoundOwnDeferred`, not the carried `lastCriteriaDeferred`
                 // (see its declaration above): this gate needs the LAST round's
                 // own verdict, not whichever round first marked it deferred.
                 coverageExhausted:
-                  coverageExtensionUsed && zeroEngagementCriteria(lastStanceRows, lastRoundOwnDeferred).length > 0,
+                  state.coverageExtensionUsed &&
+                  zeroEngagementCriteria(state.lastStanceRows, state.lastRoundOwnDeferred).length > 0,
               });
       yield {
         type: "council_message" as const,
@@ -2177,12 +2099,13 @@ export async function* runDebate(
   }
 
   const fullExchangeText =
-    [...exchangeLogs.values()].flat().join("\n\n") + (groundingVerifyText ? `\n\n${groundingVerifyText}` : "");
+    [...exchangeLogs.values()].flat().join("\n\n") +
+    (state.groundingVerifyText ? `\n\n${state.groundingVerifyText}` : "");
   const cumulativeDensity = computeEvidenceDensity(fullExchangeText);
   // Prefer cumulative when it exceeds the leader's last-round measurement —
   // we don't want a converged final round (which has fewer fact-claims to
   // tag) to wipe out evidence work done earlier in the debate.
-  const finalEvidenceDensity = Math.max(cumulativeDensity, lastEvidenceDensity ?? 0);
+  const finalEvidenceDensity = Math.max(cumulativeDensity, state.lastEvidenceDensity ?? 0);
   // Count of claims participants explicitly TAGGED ([CONFIRMED]/[REFUTED]/
   // [UNVERIFIED]) across the whole debate. Lets the confidence badge tell
   // "measured 0% grounding" apart from "no tags emitted → not measurable"
@@ -2197,7 +2120,7 @@ export async function* runDebate(
   // none exists; if there were no discussion rounds (openings-only) or the
   // model call fails, fall back to a deterministic synthesis from the
   // participants' positions so the returned state is never emptily summarized.
-  if (!runningSummary.trim()) {
+  if (!state.runningSummary.trim()) {
     const exchangeTurns = [...exchangeLogs.values()].flat();
     if (exchangeTurns.length > 0) {
       const closeId = "phase:summary-final";
@@ -2207,12 +2130,12 @@ export async function* runDebate(
         const { system, prompt } = buildRoundSummaryPrompt(
           exchangeTurns.slice(-6).join("\n\n"),
           spec.problemStatement,
-          roundCount,
+          state.roundCount,
           debateLanguage,
           spec,
         );
         const summaryModel = pickCouncilTaskModel("round_summary", leaderModelId, costAware);
-        runningSummary = yield* tracedGenerate(llm, {
+        state.runningSummary = yield* tracedGenerate(llm, {
           phase: "summary",
           label: "Summarizing the debate",
           modelId: costAware ? summaryModel : active[0].model,
@@ -2237,8 +2160,8 @@ export async function* runDebate(
     }
     // Deterministic backstop: openings-only debates (no exchange turns) or a
     // failed/empty closing-summary call still yield a non-empty summary.
-    if (!runningSummary.trim()) {
-      runningSummary = resolveDebateSummary({ runningSummary, active, archive });
+    if (!state.runningSummary.trim()) {
+      state.runningSummary = resolveDebateSummary({ runningSummary: state.runningSummary, active, archive });
     }
   }
 
@@ -2256,26 +2179,26 @@ export async function* runDebate(
   return {
     spec,
     exchangeLogs,
-    runningSummary,
-    roundCount,
-    researchFindings,
+    runningSummary: state.runningSummary,
+    roundCount: state.roundCount,
+    researchFindings: state.researchFindings,
     active,
     archive,
     finalEvidenceDensity,
     finalTaggedClaims,
-    verifiedEvidence,
-    groundingVerify: groundingVerifyTrace,
+    verifiedEvidence: state.verifiedEvidence,
+    groundingVerify: state.groundingVerifyTrace,
     ...(budgetStop ? { budgetStop } : {}),
-    escalation,
+    escalation: state.escalation,
     // F1 — expose the last successful round's criteria alignment so the
     // post-debate card can frame an unmet outcome as provisional. Undefined when
     // no round eval ever produced a criteria status (card treats as all-unmet).
-    finalCriteriaMet: lastCriteriaMet.length > 0 ? lastCriteriaMet : undefined,
-    finalCriteriaDeferred: lastCriteriaDeferred.length > 0 ? lastCriteriaDeferred : undefined,
+    finalCriteriaMet: state.lastCriteriaMet.length > 0 ? state.lastCriteriaMet : undefined,
+    finalCriteriaDeferred: state.lastCriteriaDeferred.length > 0 ? state.lastCriteriaDeferred : undefined,
     // S8 — run receipt inputs. The ledger is snapshotted (not the live object)
     // so a later mutation cannot rewrite what the card already reported.
     panelLedger: panelLedger.snapshot(),
     elapsedMs: Date.now() - debateStartedAt,
-    finalStanceRows: lastStanceRows.length > 0 ? lastStanceRows : undefined,
+    finalStanceRows: state.lastStanceRows.length > 0 ? state.lastStanceRows : undefined,
   };
 }
