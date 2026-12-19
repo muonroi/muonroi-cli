@@ -9,24 +9,21 @@
 
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { applyPilSuffix, getResponseToolSet } from "../pil/index.js";
-import { isContinuationPhrase } from "../pil/layer1-intent.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
 import { resolveModelRuntime } from "../providers/runtime.js";
 import { routerStore } from "../router/store.js";
 import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
-import { getLastApprovedPlan } from "../storage/index.js";
 import type { StreamChunk } from "../types/index";
-import { logger } from "../utils/logger.js";
 import { loadValidSubAgents } from "../utils/settings";
 import type { ProcessMessageObserver } from "./agent-options";
 import { runPreStreamHooks } from "./pre-stream-hooks.js";
 import { prepareTurnContext } from "./preprocessor.js";
 import { applyModelConstraints, applyRateLimitRule, buildSystemPromptParts } from "./prompts";
-import { refreshRecallNag, refreshSessionGuidance } from "./session-guidance.js";
 import { executeToolEngine } from "./tool-engine.js";
 import type { MessageProcessorDeps } from "./tool-engine-deps.js";
 import { armAbortVeto, claimTurnAbortScope, releaseTurnAbortScope } from "./turn-abort-scope.js";
 import { applyTurnIntent, beginTurnBoundary, reportDedupReserves } from "./turn-boundary.js";
+import { carryOverPlanContext, refreshTurnSessionNotes } from "./turn-context-notes.js";
 import { decideTurnStepRouting, routeTurnModel } from "./turn-model-routing.js";
 import { derivePilTurnValues, syncFlowWorkflow } from "./turn-pil-context.js";
 import type { PrepEnv, TurnEnv } from "./turn-prep-env.js";
@@ -135,53 +132,7 @@ export class MessageProcessor {
 
       const userWriteAheadSeq = commitUserMessage(deps, userModelMessage, userEnrichedMessage, options);
 
-      // Inject accumulated EE session guidance as a system message so the model
-      // is informed of past warnings before making tool decisions this turn.
-      // Keep one current snapshot, including after resume or compaction.
-      let guidanceContent: string | undefined;
-      if (deps.sessionEEGuidance.size > 0) {
-        const lines = Array.from(deps.sessionEEGuidance.entries()).map(([, g]) => {
-          const pct = Math.round(g.confidence * 100);
-          return `- [${g.toolName}] ${g.message} (Why: ${g.why}) [${pct}%]`;
-        });
-        guidanceContent = `[EE Session Guidance — avoid these patterns when using tools]\n${lines.join("\n")}`;
-      }
-      refreshSessionGuidance(deps.conversation, guidanceContent);
-
-      // Fix 3: inject pending recall-feedback nudge as a system message the
-      // model can actually see. Previously recall reminders were yield-content
-      // (UI-only) — the model never read them. Inject at turn start so the
-      // agent can batch-rate hints at the beginning of its next response,
-      // before diving into the user's new task. Keep one current snapshot.
-      let recallContent: string | undefined;
-      try {
-        const { sessionRecallLedger, isRecallLedgerEnabled, isRecallNagSuppressed } = await import(
-          "../ee/recall-ledger.js"
-        );
-        // Suppressed when the caller declared this turn MACHINE-READ (see
-        // recall-ledger.ts). The nag would otherwise instruct a sub-agent whose
-        // only job is to emit a verdict marker to go do EE bookkeeping first.
-        if (isRecallLedgerEnabled() && !isRecallNagSuppressed()) {
-          const pending = sessionRecallLedger.takeReminderIds(deps.session?.id ?? null, 10);
-          if (pending.length > 0) {
-            const hintLines = pending.map(
-              (p) =>
-                `  - ee_feedback(id="${p.id}", collection="${p.collection ?? "?"}", verdict=followed|ignored|noise)`,
-            );
-            recallContent =
-              `↳ ${pending.length} earlier EE hint(s) still unrated. Rate the one(s) you actually ` +
-              `acted on so the brain keeps what helped — this does NOT block the task; batch the ` +
-              `ee_feedback call(s) alongside your work, don't stall the user's request on it.\n` +
-              `Verdict: followed (you used it) | ignored (topical, didn't apply) | noise (wrong — needs reason).\n` +
-              `${hintLines.join("\n")}\n` +
-              `Rate once and move on — a hint you can't judge yet, leave for later; re-rating the same ` +
-              `id does not help. If the brain is unreachable the verdict is queued, so never retry-loop on it.`;
-          }
-        }
-      } catch (err) {
-        logger.file("debug", "orchestrator", "Recall feedback reminder unavailable", { error: String(err) });
-      }
-      refreshRecallNag(deps.conversation, recallContent);
+      await refreshTurnSessionNotes(deps);
 
       const provider = turnProvider;
       const subagents = loadValidSubAgents();
@@ -264,15 +215,7 @@ export class MessageProcessor {
         routingMode,
       );
 
-      // Phase 5 continuation fix: do not clear planContext on bare "tiếp tục"/"continue".
-      // Re-hydrate from persisted approved plan if needed (cross-process or after abort).
-      const _isCont = isContinuationPhrase(userMessage);
-      if (!_isCont) {
-        deps.setPlanContext(null);
-      } else if (!deps.getPlanContext()) {
-        const _p = getLastApprovedPlan(deps.session?.id ?? "");
-        if (_p) deps.setPlanContext(_p);
-      }
+      carryOverPlanContext(deps, userMessage);
       const attemptedOverflowRecovery = false;
       // Stream-retry state: track how many transient retries have been attempted
       // for the current turn. Reset to 0 on each new user turn (we're in processMessage).
