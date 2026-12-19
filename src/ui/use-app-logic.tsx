@@ -24,7 +24,7 @@ import * as path from "node:path";
 import type { AgentModeRuntime } from "@muonroi/agent-harness-opentui";
 import { useAgentInputBridge } from "@muonroi/agent-harness-opentui";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
-import { decodePasteBytes, type PasteEvent, parseKeypress } from "@opentui/core";
+import { type PasteEvent, parseKeypress } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { approvalOpenEvent } from "./approval-card-events.js";
 import { useLiveState } from "./live-state.js";
@@ -33,7 +33,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { deliberateCompact } from "../flow/compaction/index.js";
 import type { CompactProgress } from "../flow/compaction/progress.js";
-import { writeScaffoldCheckpoint } from "../flow/scaffold-checkpoint.js";
 import { setActiveEeYield } from "../index.js";
 import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { MissingKeyServer } from "../mcp/key-requirements";
@@ -60,8 +59,6 @@ import { saveProviderCredentials, workspaceIdError } from "../providers/credenti
 import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
-import { buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
-import { initNewProject } from "../scaffold/init-new.js";
 import { statusBarStore, wireStatusBar } from "../state/status-bar-store.js";
 import { appendCompaction, getNextMessageSequence, logUIInteraction } from "../storage/index.js";
 import type { StoredSchedule } from "../tools/schedule";
@@ -84,7 +81,6 @@ import type {
   ToolResult,
 } from "../types/index";
 import { MODES } from "../types/index";
-import { processAtMentions } from "../utils/at-mentions.js";
 import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
 import {
@@ -124,6 +120,9 @@ import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/upda
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildSubagentBrowseRows } from "./agents-modal";
 import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
+import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.js";
+import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
+import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaffold.js";
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
@@ -161,7 +160,7 @@ import { buildScheduleBrowseRows } from "./schedule-modal";
 import { filterSlashMenuItems, SLASH_MENU_ITEMS, type SlashMenuItem } from "./slash/menu-items.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
-import { getFileMentionToken, getPasteBlockToken } from "./utils/composer-tokens.js";
+import { getFileMentionToken } from "./utils/composer-tokens.js";
 import { sanitizeSecretInput } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
@@ -218,9 +217,6 @@ import {
   formatScheduleDetails,
   isCouncilStartPatch,
 } from "./utils/format.js";
-// S5 — council steering channel. This file is @ts-nocheck, so a missing import
-// here fails at RUNTIME, not at build: keep it explicit and beside the others.
-import { getActiveCouncilRun, pushCouncilSteer } from "../state/council-steer.js";
 import { isEscapeKey } from "./utils/modal.js";
 import type { NeedsKeyCardMode } from "./modals/mcp-needs-key-card.js";
 import {
@@ -251,7 +247,6 @@ import { streamSmoothEnabled } from "./streaming/stream-engine.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 import { createContextStatsReader } from "./utils/context-stats.js";
 import { sanitizeContent } from "./utils/text.js";
-import { buildAskcardAnswerEntry } from "./askcard-transcript.js";
 import { SPRINT_FAILED_RECOVERY_OPTIONS } from "./sprint-failed-halt.js";
 
 const DEFAULT_MODEL = getCurrentModel();
@@ -4629,126 +4624,14 @@ export function useAppLogic(props: AppLogicProps) {
   // errorRetryable=true + replayInputs so R-retry can re-run with no debate.
   const runScaffoldAttempt = useCallback(
     async (replayInputs: NonNullable<InitNewFormState["replayInputs"]>) => {
-      const sessionId = agent.getSessionId() ?? undefined;
-      const runId = sessionId ?? `manual-${Date.now()}`;
-      const cwd = process.cwd();
-      setInitNewForm((s) =>
-        s
-          ? {
-              ...s,
-              step: "running",
-              progressMessage: "dotnet new — scaffolding template…",
-              replayInputs,
-              checkpointRunId: runId,
-              errorRetryable: false,
-              resultMessage: null,
-            }
-          : s,
-      );
-      logUIInteraction(sessionId, {
-        subtype: "init_new_submitted",
-        data: {
-          projectName: replayInputs.projectName,
-          feStack: replayInputs.feStack,
-          bbTemplate: replayInputs.bbTemplate?.shortName ?? replayInputs.bbTemplate?.nugetId ?? null,
-          packageCount: replayInputs.eePackages?.length ?? 0,
-        },
-      });
-      await writeScaffoldCheckpoint(cwd, runId, {
-        status: "submitted",
-        inputs: replayInputs,
-        originalPrompt: originalIdealPromptRef.current ?? null,
-      }).catch(() => {});
-
-      try {
-        const result = await initNewProject({
-          projectName: replayInputs.projectName,
-          feStack: replayInputs.feStack,
-          bbTemplate: replayInputs.bbTemplate,
-          eePackages: replayInputs.eePackages,
-          commercial: replayInputs.commercial,
-          onPackageProgress: (info) => {
-            const verb = info.status === "start" ? "Adding" : info.status === "ok" ? "Added" : "Failed";
-            setInitNewForm((s) =>
-              s ? { ...s, progressMessage: `[${info.index}/${info.total}] ${verb} package ${info.pkgId}…` } : s,
-            );
-          },
-        });
-        logUIInteraction(sessionId, {
-          subtype: "init_new_result",
-          data: {
-            outcome: "done",
-            message: `Created: ${result.projectDir}`,
-            usedDotnetTemplate: result.usedDotnetTemplate,
-          },
-        });
-        await writeScaffoldCheckpoint(cwd, runId, {
-          status: "done",
-          inputs: replayInputs,
-          projectDir: result.projectDir,
-          originalPrompt: originalIdealPromptRef.current ?? null,
-        }).catch(() => {});
-
-        const templateName = replayInputs.bbTemplate?.nugetId ?? null;
-        const originalPrompt = originalIdealPromptRef.current;
-        setInitNewForm((s) =>
-          s
-            ? {
-                ...s,
-                step: "done",
-                resultMessage: originalPrompt
-                  ? `Created: ${result.projectDir}`
-                  : `Created: ${result.projectDir}\n(project scaffolded — start a new prompt to continue)`,
-                scaffoldedTemplate: templateName ?? undefined,
-                scaffoldedCoverage: result.usedDotnetTemplate ? "full" : "partial",
-              }
-            : s,
-        );
-        if (originalPrompt) {
-          setTimeout(() => {
-            try {
-              agent.setCwd(result.projectDir);
-            } catch (_) {}
-            const tplLabel = templateName ?? "bb-template";
-            const continuationPrompt = buildIdealContinuationPrompt({
-              originalPrompt,
-              projectDir: result.projectDir,
-              templateName: tplLabel,
-            });
-            logUIInteraction(sessionId, {
-              subtype: "init_new_resume",
-              data: { projectDir: result.projectDir, templateName: tplLabel, originalPrompt },
-            });
-            originalIdealPromptRef.current = null;
-            setInitNewForm(null);
-            void processMessageRef.current(continuationPrompt, "(resuming /ideal in scaffolded project)");
-          }, 500);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logUIInteraction(sessionId, {
-          subtype: "init_new_result",
-          data: { outcome: "error", message: msg },
-        });
-        await writeScaffoldCheckpoint(cwd, runId, {
-          status: "error",
-          inputs: replayInputs,
-          errorMessage: msg,
-          originalPrompt: originalIdealPromptRef.current ?? null,
-        }).catch(() => {});
-        setInitNewForm((s) =>
-          s
-            ? {
-                ...s,
-                step: "error",
-                resultMessage: msg,
-                errorRetryable: true,
-                replayInputs,
-                checkpointRunId: runId,
-              }
-            : s,
-        );
-      }
+      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
+      const ctx: ScaffoldCtx = {
+        agent,
+        originalIdealPromptRef,
+        processMessageRef,
+        setInitNewForm,
+      };
+      await runScaffoldAttemptFlow(replayInputs, ctx);
     },
     [agent, setInitNewForm],
   );
@@ -5552,220 +5435,59 @@ export function useAppLogic(props: AppLogicProps) {
 
   const handlePaste = useCallback(
     (event: PasteEvent) => {
-      // A credential prompt steals paste so the secret lands in the right
-      // field instead of the composer. API keys are single-line, so without
-      // this they hit the `lineCount < 2` early-return below and vanish.
-      if (apiKeyPrompt) {
-        event.preventDefault();
-        const pasted = sanitizeSecretInput(decodePasteBytes(event.bytes));
-        if (pasted)
-          setApiKeyPrompt((s) =>
-            s && s.step !== "scope" && !s.saving ? { ...s, value: s.value + pasted, error: null } : s,
-          );
-        return;
-      }
-
-      // A modal card input (MCP needs-key / EE connect / API-key modal) owns
-      // paste while open. The composer's onPaste still fires here if a prior
-      // mouse click left the composer focused, so route the sanitized secret to
-      // the modal input by ref (focus-independent) instead of the chat box.
-      const modalInput = getActiveModalInput();
-      if (modalInput) {
-        event.preventDefault();
-        const pasted = sanitizeSecretInput(decodePasteBytes(event.bytes));
-        if (pasted) modalInput.insertText(pasted);
-        return;
-      }
-
-      const text = decodePasteBytes(event.bytes);
-      const trimmed = text.trim();
-      const imageExts = /\.(png|jpe?g|gif|webp|svg|bmp|ico|tiff?)$/i;
-      if (imageExts.test(trimmed) && !trimmed.includes("\n")) {
-        event.preventDefault();
-        const id = ++pasteCounterRef.current;
-        const block = { id, content: trimmed, lines: 1, isImage: true } satisfies PasteBlock;
-        replacePasteBlocks([...pasteBlocksRef.current, block]);
-        inputRef.current?.insertText(getPasteBlockToken(block));
-        return;
-      }
-      const lineCount = text.split("\n").length;
-      if (lineCount < 2) return;
-      event.preventDefault();
-      const id = ++pasteCounterRef.current;
-      const block = { id, content: text, lines: lineCount } satisfies PasteBlock;
-      replacePasteBlocks([...pasteBlocksRef.current, block]);
-      inputRef.current?.insertText(getPasteBlockToken(block));
+      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
+      const ctx: PasteCtx = {
+        apiKeyPrompt,
+        getActiveModalInput,
+        inputRef,
+        pasteBlocksRef,
+        pasteCounterRef,
+        replacePasteBlocks,
+        setApiKeyPrompt,
+      };
+      handleComposerPaste(event, ctx);
     },
     [apiKeyPrompt, replacePasteBlocks, getActiveModalInput],
   );
 
   const handleSubmit = useCallback(() => {
-    const raw = inputRef.current?.plainText || "";
-    if (raw.trim()) {
-      const hist = inputHistoryRef.current;
-      const last = hist[hist.length - 1];
-      if (raw !== last) hist.push(raw);
-      // Keep history bounded — 200 most recent entries is plenty for one session.
-      if (hist.length > 200) hist.splice(0, hist.length - 200);
-    }
-    historyIndexRef.current = -1;
-    historyDraftRef.current = "";
-    if (!raw.trim() && pasteBlocksRef.current.length === 0) {
-      if (queuedMessagesRef.current.length > 0 && isProcessingRef.current) {
-        interruptedRunIdRef.current = activeRunIdRef.current;
-        const activeAgent = activeTurnRef.current?.agent ?? agent;
-        activeTurnRef.current = null;
-        clearLiveTurnUi();
-        activeAgent.abort();
-      }
-      return;
-    }
-    // No provider configured yet: open the picker so the user can sign in
-    // (OAuth) or add a key. Keep the composer text so the same message can be
-    // resent as soon as a provider is connected.
-    if (!hasApiKeyRef.current) {
-      setShowModelPicker(true);
-      setModelPickerIndex(0);
-      return;
-    }
-    inputRef.current?.clear();
-    let message = raw;
-    const blocks = [...pasteBlocksRef.current];
-    replacePasteBlocks([]);
-
-    const imageBlocks = blocks.filter((b) => b.isImage);
-    const textBlocks = blocks.filter((b) => !b.isImage);
-    for (const block of textBlocks) {
-      message = message.replace(getPasteBlockToken(block), block.content);
-    }
-
-    // Load images into base64 for multimodal messages
-    const images: Array<{ path: string; mediaType: string; base64: string }> = [];
-    for (const block of imageBlocks) {
-      // Clipboard image (Alt+V): already has base64 data
-      if (block.clipboardBase64) {
-        message = message.replace(getPasteBlockToken(block), "[clipboard image]");
-        images.push({
-          path: "clipboard",
-          mediaType: block.clipboardMediaType ?? "image/png",
-          base64: block.clipboardBase64,
-        });
-        continue;
-      }
-      // File path image: read from disk
-      const filePath = block.content.trim();
-      message = message.replace(getPasteBlockToken(block), `[image: ${filePath}]`);
-      try {
-        const fs = require("node:fs");
-        const path = require("node:path");
-        const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(agent.getCwd(), filePath);
-        const buf = fs.readFileSync(resolved);
-        const ext = path.extname(resolved).toLowerCase().replace(".", "");
-        const mimeMap: Record<string, string> = {
-          png: "image/png",
-          jpg: "image/jpeg",
-          jpeg: "image/jpeg",
-          gif: "image/gif",
-          webp: "image/webp",
-          svg: "image/svg+xml",
-          bmp: "image/bmp",
-          ico: "image/x-icon",
-          tif: "image/tiff",
-          tiff: "image/tiff",
-        };
-        images.push({ path: resolved, mediaType: mimeMap[ext] ?? "image/png", base64: buf.toString("base64") });
-      } catch {
-        // File unreadable — keep path as text fallback
-      }
-    }
-
-    const displayText = raw.trim();
-    const fileBlocks = [...fileMentionBlocksRef.current];
-    fileMentionBlocksRef.current = [];
-    for (const block of fileBlocks) {
-      message = message.replace(getFileMentionToken(block), `@${block.path}`);
-    }
-    if (!message.trim()) return;
-    // Council question response — route answer back to council generator.
-    // The card now owns keyboard input; this branch survives only for the
-    // legacy code path where the user typed an answer in the main prompt
-    // before the card was wired up.
-    if (pendingCouncilQuestion) {
-      const qid = pendingCouncilQuestion.questionId;
-      setPendingCouncilQuestionSync(null);
-      setCouncilCardStateSync(null);
-      const freetextResult = agent.respondToCouncilQuestion(qid, message.trim(), pendingCouncilQuestion.question);
-      if (freetextResult?.stale) {
-        // Same race as the card-driven answer path: the question was already
-        // withdrawn before this legacy free-text answer reached the backend.
-        // Never apply it silently — tell the user and record it distinctly.
-        pushToast("warn", "This question was already withdrawn — your answer was not applied.");
-        logUIInteraction(agent.getSessionId() ?? undefined, {
-          subtype: "askcard_answered_stale",
-          data: {
-            questionId: qid,
-            answerKind: "freetext",
-            answerText: message.trim(),
-            reason: freetextResult.staleReason,
-          },
-        });
-        return;
-      }
-      // U1 — same paired question+answer record as the card-driven answer
-      // path above (this is the legacy fallback where the user typed the
-      // answer into the main composer instead of the card).
-      setMessages((prev) => [
-        ...prev,
-        buildAskcardAnswerEntry(pendingCouncilQuestion, { kind: "freetext", text: message.trim() }, {}),
-      ]);
-      return;
-    }
-    // S5 — steer mode (ctrl+s). While a debate is live, what the user types goes
-    // to the leader's NEXT round directive instead of the message queue. Checked
-    // before handleCommand so a steering instruction that happens to start with
-    // "/" is not eaten as a slash command.
-    if (councilSteerModeRef.current) {
-      const target = getActiveCouncilRun();
-      const queued = pushCouncilSteer(target, message.trim());
-      setCouncilSteerMode(false);
-      setMessages((prev) => [
-        ...prev,
-        buildAssistantEntry(
-          queued
-            ? `→ Steering queued for the council: "${message.trim()}"\n   It applies at the next round boundary — the turn in flight is never cut short.`
-            : // Say WHY nothing happened. A steer that silently evaporates is the
-              // worst outcome: the user believes the debate changed direction.
-              "Steering not queued — no debate is currently accepting instructions.",
-        ),
-      ]);
-      setTimeout(scrollToBottom, 10);
-      return;
-    }
-    if (handleCommand(message)) {
-      setShowSlashMenuSync(false);
-      setSlashSearchQuery("");
-      return;
-    }
-    const { enhancedMessage } = processAtMentions(message.trim(), agent.getCwd());
-    if (isProcessingRef.current) {
-      queuedMessagesRef.current.push({ text: enhancedMessage, displayText });
-      setQueuedMessages(queuedMessagesRef.current.map((msg) => msg.displayText));
-      setTimeout(scrollToBottom, 10);
-      return;
-    }
-    // Sync the displayed model (from status bar / router upgrade) to the agent
-    // so the next turn starts from the correct base model. This covers both
-    // routing upgrades (e.g. flash→pro) and downgrades (e.g. pro→flash).
-    const displayedModel = modelRef.current;
-    if (displayedModel && displayedModel !== agent.getModel()) {
-      agent.setModel(displayedModel);
-      setModel(agent.getModel());
-      statusBarStore.setState({ model: agent.getModel() });
-    }
-    // Submitting a fresh prompt is an explicit "engage the live tail" action —
-    // re-pin even if the user had scrolled up to read history (scroll-lock).
-    scrollToBottomForced();
-    processMessage(enhancedMessage, displayText, images.length > 0 ? images : undefined);
+    // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
+    const ctx: SubmitCtx = {
+      activeRunIdRef,
+      activeTurnRef,
+      agent,
+      clearLiveTurnUi,
+      councilSteerModeRef,
+      fileMentionBlocksRef,
+      handleCommand,
+      hasApiKeyRef,
+      historyDraftRef,
+      historyIndexRef,
+      inputHistoryRef,
+      inputRef,
+      interruptedRunIdRef,
+      isProcessingRef,
+      modelRef,
+      pasteBlocksRef,
+      pendingCouncilQuestion,
+      processMessage,
+      pushToast,
+      queuedMessagesRef,
+      replacePasteBlocks,
+      scrollToBottom,
+      scrollToBottomForced,
+      setCouncilCardStateSync,
+      setCouncilSteerMode,
+      setMessages,
+      setModel,
+      setModelPickerIndex,
+      setPendingCouncilQuestionSync,
+      setQueuedMessages,
+      setShowModelPicker,
+      setShowSlashMenuSync,
+      setSlashSearchQuery,
+    };
+    submitComposer(ctx);
   }, [
     agent,
     clearLiveTurnUi,
