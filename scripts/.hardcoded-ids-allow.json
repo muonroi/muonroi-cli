@@ -26,7 +26,7 @@
   "src/orchestrator/tool-engine-request.ts": {
     "anthropic": 1
   },
-  "src/product-loop/index.ts": {
+  "src/product-loop/role-assignments.ts": {
     "xai": 1
   },
   "src/providers/adapter.ts": {

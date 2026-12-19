@@ -53,7 +53,7 @@ vi.mock("../../models/registry.js", () => ({
 }));
 vi.mock("../../ee/bridge.js", () => ({ routeModel: async () => null }));
 
-import { resolveRoleAssignments } from "../index.js";
+import { resolveRoleAssignments } from "../role-assignments.js";
 
 beforeEach(() => {
   disabled.clear();

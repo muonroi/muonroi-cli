@@ -31,7 +31,7 @@ vi.mock("../../providers/keychain.js", () => ({
 vi.mock("../../ee/bridge.js", () => ({ routeModel: async () => null }));
 
 import { canServeTextRequests, loadCatalog, MODELS } from "../../models/registry.js";
-import { resolveRoleAssignments } from "../index.js";
+import { resolveRoleAssignments } from "../role-assignments.js";
 
 /** The provider whose catalog mixes text and non-text rows — found by shape. */
 function findMixedProvider(): string {
