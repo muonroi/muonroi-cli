@@ -26,7 +26,7 @@ import {
   withImplIdleWatchdog,
 } from "./sprint-impl-stage.js";
 import { buildTaskChecklistBlock } from "./sprint-plan-artifact.js";
-import { detectExistingPlanTargets } from "./sprint-plan-support.js";
+import { computeMissingPlanTargets, detectExistingPlanTargets, getImplRecheckEnabled } from "./sprint-plan-support.js";
 import { emitSprintStage, type SprintEnv, type SprintState } from "./sprint-state.js";
 
 /**
@@ -268,5 +268,94 @@ export async function* runImplementStage(
       ...(implTimeoutCause ? { timeoutCause: implTimeoutCause } : {}),
     });
     throw implTimeoutCause ? new IsolatedImplTimeoutError(implError, implTimeoutCause) : new Error(implError);
+  }
+}
+
+/**
+ * Step 4b: one focused follow-up turn when plan-named target files are still missing
+ * on disk after Step 4. Never fails the sprint — verify remains the gate.
+ */
+export async function* runCompletenessRecheck(
+  env: SprintEnv,
+  planSynthesis: string,
+): AsyncGenerator<StreamChunk, void, unknown> {
+  const { sprintN, ctx, cwd } = env;
+  // ── Step 4b: 4A completeness re-check ─────────────────────────────────────
+  // The impl turn can "finish" (finishReason stop) with plan action items
+  // unaddressed — narrated but not applied. Rather than an unconditional
+  // (2-3x cost) reviewer pass, spend ONE focused follow-up turn ONLY when
+  // plan-named target files are provably still missing on disk. No missing
+  // targets ⇒ no extra turn (the resume/migration case where the targets already
+  // exist is a no-op). A re-check failure never fails the sprint — the primary
+  // impl already succeeded and verify/tests are the real gate.
+  if (ctx.processMessageFn && getImplRecheckEnabled() && planSynthesis.trim()) {
+    const missing = await computeMissingPlanTargets(planSynthesis, cwd);
+    if (missing.length > 0) {
+      idealTrace("sprint.implementation.recheck", { runId: ctx.runId, sprintN, missing: missing.length });
+      const recheckPhaseId = `sprint-${sprintN}-impl-recheck`;
+      const recheckStartedAt = Date.now();
+      yield phaseStart({
+        phaseId: recheckPhaseId,
+        kind: "sprint_stage",
+        label: `Sprint ${sprintN} — Completeness re-check`,
+        detail: `${missing.length} plan target(s) still missing — finishing`,
+        startedAt: recheckStartedAt,
+      });
+      const recheckPrompt =
+        "The sprint plan named these target files but they DO NOT exist on disk yet — the sprint is NOT " +
+        "finished. Create/complete each one NOW using your file-edit tools. Do NOT explain or re-plan; " +
+        "make the edits.\n" +
+        missing.map((f) => `- ${f}`).join("\n") +
+        "\n";
+      let recheckErr: string | null = null;
+      try {
+        const recheckGen = ctx.processMessageFn(recheckPrompt);
+        // Measured, run mtwnfp8p3869: this turn was forked into a sub-session and
+        // killed by the turn watchdog at 08:41:14; its `error` then `done` were
+        // forwarded verbatim and the `done` ended the whole /ideal run. Strip the
+        // terminator, keep the error visible, and close this stage as FAILED
+        // rather than `done` — it did not finish. Still not a sprint failure (see
+        // the Step 4b note above): verify remains the gate.
+        const recheckTurn = yield* forwardNestedTurn(withImplIdleWatchdog(recheckGen, getImplIdleTimeoutMs(), sprintN));
+        if (recheckTurn.failure) {
+          recheckErr = `completeness re-check turn ended in failure: ${recheckTurn.failure}`;
+          console.error(`[sprint-runner] ${recheckErr} (sprint ${sprintN}, run ${ctx.runId})`);
+        }
+      } catch (e) {
+        recheckErr = e instanceof Error ? e.message : String(e);
+        console.error(
+          `[sprint-runner] impl completeness re-check failed (sprint ${sprintN}, run ${ctx.runId}): ${recheckErr}`,
+        );
+      } finally {
+        if (recheckErr) {
+          yield phaseError({
+            phaseId: recheckPhaseId,
+            kind: "sprint_stage",
+            label: `Sprint ${sprintN} — Completeness re-check`,
+            startedAt: recheckStartedAt,
+            errorMessage: recheckErr,
+          });
+        } else {
+          yield phaseDone({
+            phaseId: recheckPhaseId,
+            kind: "sprint_stage",
+            label: `Sprint ${sprintN} — Completeness re-check`,
+            startedAt: recheckStartedAt,
+          });
+        }
+      }
+      const stillMissing = await computeMissingPlanTargets(planSynthesis, cwd);
+      idealTrace("sprint.implementation.recheck.after", {
+        runId: ctx.runId,
+        sprintN,
+        stillMissing: stillMissing.length,
+      });
+      if (stillMissing.length > 0) {
+        yield {
+          type: "content",
+          content: `\n> [completeness] ${stillMissing.length} plan target(s) still missing after re-check — deferring to verify.\n`,
+        };
+      }
+    }
   }
 }

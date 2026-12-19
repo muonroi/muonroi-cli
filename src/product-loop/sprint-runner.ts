@@ -24,7 +24,7 @@
 
 import * as path from "node:path";
 import { resolveLeaderModel } from "../council/leader.js";
-import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
+import { phaseDone, phaseStart } from "../council/phase-events.js";
 import { fireAndForgetWorkflowEvent } from "../ee/workflow-event.js";
 import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
 import {
@@ -49,11 +49,10 @@ import { buildContinueFeedback } from "./feedback-routing.js";
 import { idealTrace } from "./ideal-trace.js";
 import { applyItemDebateToPlanArtifact } from "./item-debate-apply.js";
 import { runItemDebate } from "./item-debate-runner.js";
-import { forwardNestedTurn } from "./nested-turn.js";
 import { deriveNextAction } from "./next-action.js";
 import { postSprintBoundary } from "./phase-tracker-bridge.js";
 import { runPlanAdherenceReview } from "./plan-adherence-review.js";
-import { runImplementStage } from "./sprint-step-implement.js";
+import { runCompletenessRecheck, runImplementStage } from "./sprint-step-implement.js";
 import { buildVerifyReportBody } from "./verify-report.js";
 
 // Re-exported so existing callers that import extractPlanTargetPaths from this
@@ -66,15 +65,12 @@ import { computeProgressSnapshot, renderSnapshotMarkdown } from "./progress-snap
 import { appendRoleMemory } from "./role-memory.js";
 import { readRunSpendUsd } from "./run-spend.js";
 import { describeVerdictFailure } from "./run-verdict.js";
-import { getImplIdleTimeoutMs, withImplIdleWatchdog } from "./sprint-impl-stage.js";
 import {
   applyTaskVerdictsToPlanArtifact,
   buildAdherenceRecord,
   buildDisabledAdherenceRecord,
   buildErrorAdherenceRecord,
   buildJudgeDiffSummary,
-  computeMissingPlanTargets,
-  getImplRecheckEnabled,
 } from "./sprint-plan-support.js";
 import type { SprintEnv } from "./sprint-state.js";
 import { createSprintState, emitSprintStage, type RunSprintArgs } from "./sprint-state.js";
@@ -211,84 +207,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
 
   yield* runImplementStage(env, state, planSynthesis, planQualityNote);
 
-  // ── Step 4b: 4A completeness re-check ─────────────────────────────────────
-  // The impl turn can "finish" (finishReason stop) with plan action items
-  // unaddressed — narrated but not applied. Rather than an unconditional
-  // (2-3x cost) reviewer pass, spend ONE focused follow-up turn ONLY when
-  // plan-named target files are provably still missing on disk. No missing
-  // targets ⇒ no extra turn (the resume/migration case where the targets already
-  // exist is a no-op). A re-check failure never fails the sprint — the primary
-  // impl already succeeded and verify/tests are the real gate.
-  if (ctx.processMessageFn && getImplRecheckEnabled() && planSynthesis.trim()) {
-    const missing = await computeMissingPlanTargets(planSynthesis, cwd);
-    if (missing.length > 0) {
-      idealTrace("sprint.implementation.recheck", { runId: ctx.runId, sprintN, missing: missing.length });
-      const recheckPhaseId = `sprint-${sprintN}-impl-recheck`;
-      const recheckStartedAt = Date.now();
-      yield phaseStart({
-        phaseId: recheckPhaseId,
-        kind: "sprint_stage",
-        label: `Sprint ${sprintN} — Completeness re-check`,
-        detail: `${missing.length} plan target(s) still missing — finishing`,
-        startedAt: recheckStartedAt,
-      });
-      const recheckPrompt =
-        "The sprint plan named these target files but they DO NOT exist on disk yet — the sprint is NOT " +
-        "finished. Create/complete each one NOW using your file-edit tools. Do NOT explain or re-plan; " +
-        "make the edits.\n" +
-        missing.map((f) => `- ${f}`).join("\n") +
-        "\n";
-      let recheckErr: string | null = null;
-      try {
-        const recheckGen = ctx.processMessageFn(recheckPrompt);
-        // Measured, run mtwnfp8p3869: this turn was forked into a sub-session and
-        // killed by the turn watchdog at 08:41:14; its `error` then `done` were
-        // forwarded verbatim and the `done` ended the whole /ideal run. Strip the
-        // terminator, keep the error visible, and close this stage as FAILED
-        // rather than `done` — it did not finish. Still not a sprint failure (see
-        // the Step 4b note above): verify remains the gate.
-        const recheckTurn = yield* forwardNestedTurn(withImplIdleWatchdog(recheckGen, getImplIdleTimeoutMs(), sprintN));
-        if (recheckTurn.failure) {
-          recheckErr = `completeness re-check turn ended in failure: ${recheckTurn.failure}`;
-          console.error(`[sprint-runner] ${recheckErr} (sprint ${sprintN}, run ${ctx.runId})`);
-        }
-      } catch (e) {
-        recheckErr = e instanceof Error ? e.message : String(e);
-        console.error(
-          `[sprint-runner] impl completeness re-check failed (sprint ${sprintN}, run ${ctx.runId}): ${recheckErr}`,
-        );
-      } finally {
-        if (recheckErr) {
-          yield phaseError({
-            phaseId: recheckPhaseId,
-            kind: "sprint_stage",
-            label: `Sprint ${sprintN} — Completeness re-check`,
-            startedAt: recheckStartedAt,
-            errorMessage: recheckErr,
-          });
-        } else {
-          yield phaseDone({
-            phaseId: recheckPhaseId,
-            kind: "sprint_stage",
-            label: `Sprint ${sprintN} — Completeness re-check`,
-            startedAt: recheckStartedAt,
-          });
-        }
-      }
-      const stillMissing = await computeMissingPlanTargets(planSynthesis, cwd);
-      idealTrace("sprint.implementation.recheck.after", {
-        runId: ctx.runId,
-        sprintN,
-        stillMissing: stillMissing.length,
-      });
-      if (stillMissing.length > 0) {
-        yield {
-          type: "content",
-          content: `\n> [completeness] ${stillMissing.length} plan target(s) still missing after re-check — deferring to verify.\n`,
-        };
-      }
-    }
-  }
+  yield* runCompletenessRecheck(env, planSynthesis);
 
   // ── Step 4c: Plan-adherence review gate (strong reviewer → cheap fixer) ────
   // A high-tier reviewer checks the diff against the approved plan; deviations are
