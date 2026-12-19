@@ -67,9 +67,8 @@ tool-engine.ts: statements 984/1471 (66.9%), branches 723/1318 (54.9%), lines 94
   stall rescue, stall error, error-part retry/surface, thrown transient, thrown overflow, thrown fatal).
 - [x] 2 test: consumer/post-drain goldens (spam cap, safety block, repetition abort, convene + guard,
   SAMR, pattern halt, DSML dead-end, debug trace, explicit step limit).
-- [ ] 3 move `stripDsmlMarkup` to a leaf module + re-export. **Skipped:** it deletes the definition
-  from message-processor.ts, which the parallel cleanup branch owns. Later modules that need it
-  (epilogue, thrown-error handler) should receive it through their context from TE instead.
+- [x] 3 move `stripDsmlMarkup` to a leaf module (dsml-markup.ts) + re-export from message-processor.
+  Done after the cleanup branch merged (develop b943fe16).
 - [x] 4 move hookFailed / postTurnCompactFailed / logTelemetryFailure / RESPONSE_TOOL_SPAM_CAP /
   hasPendingPlanReview → tool-engine-support.ts.
 - [x] 5 TurnState in place (tool-engine-state.ts; no moves).
@@ -84,37 +83,70 @@ tool-engine.ts: statements 984/1471 (66.9%), branches 723/1318 (54.9%), lines 94
   (`capturePromptBreakdown`) stays in TE: its closure reads `_topCallId` and `historyReplay`, both
   declared after it, so extracting it needs those declarations moved first. Specs:
   cache-turnstart-prefix, system-fold-prepare-chain.
-- [ ] 11 tools → tool-engine-tools.ts (pipeline call stays). Specs: model-owned-council-entry,
+- [x] 11 tools → tool-engine-tools.ts (pipeline call stays). Specs: model-owned-council-entry,
   select-raw-tool-set, tool-pipeline-arg-guard; harness flow-hard-gate, safe-mode-tool-approval.
-- [ ] 12 text/reasoning/tool-call handlers → tool-engine-stream-parts.ts.
-- [ ] 13 tool-result/tool-error/approval handlers.
-- [ ] 14 error-part + abort recovery → tool-engine-recovery.ts (PartOutcome.restart). Specs:
+- [x] 12 text/reasoning/tool-call handlers → tool-engine-stream-parts.ts.
+- [x] 13 tool-result/tool-error/approval handlers.
+- [x] 14 error-part + abort recovery → tool-engine-recovery.ts (PartOutcome.restart). Specs:
   rate-limit-error-part, conversation-alignment-proof, mcp-tool-result-payload.
-- [ ] 15 convene/SAMR/structured response → tool-engine-finalize.ts.
-- [ ] 16 F6/host checks/persist. Specs: empty-final-recovery, forced-finalize-markup-guard,
+- [x] 15 convene/SAMR/structured response → tool-engine-finalize.ts.
+- [x] 16 F6/host checks/persist. Specs: empty-final-recovery, forced-finalize-markup-guard,
   output-limit-main-stream.
-- [ ] 17 epilogue re-entry → tool-engine-epilogue.ts.
-- [ ] 18 thrown-error handler → handleAttemptError. Spec: harness error-states.
-- [ ] 19 attempt shell → tool-engine-attempt.ts (TE = loop + batchApi + finally).
-- [ ] 20 docs: this plan's final baselines/sizes.
+- [x] 17 epilogue re-entry → runAttemptEpilogue in tool-engine-finalize.ts (shares FinalizeContext).
+- [x] 18 thrown-error handler → handleAttemptError. Spec: harness error-states.
+- [x] 19 attempt shell → tool-engine-attempt.ts (TE = loop + batchApi + finally).
+- [x] 20 docs: this plan's final baselines/sizes.
 
 Line numbers are TE at b0d48e76 and shift after each move: re-locate by symbol name.
 
-## Status (end of session 2026-12-19)
+## Status (2026-12-19, second session: all tasks done)
 
-Done: tasks 1, 2, 4-10 (commits 26a68f39..ddbc9862 on `refactor/tool-engine-phase2`). Not started:
-11-19 (tools, stream consumer handlers, recovery, finalize, epilogue, thrown-error handler,
-attempt shell) — remaining session budget went to per-commit verification. Each later task can
-start from the state objects and the verified tools in this plan's process (checker-driven
-`x -> turn.x` rewrites, verbatim block moves with context destructuring, moved-line counts).
+Done: tasks 1-20 on `refactor/tool-engine-phase2`, rebased onto develop b943fe16 (the cleanup
+branch). Session 1: tasks 1, 2, 4-10. Session 2: task 3 (unblocked by the cleanup merge),
+11-19, a 14b commit that collapses the fullStream switch into `handleStreamPart`, and this update.
 
-Sizes now: tool-engine.ts 3999 lines (5224 at b0d48e76); new modules: -state 90, -support 70,
--watchdog 204, -stop-when 315, -prepare-step 724, -request 288.
+Shape now: `executeToolEngine` (tool-engine.ts) = args, TurnState, turn constants, the batchApi
+branch, `buildPipeline` (the pinned `buildTurnToolPipeline(rawToolSet, {` call), and
+`while (true) { if ((yield* runStreamAttempt(turn, attemptCx)).kind === "restart") continue; return; }`
+inside the outer try/finally. One attempt (tool-engine-attempt.ts): AttemptState, compaction,
+`assembleRawToolSet` + `wrapToolExecutions` (-tools), request assembly (-request), stopWhen,
+prepareStep, streamText, the for-await calling `handleStreamPart` (-stream-parts, with the
+error / abort handlers in -recovery), then `runPostDrainTransitions`, `finalizeResponse`,
+`runAttemptEpilogue` (-finalize), `handleAttemptError` (-recovery) in the catch, and the attempt
+finally. Outcomes: PartOutcome / DrainOutcome (next | restart | end), AttemptOutcome
+(done | restart); `restart` is always the old `continue streamAttempt` / `continue`.
 
-Baselines: silent-catch total unchanged (507; no silent catch moved, so no per-file update was
-needed); hardcoded-ids: the `"anthropic"` entry moved from tool-engine.ts to tool-engine-request.ts;
-biome on tool-engine.ts 32 -> 28 warnings (4 noExplicitAny moved with their code: 2 to
--prepare-step, 2 to -request), no new diagnostics.
+Deviations from the design, with reasons:
+- The `streamAttempt` label is gone: with one loop left in tool-engine.ts biome flags it
+  (noUselessLabel). Inside the attempt's for-await, `continue streamAttempt` became
+  `return { kind: "restart" }`, which still closes the provider stream iterator.
+- The epilogue lives in tool-engine-finalize.ts (`runAttemptEpilogue`), not a separate
+  -epilogue module: it reads the same FinalizeContext as the other post-drain phases.
+- AttemptOutcome has no `reason` field: no test or caller reads one (YAGNI).
+- Commit 13 dropped the `_pendingStructuredResponse = null / Len = -1` reset after the
+  StreamCallState literal (comment moved onto the AttemptState fields): with the writes out
+  of the function tsc narrowed the field to `null`; the object is fresh per attempt with
+  those exact values, so the reset was a no-op.
+- The prompt measurer (`capturePromptBreakdown`) moved with the attempt body unchanged
+  (still a closure over `_topCallId` / `historyReplay`).
+
+Sizes: tool-engine.ts 384 lines (5224 at b0d48e76). Modules: -attempt 847, -finalize 1246,
+-stream-parts 820, -recovery 769, -prepare-step 724, -tools 484, -stop-when 315, -request 288,
+-watchdog 204, -state 90, -support 70, dsml-markup 13.
+
+Baselines: silent-catch total 502 = develop (tool-engine.ts 22 -> 0; -finalize 10,
+-stream-parts 8, -recovery 3, -attempt 1; updated with `--update-baseline`, never `--force`);
+hardcoded-ids: the `"anthropic"` entry is on tool-engine-request.ts; biome: tool-engine.ts
+32 -> 23 (22 pre-existing unused imports + noUselessCatch), moved diagnostics travel with their
+code (-tools 3 noExplicitAny + 1 unused `MUTATION_TOOLS`, -stream-parts 1, -prepare-step 2,
+-request 2), every new module otherwise clean.
+
+Verification at HEAD: tsc 0; `bunx vitest run` 1237 files passed, 7 skipped / 11988 tests
+passed, 1 expected fail (MUONROI_TEST_WORKERS=2, 1152 s); `bun run test:bun` 15 pass;
+`bun run test:harness` (MUONROI_HARNESS_WORKERS=1) 100 files passed, 3 skipped /
+349 tests passed, 16 skipped, 3 todo. Every move commit: goldens (engine-golden-*) unchanged and green; full
+`src/orchestrator` (243 files / 2345 tests) at commits 11, 13, 14b, 16, 18, 19 (each run also
+covers the commit before it; the in-between commits ran the goldens plus their phase specs).
 
 Findings recorded by the goldens (not fixed here):
 - The engine's bash safety intercept never fires for real registry blocks: registry.ts
