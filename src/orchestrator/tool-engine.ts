@@ -54,18 +54,17 @@ import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
 import { getCachedAuthToken, getCachedServerBaseUrl } from "../ee/auth.js";
-import { routeFeedback, routeModel } from "../ee/bridge.js";
+import { routeModel } from "../ee/bridge.js";
 import { getMistakeDetector } from "../ee/mistake-detector.js";
 import { fireAndForgetPhaseOutcome } from "../ee/phase-outcome.js";
 import * as phaseTracker from "../ee/phase-tracker.js";
 import { buildScope as buildScopeForVeto } from "../ee/scope.js";
 import { fireTrajectoryEvent } from "../ee/session-trajectory.js";
 import { getTenantId as getTenantIdForVeto } from "../ee/tenant.js";
-import type { SessionStartHookInput, StopFailureHookInput, UserPromptSubmitHookInput } from "../hooks/types";
+import type { SessionStartHookInput, UserPromptSubmitHookInput } from "../hooks/types";
 import type { DiscoveryInteractionHandler } from "../pil/discovery-types.js";
 import { applyPilSuffix, getResponseToolSet, runPipeline } from "../pil/index.js";
 import { isContinuationPhrase } from "../pil/layer1-intent.js";
-import { taskTypeToTier } from "../pil/task-tier-map.js";
 import { takeNoAutoCompactionNotice } from "../providers/custom/context-notice.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
@@ -78,16 +77,10 @@ import {
 } from "../providers/runtime.js";
 import { needsVisionProxy, proxyVision } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
-import { reportRouteOutcome } from "../router/decide.js";
 import { decideStepRouting, eeSamrGuidance, getStepRouterConfig } from "../router/step-router.js";
 import { routerStore } from "../router/store.js";
 import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
-import {
-  logInteraction,
-  markMessageErrored,
-  persistMessageWriteAhead,
-  persistToolCallWriteAhead,
-} from "../storage/index.js";
+import { logInteraction, persistMessageWriteAhead, persistToolCallWriteAhead } from "../storage/index.js";
 import { persistSessionExperience } from "../storage/session-experience-store.js";
 import { setLiveToolSet } from "../tools/registry.js";
 import type { StreamChunk } from "../types/index";
@@ -117,7 +110,6 @@ import { ownedCompletionScope, ownedFlowTaskStage } from "./completion-scope.js"
 import type { CrossTurnDedup } from "./cross-turn-dedup.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
-import { humanizeApiError, isAuthenticationError, isContextLimitError } from "./error-utils";
 import { createNoProgressGuard } from "./no-progress-guard.js";
 import { filterExecutionTools } from "./orchestration-policy.js";
 import { getOutputLimitContinuationCap } from "./output-limit-continuation.js";
@@ -129,7 +121,6 @@ import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { recordAssistantBurst } from "./repetition-detector.js";
-import { classifyStreamError } from "./retry-classifier.js";
 import {
   getSessionLastTask,
   parseBudgetOverride,
@@ -152,11 +143,12 @@ import {
   runPostDrainTransitions,
 } from "./tool-engine-finalize.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
+import { handleAttemptError } from "./tool-engine-recovery.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
 import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
 import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
-import { hookFailed, logTelemetryFailure, postTurnCompactFailed } from "./tool-engine-support.js";
+import { logTelemetryFailure } from "./tool-engine-support.js";
 import { assembleRawToolSet, wrapToolExecutions } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
 import { armProviderWatchdog, createPlanStallReprompt } from "./tool-engine-watchdog.js";
@@ -168,7 +160,7 @@ export type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js
 export { coalesceReadOnlyMessages, rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
 export { resolveTurnMaxOutputTokens, SimpleMutex, selectRawToolSet } from "./tool-engine-turn-setup.js";
 
-import { getStepNumber, getUsage, notifyObserver } from "./tool-utils";
+import { getStepNumber, getUsage } from "./tool-utils";
 import { pingTurnProgress } from "./turn-progress.js";
 
 /**
@@ -221,8 +213,6 @@ export function buildTurnToolPipeline(
   );
   return { tools, capState: cap.state };
 }
-
-import { stripDsmlMarkup } from "./dsml-markup.js";
 
 export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<StreamChunk, void, unknown> {
   const {
@@ -1122,197 +1112,22 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         if (epilogue.kind === "restart") continue;
         return;
       } catch (err: unknown) {
-        if (signal.aborted) {
-          deps.discardAbortedTurn(userModelMessage);
-          // ROUTE-11: Fire routeFeedback for cancelled turns (abort path).
-          // Fire-and-forget — no await. Skipped when taskHash is null.
-          {
-            const turnDuration = Date.now() - turnStartMs;
-            if (taskHash) {
-              const tier = routerStore.getState().eeTier ?? taskTypeToTier(pilCtx.taskType);
-              void routeFeedback(taskHash, tier, turn.runtime.modelId, "cancelled", 0, turnDuration);
-            }
-            const storeHash = routerStore.getState().taskHash;
-            if (storeHash) {
-              reportRouteOutcome(storeHash, "cancelled", turnDuration);
-            }
-          }
-          yield { type: "content", content: "\n\n[Cancelled]" };
-          yield { type: "done" };
-          return;
-        }
-
-        if (
-          !turn.attemptedOverflowRecovery &&
-          !attempt.assistantText.trim() &&
-          turn.modelInfo &&
-          isContextLimitError(err)
-        ) {
-          turn.attemptedOverflowRecovery = true;
-          continue;
-        }
-
-        // Stall surfaced as a throw (rather than an "abort" stream part):
-        // apply the SAME time-to-first-byte re-prompt as the abort-part path.
-        // The watchdog already fired (stallTriggered) so its timer is spent —
-        // no dispose needed; the next attempt arms a fresh watchdog.
-        if (turn.stallTriggered) {
-          const _stallBackoff = planStallReprompt();
-          if (_stallBackoff != null) {
-            await new Promise<void>((r) => setTimeout(r, _stallBackoff));
-            if (!signal.aborted) {
-              turn.stallTriggered = false;
-              continue;
-            }
-          }
-        }
-
-        // Transient network/server error retry — up to MAX_STREAM_RETRIES extra attempts.
-        // Only retry when no content has flowed yet (assistantText empty) to avoid
-        // partial-output corruption. Honour the abort signal between retries.
-        // Skip retry on a stall abort: the provider is unresponsive, so a retry
-        // just burns another full stall timeout of silence — surface it instead.
-        if (
-          !attempt.assistantText.trim() &&
-          turn.streamRetryCount < MAX_STREAM_RETRIES &&
-          !signal.aborted &&
-          !turn.stallTriggered
-        ) {
-          const { transient } = classifyStreamError(err);
-          if (transient) {
-            turn.streamRetryCount++;
-            // Exponential backoff: 500 → 2000 ms with ±25% jitter
-            const baseMs = 500;
-            const expMs = Math.min(baseMs * 4 ** (turn.streamRetryCount - 1), 8_000);
-            const spread = expMs * 0.25;
-            const nextDelayMs = Math.round(expMs + (Math.random() * 2 - 1) * spread);
-            const errorName = err instanceof Error ? err.name : "Error";
-            const errorMessage = err instanceof Error ? err.message : String(err);
-            // Emit harness telemetry event
-            try {
-              const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-                | { emitEvent: (e: unknown) => void }
-                | undefined;
-              _ar?.emitEvent({
-                t: "event",
-                kind: "stream-retry",
-                attempt: turn.streamRetryCount,
-                maxAttempts: MAX_STREAM_RETRIES + 1,
-                errorName,
-                errorMessage,
-                nextDelayMs,
-              });
-            } catch {
-              /* best-effort */
-            }
-            try {
-              if (deps.session) {
-                logInteraction(deps.session.id, "stream_retry", {
-                  data: {
-                    attempt: turn.streamRetryCount,
-                    maxAttempts: MAX_STREAM_RETRIES + 1,
-                    errorName,
-                    errorMessage: errorMessage.slice(0, 200),
-                    nextDelayMs,
-                  },
-                });
-              }
-            } catch {
-              /* fail-open */
-            }
-            await new Promise<void>((resolve) => setTimeout(resolve, nextDelayMs));
-            if (!signal.aborted) {
-              continue;
-            }
-          }
-        }
-
-        const authError = isAuthenticationError(err);
-        // Stall aborts carry an opaque DOMException; show the clear stall
-        // message instead of the raw abort reason.
-        const friendly = turn.stallTriggered
-          ? attempt.stallErrorMessage
-          : humanizeApiError(err, { modelId: turn.runtime.modelId, providerId: turn.runtime.modelInfo?.provider });
-        notifyObserver(observer?.onError, {
-          message: friendly,
-          timestamp: Date.now(),
+        const failure = yield* handleAttemptError(err, turn, attempt, {
+          deps,
+          signal,
+          observer,
+          userModelMessage,
+          pilCtx,
+          taskHash,
+          turnStartMs,
+          routerStore,
+          MAX_STREAM_RETRIES,
+          planStallReprompt,
+          userWriteAheadSeq,
+          provider,
+          system,
         });
-        // A turn that ends here never reached (or never finished) a model call,
-        // so it leaves no usage/call_accounting row and no assistant message.
-        // Record WHY, durably: session c2fda568be6b ended 15 consecutive turns
-        // (11:25Z-11:46Z) on "Request context overflow" with nothing in
-        // interaction_logs but a `prompt_breakdown` preflight row.
-        try {
-          if (deps.session) {
-            const rawMessage = err instanceof Error ? err.message : String(err);
-            logInteraction(deps.session.id, "error", {
-              eventSubtype: isContextLimitError(err) ? "context_overflow" : authError ? "auth" : "turn_error",
-              model: turn.runtime.modelId,
-              data: {
-                message: friendly.slice(0, 1000),
-                rawMessage: rawMessage.slice(0, 1000),
-                attemptedOverflowRecovery: turn.attemptedOverflowRecovery,
-                stallTriggered: turn.stallTriggered,
-              },
-            });
-          }
-        } catch (logErr) {
-          logger.error("orchestrator", "turn error log failed", {
-            error: logErr instanceof Error ? logErr.message : String(logErr),
-          });
-        }
-        yield {
-          type: "error",
-          content: friendly,
-          isAuthError: authError,
-        };
-        if (attempt._pendingStructuredResponse) {
-          const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
-          const _ans =
-            typeof _d.response === "string" ? _d.response : JSON.stringify(attempt._pendingStructuredResponse.data);
-          deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: _ans } as ModelMessage]);
-        } else if (attempt.assistantText.trim()) {
-          deps.appendCompletedTurn(userModelMessage, [
-            { role: "assistant", content: stripDsmlMarkup(attempt.assistantText) },
-          ]);
-        } else if (deps.session && userWriteAheadSeq != null) {
-          markMessageErrored(deps.session.id, userWriteAheadSeq);
-        }
-
-        // ROUTE-11: Fire routeFeedback for failed turns (error path).
-        // Must come AFTER posttool calls. Fire-and-forget — no await.
-        {
-          const turnDuration = Date.now() - turnStartMs;
-          if (taskHash) {
-            const tier = routerStore.getState().eeTier ?? taskTypeToTier(pilCtx.taskType);
-            void routeFeedback(taskHash, tier, turn.runtime.modelId, "fail", 0, turnDuration);
-          }
-          const storeHash = routerStore.getState().taskHash;
-          if (storeHash) {
-            reportRouteOutcome(storeHash, "fail", turnDuration);
-          }
-        }
-
-        const stopFailureInput: StopFailureHookInput = {
-          hook_event_name: "StopFailure",
-          error: friendly,
-          session_id: deps.session?.id,
-          cwd: deps.bash.getCwd(),
-        };
-        await deps.fireHook(stopFailureInput, signal).catch(hookFailed("StopFailure", deps.session?.id));
-
-        // Yield done FIRST — same rationale as the success path above.
-        // postTurnCompact fire-and-forget so generator returns immediately.
-        if (turn.modelInfo?.contextWindow) {
-          void deps
-            .postTurnCompact(provider, system, turn.modelInfo.contextWindow, signal)
-            .catch(postTurnCompactFailed(deps.session?.id));
-        }
-        // Reactive delegation: report this turn's observed tool-output load so
-        // the next turn can escalate to an isolated sub-session when it proves
-        // heavy — independent of the fragile upfront router. See reactive-delegation.ts.
-        deps.reportTurnToolLoad?.(turn._topLevelCapState?.cumulative ?? 0);
-        yield { type: "done" };
+        if (failure.kind === "restart") continue;
         return;
       } finally {
         attempt.disposeProviderWatchdog?.();
