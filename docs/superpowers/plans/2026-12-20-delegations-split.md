@@ -110,7 +110,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 
 - [x] 0 plan (this file) + coverage.
 - [x] 1 text goldens (G10) + mutations.
-- [ ] 2 lifecycle goldens for the confirmed gaps + mutations.
+- [x] 2 lifecycle goldens for the confirmed gaps + mutations.
 - [ ] 3 delegation-store.ts (+ import repoints; DL↔mailbox / DL↔approval runtime cycles gone).
 - [ ] 4 delegation-result-render.ts.
 - [ ] 5 delegation-artifacts.ts.
