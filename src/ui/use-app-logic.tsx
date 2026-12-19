@@ -359,25 +359,6 @@ const SPRINT_FAILED_RECOVERY_OPTIONS: readonly RecoveryOption[] = [
 ];
 
 /**
- * Render the EE "experience injected" chunk for the TUI: the count line PLUS a
- * capped per-point list (tier + title + short id) so the user sees WHAT was
- * injected, not just how many. Shared by both render sites to avoid drift.
- */
-function formatExperienceInjectedBlock(d: {
-  pointCount?: number;
-  scoreFloor?: number;
-  points?: Array<{ id: string; title: string; tier: string }>;
-}): string {
-  const head = `\n💡 [Experience Injected] ${d.pointCount ?? 0} point(s) loaded (score ≥ ${d.scoreFloor ?? 0})`;
-  const pts = d.points ?? [];
-  if (pts.length === 0) return `${head}\n`;
-  const MAX = 8;
-  const lines = pts.slice(0, MAX).map((p) => `   • [${p.tier}] ${p.title || "(untitled)"} {id:${p.id.slice(0, 8)}}`);
-  if (pts.length > MAX) lines.push(`   … +${pts.length - MAX} more`);
-  return `${head}\n${lines.join("\n")}\n`;
-}
-
-/**
  * Strip terminal bracketed-paste guards (ESC[200~ / ESC[201~), all control
  * bytes, and DEL from pasted/typed text. Keeps printable characters including
  * spaces (a master password may legitimately contain them).
@@ -426,78 +407,6 @@ function createTurnCoordinator(): any {
   };
 }
 
-function _formatStructuredResponse(sr: StructuredResponse): string {
-  const d = sr.data;
-  switch (sr.taskType) {
-    case "refactor": {
-      const r = d as { summary?: string; changes?: Array<{ file: string; diff: string }>; verify_command?: string };
-      const parts = [r.summary ?? ""];
-      for (const c of r.changes ?? []) parts.push(`\n── ${c.file} ──\n${c.diff}`);
-      if (r.verify_command) parts.push(`\nverify: ${r.verify_command}`);
-      return parts.join("\n");
-    }
-    case "debug": {
-      const r = d as {
-        hypothesis?: string;
-        root_cause?: string;
-        fix?: { file: string; diff: string };
-        verify_command?: string;
-      };
-      const parts = [`hypothesis: ${r.hypothesis}`, `root cause: ${r.root_cause}`];
-      if (r.fix) parts.push(`\n── fix: ${r.fix.file} ──\n${r.fix.diff}`);
-      if (r.verify_command) parts.push(`verify: ${r.verify_command}`);
-      return parts.join("\n");
-    }
-    case "plan": {
-      const r = d as {
-        steps?: Array<{ action: string; criterion: string; rationale?: string }>;
-        assumptions?: string[];
-        risks?: string[];
-      };
-      const lines = (r.steps ?? []).map(
-        (s, i) => `${i + 1}. ${s.action}\n   done when: ${s.criterion}${s.rationale ? `\n   why: ${s.rationale}` : ""}`,
-      );
-      if (r.assumptions?.length) lines.push(`\nassumptions:\n${r.assumptions.map((a) => `  - ${a}`).join("\n")}`);
-      if (r.risks?.length) lines.push(`\nrisks:\n${r.risks.map((r2) => `  - ${r2}`).join("\n")}`);
-      return lines.join("\n");
-    }
-    case "analyze": {
-      const r = d as { findings?: Array<{ text: string; evidence: string; severity: string }> };
-      return (r.findings ?? [])
-        .map((f) => `[${f.severity.toUpperCase()}] ${f.text}\n  evidence: ${f.evidence}`)
-        .join("\n");
-    }
-    case "documentation": {
-      const r = d as { content?: string; examples?: Array<{ code: string; description: string }> };
-      const parts = [r.content ?? ""];
-      for (const ex of r.examples ?? []) parts.push(`\n${ex.description}\n${ex.code}`);
-      return parts.join("\n");
-    }
-    case "generate": {
-      const r = d as { files?: Array<{ path: string; content: string; language: string }>; explanation?: string };
-      const parts: string[] = [];
-      if (r.explanation) parts.push(r.explanation);
-      for (const f of r.files ?? []) parts.push(`\n── ${f.path} (${f.language}) ──\n${f.content}`);
-      return parts.join("\n");
-    }
-    case "general": {
-      const r = d as { response?: string; reasoning?: string };
-      return r.response ?? JSON.stringify(d, null, 2);
-    }
-    default: {
-      // Graceful fallback for unknown taskTypes; probe common text fields.
-      const obj = (d ?? {}) as Record<string, unknown>;
-      const primary =
-        (typeof obj.response === "string" && obj.response) ||
-        (typeof obj.summary === "string" && obj.summary) ||
-        (typeof obj.content === "string" && obj.content) ||
-        (typeof obj.text === "string" && obj.text) ||
-        null;
-      return primary || JSON.stringify(d, null, 2);
-    }
-  }
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function decorateTelegramEntries(_entries: any[], _userId: number, _remoteKey: string): any[] {
   return [];
@@ -529,47 +438,6 @@ function getFileMentionToken(block: FileMentionBlock): string {
 }
 
 // HERO_ROWS extracted to ./constants.ts
-
-const SPLIT = {
-  topLeft: "",
-  bottomLeft: "",
-  vertical: "┃",
-  topRight: "",
-  bottomRight: "",
-  horizontal: " ",
-  bottomT: "",
-  topT: "",
-  cross: "",
-  leftT: "",
-  rightT: "",
-};
-const _SPLIT_END = { ...SPLIT, bottomLeft: "╹" };
-const _EMPTY = {
-  topLeft: "",
-  bottomLeft: "",
-  vertical: "",
-  topRight: "",
-  bottomRight: "",
-  horizontal: " ",
-  bottomT: "",
-  topT: "",
-  cross: "",
-  leftT: "",
-  rightT: "",
-};
-const _LINE = {
-  topLeft: "━",
-  bottomLeft: "━",
-  vertical: "",
-  topRight: "━",
-  bottomRight: "━",
-  horizontal: "━",
-  bottomT: "━",
-  topT: "━",
-  cross: "━",
-  leftT: "━",
-  rightT: "━",
-};
 
 const REVIEW_PROMPT = `Review all current changes in this repository. Follow these steps:
 
@@ -716,17 +584,6 @@ export interface AppLogicProps {
   initialMessage?: any;
   onExit: any;
   onRelaunch: any;
-}
-
-function shouldOpenApiKeyModalForKey(key: {
-  name?: string;
-  sequence?: string;
-  ctrl?: boolean;
-  meta?: boolean;
-}): boolean {
-  if (key.ctrl || key.meta) return false;
-  if (key.name === "return" || key.name === "backspace") return true;
-  return !!(key.sequence && key.sequence.length === 1);
 }
 
 /**
