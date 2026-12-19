@@ -56,6 +56,14 @@ export async function* runPostDrainTransitions(
           error: (err as Error)?.message,
         });
       }
+      if (!conveneResponse) {
+        // No drained messages to run the council for: drop the request. Left queued it
+        // leaks into later turns, where dynamicStopWhen ends every first step.
+        consumeCouncilConvene();
+        logger.warn("orchestrator", "convene: discarded — the step's response could not be read", {
+          toolCallId: pendingId,
+        });
+      }
       // BUG 3 guard: only run council when the pending convene toolCallId is
       // a recorded tool-result in THIS drain's messages — else a nested
       // frame's convene call would be wrongly consumed by this loop.

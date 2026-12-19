@@ -345,7 +345,7 @@ describe("runPostDrainTransitions characterization", () => {
     `);
   });
 
-  it("logs a convene whose response cannot be read and falls through with the request still pending", async () => {
+  it("logs a convene whose response cannot be read, drops the request and falls through", async () => {
     requestCouncilConvene("fixture reason", "cv1");
     const f = fixture({ response: new Error("fixture response failure") });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
@@ -355,9 +355,10 @@ describe("runPostDrainTransitions characterization", () => {
         "outcome": {
           "kind": "next",
         },
-        "pending": true,
+        "pending": false,
         "trace": [
           "logger.error:convene: failed to read response.messages:{"error":"fixture response failure"}",
+          "logger.warn:convene: discarded — the step's response could not be read:{"toolCallId":"cv1"}",
         ],
       }
     `);

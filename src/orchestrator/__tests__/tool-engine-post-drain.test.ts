@@ -208,3 +208,25 @@ describe("runPostDrainTransitions history graft (real streamText)", () => {
     expect(JSON.stringify(phase2.prompts[1])).toContain("file contents");
   });
 });
+
+describe("runPostDrainTransitions convene request lifetime", () => {
+  it("drops the convene request when the step's response cannot be read", async () => {
+    // The convene tool ran (request queued), then the provider stream failed: the
+    // response promise rejects and there are no messages to match the request to.
+    requestCouncilConvene("tradeoff", "cv9");
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new Error("fixture provider failure");
+      },
+    });
+    const result = streamText({ model, messages: [user("question")], tools, stopWhen: stepCountIs(1) });
+    for await (const _part of result.fullStream) {
+      // drain (the error arrives as an error part)
+    }
+    const s = setup([user("question")], result);
+    expect(await drain(runPostDrainTransitions(s.turn, s.attempt, s.stream, s.cx))).toEqual({ kind: "next" });
+    // A request left queued ends the first step of every later turn: dynamicStopWhen
+    // returns true while one is pending (tool-engine-stop-when.ts).
+    expect(hasPendingCouncilConvene()).toBe(false);
+  });
+});
