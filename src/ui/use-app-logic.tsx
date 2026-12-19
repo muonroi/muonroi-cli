@@ -129,11 +129,7 @@ import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/upda
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows } from "./agents-modal";
-import { runAgentCommand, runBuiltinCommand } from "./app-logic/commands/builtins.js";
-import { applySlashResultSentinel } from "./app-logic/commands/slash-result.js";
-import { runCouncilFlow } from "./app-logic/flows/council-run.js";
-import { runIdealFlow } from "./app-logic/flows/ideal-run.js";
-import { PASS } from "./app-logic/keys/pass.js";
+import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import type { BtwState } from "./components/btw-overlay.js";
@@ -4858,7 +4854,7 @@ export function useAppLogic(props: AppLogicProps) {
     (cmd: string): boolean => {
       // Bindings the extracted command handlers (app-logic/commands, flows) read. Built inside the memoized
       // callback so they are exactly the closures this render captured; the FROZEN deps array below decides.
-      const ctx = {
+      const ctx: CommandCtx = {
         agent,
         agentRuntime,
         applyCouncilMetaPatch,
@@ -4878,6 +4874,7 @@ export function useAppLogic(props: AppLogicProps) {
         lastProductSprintNRef,
         makeLoopAppender,
         maybeStripCouncilContent,
+        messages,
         model,
         openAgentsModal,
         openAskUserCard,
@@ -4892,9 +4889,11 @@ export function useAppLogic(props: AppLogicProps) {
         processMessage,
         pushToast,
         queuedMessagesRef,
+        refreshProvidersWithKey,
         resetToNewSession,
         resolveStyle,
         runUpdateFromUi,
+        setApiKeyPrompt,
         setBtwState,
         setCompactRun,
         setConnectModalIndex,
@@ -4905,6 +4904,8 @@ export function useAppLogic(props: AppLogicProps) {
         setCouncilStatuses,
         setIsProcessing,
         setMessages,
+        setModel,
+        setModelPickerFocus,
         setModelPickerIndex,
         setModelSearchQuery,
         setPendingCouncilPreflight,
@@ -4922,101 +4923,7 @@ export function useAppLogic(props: AppLogicProps) {
         subAgents,
         t,
       };
-      const c = cmd.trim().toLowerCase();
-      const builtin = runBuiltinCommand(c, ctx);
-      if (builtin !== PASS) return builtin;
-      const agentCommand = runAgentCommand(cmd, c, ctx);
-      if (agentCommand !== PASS) return agentCommand;
-      // Plan 06: fallback to slash registry (dispatchSlash) for custom commands like /route
-      if (c.startsWith("/")) {
-        // Parse the ARGUMENTS off the raw input, not off `c`. `c` is
-        // lowercased so `/Council` matches `/council` — but deriving args from
-        // it lowercased every argument of every slash command too. Measured
-        // live (session 770cc78e13cc): a `/council` brief citing
-        // `/mnt/data/Personal/Core/shipd-challenges/...` reached the council as
-        // `/mnt/data/personal/core/...`, which does not exist on a
-        // case-sensitive filesystem — the debate ran with ZERO tool calls
-        // because every read of the reference implementation missed. It also
-        // flattened `RetryCallState` → `retrycallstate`. Only the command NAME
-        // needs case folding.
-        const rawBody = cmd.trim().slice(1);
-        const split = rawBody.match(/^(\S+)(?:[^\S\n]*([\s\S]*))?$/);
-        const name = (split?.[1] ?? "").toLowerCase();
-        // `argsText` keeps the remainder verbatim (line breaks included);
-        // `args` stays whitespace-split for handlers that match on tokens.
-        const argsText = (split?.[2] ?? "").trim();
-        const args = argsText.length > 0 ? argsText.split(/\s+/) : [];
-        dispatchSlash(name, args, {
-          cwd: agent.getCwd(),
-          tenantId: "local",
-          defaultProvider: agent.getProviderId(),
-          defaultModel: model,
-          lastPrompt: messages[messages.length - 1]?.content,
-          sessionId: agent.getSessionId() ?? undefined,
-          getLiveEntries: () => messages,
-          argsText,
-          getPermissionMode: () => agent.effectivePermissionMode,
-          setPermissionMode: (mode) => agent.setPermissionModeFromUser(mode),
-          // /provider add: reuse the picker's hidden key prompt (K) instead of a second secret input.
-          openCustomProviderKeyPrompt: (draft) => {
-            setModelSearchQuery("");
-            setModelPickerFocus("providers");
-            setShowModelPicker(true);
-            setApiKeyPrompt({ provider: draft.name as ProviderId, value: "", error: null, customAdd: draft });
-          },
-          refreshProviders: () => refreshProvidersWithKey(),
-          leaveRemovedProvider: (name) => {
-            const from = agent.getModel();
-            if (!from.startsWith(`${name}/`)) return undefined;
-            // The pins are already cleared, so this resolves the next configured or catalog default.
-            agent.setModel(getCurrentModel());
-            setModel(agent.getModel());
-            statusBarStore.setState({ model: agent.getModel(), provider: agent.getProviderId() });
-            return { from, to: agent.getModel() };
-          },
-        })
-          .then(async (result) => {
-            if (result === null) {
-              // No handler for this name. Returning quietly made a mistyped (or
-              // never-wired) command indistinguishable from a working one that
-              // prints nothing — which is exactly how /update looked dead.
-              pushToast("error", `Unknown command: /${name}`);
-              return;
-            }
-
-            if ((await applySlashResultSentinel(result, ctx)) !== PASS) return;
-
-            if (result.startsWith("__PRODUCT_LOOP__") || result.includes("\n__PRODUCT_LOOP__\n")) {
-              await runIdealFlow(result, ctx);
-              return;
-            }
-
-            if (result.startsWith("__COUNCIL__")) {
-              await runCouncilFlow(result, ctx);
-              return;
-            }
-
-            setMessages((prev) => [...prev, buildAssistantEntry(result, { local: true })]);
-          })
-          .catch((err: unknown) => {
-            // A slash handler that throws must never escape as an unhandled
-            // rejection — that path (headless) calls process.exit(1) and (TUI) is
-            // now suppressed by setTuiActive, so without this the user is either
-            // kicked out or sees nothing (e.g. /export when buildChatEntries' DB
-            // read throws). Surface it in-band, log to crash.log, release the
-            // composer.
-            const emsg = err instanceof Error ? err.message : String(err);
-            appendCrashLog("SLASH", `/${name}: ${err instanceof Error ? err.stack || err.message : emsg}`);
-            setMessages((prev) => [...prev, buildAssistantEntry(`/${name} failed: ${emsg}`)]);
-          })
-          .finally(() => {
-            isProcessingRef.current = false;
-            setIsProcessing(false);
-          });
-        return true;
-      }
-
-      return false;
+      return runCommand(cmd, ctx);
     },
     [
       agent,
