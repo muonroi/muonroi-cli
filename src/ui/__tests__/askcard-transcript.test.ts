@@ -5,8 +5,8 @@
  * (the UI's optimistic bubble + the council generator's own `↳` echo) and
  * neither carried the question — see `project_askcard_transcript_qa_pairing`
  * memory. This module builds the ONE record the UI now owns: the question as
- * `sourceLabel`, the answer as `content`. `use-app-logic.tsx` is `@ts-nocheck`
- * with no unit-test harness, so this pure helper is what's actually tested.
+ * `sourceLabel`, the answer as `content`. `use-app-logic.tsx` has no
+ * unit-test harness, so this pure helper is what's actually tested.
  */
 import { describe, expect, it } from "vitest";
 import type { CouncilQuestionData } from "../../types/index.js";

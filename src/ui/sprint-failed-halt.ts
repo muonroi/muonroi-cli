@@ -13,7 +13,7 @@
  * a terminal screenshot.
  *
  * Extracted as a plain function (not inlined in the hook) because
- * `use-app-logic.tsx` is `@ts-nocheck` with no existing unit-test harness —
+ * `use-app-logic.tsx` was `@ts-nocheck` then, with no unit-test harness —
  * this is testable in isolation without standing up the hook itself.
  *
  * Truncated per the same convention `logSprintImplError`

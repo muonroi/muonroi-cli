@@ -10,8 +10,8 @@
  * the user entries, and local entries are re-inserted at their chronological
  * position.
  *
- * Pure and UI-framework free so it is unit-testable (use-app-logic.tsx is
- * `@ts-nocheck`).
+ * Pure and UI-framework free so it is unit-testable (use-app-logic.tsx was
+ * `@ts-nocheck` when this was written).
  */
 import type { ChatEntry } from "../../types/index.js";
 

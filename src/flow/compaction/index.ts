@@ -102,8 +102,8 @@ export async function deliberateCompact(
   customInstructions?: string,
   onProgress?: CompactProgressFn,
 ): Promise<CompactionResult> {
-  // Callers reach this through @ts-nocheck UI code, so an argument-order drift
-  // is invisible to tsc. It is NOT invisible at runtime: a non-string modelId
+  // Callers used to reach this through @ts-nocheck UI code, where an argument-order
+  // drift was invisible to tsc. It is NOT invisible at runtime: a non-string modelId
   // makes resolveModelRuntime throw, compressChat catches it, and /compact
   // silently degrades to truncation — which is how commit e2100fb7 shipped a
   // broken /compact. Fail loudly instead of summarizing nothing.

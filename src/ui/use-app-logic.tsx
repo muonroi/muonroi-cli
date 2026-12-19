@@ -1,9 +1,9 @@
 //
 // WRITE CONTROL BYTES IN THIS FILE AS ESCAPES (`\x00`, `\x1b`, `\x1f`), NEVER RAW.
 //
-// Until 2026-09-24 `stripControlBytes` (below) wrote its character classes with raw
-// bytes: the source literally held one 0x00, one 0x1b, one 0x1f and one 0x7f. A
-// single NUL makes ripgrep classify the whole file as BINARY and SILENTLY drop its
+// Until 2026-09-24 `stripControlBytes` (then in this file, now utils/secret-input.ts) wrote its
+// character classes with raw bytes: the source literally held one 0x00, one 0x1b, one 0x1f and
+// one 0x7f. A single NUL makes ripgrep classify the whole file as BINARY and SILENTLY drop its
 // matches from any tree-wide search, while still looking authoritative:
 //
 //     $ rg --files-with-matches setAskUserHandler src/
@@ -2314,8 +2314,8 @@ export function useAppLogic(props: AppLogicProps) {
       // stale one.
       handleCommand,
       // useCallback-stable, so listing it costs no extra re-creation — it only
-      // stops the callback from closing over a stale one. This file is
-      // @ts-nocheck, so the lint rule is the only thing watching for that drift.
+      // stops the callback from closing over a stale one. tsc does not check
+      // deps arrays, so the lint rule is the only thing watching for that drift.
       // (`maybeStripCouncilContent` left the list with the duplicate
       // `__COUNCIL__` branch that used to consume it.)
       runUpdateFromUi,

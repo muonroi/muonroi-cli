@@ -2,7 +2,7 @@
  * Regression guard for the argument-order drift that shipped a broken /compact.
  *
  * Commit e2100fb7 dropped deliberateCompact's `provider` parameter but left the
- * two TUI call sites passing it. Both live in @ts-nocheck files, so tsc saw
+ * two TUI call sites passing it. Both lived in @ts-nocheck files, so tsc saw
  * nothing; at runtime modelId became a provider OBJECT, resolveModelRuntime
  * threw "idOrAlias.lastIndexOf is not a function", compressChat caught it, and
  * /compact silently degraded to truncation while reporting success.

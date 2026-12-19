@@ -11,7 +11,7 @@
  * (e.g. session 1f9f57415170 / run mu3ks8zwe8d5) had no error text in the DB
  * at all — diagnosing it required a human to paste a terminal screenshot.
  *
- * `use-app-logic.tsx` is a single `@ts-nocheck` React hook file with no
+ * `use-app-logic.tsx` was a single `@ts-nocheck` React hook file with no
  * existing unit-test harness (no other file imports it directly), so this
  * pure, independently-testable helper is what the hook's catch block now
  * calls to build that payload — testable without standing up the hook itself.

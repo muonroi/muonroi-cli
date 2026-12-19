@@ -6,8 +6,8 @@
  * `project_askcard_transcript_qa_pairing` memory.
  *
  * The UI side (the paired question+answer transcript record) is covered by
- * `src/ui/__tests__/askcard-transcript.test.ts` — `use-app-logic.tsx` is
- * `@ts-nocheck` with no hook-level harness. This file covers the OTHER half:
+ * `src/ui/__tests__/askcard-transcript.test.ts` — `use-app-logic.tsx` has
+ * no hook-level harness. This file covers the OTHER half:
  * the council generator's echo must be SKIPPED when the answer was already
  * rendered by the interactive card, and must be KEPT for headless (which
  * never renders a card, so the echo is its only record of the answer).

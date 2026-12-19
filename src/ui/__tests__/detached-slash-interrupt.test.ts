@@ -21,8 +21,8 @@
  * that no unit test can reach. It pins the ordering that makes Escape work:
  * re-arm BEFORE the generator, release in the `finally`.
  *
- * NOTE: use-app-logic.tsx is `@ts-nocheck`, so the compiler watches none of
- * this. This test is the only thing that does.
+ * NOTE: no compiler check covers this ordering (it is runtime behaviour, not
+ * types). This test is the only thing that does.
  */
 
 import { describe, expect, it, vi } from "vitest";

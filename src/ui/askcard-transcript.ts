@@ -25,8 +25,8 @@
  * label and the answer stays the entry's content. No new rendering surface.
  *
  * Extracted as a plain, typed, independently-testable function (not inlined
- * in the hook) because `use-app-logic.tsx` is `@ts-nocheck` — a wrong
- * argument here would fail silently at runtime, not at compile time. Mirrors
+ * in the hook) because `use-app-logic.tsx` was `@ts-nocheck` then (type-checked since 07d8311d) — a
+ * wrong argument here would have failed silently at runtime, not at compile time. Mirrors
  * the `sprint-failed-halt.ts` pattern.
  */
 import type { ChatEntry, CouncilQuestionData } from "../types/index.js";
@@ -48,7 +48,7 @@ export interface AskcardAnswerContext {
  * noise, not information.
  *
  * `undefined` when there is no question to pair (defensive — every real
- * askcard sets `.question`, but `use-app-logic.tsx` is `@ts-nocheck` so a
+ * askcard sets `.question`; written while `use-app-logic.tsx` was `@ts-nocheck`, so a
  * stale/absent reference must not throw).
  */
 export function formatAskcardQuestionLabel(question: CouncilQuestionData | undefined | null): string | undefined {

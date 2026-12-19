@@ -97,7 +97,7 @@ export function useCouncilViewState() {
   // message goes to the council's steering inbox rather than the message queue.
   // A MODE rather than a modal on purpose: the submit path already handles
   // Return correctly, and a new card would have to fight the ~20 other Return
-  // handlers in this reducer for the key.
+  // handlers in the key router (app-logic/keys/route.ts) for the key.
   const [councilSteerMode, setCouncilSteerMode] = useState(false);
   const councilSteerModeRef = useRef(false);
   useEffect(() => {
