@@ -70,7 +70,7 @@ import { applyItemDebateToPlanArtifact } from "./item-debate-apply.js";
 import { runItemDebate } from "./item-debate-runner.js";
 import { formatLayoutConvention, scanLayoutConvention } from "./layout-convention.js";
 import { forwardNestedTurn } from "./nested-turn.js";
-import { deriveNextAction, type TestRunnerEvidence } from "./next-action.js";
+import { deriveNextAction } from "./next-action.js";
 import { postSprintBoundary } from "./phase-tracker-bridge.js";
 import { runPlanAdherenceReview } from "./plan-adherence-review.js";
 import { buildVerifyReportBody } from "./verify-report.js";
@@ -121,6 +121,7 @@ import { createProductLlm } from "./sprint-product-llm.js";
 import { upsertSprint } from "./sprint-store.js";
 import { buildVerifyAgent, runVerifyWithWatchdog } from "./sprint-verify-stage.js";
 import { mergeDerivedTestCommands } from "./test-command-signal.js";
+import { measureTestRunnerEvidence } from "./test-runner-evidence.js";
 import { readCriteriaSnapshot } from "./typed-artifacts.js";
 import type { DriverContext, HaltChunk, IterationState, ProductSpec, RoleSlot } from "./types.js";
 import { readUndebatedGateRecord } from "./undebated-criteria-gate.js";
@@ -180,58 +181,6 @@ export { buildVerifyAgent, runVerifyWithWatchdog } from "./sprint-verify-stage.j
 // The Map is module-scoped so multiple sprints within the same run share state
 // without touching DriverContext / IterationState shapes.
 const _cb2RetryUsed = new Map<string, boolean>();
-
-/**
- * Manifests that could declare a Python test dependency, in the order a message
- * should name them: a project with a `pyproject.toml` declares there, and
- * `requirements.txt` is the fallback qa-platform actually uses.
- */
-const PYTHON_DECLARATION_MANIFESTS = ["pyproject.toml", "requirements.txt", "setup.cfg", "Pipfile"] as const;
-
-/**
- * Test trees this working tree actually has, and the manifest that would
- * declare their runner — the evidence `deriveNextAction` needs to say "declare
- * pytest in `backend/requirements.txt`" instead of "add a test command".
- *
- * Reuses `findPytestTargets` (src/verify/pytest-detect.ts), the same bounded
- * walk the verify recipe infers from, so the digest can never name a directory
- * the recipe does not also consider. A target whose directory holds none of
- * {@link PYTHON_DECLARATION_MANIFESTS} is dropped rather than paired with an
- * invented filename — naming a file that is not there is worse than staying
- * generic. Never throws: this feeds a message, and a message must not be able
- * to fail a sprint.
- */
-async function measureTestRunnerEvidence(cwd: string): Promise<TestRunnerEvidence[]> {
-  try {
-    const [{ findPytestTargets }, fs, nodePath] = await Promise.all([
-      import("../verify/pytest-detect.js"),
-      import("node:fs"),
-      import("node:path"),
-    ]);
-    const out: TestRunnerEvidence[] = [];
-    for (const target of findPytestTargets(cwd)) {
-      const dirAbs = nodePath.join(cwd, target.dir);
-      const manifest = PYTHON_DECLARATION_MANIFESTS.find((m) => fs.existsSync(nodePath.join(dirAbs, m)));
-      if (!manifest) continue;
-      out.push({
-        dir: target.dir,
-        marker: target.marker,
-        manifest,
-        runner: "pytest",
-        declared: target.pytestDeclared,
-      });
-    }
-    return out;
-  } catch (err) {
-    console.error(
-      `[sprint-runner] could not measure test-runner evidence in ${cwd}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-      { stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined },
-    );
-    return [];
-  }
-}
 
 /** @internal Test-only: reset CB-2 retry state for a given runId. */
 export function _resetCb2RetryUsed(runId: string): void {
