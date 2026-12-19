@@ -24,6 +24,7 @@ const RUN_COUNCIL_SOURCES = [
   "council-post-debate-routes.ts",
   "council-plan-handoff.ts",
   "council-step-post-debate.ts",
+  "council-step-persist.ts",
 ];
 
 /** File names relative to src/council, `index.ts` first. */
