@@ -20,6 +20,7 @@ export const DEBATE_SOURCE_FILES = [
   "debate-round-exchange.ts",
   "debate-round-results.ts",
   "debate-round-evaluate.ts",
+  "debate-round-apply.ts",
 ] as const;
 
 export function readDebateSource(): string {

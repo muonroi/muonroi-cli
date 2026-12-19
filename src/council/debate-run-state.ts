@@ -100,6 +100,14 @@ export interface RoundEvaluation {
   evalStart: number;
 }
 
+/** The apply step's projection of an evaluation onto the pinned criteria, read by the decide step. */
+export interface AppliedEvaluation {
+  hasPinned: boolean;
+  aligned: boolean[];
+  alignedDeferred: boolean[];
+  pinnedUnmet: number;
+}
+
 export interface DebateRunState {
   runningSummary: string;
   researchFindings: string | undefined;
