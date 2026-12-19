@@ -19,7 +19,7 @@
 
 import { createSemanticRegistry } from "@muonroi/agent-harness-core/registry";
 import { describe, expect, it } from "vitest";
-import type { HaltChunk } from "../../product-loop/types.js";
+import type { HaltChunk, RecoveryOption } from "../../product-loop/types.js";
 import type { CouncilQuestionData } from "../../types/index.js";
 import { CouncilQuestionCard, initialCardState } from "../components/council-question-card.js";
 import { HaltRecoveryCard } from "../components/halt-recovery-card.js";
@@ -52,7 +52,7 @@ const HALT: HaltChunk = {
   type: "halt",
   reason: "no_recipe",
   detail: "greenfield repo, no verification recipe",
-  recovery_options: [{ id: "init_new", label: "Init new project" }] as HaltChunk["recovery_options"],
+  recovery_options: [{ id: "init_new", label: "Init new project" }] as RecoveryOption[],
 };
 
 describe("modal cards publish keyboard ownership as focus", () => {

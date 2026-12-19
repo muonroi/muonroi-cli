@@ -561,7 +561,7 @@ export interface HaltChunk {
    */
   advice?: import("./next-action.js").NextActionAdvice;
   /** Actionable choices. UI renders these as buttons / list items. */
-  recovery_options: RecoveryOption[];
+  recovery_options: readonly RecoveryOption[];
 }
 
 export interface RunPhasesOptions {

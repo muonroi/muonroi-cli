@@ -22,13 +22,16 @@ export type UIInteractionSubtype =
   | "askcard_open"
   | "askcard_answered"
   | "askcard_cancel"
+  | "askcard_withdrawn"
+  | "askcard_answered_stale"
   | "halt_card_open"
   | "halt_card_answered"
   | "init_new_step"
   | "init_new_submitted"
   | "init_new_result"
   | "init_new_resume"
-  | "init_new_retry";
+  | "init_new_retry"
+  | "point_to_existing_resume";
 
 interface RouteDecisionPayload {
   path: "hot-path" | "council" | "maintain";
@@ -87,6 +90,21 @@ interface AskcardCancelPayload {
   questionId: string;
 }
 
+/** The backend stopped waiting for a council question; the card was withdrawn. */
+interface AskcardWithdrawnPayload {
+  questionId: string;
+  reason: string;
+  notice: string;
+}
+
+/** An answer (or dismissal) reached the backend after its question was withdrawn: not applied. */
+interface AskcardAnsweredStalePayload {
+  questionId: string;
+  answerKind: string;
+  answerText: string;
+  reason?: string;
+}
+
 interface HaltCardOpenPayload {
   reason: string;
   optionCount: number;
@@ -102,6 +120,21 @@ interface HaltCardOpenPayload {
   trigger?: string;
   sprintN?: number | null;
   errorMessage?: string;
+  errorStack?: string;
+  /** Id of the option the card pre-selects (deriveHaltRecommendation); null when none is safe. */
+  recommended?: string | null;
+}
+
+/**
+ * halt_card_open for a `/ideal` run that broke with a thrown error: the
+ * `buildSprintFailedHaltData` shape (src/ui/sprint-failed-halt.ts), which carries
+ * the error text but no option list.
+ */
+interface HaltCardThrowPayload {
+  reason: string;
+  trigger: string;
+  sprintN: number | null;
+  errorMessage: string;
   errorStack?: string;
 }
 
@@ -143,6 +176,12 @@ interface InitNewResumePayload {
   viaRetry?: boolean;
 }
 
+/** /ideal resumed in an existing project the user pointed to. */
+interface PointToExistingResumePayload {
+  projectDir: string;
+  originalPrompt: string;
+}
+
 interface InitNewRetryPayload {
   projectName: string;
   feStack: string;
@@ -170,13 +209,16 @@ type Payload =
   | { subtype: "askcard_open"; data: AskcardOpenPayload }
   | { subtype: "askcard_answered"; data: AskcardAnsweredPayload }
   | { subtype: "askcard_cancel"; data: AskcardCancelPayload }
-  | { subtype: "halt_card_open"; data: HaltCardOpenPayload }
+  | { subtype: "askcard_withdrawn"; data: AskcardWithdrawnPayload }
+  | { subtype: "askcard_answered_stale"; data: AskcardAnsweredStalePayload }
+  | { subtype: "halt_card_open"; data: HaltCardOpenPayload | HaltCardThrowPayload }
   | { subtype: "halt_card_answered"; data: HaltCardAnsweredPayload }
   | { subtype: "init_new_step"; data: InitNewStepPayload }
   | { subtype: "init_new_submitted"; data: InitNewSubmittedPayload }
   | { subtype: "init_new_result"; data: InitNewResultPayload }
   | { subtype: "init_new_resume"; data: InitNewResumePayload }
   | { subtype: "init_new_retry"; data: InitNewRetryPayload }
+  | { subtype: "point_to_existing_resume"; data: PointToExistingResumePayload }
   | { subtype: "loop_cap_auto"; data: LoopCapAutoPayload };
 
 /**

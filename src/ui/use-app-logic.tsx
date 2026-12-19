@@ -1,4 +1,3 @@
-// @ts-nocheck
 //
 // WRITE CONTROL BYTES IN THIS FILE AS ESCAPES (`\x00`, `\x1b`, `\x1f`), NEVER RAW.
 //
@@ -712,7 +711,7 @@ ${prompt}`;
 const SPLASH_PROVIDERS: readonly ProviderId[] = ["deepseek", "zai", "opencode-go", "xai"];
 
 export interface AppLogicProps {
-  agent: any;
+  agent: Agent;
   startupConfig: any;
   initialMessage?: any;
   onExit: any;
@@ -5546,7 +5545,7 @@ export function useAppLogic(props: AppLogicProps) {
             setModelSearchQuery("");
             setModelPickerFocus("providers");
             setShowModelPicker(true);
-            setApiKeyPrompt({ provider: draft.name, value: "", error: null, customAdd: draft });
+            setApiKeyPrompt({ provider: draft.name as ProviderId, value: "", error: null, customAdd: draft });
           },
           refreshProviders: () => refreshProvidersWithKey(),
           leaveRemovedProvider: (name) => {
