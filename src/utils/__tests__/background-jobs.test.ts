@@ -287,7 +287,7 @@ describe("worker_message contract text", () => {
   it("tells workers blocked means kind=question", () => {
     const sentence =
       "If you are blocked, need a decision, input or permission, use kind=question — progress is informational and may not be read immediately.";
-    const registry = readFileSync(resolve(__dirname, "../../tools/registry.ts"), "utf8");
+    const registry = readFileSync(resolve(__dirname, "../../tools/builtin-delegation-control.ts"), "utf8");
     const runner = readFileSync(resolve(__dirname, "../../orchestrator/stream-runner.ts"), "utf8");
     expect(registry).toContain(sentence);
     expect(runner).toContain(sentence);

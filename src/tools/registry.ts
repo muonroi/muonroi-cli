@@ -13,15 +13,9 @@ import { type AskUserOption, askUserVisibleText, resolveAskUserJobReferences } f
 import { requestProactiveCompact } from "../orchestrator/compact-request.js";
 import { requestCouncilConvene } from "../orchestrator/council-request.js";
 import { findInternalId, nonToolCallIdKind, wrongIdKindPointer } from "../orchestrator/internal-ids.js";
-import {
-  filterExecutionTools,
-  workerModelIdSchema,
-  workerModelInventory,
-} from "../orchestrator/orchestration-policy.js";
 import { carriesElidedArgsMarker } from "../orchestrator/subagent-compactor.js";
 import type { TaskContext } from "../orchestrator/task-context.js";
 import { isUnattendedTurn } from "../orchestrator/unattended-turn.js";
-import { assembleWorkerPrompt, WORKER_BRIEF_SCHEMA } from "../orchestrator/worker-brief.js";
 import {
   analyzeImageFromSource,
   askVisionProxy,
@@ -33,13 +27,22 @@ import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { mostRecentVisionSessionId } from "../providers/vision-session.js";
 import { listToolEvidence } from "../storage/tool-evidence-index.js";
 import type { AgentMode } from "../types/index.js";
-import { isTuiActive, logger } from "../utils/logger.js";
+import { logger } from "../utils/logger.js";
 import { loadMcpServers } from "../utils/settings.js";
 import { isIdealToolEntryEnabled } from "../workflow/flags.js";
 import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
 import type { BashTool } from "./bash.js";
 import { createBuiltinToolContext } from "./builtin-context.js";
+import {
+  buildConsultParentSessionTool,
+  buildDelegationAcceptTool,
+  buildDelegationKillTool,
+  buildDelegationListTool,
+  buildDelegationReadTool,
+  buildDelegationSendTool,
+  buildWorkerMessageTool,
+} from "./builtin-delegation-control.js";
 import { buildGitCommitTool } from "./builtin-git-commit.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
 import {
@@ -50,6 +53,8 @@ import {
 } from "./builtin-process-tools.js";
 import { buildBashTool } from "./builtin-shell-tool.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
+import { buildDelegateTool, buildTaskTool } from "./builtin-worker-dispatch.js";
+import { buildWorkerCapabilitiesTool, buildWorkerModelsTool } from "./builtin-worker-inventory.js";
 import { buildGrepTool, buildReadFileTool } from "./builtin-workspace-read.js";
 import { buildEditFileTool, buildWriteFileTool } from "./builtin-workspace-write.js";
 import { registerContextLoader } from "./context-load.js";
@@ -59,7 +64,7 @@ import { registerNativeResearchTools } from "./research.js";
 import { registerRunGateTool, resolveGateCatalog } from "./run-gate.js";
 import { registerSkillTools } from "./skill-tools.js";
 import { VISION_TOOL_NAMES } from "./vision-gate.js";
-import { filterScopedWorkerTools, WORKER_ISOLATION_CAPABILITIES } from "./worker-write-scope.js";
+import { filterScopedWorkerTools } from "./worker-write-scope.js";
 
 export { MAX_TOOL_OUTPUT_CHARS, truncateOutput };
 
@@ -109,18 +114,6 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
   }
 }
 
-/**
- * Orchestrator-only dispatch flag (S1b, ruling R30): the host ends the turn
- * after the step without another model call only when the model asks for it
- * here — it cannot infer "finished" from the step (tool-engine dynamicStopWhen,
- * orchestrator/dispatch-only-turn.ts).
- */
-const END_TURN_SCHEMA = {
-  type: "boolean",
-  description:
-    "Set true only when this background dispatch is your last action this turn and you have already written your user-facing update in this same step; the host then ends the turn without another call. Omit otherwise.",
-} as const;
-
 // ee_query routing: tool-artifact rehydration ("tool-artifact id=<id>" / "full
 // tool result id=<id>") is an exact-lookup of a persisted elided output and
 // must stay on /api/search (raw single-collection vector lookup). Every other
@@ -161,35 +154,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   const ctx = createBuiltinToolContext(bash, mode, opts);
   const { tools, boundWriteScope, taskContext, fileTracker, gitSafetyKey } = ctx;
   if (opts?.workerMessage) {
-    tools.worker_message = dynamicTool({
-      description:
-        "Send progress or a question to your owning main. A question waits for an exact correlated reply by default; progress returns immediately. If you are blocked, need a decision, input or permission, use kind=question — progress is informational and may not be read immediately. No recipient or permission changes. This does not accept or verify work.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          kind: { type: "string", enum: ["progress", "question"] },
-          message: { type: "string", minLength: 1, maxLength: 8000 },
-          waitForReply: {
-            type: "boolean",
-            description: "Questions only; default true. Host waits with a finite deadline, without model polling.",
-          },
-          timeoutMs: { type: "integer", minimum: 1, maximum: 300000 },
-        },
-        required: ["kind", "message"],
-        additionalProperties: false,
-      }),
-      execute: async (input: any, context: any) =>
-        formatResult(
-          await opts.workerMessage!(
-            input.kind,
-            input.message,
-            context?.toolCallId ?? "",
-            input.waitForReply !== false,
-            input.timeoutMs ?? 300000,
-            context?.abortSignal,
-          ),
-        ),
-    });
+    tools.worker_message = buildWorkerMessageTool(opts);
   }
   registerContextLoader(tools, taskContext, () => bash.getCwd(), opts?.executionRole);
   // Agent Skills: skill_load for every role (workers too); skill_create only for
@@ -413,314 +378,44 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
     // task
     if (opts?.runTask) {
-      const task = dynamicTool({
-        description:
-          "Launch a native worker for implementation, commands or verification. In the interactive TUI it runs in the background and returns a launch receipt; you are woken with the result. background=false waits. Use delegate for read-only research.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            agent: {
-              type: "string",
-              description: "general, explore, verify, computer or custom",
-            },
-            description: { type: "string", description: "Short task title" },
-            brief: WORKER_BRIEF_SCHEMA,
-            prompt: {
-              type: "string",
-              description: "Required without brief, else appended.",
-            },
-            modelId: workerModelIdSchema(opts?.workerModelIds),
-            reasoningEffort: {
-              type: "string",
-              enum: ["low", "medium", "high", "xhigh"],
-            },
-            reviewOf: {
-              type: "object",
-              properties: { jobId: { type: "string" }, resultVersion: { type: "string" } },
-              required: ["jobId", "resultVersion"],
-              additionalProperties: false,
-              description:
-                "Saved result to verify; read_file/grep/lsp_query/verification_run only. For commands dispatch agent=verify WITHOUT reviewOf first.",
-            },
-            allowedMcpTools: {
-              type: "array",
-              items: { type: "string" },
-              description: "Exact grants from worker_capabilities.",
-            },
-            cwd: {
-              type: "string",
-              description: "Workspace (default: shell cwd).",
-            },
-            writeScope: {
-              type: "array",
-              maxItems: 64,
-              items: { type: "string" },
-              description: "Writable paths under cwd (dirs end '/'); [] = none.",
-            },
-            sharedExecution: {
-              type: "boolean",
-              description: "Unscoped shell (build, test, git).",
-            },
-            background: {
-              type: "boolean",
-              description: "false waits (default true in TUI).",
-            },
-            maxToolRounds: {
-              type: "number",
-              description: "Default 60.",
-            },
-            ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
-              ? { endTurn: END_TURN_SCHEMA }
-              : {}),
-          },
-          required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
-          // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
-        }),
-        toModelOutput: ({ output }) => {
-          if (output && typeof output === "object" && "error" in output) {
-            return { type: "error-text", value: String(output.error) };
-          }
-          return { type: "text", value: String(output) };
-        },
-        execute: async (input: any) => {
-          if (mode !== "agent" && input.agent !== "explore") {
-            return "worker_role_refused: ask/plan mode permits read-only explore workers only. Switch to agent mode for implementation.";
-          }
-          const assembled = assembleWorkerPrompt(input);
-          if ("error" in assembled) return assembled.error;
-          // Research retains the read-only delegate route. Native task workers
-          // use their own launch contract rather than widening delegate access.
-          const isLongResearch = input.agent === "explore";
-
-          const useBackgroundResearch =
-            input.background !== false &&
-            isLongResearch &&
-            runDelegationFn &&
-            (opts?.executionRole !== "orchestrator" || isTuiActive() || input.background === true);
-          const executor = useBackgroundResearch ? runDelegationFn : runTaskFn;
-
-          if (!executor) {
-            return { success: false, error: "No delegation executor available." };
-          }
-
-          const result = await executor({
-            agent: input.agent,
-            description: input.description,
-            prompt: assembled.prompt,
-            reviewOf: input.reviewOf,
-            modelId: input.modelId,
-            reasoningEffort: input.reasoningEffort,
-            allowedMcpTools: input.allowedMcpTools,
-            ...(input.writeScope !== undefined ? { writeScope: input.writeScope } : {}),
-            ...(input.sharedExecution === true ? { sharedExecution: true } : {}),
-            ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-            maxToolRounds: input.maxToolRounds,
-            ...(input.background !== undefined
-              ? { background: input.background }
-              : isTuiActive()
-                ? { background: true }
-                : {}),
-          });
-          const output = formatResult(result);
-          return result.success ? output : { success: false, error: output };
-        },
-      });
-      tools.task = { ...task, strict: false };
+      tools.task = buildTaskTool(ctx, runTaskFn, runDelegationFn);
     }
 
     // consult_parent_session
     if (opts?.consultParentSession) {
       const consultParentSession = opts.consultParentSession;
-      tools.consult_parent_session = dynamicTool({
-        description:
-          "Consult the parent session for supervision or guidance when stuck, when needing clarification on the overall goal, or when encountering critical errors. ONLY available in sub-sessions.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            question: {
-              type: "string",
-              description: "The specific question or issue you need the parent session to advise on.",
-            },
-          },
-          required: ["question"],
-        }),
-        execute: async (input: any) => {
-          const result = await consultParentSession(input.question);
-          return result;
-        },
-      });
+      tools.consult_parent_session = buildConsultParentSessionTool(consultParentSession);
     }
 
     // delegate
     if (opts?.runDelegation) {
       const runDelegation = opts.runDelegation;
-      tools.delegate = dynamicTool({
-        description:
-          "Launch a read-only background research worker (usually 'explore') in a separate process; you keep working and are woken with its result. Preferred over task for exploration.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            agent: { type: "string" },
-            description: { type: "string" },
-            brief: WORKER_BRIEF_SCHEMA,
-            prompt: { type: "string", description: "Required without brief." },
-            cwd: { type: "string" },
-            modelId: workerModelIdSchema(opts?.workerModelIds),
-            reasoningEffort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
-            allowedMcpTools: {
-              type: "array",
-              items: { type: "string" },
-            },
-            maxToolRounds: { type: "number" },
-            ...(opts?.executionRole === "orchestrator" && opts.hasWakePoll === true
-              ? { endTurn: END_TURN_SCHEMA }
-              : {}),
-          },
-          required: ["agent", "description", ...(opts?.executionRole === "orchestrator" ? ["modelId"] : [])],
-          // assembleWorkerPrompt checks brief/prompt at execution time for tool schema compatibility.
-        }),
-        execute: async (input: any) => {
-          const assembled = assembleWorkerPrompt(input);
-          if ("error" in assembled) return assembled.error;
-          const result = await runDelegation({
-            agent: input.agent,
-            description: input.description,
-            prompt: assembled.prompt,
-            cwd: input.cwd,
-            modelId: input.modelId,
-            reasoningEffort: input.reasoningEffort,
-            allowedMcpTools: input.allowedMcpTools,
-            maxToolRounds: input.maxToolRounds,
-          });
-          return formatResult(result);
-        },
-      });
+      tools.delegate = buildDelegateTool(ctx, runDelegation);
     }
 
     // delegation_read
     if (opts?.sendDelegation) {
-      tools.delegation_send = dynamicTool({
-        description:
-          "Message an owned running worker: an instruction, or with replyTo (its messageId) the answer to its pending question. writeScope replaces a scoped worker's write paths.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            id: { type: "string" },
-            message: { type: "string", minLength: 1, maxLength: 8000 },
-            writeScope: {
-              type: "array",
-              maxItems: 64,
-              items: { type: "string" },
-              description: "[] revokes writes.",
-            },
-            replyTo: { type: "string" },
-          },
-          required: ["id", "message"],
-          additionalProperties: false,
-        }),
-        execute: async (input: any, context: any) =>
-          formatResult(
-            await opts.sendDelegation!(
-              input.id,
-              input.message,
-              input.replyTo,
-              context?.toolCallId ?? "",
-              context?.abortSignal,
-              ...(input.writeScope !== undefined ? [input.writeScope] : []),
-            ),
-          ),
-      });
+      tools.delegation_send = buildDelegationSendTool(opts);
     }
     if (opts?.readDelegation) {
       const readDelegation = opts.readDelegation;
-      tools.delegation_read = dynamicTool({
-        description:
-          "Read a finished background job: rest of a partial result (offset/maxChars), a failed/plan-review result, a tool artifact (toolCallId + resultVersion) or council file (report:<file>).",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            id: { type: "string" },
-            toolCallId: { type: "string", description: "Or report:<file>." },
-            resultVersion: { type: "string" },
-            offset: { type: "integer", minimum: 0 },
-            maxChars: { type: "integer", minimum: 256, maximum: 24000 },
-          },
-          required: ["id"],
-        }),
-        execute: async (input: any) => {
-          // Without toolCallId, offset/maxChars page the saved result itself
-          // (they were silently ignored before: session 4edc02516a92 asked for
-          // maxChars=3000 and received 9-11k chars).
-          const paged = input.offset !== undefined || input.maxChars !== undefined;
-          const result = await readDelegation(
-            input.id,
-            input.toolCallId || paged
-              ? {
-                  ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}),
-                  resultVersion: input.resultVersion,
-                  offset: input.offset,
-                  maxChars: input.maxChars,
-                }
-              : undefined,
-          );
-          return formatResult(result);
-        },
-      });
+      tools.delegation_read = buildDelegationReadTool(readDelegation);
     }
 
     if (opts?.acceptDelegation) {
-      tools.delegation_accept = dynamicTool({
-        description:
-          "Accept a saved worker deliverable after a distinct delivered reviewOf with strict JSON pass, matching host evidence and unchanged source. Documents may use read_file/grep inspection; runnable tests establish executed review.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            jobId: { type: "string" },
-            resultVersion: { type: "string" },
-            reviewJobId: { type: "string" },
-            reviewResultVersion: { type: "string" },
-          },
-          required: ["jobId", "resultVersion", "reviewJobId", "reviewResultVersion"],
-          additionalProperties: false,
-        }),
-        execute: async (input: any) => formatResult(await opts.acceptDelegation!(input)),
-      });
+      tools.delegation_accept = buildDelegationAcceptTool(opts);
     }
 
     // delegation_list
     if (opts?.listDelegations) {
       const listDelegations = opts.listDelegations;
-      tools.delegation_list = dynamicTool({
-        description:
-          "List background delegations with separately labelled execution, delivery and acknowledgement states. Complete execution can still have pending delivery or ACK; it does not mean a worker is running.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {},
-        }),
-        execute: async () => {
-          const result = await listDelegations();
-          return formatResult(result);
-        },
-      });
+      tools.delegation_list = buildDelegationListTool(listDelegations);
     }
 
     // delegation_kill
     if (opts?.killDelegation) {
       const killDelegation = opts.killDelegation;
-      tools.delegation_kill = dynamicTool({
-        description: "Terminate a running background delegation/subagent by ID.",
-        inputSchema: jsonSchema({
-          type: "object",
-          properties: {
-            id: { type: "string", description: "Delegation ID to terminate" },
-          },
-          required: ["id"],
-        }),
-        execute: async (input: any) => {
-          const result = await killDelegation(input.id);
-          return formatResult(result);
-        },
-      });
+      tools.delegation_kill = buildDelegationKillTool(killDelegation);
     }
   }
 
@@ -1428,49 +1123,8 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // ── Agent introspection tools: help the inner agent discover capabilities ──
   // These are always added last (after all filtering) so list_tools reflects reality.
   if (opts?.executionRole === "orchestrator") {
-    tools.worker_models = dynamicTool({
-      description:
-        "List the enabled authenticated tool/text worker models main may dispatch (only models cheaper than main: lower tier, no higher price), with provider, tier, description, price and supported effort. Main chooses per task; no automatic router selection.",
-      inputSchema: jsonSchema({ type: "object", properties: { offset: { type: "integer", minimum: 0 } } }),
-      execute: async (input: any) => {
-        const models = await workerModelInventory(opts.credentialedProvider, opts.orchestratorModelId);
-        const offset = Number.isSafeInteger(input?.offset) && input.offset > 0 ? input.offset : 0;
-        return {
-          models: models.slice(offset, offset + 30),
-          total: models.length,
-          ...(offset + 30 < models.length ? { nextOffset: offset + 30 } : {}),
-        };
-      },
-    });
-    tools.worker_capabilities = dynamicTool({
-      description:
-        "List exact connected MCP capability names and descriptions main may explicitly grant to a worker. This does not execute them or grant orchestration tools.",
-      inputSchema: jsonSchema({ type: "object", properties: { offset: { type: "integer", minimum: 0 } } }),
-      execute: async (input: any) => {
-        const { acquireMcpTools } = await import("../mcp/client-pool.js");
-        const bundle = await acquireMcpTools(loadMcpServers());
-        try {
-          const capabilities = filterExecutionTools(bundle.tools, {}, "worker", Object.keys(bundle.tools));
-          const entries = Object.entries(capabilities);
-          const offset = Number.isSafeInteger(input?.offset) && input.offset > 0 ? input.offset : 0;
-          return {
-            isolation: WORKER_ISOLATION_CAPABILITIES,
-            capabilities: entries
-              .slice(offset, offset + 30)
-              .map(([name, value]) => ({ name, description: value.description?.slice(0, 500) })),
-            total: entries.length,
-            ...(offset + 30 < entries.length ? { nextOffset: offset + 30 } : {}),
-            errors: bundle.errors,
-            needsKey: bundle.needsKey,
-            readiness:
-              "Connected inventory only; execution readiness is established by actual tool calls. Use integration_status for recent observed checks.",
-            note: "Exact grants permit these capabilities for a general worker. Read-only explore/review jobs do not receive arbitrary MCP tools.",
-          };
-        } finally {
-          await bundle.close();
-        }
-      },
-    });
+    tools.worker_models = buildWorkerModelsTool(opts);
+    tools.worker_capabilities = buildWorkerCapabilitiesTool();
   }
 
   tools.list_mcp_servers = dynamicTool({
