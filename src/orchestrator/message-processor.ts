@@ -8,17 +8,12 @@
 // breadcrumb wrapper, exported for compaction-runner.ts and the tests.
 
 import { breadcrumb } from "../council/crash-breadcrumb.js";
-import { applyPilSuffix, getResponseToolSet } from "../pil/index.js";
-import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
-import { resolveModelRuntime } from "../providers/runtime.js";
 import { routerStore } from "../router/store.js";
 import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
 import type { StreamChunk } from "../types/index";
-import { loadValidSubAgents } from "../utils/settings";
 import type { ProcessMessageObserver } from "./agent-options";
 import { runPreStreamHooks } from "./pre-stream-hooks.js";
 import { prepareTurnContext } from "./preprocessor.js";
-import { applyModelConstraints, applyRateLimitRule, buildSystemPromptParts } from "./prompts";
 import { executeToolEngine } from "./tool-engine.js";
 import type { MessageProcessorDeps } from "./tool-engine-deps.js";
 import { armAbortVeto, claimTurnAbortScope, releaseTurnAbortScope } from "./turn-abort-scope.js";
@@ -28,6 +23,7 @@ import { decideTurnStepRouting, routeTurnModel } from "./turn-model-routing.js";
 import { derivePilTurnValues, syncFlowWorkflow } from "./turn-pil-context.js";
 import type { PrepEnv, TurnEnv } from "./turn-prep-env.js";
 import { resolveTurnProvider } from "./turn-provider.js";
+import { buildTurnSystemPrompts } from "./turn-system-prompt.js";
 import { buildUserMessagePair, commitUserMessage } from "./turn-user-message.js";
 import { proxyTurnVision } from "./turn-vision-proxy.js";
 
@@ -135,78 +131,18 @@ export class MessageProcessor {
       await refreshTurnSessionNotes(deps);
 
       const provider = turnProvider;
-      const subagents = loadValidSubAgents();
-      const _pilResponseTools = getResponseToolSet(pilCtx, deps.providerId);
-      const _hasResponseTools = Object.keys(_pilResponseTools).length > 0;
-      const systemParts = buildSystemPromptParts(
-        deps.bash.getCwd(),
-        deps.mode,
-        deps.bash.getSandboxMode(),
-        deps.getPlanContext(),
+      const {
         subagents,
-        deps.bash.getSandboxSettings(),
-        deps.providerId,
-        deps.getResumeDigest(),
-        { chitchat: isChitchat, permissionMode: deps.permissionMode, executionRole: deps.executionRole },
-      );
-      // F3c — tool-turn system prompt: same context, but skips native-capabilities
-      // and skills sections (~4K tokens) that the model already saw on the first
-      // call.  The orchestrator switches to this on the 2nd+ streamText invocation.
-      const toolTurnParts = buildSystemPromptParts(
-        deps.bash.getCwd(),
-        deps.mode,
-        deps.bash.getSandboxMode(),
-        deps.getPlanContext(),
-        subagents,
-        deps.bash.getSandboxSettings(),
-        deps.providerId,
-        deps.getResumeDigest(),
-        {
-          chitchat: isChitchat,
-          toolTurn: true,
-          permissionMode: deps.permissionMode,
-          executionRole: deps.executionRole,
-        },
-      );
-      if (deps.getResumeDigest()) deps.setResumeDigest(null);
-      // Skip vision/playwright guidance unless the user's message has a URL
-      // or browser/screenshot vocabulary. ~400 tokens of routing hints
-      // the model only needs when it might call a browser MCP.
-      const _browserGuidanceNeeded =
-        /https?:\/\/\S+|\b(screenshot|browser|playwright|chrome|figma|canva|render|webpage|website|url|hyperlink|navigate|click|scrape)\b/i.test(
-          userMessage,
-        );
-      const playwrightGuidance = isChitchat || !_browserGuidanceNeeded ? "" : getVisionGuidanceForTextOnly(turnModelId);
-      // Rate-limit rule: the agent-facing half of 429 handling (the CLI half is
-      // the ledger, retry and parallel-agent guard). Chitchat spawns nothing.
-      const withRateRule = (s: string) => (isChitchat ? s : applyRateLimitRule(s, turnModelId));
-      const system = withRateRule(
-        applyModelConstraints(
-          applyPilSuffix(
-            `${systemParts.staticPrefix}${playwrightGuidance}${systemParts.dynamicSuffix}`,
-            pilCtx,
-            _hasResponseTools,
-          ),
-          turnModelId,
-        ),
-      );
-      // Tool-turn system: same template as system but with toolTurn-prefix
-      const toolTurnSystem = withRateRule(
-        applyModelConstraints(
-          applyPilSuffix(
-            `${toolTurnParts.staticPrefix}${playwrightGuidance}${toolTurnParts.dynamicSuffix}`,
-            pilCtx,
-            _hasResponseTools,
-          ),
-          turnModelId,
-        ),
-      );
-      const runtime = resolveModelRuntime(turnModelId, {
-        stage: "main",
-        sessionId: deps.session?.id,
-        reasoningEffort: deps.reasoningEffort,
-      });
-      const modelInfo = runtime.modelInfo;
+        _pilResponseTools,
+        _hasResponseTools,
+        systemParts,
+        toolTurnParts,
+        playwrightGuidance,
+        system,
+        toolTurnSystem,
+        runtime,
+        modelInfo,
+      } = buildTurnSystemPrompts(deps, pilCtx, isChitchat, turnModelId, userMessage);
 
       const { stepRouterPhase, phase2Runtime } = decideTurnStepRouting(
         prepEnv,
