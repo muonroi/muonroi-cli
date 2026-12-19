@@ -113,23 +113,23 @@ callee inside the pair closure throws: debateWithRetry catches every llm error),
 ## Tasks
 
 - [x] 0 plan (this file) + coverage.
-- [ ] 1 goldens: 18 scenarios over flow + every loop exit; mutations M1-M4.
-- [ ] 2 `debate-source.ts` helper; repoint leader-directive-delivery, leader-judging-context, sessionless-interaction-log.
-- [ ] 3 `DebateRunState` in debate-run-state.ts; route the 22 values through `state` inside debate.ts.
-- [ ] 4 `DebateEnv`; `escalateStop` + `runGroundingVerifyPass` → module-level functions in debate.ts.
-- [ ] 5 grounding pass → debate-grounding-pass.ts.
-- [ ] 6 research → debate-step-research.ts.
-- [ ] 7 openings → debate-step-openings.ts.
-- [ ] 8 round plan → debate-step-round-plan.ts.
-- [ ] 9 round shell + RoundContext inside debate.ts (full suite + harness subset).
-- [ ] 10 exchange → debate-round-exchange.ts.
-- [ ] 11 results → debate-round-results.ts.
-- [ ] 12 evaluate → debate-round-evaluate.ts.
-- [ ] 13 apply → debate-round-apply.ts.
-- [ ] 14 decide (+ escalateStop, evaluation-unavailable) → debate-round-decide.ts.
-- [ ] 15 round shell → debate-round.ts.
-- [ ] 16 finalize → debate-step-finalize.ts.
-- [ ] 17 cleanup, plan result, full suites + harness.
+- [x] 1 goldens: 18 scenarios over flow + every loop exit; mutations M1-M4.
+- [x] 2 `debate-source.ts` helper; repoint leader-directive-delivery, leader-judging-context, sessionless-interaction-log.
+- [x] 3 `DebateRunState` in debate-run-state.ts; route the 22 values through `state` inside debate.ts.
+- [x] 4 `DebateEnv`; `escalateStop` + `runGroundingVerifyPass` → module-level functions in debate.ts.
+- [x] 5 grounding pass → debate-grounding-pass.ts.
+- [x] 6 research → debate-step-research.ts.
+- [x] 7 openings → debate-step-openings.ts.
+- [x] 8 round plan → debate-step-round-plan.ts.
+- [x] 9 round shell + RoundContext inside debate.ts (full suite + harness subset).
+- [x] 10 exchange → debate-round-exchange.ts.
+- [x] 11 results → debate-round-results.ts.
+- [x] 12 evaluate → debate-round-evaluate.ts.
+- [x] 13 apply → debate-round-apply.ts.
+- [x] 14 decide (+ escalateStop, evaluation-unavailable) → debate-round-decide.ts.
+- [x] 15 round shell → debate-round.ts.
+- [x] 16 finalize → debate-step-finalize.ts.
+- [x] 17 cleanup, plan result, full suites + harness.
 
 ## Review Focus
 
@@ -148,3 +148,72 @@ Line numbers are DB at 65916bc0 and shift after each move: re-locate by symbol n
   at round k but gone at k+1 was dropped at k, so it failed round k too. Both rounds therefore had a
   failure ratio of 1, and the round circuit breaker (`consecutiveRoundFailures >= 2`, DB:1390) breaks
   the loop at round k+1, before the empty-pairs check runs. Recorded, not changed.
+- F2 `runDebate`'s stance-recall prefetch ends in `.catch(() => null)` (debate.ts, stanceRecallPromise):
+  a rejection is dropped without a log line. The comment relies on makeStanceRecall's never-throws
+  contract; `lint:silent-catch` does not count promise `.catch` callbacks. Pre-existing, not moved.
+- F3 The pair-exchange `catch` (now debate-round-exchange.ts) and its "[Discussion error: …]" line
+  (debate-round-results.ts) are unreached by the whole suite + goldens: every callee in the pair
+  closure catches its own errors (debateWithRetry wraps each llm.debate call). Kept as a guard.
+
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, `src/council/*.ts` production files). Non-moved lines are
+the declared substitutions: module headers/imports, signatures, `const { … } = env|ctx|applied;`
+destructures, returns, call sites, types in debate-run-state.ts, and (commit 3) the `state.` routing.
+
+| # | commit | moved | non-moved |
+|---|---|---|---|
+| 3 | route 22 values through DebateRunState | +60 -60 | +208 -160 (routing + biome reflow) |
+| 4 | DebateEnv; escalateStop + grounding pass module-level | +151 -151 | +109 -16 |
+| 5 | debate-grounding-pass.ts | +121 -121 | +23 -4 |
+| 6 | debate-step-research.ts | +118 -116 | +41 -8 |
+| 7 | debate-step-openings.ts (+ DebatePanelEnv) | +141 -141 | +50 -3 |
+| 8 | debate-step-round-plan.ts | +84 -84 | +28 -2 |
+| 9 | runDebateRound inside debate.ts (+ DebateLoopEnv) | +1201 -1201 | +73 -9 |
+| 10 | debate-round-exchange.ts (+ RoundContext) | +214 -207 | +71 -5 |
+| 11 | debate-round-results.ts | +151 -151 | +35 -15 |
+| 12 | debate-round-evaluate.ts | +140 -140 | +42 -10 |
+| 13 | debate-round-apply.ts | +171 -171 | +44 -4 |
+| 14 | debate-round-decide.ts | +389 -389 | +63 -13 |
+| 15 | debate-round.ts | +278 -278 | +26 -24 |
+| 16 | debate-step-finalize.ts | +185 -185 | +40 -2 |
+| 17 | cleanup: createDebateEnv, runMidDebateResearch, headers | +124 -124 | +29 -3 |
+
+Deviations from the design, each for a measured reason:
+- `RoundContext` landed in commit 10 (its first reader, the exchange), not commit 9, so no commit
+  added an unused local (biome noUnusedVariables) — same rule the sprint-runner split followed.
+- Every routed value is read as `state.x` (also where a step only reads it) instead of copying
+  read-only values out at the top: identical to the original live `let` semantics, so no step can
+  read a stale copy. The single copy is `runningSummary` before the pinned evidence-bundle shorthand.
+- Commit 13's apply call destructured its result (the decision code still in the shell read the
+  names); commit 14 switched it to `const applied = …` when that code moved.
+- `let userExtendedThisRound` moved from the round's top to just before its only users (commit 14).
+- Commit 17 also split `runMidDebateResearch` out of `decideAfterEvaluation` (305 → 212 lines,
+  limit 300) and moved runDebate's setup verbatim into `createDebateEnv` in debate.ts
+  (`createDebateRunState()` now follows it; both are side-effect-free), making runDebate a
+  123-line driver.
+- Biome's safe fix removed debate.ts's pre-existing unused `CouncilPanelLedgerEntry` import (commit 5).
+
+Final sizes: debate.ts 2281 → 318 (runDebate 2148 → 123 lines). Modules: debate-round-decide 455,
+debate-round 300, debate-round-exchange 250, debate-run-state 223, debate-step-finalize 221,
+debate-round-apply 198, debate-round-results 182, debate-step-openings 178, debate-round-evaluate 169,
+debate-step-research 156, debate-grounding-pass 142, debate-step-round-plan 102. Largest functions:
+runDebateRound 268, runPairExchanges 216, decideAfterEvaluation 212, runFinalizeStep 190.
+
+Baselines: silent-catch total 495 throughout (debate.ts had 0; no catch was added or lost);
+reachability clean at every commit; biome: the two pre-existing `noExplicitAny` casts moved with the
+openings code, every new module otherwise clean (`--line-ending=lf`).
+
+Verification at HEAD (commit 17): tsc 0; `bunx vitest run` (MUONROI_TEST_WORKERS=2, 938 s)
+1276 files passed / 7 skipped, 12408 tests passed, 1 expected fail, 19 skipped, 2 todo;
+`bun run test:bun` 15 pass / 0 fail; harness subset council-surface + council-plan-gate +
+plan-review-convergence (MUONROI_HARNESS_WORKERS=1, MUONROI_HARNESS_RETRY=0) 3 files / 8 tests;
+full `bun run test:harness` (MUONROI_HARNESS_WORKERS=1, 705 s) 100 files passed / 3 skipped,
+349 tests passed, 16 skipped, 3 todo. Commit 9 ran the same full suite (1276 / 12408, 1 expected
+fail) + harness subset (3 / 8); every other move commit ran `src/council` (146 files / 1274 tests,
+the 18 goldens among them, unchanged from commit 1 onward).
+
+Merge note: sessionless-interaction-log.test.ts:74 now spreads DEBATE_SOURCE_FILES; the parallel
+llm.ts split edits the same line to add its modules (trivial conflict).
+

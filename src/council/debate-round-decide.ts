@@ -88,17 +88,14 @@ async function* escalateStop(
   return "stop";
 }
 
-export async function* decideAfterEvaluation(
+/** Mid-debate research the leader asked for (or the evaluator forced on weak evidence), fed into every pair log. */
+async function* runMidDebateResearch(
   env: DebateLoopEnv,
   state: DebateRunState,
   ctx: RoundContext,
   evaluation: LeaderEvaluation,
-  applied: AppliedEvaluation,
-  pairResults: PairExchangeResult[],
-): AsyncGenerator<StreamChunk, "stop" | "next", unknown> {
+): AsyncGenerator<StreamChunk, void, unknown> {
   const {
-    spec,
-    config,
     llm,
     participants,
     signal,
@@ -109,14 +106,8 @@ export async function* decideAfterEvaluation(
     isolatedTask,
     exchangeLogs,
     enrichedContext,
-    effectiveCeiling,
   } = env;
   const { round } = ctx;
-  const { hasPinned, aligned, alignedDeferred, pinnedUnmet } = applied;
-  // Set when the user extends the debate at this round's stop boundary (B4
-  // escalation). Guards the convergence-exit below so a user "extend" isn't
-  // immediately overridden by a lock-phrase convergence break.
-  let userExtendedThisRound = false;
   if (evaluation.needsResearch && evaluation.researchQuery && !externalTopic && !budgetBlocks("mid_research")) {
     const midPhaseId = `phase:mid-research-${round}`;
     const midStart = Date.now();
@@ -197,6 +188,24 @@ export async function* decideAfterEvaluation(
       }
     }
   }
+}
+
+export async function* decideAfterEvaluation(
+  env: DebateLoopEnv,
+  state: DebateRunState,
+  ctx: RoundContext,
+  evaluation: LeaderEvaluation,
+  applied: AppliedEvaluation,
+  pairResults: PairExchangeResult[],
+): AsyncGenerator<StreamChunk, "stop" | "next", unknown> {
+  const { spec, config, budgetBlocks, effectiveCeiling } = env;
+  const { round } = ctx;
+  const { hasPinned, aligned, alignedDeferred, pinnedUnmet } = applied;
+  // Set when the user extends the debate at this round's stop boundary (B4
+  // escalation). Guards the convergence-exit below so a user "extend" isn't
+  // immediately overridden by a lock-phrase convergence break.
+  let userExtendedThisRound = false;
+  yield* runMidDebateResearch(env, state, ctx, evaluation);
 
   // ── Coverage extension (defect (b)) ──────────────────────────────────
   //

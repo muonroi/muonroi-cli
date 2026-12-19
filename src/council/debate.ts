@@ -1,3 +1,13 @@
+/**
+ * The council debate driver.
+ *
+ * One job: run a debate's steps in order — setup (createDebateEnv), resume
+ * restore, research, openings, the round plan, the round loop and the finalize
+ * step — threading one read-only env (layered: DebateEnv -> DebatePanelEnv ->
+ * DebateLoopEnv) and one DebateRunState through them. Each step lives in its own
+ * module (debate-step-*.ts, debate-round*.ts, debate-grounding-pass.ts); this file
+ * also re-exports the debate helpers its callers import from here.
+ */
 import { setActiveCouncilRun } from "../state/council-steer.js";
 import type { StreamChunk } from "../types/index.js";
 import { logger } from "../utils/logger.js";
@@ -60,130 +70,9 @@ export async function* runDebate(
   config: CouncilConfig,
   llm: CouncilLLM,
 ): AsyncGenerator<StreamChunk, DebateState, unknown> {
-  const { leaderModelId, participants, conversationContext, signal, debatePlan } = config;
-  // C — resume from a prior per-round checkpoint when it matches this debate
-  // (same problem statement + panel). On a match we skip research + openings and
-  // the already-completed rounds, restoring the accumulated transcript. On any
-  // mismatch (spec changed, panel re-resolved) we run fresh and let the stale
-  // checkpoint be overwritten by the first new round.
-  const resumeCp =
-    config.resumeCheckpoint &&
-    checkpointMatches(
-      config.resumeCheckpoint,
-      spec.problemStatement,
-      participants.map((p) => p.model),
-    )
-      ? config.resumeCheckpoint
-      : undefined;
-  const resumed = resumeCp !== undefined;
-  // Cross-provider fallback pool for debateWithRetry: leader + every
-  // participant model, deduped. When a speaker's model fails both same-model
-  // attempts, debateWithRetry retries once on the first pooled model whose
-  // provider differs, so an overloaded provider (opencode-go) can't silently
-  // drop a voice from the debate.
-  const fallbackPool = Array.from(new Set([leaderModelId, ...participants.map((p) => p.model)]));
-  // Correlation id for the observe-only council-turn-length telemetry (groups
-  // per-turn length samples by run). sessionId in production; a stable literal
-  // for direct callers/tests that omit runId.
-  const turnCorrelationId = config.runId ?? "council";
-  const researchSkipOverride = config.researchSkipOverride === true;
-  const leaderNeedsResearch = config.leaderNeedsResearch;
-  // HINT only — "is there local source to prefer?". The research MODE is
-  // resolved per research call by decideInternetFirst, against the accurate,
-  // blocklist-aware web tier pickResearchWebModel reports there. See
-  // research-mode.ts for why neither signal decides this alone.
-  const repoIsEmpty = config.repoIsEmpty === true;
-  const externalTopic = config.externalTopic === true;
-  const costAware = config.costAware === true;
-  // FC3 — per-council cost budget. From the caller when it owns the council's whole
-  // spend (runCouncil counts the pre-debate calls too), else from the stats the
-  // llm bills into, measured from here. Only OPTIONAL work consults it: a spent
-  // budget declines to START more, never aborts a call, and never touches
-  // synthesis. The decline is recorded on the guard (`state.budgetStop`) and is
-  // not a degraded step.
-  const budget: CouncilBudgetGuard | undefined =
-    config.budget ?? (llm.councilStats ? createCouncilBudgetGuard(llm.councilStats) : undefined);
-  const budgetBlocks = (what: string): boolean => {
-    if (!budget?.exceeded()) return false;
-    budget.skip(what);
-    return true;
-  };
-  // FC3 — isolated sub-agent work (research, grounding-verify) runs outside this council's own
-  // LLM, so its spend never reaches `stats.cost` by itself. The sub-agent runner already
-  // recorded its usage to the session; the result carries those same figures, which are added to
-  // the council's cost (and so seen by the budget guard) WITHOUT recording them a second time.
-  const costStats = llm.councilStats;
-  const isolatedTask: IsolatedTaskRunner | undefined =
-    config.runIsolatedTask && costStats
-      ? async (request) => {
-          const result = await config.runIsolatedTask!(request);
-          if (result.usage) {
-            try {
-              addCouncilCallCost(
-                costStats,
-                request.description.startsWith("Council grounding-verify") ? "grounding_verify" : "research_isolated",
-                result.usage.modelId,
-                result.usage,
-              );
-            } catch (err) {
-              logger.error("orchestrator", "[council.cost] isolated task cost accumulation failed", {
-                description: request.description,
-                message: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }
-          return result;
-        }
-      : config.runIsolatedTask;
-  // Feature B — resolved council debate language. The chosen language IS the
-  // debate language (no translate-back pass). "auto" (default) follows the
-  // user's brief; "english" is the historical behavior; any other value pins
-  // the debate prose to that locale. Threaded into every debate/eval/summary
-  // prompt below. config.debateLanguage lets a caller/test override the setting.
-  const debateLanguage = config.debateLanguage ?? getCouncilLanguage();
-  const active: CouncilParticipant[] = [];
-  const openingFailures: Array<{ model: string; role: string; error: string }> = [];
-  const exchangeLogs: Map<string, string[]> = new Map();
-  const archive: import("./types.js").DebateArchiveEntry[] = [];
+  const env = createDebateEnv(spec, config, llm);
+  const { participants, resumeCp, resumed, active, openingFailures, exchangeLogs, archive } = env;
   const state = createDebateRunState();
-  const citationCwd = config.cwd ?? process.cwd();
-  // Per-session circuit breaker for verification tools. Models that return
-  // empty completions twice in a row while tools were enabled get bumped to
-  // tool-free for the remainder of this council run.
-  const toolBudget = makeToolBudget();
-  // Track which models we've already announced as tool-disabled so we don't
-  // emit the same "circuit breaker tripped" message every round.
-  const announcedDisabled = new Set<string>();
-  const env: DebateEnv = {
-    spec,
-    config,
-    llm,
-    leaderModelId,
-    participants,
-    conversationContext,
-    signal,
-    debatePlan,
-    resumeCp,
-    resumed,
-    fallbackPool,
-    turnCorrelationId,
-    researchSkipOverride,
-    leaderNeedsResearch,
-    repoIsEmpty,
-    externalTopic,
-    costAware,
-    budget,
-    budgetBlocks,
-    isolatedTask,
-    debateLanguage,
-    active,
-    openingFailures,
-    exchangeLogs,
-    archive,
-    citationCwd,
-    toolBudget,
-    announcedDisabled,
-  };
 
   // C — restore accumulated state before any phase runs when resuming.
   if (resumeCp) {
@@ -298,4 +187,132 @@ export async function* runDebate(
   }
 
   return yield* runFinalizeStep(loopEnv, state);
+}
+
+/** runDebate's setup: resolve the debate's read-only inputs and create its in-place collections. */
+function createDebateEnv(spec: ClarifiedSpec, config: CouncilConfig, llm: CouncilLLM): DebateEnv {
+  const { leaderModelId, participants, conversationContext, signal, debatePlan } = config;
+  // C — resume from a prior per-round checkpoint when it matches this debate
+  // (same problem statement + panel). On a match we skip research + openings and
+  // the already-completed rounds, restoring the accumulated transcript. On any
+  // mismatch (spec changed, panel re-resolved) we run fresh and let the stale
+  // checkpoint be overwritten by the first new round.
+  const resumeCp =
+    config.resumeCheckpoint &&
+    checkpointMatches(
+      config.resumeCheckpoint,
+      spec.problemStatement,
+      participants.map((p) => p.model),
+    )
+      ? config.resumeCheckpoint
+      : undefined;
+  const resumed = resumeCp !== undefined;
+  // Cross-provider fallback pool for debateWithRetry: leader + every
+  // participant model, deduped. When a speaker's model fails both same-model
+  // attempts, debateWithRetry retries once on the first pooled model whose
+  // provider differs, so an overloaded provider (opencode-go) can't silently
+  // drop a voice from the debate.
+  const fallbackPool = Array.from(new Set([leaderModelId, ...participants.map((p) => p.model)]));
+  // Correlation id for the observe-only council-turn-length telemetry (groups
+  // per-turn length samples by run). sessionId in production; a stable literal
+  // for direct callers/tests that omit runId.
+  const turnCorrelationId = config.runId ?? "council";
+  const researchSkipOverride = config.researchSkipOverride === true;
+  const leaderNeedsResearch = config.leaderNeedsResearch;
+  // HINT only — "is there local source to prefer?". The research MODE is
+  // resolved per research call by decideInternetFirst, against the accurate,
+  // blocklist-aware web tier pickResearchWebModel reports there. See
+  // research-mode.ts for why neither signal decides this alone.
+  const repoIsEmpty = config.repoIsEmpty === true;
+  const externalTopic = config.externalTopic === true;
+  const costAware = config.costAware === true;
+  // FC3 — per-council cost budget. From the caller when it owns the council's whole
+  // spend (runCouncil counts the pre-debate calls too), else from the stats the
+  // llm bills into, measured from here. Only OPTIONAL work consults it: a spent
+  // budget declines to START more, never aborts a call, and never touches
+  // synthesis. The decline is recorded on the guard (`state.budgetStop`) and is
+  // not a degraded step.
+  const budget: CouncilBudgetGuard | undefined =
+    config.budget ?? (llm.councilStats ? createCouncilBudgetGuard(llm.councilStats) : undefined);
+  const budgetBlocks = (what: string): boolean => {
+    if (!budget?.exceeded()) return false;
+    budget.skip(what);
+    return true;
+  };
+  // FC3 — isolated sub-agent work (research, grounding-verify) runs outside this council's own
+  // LLM, so its spend never reaches `stats.cost` by itself. The sub-agent runner already
+  // recorded its usage to the session; the result carries those same figures, which are added to
+  // the council's cost (and so seen by the budget guard) WITHOUT recording them a second time.
+  const costStats = llm.councilStats;
+  const isolatedTask: IsolatedTaskRunner | undefined =
+    config.runIsolatedTask && costStats
+      ? async (request) => {
+          const result = await config.runIsolatedTask!(request);
+          if (result.usage) {
+            try {
+              addCouncilCallCost(
+                costStats,
+                request.description.startsWith("Council grounding-verify") ? "grounding_verify" : "research_isolated",
+                result.usage.modelId,
+                result.usage,
+              );
+            } catch (err) {
+              logger.error("orchestrator", "[council.cost] isolated task cost accumulation failed", {
+                description: request.description,
+                message: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
+          return result;
+        }
+      : config.runIsolatedTask;
+  // Feature B — resolved council debate language. The chosen language IS the
+  // debate language (no translate-back pass). "auto" (default) follows the
+  // user's brief; "english" is the historical behavior; any other value pins
+  // the debate prose to that locale. Threaded into every debate/eval/summary
+  // prompt below. config.debateLanguage lets a caller/test override the setting.
+  const debateLanguage = config.debateLanguage ?? getCouncilLanguage();
+  const active: CouncilParticipant[] = [];
+  const openingFailures: Array<{ model: string; role: string; error: string }> = [];
+  const exchangeLogs: Map<string, string[]> = new Map();
+  const archive: import("./types.js").DebateArchiveEntry[] = [];
+  const citationCwd = config.cwd ?? process.cwd();
+  // Per-session circuit breaker for verification tools. Models that return
+  // empty completions twice in a row while tools were enabled get bumped to
+  // tool-free for the remainder of this council run.
+  const toolBudget = makeToolBudget();
+  // Track which models we've already announced as tool-disabled so we don't
+  // emit the same "circuit breaker tripped" message every round.
+  const announcedDisabled = new Set<string>();
+  const env: DebateEnv = {
+    spec,
+    config,
+    llm,
+    leaderModelId,
+    participants,
+    conversationContext,
+    signal,
+    debatePlan,
+    resumeCp,
+    resumed,
+    fallbackPool,
+    turnCorrelationId,
+    researchSkipOverride,
+    leaderNeedsResearch,
+    repoIsEmpty,
+    externalTopic,
+    costAware,
+    budget,
+    budgetBlocks,
+    isolatedTask,
+    debateLanguage,
+    active,
+    openingFailures,
+    exchangeLogs,
+    archive,
+    citationCwd,
+    toolBudget,
+    announcedDisabled,
+  };
+  return env;
 }
