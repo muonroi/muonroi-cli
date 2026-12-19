@@ -12,16 +12,24 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import type { CustomSubagentConfig } from "../../utils/settings.js";
+import {
+  buildCustomSubagentSlashPrompt,
+  COMMIT_PR_PROMPT,
+  COMMIT_PUSH_PROMPT,
+  parseCustomSubagentSlashCommand,
+  REVIEW_PROMPT,
+} from "../slash-builtins.js";
 import { sanitizeSecretInput, stripControlBytes } from "../utils/secret-input.js";
 
 const source = readFileSync(new URL("../use-app-logic.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 /** Slice [start of `from`, start of `to`) from the source, transpile, and return the named bindings. */
-function load<T>(from: string, to: string, names: string[]): T {
-  const start = source.indexOf(from);
-  const end = source.indexOf(to, start);
+function load<T>(from: string, to: string, names: string[], text = source): T {
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start);
   if (start < 0 || end < start) throw new Error(`Could not locate ${from}`);
-  const js = ts.transpileModule(source.slice(start, end), {
+  const js = ts.transpileModule(text.slice(start, end), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   return new Function(`${js}\nreturn { ${names.join(", ")} };`)() as T;
@@ -33,21 +41,22 @@ const { getPasteBlockToken, getFileMentionToken } = load<{
 }>("function getPasteBlockToken(", "// HERO_ROWS extracted", ["getPasteBlockToken", "getFileMentionToken"]);
 
 type Subagent = { name: string };
-const slash = load<{
-  REVIEW_PROMPT: string;
-  COMMIT_PUSH_PROMPT: string;
-  COMMIT_PR_PROMPT: string;
-  BUILTIN_TYPED_SLASH_COMMANDS: Set<string>;
-  parseCustomSubagentSlashCommand: (cmd: string, subagents: Subagent[]) => { agentName: string; prompt: string } | null;
-  buildCustomSubagentSlashPrompt: (agentName: string, prompt: string) => string;
-}>("const REVIEW_PROMPT = ", "// CONNECT_CHANNELS, MCP_REMOTE_FIELDS", [
-  "REVIEW_PROMPT",
-  "COMMIT_PUSH_PROMPT",
-  "COMMIT_PR_PROMPT",
-  "BUILTIN_TYPED_SLASH_COMMANDS",
-  "parseCustomSubagentSlashCommand",
-  "buildCustomSubagentSlashPrompt",
-]);
+// The reserved set stays module-private in slash-builtins.ts, so it is still sliced from source.
+const builtinsSource = readFileSync(new URL("../slash-builtins.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const slash = {
+  REVIEW_PROMPT,
+  COMMIT_PUSH_PROMPT,
+  COMMIT_PR_PROMPT,
+  parseCustomSubagentSlashCommand: (cmd: string, subagents: Subagent[]) =>
+    parseCustomSubagentSlashCommand(cmd, subagents as CustomSubagentConfig[]),
+  buildCustomSubagentSlashPrompt,
+  ...load<{ BUILTIN_TYPED_SLASH_COMMANDS: Set<string> }>(
+    "const BUILTIN_TYPED_SLASH_COMMANDS = ",
+    "export function parseCustomSubagentSlashCommand(",
+    ["BUILTIN_TYPED_SLASH_COMMANDS"],
+    builtinsSource,
+  ),
+};
 
 const ESC = String.fromCharCode(0x1b);
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
