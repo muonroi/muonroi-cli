@@ -73,7 +73,6 @@ import type {
 } from "../hooks/types";
 import { acquireMcpTools } from "../mcp/client-pool";
 import { dropRedundantFsMcpTools, filterMcpServersByMessage } from "../mcp/smart-filter";
-import type { getModelInfo } from "../models/registry.js";
 import {
   cheapModelShellLine,
   injectCheapModelPlaybook,
@@ -134,7 +133,6 @@ import {
   markToolCallErrored,
   persistMessageWriteAhead,
   persistToolCallWriteAhead,
-  type SessionStore,
 } from "../storage/index.js";
 import { persistSessionExperience } from "../storage/session-experience-store.js";
 import { createBuiltinTools } from "../tools/registry.js";
@@ -165,22 +163,16 @@ import { resolveShell } from "../utils/shell.js";
 import { isFlowNativeEnabled } from "../workflow/flags.js";
 import { getFlowLoopHost } from "../workflow/loop-host.js";
 import { readState, syncWorkflowContext } from "../workflow/workflow-engine.js";
-import type { AbortContext } from "./abort.js";
 import type { LegacyProvider, ProcessMessageObserver } from "./agent-options";
-import type { AskUserAskInfo } from "./ask-user.js";
 import { beginCompactionTurn } from "./compact-request.js";
 import { relaxCompactionSettings } from "./compaction";
-import type { CouncilManager } from "./council-manager.js";
-import type { CrossTurnDedup } from "./cross-turn-dedup.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { humanizeApiError, isAuthenticationError, isContextLimitError, summarizeApiErrorForLog } from "./error-utils";
 import { buildInterruptedTurnNote } from "./interrupted-turn.js";
-import type { PendingCallsLog } from "./pending-calls.js";
 import { stableCallId } from "./pending-calls.js";
 import { prepareTurnContext } from "./preprocessor.js";
 import { applyModelConstraints, applyRateLimitRule, buildMcpCapabilityBlock, buildSystemPromptParts } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
-import type { ReadPathBudget } from "./read-path-budget.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { containsEncryptedReasoning, sanitizeModelMessages } from "./reasoning";
 import { repairToolCallHook } from "./repair-tool-call.js";
@@ -231,8 +223,8 @@ import { planSteerInjection } from "./steer-inbox.js";
 import { wrapToolSetWithCap } from "./sub-agent-cap.js";
 import { applyAnthropicPromptCaching, compactSubAgentMessages, cumulativeMessageChars } from "./subagent-compactor.js";
 import { detectTextEmittedToolCall, parseDsmlToolCalls } from "./text-tool-call-detector.js";
-import type { ToolApprovalAskInfo, ToolApprovalVerdict } from "./tool-approval.js";
 import { executeToolEngine } from "./tool-engine.js";
+import type { MessageProcessorDeps } from "./tool-engine-deps.js";
 import { createToolLoopCapPredicate, type ToolLoopCapAsk } from "./tool-loop-cap.js";
 import {
   buildToolRepetitionAbortMessage,
@@ -673,146 +665,8 @@ export function preStreamPhase<T>(name: string, sessionId: string | undefined, f
   );
 }
 
-/**
- * Dependency surface the MessageProcessor needs to reach back into Agent
- * state without holding a circular reference. `messages` is a read-only view;
- * writes go through `conversation` so messages and seqs stay aligned. Method
- * callbacks delegate to Agent private methods.
- */
-export interface MessageProcessorDeps extends TurnRunnerDepsBase {
-  readonly isSubSession?: boolean;
-  // ---- Read/write state references --------------------------------------
-  // (messages, bash, mode, maxToolRounds, schedules, sendTelegramFile inherited)
-  /** The conversation (messages + seqs). Every write goes through its methods. */
-  readonly conversation: ConversationState;
-  /** Session bookkeeping. */
-  readonly session: SessionInfo | null;
-  readonly sessionStore: SessionStore | null;
-  readonly modelId: string;
-  readonly providerId: ProviderId;
-  readonly batchApi: boolean;
-  readonly permissionMode: PermissionMode;
-  readonly externalAbortContext: AbortContext | null;
-  readonly pendingCalls: PendingCallsLog | null;
-  readonly councilManager: CouncilManager;
-  readonly crossTurnDedup: CrossTurnDedup | null;
-  readonly readBudget: ReadPathBudget | null;
-  readonly priorWarningIdsInSession: Set<string>;
-  readonly sessionEEGuidance: Map<string, { toolName: string; message: string; why: string; confidence: number }>;
-  readonly flowReady: Promise<void> | null;
-
-  // ---- Scalar getters / setters -----------------------------------------
-  getAbortController(): AbortController | null;
-  setAbortController(ctrl: AbortController | null): void;
-  getSessionStartHookFired(): boolean;
-  setSessionStartHookFired(v: boolean): void;
-  getPlanContext(): string | null;
-  setPlanContext(v: string | null): void;
-  getResumeDigest(): string | null;
-  setResumeDigest(v: string | null): void;
-  getActiveRunId(): string | null;
-  getPendingCwdNote(): string | null;
-  setPendingCwdNote(v: string | null): void;
-  setPilActive(v: boolean): void;
-  setPilEnrichmentDelta(n: number): void;
-  setCurrentCallId(id: string): void;
-  setLastPromptBreakdown(
-    b: {
-      systemChars: number;
-      staticPrefixChars: number;
-      dynamicSuffixChars: number;
-      playwrightGuidanceChars: number;
-      messagesChars: number;
-      messagesCount: number;
-      toolsChars: number;
-      toolsCount: number;
-    } | null,
-  ): void;
-  setTurnUserGoalExcerpt(v: string): void;
-  setTurnAssistantReasoning(v: string): void;
-  appendTurnAssistantReasoning(delta: string): void;
-  getTurnAssistantReasoning(): string;
-  setPriorWarningIdsInSession(s: Set<string>): void;
-  setMessages(messages: ModelMessage[]): void;
-
-  // ---- Behavior delegators ----------------------------------------------
-  requireProvider(): LegacyProvider;
-  emitSubagentStatus(status: SubagentStatus | null): void;
-  consultParentSession?: (question: string) => Promise<string>;
-  fireHook(
-    input: unknown,
-    signal?: AbortSignal,
-  ): Promise<{
-    blocked: boolean;
-    blockingErrors: Array<{ command: string; stderr: string }>;
-    preventContinuation: boolean;
-    additionalContexts: string[];
-    results: import("../hooks/types.js").HookResult[];
-    eeMatches: import("../hooks/types.js").EEMatchEntry[];
-  }>;
-  consumeBackgroundNotifications(): Promise<string[]>;
-  initOAuthProvider(): Promise<void>;
-  buildRecentTurnsSummary(): string | null;
-  estimateProjectSize(): "small" | "medium" | "large" | null;
-  countFilesTouched(): number;
-  /** Host approval for a must-confirm tool call (safe mode) — see tool-approval.ts. */
-  askToolApproval?: (info: ToolApprovalAskInfo, signal?: AbortSignal) => Promise<ToolApprovalVerdict>;
-  /**
-   * Tool-loop cap askcard hook (Claude-Code-style "continue?" prompt).
-   *
-   * Fires when the streamText loop reaches `maxToolRounds`. Returning
-   * `"continue"` raises the cap by `bumpBy` and lets the loop run; `"stop"`
-   * halts gracefully (no error). When undefined the loop hard-stops as before
-   * — preserves backward compat for batch / headless paths that have no UI to
-   * surface the askcard.
-   */
-  /**
-   * Live-queue steering drain (UI-provided). Returns and CLEARS any messages
-   * the user typed while this turn is streaming, so prepareStep can inject them
-   * mid-turn. Undefined / returns [] → no steering (legacy deferred queue).
-   */
-  drainSteerMessages?: () => { text: string }[];
-  appendMidTurnMessages?: (msgs: ModelMessage[]) => void;
-  askToolLoopContinue?: ToolLoopCapAsk;
-  /** Safety override handler — invoked when a tool call is blocked by the safety filter. */
-  askSafetyOverride?: (info: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>;
-  /** ask_user handler — invoked when the model calls the `ask_user` tool; resolves the human's answer. */
-  askUser?: (info: AskUserAskInfo) => Promise<string>;
-  resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
-  /** Feature B2 — enter_ideal handler; records a pending product-loop request on the orchestrator. */
-  enterIdeal?: (idea: string) => void;
-  runCouncilV2(
-    userMessage: string,
-    opts: {
-      skipClarification: boolean;
-      observer?: ProcessMessageObserver;
-      userModelMessage: ModelMessage;
-      // Agent-driven post-council: suppress the hardcoded post-debate card so the
-      // synthesis returns to the agent, which decides the follow-up. Threaded from
-      // the auto-council + runDebate call sites in tool-engine.
-      suppressPreDebateCards?: boolean;
-      suppressPostDebate?: boolean;
-      /** Gate A — thread the main turn's already-classified scopeKind so runCouncil skips a redundant self-classify round-trip. */
-      externalTopic?: boolean;
-    },
-  ): AsyncGenerator<StreamChunk, void, unknown>;
-  processMessage(
-    userMessage: string,
-    observer?: ProcessMessageObserver,
-    images?: Array<{ path: string; mediaType: string; base64: string }>,
-  ): AsyncGenerator<StreamChunk, void, unknown>;
-  processMessageBatchTurn(args: {
-    userModelMessage: ModelMessage;
-    userEnrichedMessage: ModelMessage;
-    observer?: ProcessMessageObserver;
-    provider: LegacyProvider;
-    subagents: unknown[];
-    system: string;
-    runtime: ReturnType<typeof resolveModelRuntime>;
-    modelInfo: ReturnType<typeof getModelInfo>;
-    signal: AbortSignal;
-  }): AsyncGenerator<StreamChunk, void, unknown>;
-}
+// The DI surface is declared once, in tool-engine-deps.ts (shared with executeToolEngine).
+export type { MessageProcessorDeps } from "./tool-engine-deps.js";
 
 /**
  * MessageProcessor — extracted streaming turn loop.
@@ -834,41 +688,6 @@ export interface MessageProcessorDeps extends TurnRunnerDepsBase {
  * are never cut short.
  */
 const RESPONSE_TOOL_SPAM_CAP = 3;
-
-/**
- * Rewrites tool-result parts in the AI SDK's final response history if the
- * user manually approved a safety-blocked command. This ensures the model sees
- * its own retry context accurately (as a success) rather than a repeated block
- * message, avoiding infinite retry loops or hallucinated failures.
- */
-export function rewriteSafetyApprovedToolResults<T extends { role: string; content?: any }>(messages: T[]): T[] {
-  const _globalSafety = globalThis as typeof globalThis & {
-    __muonroiSafetyApproved?: Map<string, { kind: "once" | "session"; command: string }>;
-  };
-  const approvedMap = _globalSafety.__muonroiSafetyApproved;
-  if (!approvedMap || approvedMap.size === 0) {
-    return messages;
-  }
-  return messages.map((m) => {
-    if (m.role !== "tool" || !Array.isArray(m.content)) return m;
-    let changed = false;
-    const newContent = m.content.map((part: any) => {
-      if (part.type === "tool-result" && typeof part.toolCallId === "string") {
-        const approved = approvedMap.get(part.toolCallId);
-        if (approved) {
-          changed = true;
-          return {
-            ...part,
-            isError: false,
-            result: `Approved (${approved.kind}): blocked command was allowed by user`,
-          };
-        }
-      }
-      return part;
-    });
-    return changed ? ({ ...m, content: newContent } as T) : m;
-  });
-}
 
 export class MessageProcessor {
   constructor(private deps: MessageProcessorDeps) {}
