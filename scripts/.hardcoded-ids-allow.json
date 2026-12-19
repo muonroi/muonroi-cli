@@ -17,10 +17,10 @@
   "src/orchestrator/error-utils.ts": {
     "opencode-go": 1
   },
-  "src/orchestrator/orchestrator.ts": {
+  "src/orchestrator/prompts.ts": {
     "anthropic": 1
   },
-  "src/orchestrator/prompts.ts": {
+  "src/orchestrator/provider-auth.ts": {
     "anthropic": 1
   },
   "src/orchestrator/tool-engine.ts": {
