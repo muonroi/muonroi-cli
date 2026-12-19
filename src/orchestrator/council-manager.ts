@@ -3,9 +3,10 @@
 // Owns council state (resolvers + buffers + stats + synthesis/continuation
 // flags) and helper logic (_councilGenerate, _councilResearch, prompt builders,
 // outcome parser/executor, candidate resolution). The public council generators
-// (runCouncilV2, runCouncilRound, runProductLoopV1) remain on Agent because
+// (runCouncilV2, runProductLoopV1) remain on Agent because
 // they invoke Agent-private methods (processMessage, appendCompletedTurn,
 // runTask) heavily — those methods delegate INTO this manager for sub-pieces.
+// The legacy runCouncilRound was deleted as dead code (orchestrator split, 2026-12-19).
 //
 // Zero behavioral changes — every method body is copied verbatim from the
 // original orchestrator.ts (see commit history), only `this.xxx` → `this.deps.xxx()`
@@ -97,7 +98,8 @@ export interface CouncilManagerDeps {
  * generators (_councilGenerate, _councilResearch, prompt builders, outcome
  * parser/executor, candidate resolution).
  *
- * The legacy generator entrypoints (runCouncilV2/runCouncilRound/runProductLoopV1)
+ * The generator entrypoints (runCouncilV2/runProductLoopV1; the legacy
+ * runCouncilRound was deleted as dead code, 2026-12-19)
  * remain on Agent because they touch Agent-private methods (processMessage,
  * appendCompletedTurn) — they delegate inwards via this manager for helpers.
  */

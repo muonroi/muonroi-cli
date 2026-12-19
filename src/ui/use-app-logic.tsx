@@ -6469,7 +6469,7 @@ export function useAppLogic(props: AppLogicProps) {
           // behaviour: the typed one drives `agent.runCouncilV2` (launch card,
           // intent lock, debate UI wiring, post-debate/post-plan cards), while
           // the one in this branch called the legacy `agent.runCouncilRound`
-          // generator (orchestrator.ts:~2690), which never reaches `runCouncil`
+          // generator (since deleted from orchestrator.ts), which never reached `runCouncil`
           // at all — so picking "council" from the menu silently ran a different,
           // gate-less council. It also parsed the topic wrong: the sentinel is
           // `__COUNCIL__\n<rounds>\n<topic>` (src/ui/slash/council.ts:48) and
@@ -6609,7 +6609,7 @@ export function useAppLogic(props: AppLogicProps) {
               // No `__COUNCIL__` branch here — `council` is intercepted above and
               // routed through handleCommand so both entry points share ONE
               // implementation. See that comment for what the removed branch did
-              // differently (legacy runCouncilRound, wrong topic parse).
+              // differently (legacy runCouncilRound — since removed — wrong topic parse).
               setMessages((prev) => [...prev, buildAssistantEntry(result, { local: true })]);
             })
             .catch((err: unknown) => {

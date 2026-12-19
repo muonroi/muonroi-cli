@@ -60,7 +60,7 @@ describe("modal focus E2E", () => {
 
   // TODO: dismissible modal — depends on <Semantic role="dialog" isModal> wired to a real modal (e.g. model picker) in src/ui/; remove .todo when wired
   it.todo(
-    "/council does not open a modal picker: it calls agent.runCouncilRound() directly; there is no dismissible dialog to press Esc on in the harness",
+    "/council does not open a modal picker: it runs agent.runCouncilV2() directly; there is no dismissible dialog to press Esc on in the harness",
   );
 
   // --- tui.focus honesty (2026-09-05) -------------------------------------
