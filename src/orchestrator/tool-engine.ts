@@ -74,8 +74,7 @@ import { isContinuationPhrase } from "../pil/layer1-intent.js";
 import { taskTypeToTier } from "../pil/task-tier-map.js";
 import { takeNoAutoCompactionNotice } from "../providers/custom/context-notice.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
-import { getVisionGuidanceForTextOnly, scrubImagePayloadsInMessages } from "../providers/mcp-vision-bridge.js";
-import { InputCeilingExceededError } from "../providers/model-gate";
+import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
 import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import {
   detectProviderForModel,
@@ -83,7 +82,6 @@ import {
   resolveMaxOutputTokensParam,
   resolveTemperatureParam,
 } from "../providers/runtime.js";
-import { ToolCallMarkupLeakError } from "../providers/tool-markup-guard.js";
 import { needsVisionProxy, proxyVision } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { reportRouteOutcome } from "../router/decide.js";
@@ -122,39 +120,24 @@ import {
 import { createPlanReviewBudget } from "../workflow/review-budget.js";
 import { relaxCompactionSettings } from "./compaction";
 import { takeProposerStallNotice } from "./compaction-stall-notice.js";
-import {
-  buildCompletionFooter,
-  checkCompletionClaim,
-  findCompletionClaim,
-  latestOpenTodos,
-} from "./completion-check.js";
 import { ownedCompletionScope, ownedFlowTaskStage } from "./completion-scope.js";
 import type { CrossTurnDedup } from "./cross-turn-dedup.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
-import { buildDispatchStatusLine, isEndTurnAfterDispatchEnabled, type StartedJob } from "./dispatch-only-turn.js";
+import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
 import { humanizeApiError, isAuthenticationError, isContextLimitError } from "./error-utils";
-import { buildGroundingFootnote, findUnverifiedClaims } from "./grounding-check.js";
 import { createNoProgressGuard } from "./no-progress-guard.js";
 import { filterExecutionTools } from "./orchestration-policy.js";
-import {
-  appendNoticeToFinalMessages,
-  buildOutputLimitContinuationPrompt,
-  buildOutputLimitNotice,
-  decideOutputLimitAction,
-  getOutputLimitContinuationCap,
-} from "./output-limit-continuation.js";
+import { buildOutputLimitContinuationPrompt, getOutputLimitContinuationCap } from "./output-limit-continuation.js";
 import { assertRequestFitsContext, createPromptMeasurer, recordPreparedRequest } from "./prompt-breakdown.js";
 import { applyModelConstraints, buildSystemPromptParts, MAX_LLM_CALLS_PER_TURN } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import type { ReadPathBudget } from "./read-path-budget.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
-import { sanitizeModelMessages } from "./reasoning";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { recordAssistantBurst } from "./repetition-detector.js";
 import { classifyStreamError } from "./retry-classifier.js";
 import {
-  forcedFinalize,
   getSessionLastTask,
   parseBudgetOverride,
   recordSessionLastTask,
@@ -163,7 +146,6 @@ import {
 } from "./scope-ceiling.js";
 import { StickyAnnotations } from "./scope-reminder.js";
 import { getSessionExperienceCounts } from "./session-experience.js";
-import { detectReplyLanguageHint } from "./stall-rescue.js";
 import { STALL_ERROR_MESSAGE } from "./stall-watchdog.js";
 import type { SubAgentCapOptions, SubAgentCapState } from "./sub-agent-cap.js";
 import { wrapToolSetWithCap } from "./sub-agent-cap.js";
@@ -171,30 +153,22 @@ import { initCompactionHysteresisState } from "./subagent-compactor.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
 import {
   buildTextToolResteerMessage,
-  describeLeakedToolCalls,
   detectTextEmittedToolCall,
   parseLeakedToolCalls,
 } from "./text-tool-call-detector.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
-import { type FinalizeContext, runPostDrainTransitions } from "./tool-engine-finalize.js";
-import { rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
+import { type FinalizeContext, finalizeResponse, runPostDrainTransitions } from "./tool-engine-finalize.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
 import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
 import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
-import { hasPendingPlanReview, hookFailed, logTelemetryFailure, postTurnCompactFailed } from "./tool-engine-support.js";
+import { hookFailed, logTelemetryFailure, postTurnCompactFailed } from "./tool-engine-support.js";
 import { assembleRawToolSet, wrapToolExecutions } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
 import { armProviderWatchdog, createPlanStallReprompt } from "./tool-engine-watchdog.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import { createToolLoopCapPredicate, resolveTurnStepLimits } from "./tool-loop-cap.js";
-import {
-  buildVerificationFootnote,
-  checkVerificationClaims,
-  outcomesFromMessages,
-  recordVerifications,
-} from "./verification-claims.js";
 
 export { runConveneCouncil, runWorkflowReviewCouncil, spliceConveneToolResult } from "./tool-engine-council.js";
 export type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js";
@@ -1121,420 +1095,25 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
         stall.dispose(); // stream drained normally — stop the stall watchdog
 
-        const drainCx: FinalizeContext = { ...partCx, COUNCIL_MAX_CONVENES_PER_TURN };
+        const drainCx: FinalizeContext = {
+          ...partCx,
+          COUNCIL_MAX_CONVENES_PER_TURN,
+          explicitLimitNotice,
+          _toolsAreEmpty,
+          MAX_TEXT_TOOL_RESTEER,
+          _stepLimits,
+          outputLimitContinuationCap,
+          isChitchat,
+          taskContext,
+          turnMaxOutputTokensParam,
+          _ceilingHit,
+        };
         const transition = yield* runPostDrainTransitions(turn, attempt, stream, drainCx);
         if (transition.kind === "restart") continue;
         if (transition.kind === "end") return;
 
-        try {
-          const response = await result.response;
-          if (!signal.aborted) {
-            // Scrub oversized base64 image payloads from tool-result parts
-            // BEFORE persisting. The vision bridge above only modified the
-            // transient `tr` shown to the user — `response.messages` from
-            // the AI SDK still carries the full base64 (e.g. Playwright
-            // screenshot, ~1.5MB). Persisting that lets it accumulate and
-            // overflow the model's context on subsequent turns.
-            const scrubbed = rewriteSafetyApprovedToolResults(scrubImagePayloadsInMessages(response.messages));
-
-            // Phase 5 F6 — synthesis step when stream ended without a final
-            // text response. Cheap models (DeepSeek V4 Flash) frequently
-            // emit only tool-calls in their last step and stop, leaving the
-            // user staring at "Here's the summary:..." truncation that
-            // required a manual "tiếp tục" turn-2 to coax out. Detect that
-            // shape and inject ONE forcedFinalize call (same path as 4B
-            // ceiling-hit) so the answer arrives on turn 1.
-            //
-            // Skip when 4B ceiling already triggered its own forcedFinalize
-            // below — running both would double-bill and duplicate text.
-            let _f6SynthesisText: string | null = null;
-            // Assigned inside the dynamicStopWhen closure, which TS flow analysis does not see.
-            const _dispatchedEndTurn = stream._dispatchEndTurn as { jobs: StartedJob[]; text: string } | null;
-            const _f6LastMsg = scrubbed.at(-1);
-            const _f6LastRole = _f6LastMsg?.role ?? "none";
-            let _f6Outcome:
-              | "skip_ceiling"
-              | "skip_has_text"
-              | "skip_response_tool"
-              | "skip_explicit_limit"
-              | "pending_review"
-              | "dispatch_end_turn"
-              | "fired_empty"
-              | "fired_text"
-              | "error" = "skip_ceiling";
-            let _f6Elapsed = 0;
-            let _f6ChunkChars = 0;
-            let _f6Error: string | null = null;
-            let _f6MarkupFailure = false;
-            // A response tool already produced the final structured answer —
-            // F6 synthesis would duplicate it as prose. Skip entirely. With
-            // the stopWhen terminal-halt above, the turn now ends right after
-            // the response tool (last scrubbed message is the response
-            // tool-result, role "tool"), which would otherwise trip the
-            // _needsSynthesis "ended on a tool" branch and double-respond.
-            if (stream.responseToolCalled) {
-              _f6Outcome = "skip_response_tool";
-            } else if (!_ceilingHit) {
-              const _needsSynthesis = (() => {
-                if (!_f6LastMsg) return false;
-                if (_f6LastMsg.role === "tool") return true;
-                if (_f6LastMsg.role !== "assistant") return false;
-                const _c = _f6LastMsg.content;
-                if (typeof _c === "string") return !_c.trim();
-                if (!Array.isArray(_c)) return false;
-                return !(_c as Array<Record<string, unknown>>).some(
-                  (p) => p && p.type === "text" && typeof p.text === "string" && (p.text as string).trim().length > 0,
-                );
-              })();
-              if (!_needsSynthesis) {
-                _f6Outcome = "skip_has_text";
-              } else if (_dispatchedEndTurn && _f6LastMsg?.role === "tool") {
-                // S1b (R30) — the model ended its turn with endTurn:true on a
-                // dispatch-only step. Its own same-step text (already streamed
-                // and in `scrubbed`) is the answer; only when it wrote none does
-                // the host add a status line from the launch receipts.
-                _f6Outcome = "dispatch_end_turn";
-                if (!_dispatchedEndTurn.text.trim()) {
-                  const status = buildDispatchStatusLine(
-                    _dispatchedEndTurn.jobs,
-                    detectReplyLanguageHint(userMessage) === "Vietnamese",
-                  );
-                  _f6SynthesisText = status;
-                  const content = attempt.assistantText.length ? `\n\n${status}` : status;
-                  attempt.assistantText += content;
-                  yield { type: "content", content };
-                }
-              } else if (await hasPendingPlanReview(_f6LastMsg)) {
-                // FLOW intentionally paused for a background job. The receipt is
-                // enough to close this turn without a provider call or a verdict.
-                const pending =
-                  detectReplyLanguageHint(userMessage) === "Vietnamese"
-                    ? "Đã gửi plan đi review ở nền. FLOW đang chờ kết quả review."
-                    : "Plan review is running in the background. FLOW is waiting for the review result.";
-                _f6SynthesisText = pending;
-                _f6Outcome = "pending_review";
-                const content = attempt.assistantText.length ? `\n\n${pending}` : pending;
-                attempt.assistantText += content;
-                yield { type: "content", content };
-              } else if (turn.remainingMainSteps === 0) {
-                _f6Outcome = "skip_explicit_limit";
-                _f6SynthesisText = explicitLimitNotice;
-                attempt.assistantText += explicitLimitNotice;
-                yield { type: "content", content: explicitLimitNotice };
-              } else {
-                const _f6Start = Date.now();
-                try {
-                  turn.remainingMainSteps--;
-                  const _ff = await forcedFinalize({
-                    model: turn.runtime.model,
-                    messages: [..._topMessagesForCall, ...scrubbed] as unknown[],
-                    system: typeof systemForModel === "string" ? systemForModel : undefined,
-                    providerOptions: providerOpts,
-                  });
-                  _f6Elapsed = Date.now() - _f6Start;
-                  _f6ChunkChars = (_ff.text ?? "").length;
-                  if (_ff.text.trim()) {
-                    _f6SynthesisText = _ff.text;
-                    attempt.assistantText += _ff.text;
-                    yield { type: "content", content: _ff.text };
-                    _f6Outcome = "fired_text";
-                  } else {
-                    _f6Outcome = "fired_empty";
-                  }
-                } catch (_err) {
-                  _f6Elapsed = Date.now() - _f6Start;
-                  _f6Outcome = "error";
-                  _f6Error = (_err as Error)?.message?.slice(0, 200) ?? String(_err).slice(0, 200);
-                  _f6MarkupFailure = _err instanceof ToolCallMarkupLeakError;
-                  if (_err instanceof ToolCallMarkupLeakError) {
-                    attempt.suppressedMarkupIntent = describeLeakedToolCalls(_err.suppressed);
-                  }
-                  logger.file("warn", "orchestrator", "Final synthesis failed", {
-                    error: _f6Error,
-                    sessionId: deps.session?.id,
-                  });
-                }
-              }
-            }
-            if ((_f6Outcome === "error" || _f6Outcome === "fired_empty") && !signal.aborted) {
-              attempt.retryEmptyFinal =
-                turn.remainingMainSteps > 0 &&
-                _f6MarkupFailure &&
-                !_toolsAreEmpty &&
-                turn.emptyFinalRecoveries < 1 &&
-                turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER &&
-                !stream._hardCapHit &&
-                !stream._noProgressHit &&
-                !_ceilingHit &&
-                stream._lastFinishReason !== "length" &&
-                attempt.stepNumber + 1 < _stepLimits.softCap &&
-                attempt.stepNumber + 1 < _stepLimits.hardCap;
-              // Output-token truncation has its own bounded continuation below.
-              if (!attempt.retryEmptyFinal && stream._lastFinishReason !== "length") {
-                attempt.finalAnswerFailed = true;
-                const notice =
-                  "\n\n[Task incomplete: the model did not produce a usable final answer. Completed tool results have been retained. Retry the request or switch model.]";
-                _f6SynthesisText = notice;
-                attempt.assistantText += notice;
-                yield { type: "content", content: notice };
-                if (deps.session)
-                  logInteraction(deps.session.id, "final_answer_failure", {
-                    model: turnModelId,
-                    data: {
-                      outcome: _f6Outcome,
-                      markupFailure: _f6MarkupFailure,
-                      recoveries: turn.emptyFinalRecoveries,
-                      completedToolCalls: attempt.activeToolCalls.length,
-                    },
-                  });
-              }
-            }
-            try {
-              if (deps.session) {
-                logInteraction(deps.session.id, "f6_synthesis", {
-                  data: {
-                    outcome: _f6Outcome,
-                    lastMsgRole: _f6LastRole,
-                    elapsedMs: _f6Elapsed,
-                    chars: _f6ChunkChars,
-                    error: _f6Error,
-                    ceilingHit: _ceilingHit,
-                    scrubbedLen: scrubbed.length,
-                    recoveryScheduled: attempt.retryEmptyFinal,
-                    ...(_f6Outcome === "dispatch_end_turn" && _dispatchedEndTurn
-                      ? {
-                          dispatchedJobs: _dispatchedEndTurn.jobs.map((job) => job.id),
-                          hostStatusLine: !_dispatchedEndTurn.text.trim(),
-                        }
-                      : {}),
-                  },
-                });
-              }
-            } catch (err) {
-              // Intentional ignore: telemetry must never break the turn; logged at debug.
-              logTelemetryFailure("f6_synthesis", err);
-            }
-
-            // Output limit: the final step stopped on finishReason "length"
-            // (the provider ran out of maxOutputTokens, usually mid-sentence).
-            // Decide now — before the grounding footnote, which must not land
-            // between the cut text and its continuation. An answer that came
-            // from a response tool or the F6 synthesis is already complete.
-            stream._outputLimitAction = decideOutputLimitAction({
-              finishReason: stream._lastFinishReason,
-              answeredElsewhere: stream.responseToolCalled || _f6SynthesisText !== null,
-              continuations: turn.outputLimitContinuations,
-              cap: turn.remainingMainSteps > 0 ? outputLimitContinuationCap : 0,
-            });
-
-            // Summary-phase grounding check (Agent Operating Contract, runtime
-            // half). Soft-flag counts / file:line refs in the final synthesis
-            // that don't appear in this turn's tool outputs — possible
-            // hallucination. Never blocks: emits a grounding-flag event + a
-            // warn toast + an inline advisory footnote. Only runs when the
-            // turn actually produced tool output (a corpus to ground against)
-            // and is not chitchat. See grounding-check.ts.
-            if (
-              process.env.MUONROI_DISABLE_GROUNDING_CHECK !== "1" &&
-              !isChitchat &&
-              stream._outputLimitAction !== "continue" &&
-              attempt.assistantText.trim().length > 0
-            ) {
-              try {
-                const _gParts: string[] = [];
-                let _gHadTool = false;
-                for (const _gm of scrubbed as Array<{ role?: string; content?: unknown }>) {
-                  if (!_gm || _gm.role === "assistant") continue;
-                  if (_gm.role === "tool") _gHadTool = true;
-                  const _gc = _gm.content;
-                  _gParts.push(typeof _gc === "string" ? _gc : JSON.stringify(_gc));
-                }
-                if (_gHadTool) {
-                  const _claims = findUnverifiedClaims(attempt.assistantText, _gParts.join("\n"));
-                  if (_claims.length > 0) {
-                    const _footnote = buildGroundingFootnote(_claims);
-                    attempt.assistantText += _footnote;
-                    yield { type: "content", content: _footnote };
-                    const _gar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-                      | { emitEvent: (e: unknown) => void }
-                      | undefined;
-                    const _claimTexts = _claims.map((c) => c.text);
-                    _gar?.emitEvent({
-                      t: "event",
-                      kind: "grounding-flag",
-                      claims: _claimTexts,
-                      count: _claims.length,
-                      ts: Date.now(),
-                    });
-                    _gar?.emitEvent({
-                      t: "event",
-                      kind: "toast",
-                      level: "warn",
-                      text: `grounding: ${_claims.length} unverified claim(s) — ${_claimTexts.join(", ")}`,
-                    });
-                    if (deps.session) {
-                      try {
-                        logInteraction(deps.session.id, "grounding_flag", {
-                          data: { claims: _claimTexts, count: _claims.length },
-                        });
-                      } catch (err) {
-                        // Intentional ignore: telemetry must never break the turn; logged at debug.
-                        logTelemetryFailure("grounding_flag", err);
-                      }
-                    }
-                  }
-                }
-              } catch {
-                /* grounding check is best-effort — never break finalize */
-              }
-            }
-
-            // Host checks on the final answer (never rewrite it; footers are
-            // appended, shown, persisted and logged):
-            //  - test/build claims vs the session's RECORDED runs (bash,
-            //    verification_run, run_gate, worker [host-verification] records);
-            //  - orchestrator "the task is done" vs the pinned root goal's
-            //    open_items, the latest todo list and FLOW implementation
-            //    verification — without requiring a context_load call.
-            const _hostFooters: string[] = [];
-            if (
-              process.env.MUONROI_DISABLE_GROUNDING_CHECK !== "1" &&
-              !isChitchat &&
-              stream._outputLimitAction !== "continue" &&
-              attempt.assistantText.trim().length > 0
-            ) {
-              try {
-                const _history = [...(deps.messages as unknown[]), ...(scrubbed as unknown[])];
-                const _recorded = recordVerifications(deps.session?.id ?? "_anon", outcomesFromMessages(_history));
-                const _vClaims = checkVerificationClaims(attempt.assistantText, _recorded);
-                // The repository is read only when the answer actually claims completion.
-                const _deliverables =
-                  deps.executionRole === "orchestrator" && findCompletionClaim(attempt.assistantText)
-                    ? await taskContext.deliverableRefusals?.()
-                    : undefined;
-                const _completion =
-                  deps.executionRole === "orchestrator"
-                    ? checkCompletionClaim(
-                        attempt.assistantText,
-                        taskContext.working.snapshot(),
-                        taskContext.completionFacts?.() ?? null,
-                        latestOpenTodos(_history),
-                        _deliverables ?? [],
-                      )
-                    : null;
-                const _har = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-                  | { emitEvent: (e: unknown) => void }
-                  | undefined;
-                if (_vClaims.length > 0) {
-                  const _footer = buildVerificationFootnote(_vClaims);
-                  _hostFooters.push(_footer);
-                  attempt.assistantText += _footer;
-                  yield { type: "content", content: _footer };
-                  const _texts = _vClaims.map((c) => `"${c.text}" (${c.reason})`);
-                  _har?.emitEvent({
-                    t: "event",
-                    kind: "grounding-flag",
-                    claims: _texts,
-                    count: _texts.length,
-                    ts: Date.now(),
-                  });
-                  _har?.emitEvent({
-                    t: "event",
-                    kind: "toast",
-                    level: "warn",
-                    text: `grounding: ${_texts.length} test/build claim(s) without a recorded run — ${_texts.join("; ")}`,
-                  });
-                  if (deps.session)
-                    logInteraction(deps.session.id, "verification_claim_flag", {
-                      data: { claims: _vClaims, recordedRuns: _recorded.length },
-                    });
-                }
-                if (_completion) {
-                  const _footer = buildCompletionFooter(_completion);
-                  _hostFooters.push(_footer);
-                  attempt.assistantText += _footer;
-                  yield { type: "content", content: _footer };
-                  _har?.emitEvent({
-                    t: "event",
-                    kind: "toast",
-                    level: "warn",
-                    text: `completion: answer says done but ${_completion.openItems.length + _completion.openTodos.length + _completion.deliverables.length} item(s) remain open${_completion.implementationVerification ? ` and FLOW verification is ${_completion.implementationVerification}` : ""}`,
-                  });
-                  if (deps.session)
-                    logInteraction(deps.session.id, "completion_check", {
-                      data: {
-                        status: "incomplete",
-                        claim: _completion.claim,
-                        rootGoal: _completion.rootGoal,
-                        openItems: _completion.openItems,
-                        openTodos: _completion.openTodos,
-                        implementationVerification: _completion.implementationVerification,
-                      },
-                    });
-                }
-              } catch (err) {
-                logger.warn("orchestrator", "Final-answer host checks failed; answer delivered unchecked", {
-                  error: err instanceof Error ? err.message : String(err),
-                  stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
-                });
-              }
-            }
-
-            const _finalMessages = sanitizeModelMessages(scrubbed) as ModelMessage[];
-            if (_f6SynthesisText !== null) {
-              _finalMessages.push({
-                role: "assistant",
-                content: _f6SynthesisText,
-              } as ModelMessage);
-            }
-            for (const _footer of _hostFooters) appendNoticeToFinalMessages(_finalMessages, _footer);
-            // Out of continuations (or disabled): never let a cut reply pass
-            // as finished. The notice goes into the persisted messages too —
-            // the TUI re-renders the transcript from them when the turn ends.
-            if (stream._outputLimitAction === "notice") {
-              const _notice = buildOutputLimitNotice({
-                maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens,
-                continuations: turn.outputLimitContinuations,
-              });
-              attempt.assistantText += _notice;
-              yield { type: "content", content: _notice };
-              appendNoticeToFinalMessages(_finalMessages, _notice);
-              try {
-                if (deps.session) {
-                  logInteraction(deps.session.id, "output_limit", {
-                    model: turnModelId,
-                    data: {
-                      action: "notice",
-                      continuations: turn.outputLimitContinuations,
-                      maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens ?? null,
-                    },
-                  });
-                }
-              } catch (err) {
-                // Intentional ignore: telemetry must never break the turn; logged at debug.
-                logTelemetryFailure("output_limit", err);
-              }
-            }
-            deps.appendCompletedTurn(userModelMessage, _finalMessages);
-            attempt.streamOk = true;
-          }
-        } catch (responseError: unknown) {
-          // H4: recover from an input-overflow error via compact-and-retry-once.
-          // The `!assistantText.trim()` guard applies only to provider
-          // context-limit errors (which fire before any text streams). The gate's
-          // typed InputCeilingExceededError trips at a LATE step, AFTER text has
-          // already streamed, so it must recover regardless of assistantText.
-          const isCeilingError = responseError instanceof InputCeilingExceededError;
-          if (
-            !turn.attemptedOverflowRecovery &&
-            turn.modelInfo &&
-            isContextLimitError(responseError) &&
-            (isCeilingError || !attempt.assistantText.trim())
-          ) {
-            turn.attemptedOverflowRecovery = true;
-            continue;
-          }
-        }
+        const finalized = yield* finalizeResponse(turn, attempt, stream, drainCx);
+        if (finalized.kind === "restart") continue;
 
         if (signal.aborted) {
           deps.discardAbortedTurn(userModelMessage);
