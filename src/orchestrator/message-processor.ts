@@ -665,6 +665,8 @@ export function preStreamPhase<T>(name: string, sessionId: string | undefined, f
   );
 }
 
+// stripDsmlMarkup lives in the dsml-markup.ts leaf module (tool-engine phase modules import it there).
+export { stripDsmlMarkup } from "./dsml-markup.js";
 // The DI surface is declared once, in tool-engine-deps.ts (shared with executeToolEngine).
 export type { MessageProcessorDeps } from "./tool-engine-deps.js";
 
@@ -1784,13 +1786,4 @@ export class MessageProcessor {
       pilSupplement.cancel();
     }
   }
-}
-
-export function stripDsmlMarkup(text: string): string {
-  if (!text) return "";
-  // Strip entire <｜｜DSML｜｜tool_calls>...</｜｜DSML｜｜tool_calls> block including content
-  let cleaned = text.replace(/<[^>]*｜｜DSML｜｜tool_calls[^>]*>[\s\S]*?<\/?[^>]*｜｜DSML｜｜tool_calls[^>]*>/gi, "");
-  // Also strip any individual invoke/parameter tags with U+FF5C bars
-  cleaned = cleaned.replace(/<[^>]*｜｜DSML｜｜[^>]*>/gi, "");
-  return cleaned.trim();
 }

@@ -319,7 +319,7 @@ export function buildTurnToolPipeline(
   return { tools, capState: cap.state };
 }
 
-import { stripDsmlMarkup } from "./message-processor.js";
+import { stripDsmlMarkup } from "./dsml-markup.js";
 
 export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<StreamChunk, void, unknown> {
   const {
