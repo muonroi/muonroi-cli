@@ -29,6 +29,13 @@ import type {
   QuestionResponder,
 } from "./types.js";
 
+/**
+ * A step's outcome: `{ halted: true }` is an early bail — the step already yielded its
+ * message, `terminalDone()` and (where it always did) `stats.bailReason`; the driver
+ * returns null. Otherwise the step's results for the steps after it.
+ */
+export type CouncilStepResult<T> = { halted: true } | ({ halted: false } & T);
+
 /** `runCouncil`'s parameters except `topic` (the launch card may rewrite it; the driver owns it). */
 export interface CouncilRunInputs {
   sessionModelId: string;
