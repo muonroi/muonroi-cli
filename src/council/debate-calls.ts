@@ -468,9 +468,13 @@ async function debateWithRetryInner(
   // overloaded (opencode-go "Upstream request failed") or param-rejecting, and
   // a third same-model hit would just fail identically. Skip when the caller
   // aborted (user cancellation must not be papered over by a fallback call).
+  // Set only when the fallback call was actually made: it is a third, separately
+  // billed call, so the reported attempts and reason must count it.
+  let fallbackFailure: { model: string; error: string } | undefined;
   if (!signal?.aborted) {
     const fallbackModel = pickDebateFallbackModel(model, fallbackPool, llm);
     if (fallbackModel) {
+      fallbackFailure = { model: fallbackModel, error: "provider returned empty completion" };
       try {
         const fb = await llm.debate(
           fallbackModel,
@@ -488,11 +492,22 @@ async function debateWithRetryInner(
         }
       } catch (err) {
         const fbMsg = describeError(err).message;
+        fallbackFailure.error = fbMsg;
         traceCb(`[debate] fallback ${fallbackModel} for ${model} also failed: ${fbMsg}`);
       }
     }
   }
 
+  if (fallbackFailure) {
+    return {
+      text: "",
+      toolCalls: retryToolCalls,
+      failureReason:
+        `all 3 attempts failed — initial: ${firstError}; retry: ${retryError}; ` +
+        `fallback ${fallbackFailure.model}: ${fallbackFailure.error}`,
+      attempts: 3,
+    };
+  }
   return {
     text: "",
     toolCalls: retryToolCalls,

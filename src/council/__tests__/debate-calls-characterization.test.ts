@@ -204,7 +204,7 @@ describe("debateWithRetry (through runDebate)", () => {
     expect(text(chunks)).toContain("[recovered on retry]");
   });
 
-  it("skips the speaker with both reasons when the retry is empty and the cross-provider fallback throws", async () => {
+  it("skips the speaker with all three reasons when the retry is empty and the cross-provider fallback throws", async () => {
     tierOf.set("zz-fb", "balanced");
     const calls: string[] = [];
     const llm = llmWith((async (model: string) => {
@@ -223,7 +223,8 @@ describe("debateWithRetry (through runDebate)", () => {
     expect(calls.slice(0, 3)).toEqual(["zz-dead", "zz-dead", "deepseek-fallback"]);
     const all = text(chunks);
     expect(all).toContain(
-      "skipped: both attempts failed — initial: first boom; retry: provider returned empty completion",
+      "skipped: all 3 attempts failed — initial: first boom; retry: provider returned empty completion; " +
+        "fallback deepseek-fallback: fallback down",
     );
     const traces = chunks
       .filter((c) => c.type === "council_status")
