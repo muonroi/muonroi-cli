@@ -1,26 +1,17 @@
-import { readFileSync } from "node:fs";
-import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { type InterruptCtx, interruptActiveTurn } from "../app-logic/turn/interrupt.js";
 import { MODAL_SURFACE_PRIORITY } from "../modal-focus.js";
 import { createSmoothStream } from "../streaming/use-smooth-stream.js";
 
-// Execute the actual shared interrupt callback used by all three input paths.
-// The large UI hook has no standalone renderer-free export for this callback.
-const source = readFileSync(new URL("../use-app-logic.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const start = source.indexOf("  const interruptActiveRun = useCallback(");
-const end = source.indexOf("\n  useEffect(() => {\n    const onInternalKey", start);
-if (start < 0 || end < start) throw new Error("Could not locate shared interrupt callback");
-const body = ts.transpileModule(source.slice(start, end) + "\nreturn interruptActiveRun;", {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText;
-
+// Execute the shared interrupt decision used by all three input paths (the semantic key reducer, the
+// renderer's internal key listener and the raw stdin listener all call interruptActiveRun, which builds
+// this ctx and delegates to app-logic/turn/interrupt.ts).
 function fixture(modal: string | null, queued = false, slashMenu = false, onClearLiveTurnUi?: () => void) {
   const abort = vi.fn();
   const clearLiveTurnUi = vi.fn(onClearLiveTurnUi);
   const setQueuedMessages = vi.fn();
   const queue = { current: queued ? ["follow-up"] : [] };
   const context = {
-    useCallback: (fn: unknown) => fn,
     modalKeyboardOwnerRef: { current: modal },
     showSlashMenuRef: { current: slashMenu },
     councilSteerModeRef: { current: false },
@@ -39,7 +30,7 @@ function fixture(modal: string | null, queued = false, slashMenu = false, onClea
     agent: { abort },
     clearLiveTurnUi,
   };
-  const interrupt = new Function(...Object.keys(context), body)(...Object.values(context));
+  const interrupt = () => interruptActiveTurn(undefined, context as unknown as InterruptCtx);
   return { interrupt, abort, clearLiveTurnUi, setQueuedMessages, queue };
 }
 

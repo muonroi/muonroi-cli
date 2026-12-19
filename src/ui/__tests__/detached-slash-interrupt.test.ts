@@ -1,7 +1,7 @@
 /**
  * detached-slash-interrupt.test.ts — regression for P0-4.
  *
- * `interruptActiveRun` (src/ui/use-app-logic.tsx) bails on
+ * `interruptActiveRun` (src/ui/app-logic/turn/interrupt.ts) bails on
  * `if (!isProcessingRef.current) return false;` before it ever reaches
  * `agent.abort()`. Slash commands that own a long-running turn are dispatched
  * through a DETACHED `dispatchSlash(...).then(...)` promise, so the submit
@@ -27,7 +27,8 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { type InterruptCtx, interruptActiveTurn } from "../app-logic/turn/interrupt.js";
 
 const SRC = readFileSync(resolve("src/ui/use-app-logic.tsx"), "utf8");
 
@@ -44,10 +45,27 @@ describe("Escape must reach abort() for detached slash runs (P0-4)", () => {
   it("interruptActiveRun still bails on !isProcessingRef — the reason re-arming matters", () => {
     // If this guard is ever removed the branch assertions below stop being
     // load-bearing; fail loudly rather than silently passing forever.
-    expect(SRC).toContain("if (!isProcessingRef.current) return false;");
-    const guard = SRC.indexOf("if (!isProcessingRef.current) return false;");
-    const abort = SRC.indexOf("activeAgent.abort();", guard);
-    expect(abort, "abort() should follow the isProcessingRef guard").toBeGreaterThan(guard);
+    const abort = vi.fn();
+    const ctx = (processing: boolean) =>
+      ({
+        modalKeyboardOwnerRef: { current: null },
+        showSlashMenuRef: { current: false },
+        councilSteerModeRef: { current: false },
+        btwStateRef: { current: null },
+        pendingCouncilQuestionRef: { current: null },
+        preflightCardStateRef: { current: null },
+        isProcessingRef: { current: processing },
+        queuedMessagesRef: { current: [] },
+        interruptedRunIdRef: { current: null },
+        activeRunIdRef: { current: 1 },
+        activeTurnRef: { current: null },
+        agent: { abort, isIdealAutopilotRunning: () => false },
+        clearLiveTurnUi: vi.fn(),
+      }) as unknown as InterruptCtx;
+    expect(interruptActiveTurn(undefined, ctx(false))).toBe(false);
+    expect(abort).not.toHaveBeenCalled();
+    expect(interruptActiveTurn(undefined, ctx(true))).toBe(true);
+    expect(abort).toHaveBeenCalledOnce();
   });
 
   const branches: Array<{ label: string; start: string; end: string; run: string }> = [

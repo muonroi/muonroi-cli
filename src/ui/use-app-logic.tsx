@@ -132,6 +132,7 @@ import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows } from "./agents-modal";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
+import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
 import { upsertPhase } from "./components/council-phase-timeline.js";
@@ -3916,66 +3917,28 @@ export function useAppLogic(props: AppLogicProps) {
   const modalKeyboardOwnerRef = useRef<ModalSurfaceId | null>(null);
   const interruptActiveRun = useCallback(
     (key?: KeyEvent) => {
-      if (modalKeyboardOwnerRef.current || showSlashMenuRef.current) return false;
-      // S5 — steer mode owns Escape: backing out of a steering instruction must
-      // not abort the debate you were about to steer. Guarded HERE as well as in
-      // the key reducer because this runs from a separate `_internalKeyInput`
-      // subscriber whose ordering against the reducer is not guaranteed.
-      if (councilSteerModeRef.current) {
-        setCouncilSteerMode(false);
-        key?.preventDefault();
-        key?.stopPropagation();
-        return true;
-      }
-      if (btwStateRef.current) {
-        btwAbortRef.current?.abort();
-        btwAbortRef.current = null;
-        btwStateRef.current = null;
-        setBtwState(null);
-        key?.preventDefault();
-        key?.stopPropagation();
-        return true;
-      }
-      // A pending council/preflight askcard owns the Escape key: the card's
-      // own handler cancels it (routed as an empty answer → save-and-exit
-      // semantics). Without this guard the renderer-internal Escape listener
-      // (below) also fired Stage 2 — clearLiveTurnUi() + abort() — wiping the
-      // whole debate transcript the instant the user dismissed the card
-      // (live-verified 2026-07-06). Mirrors the pendingCouncilQuestionRef
-      // guard the typing-jump listener already has.
-      if (pendingCouncilQuestionRef.current || preflightCardStateRef.current) {
-        return false;
-      }
-      // Between turns an armed /ideal autopilot is still running (waiting for a
-      // worker, or about to start the next turn): Esc is the user taking over.
-      if (!isProcessingRef.current && agent.isIdealAutopilotRunning()) {
-        agent.yieldIdealAutopilot("user_interrupt");
-        setMessages((prev) => [
-          ...prev,
-          buildAssistantEntry(`⟲ /ideal autopilot stopped — ${AUTOPILOT_STOP_TEXT.user_interrupt}`, { local: true }),
-        ]);
-        key?.preventDefault();
-        key?.stopPropagation();
-        return true;
-      }
-      if (!isProcessingRef.current) return false;
-      key?.preventDefault();
-      key?.stopPropagation();
-
-      // Stage 1: queue has items → clear queue only, keep process running
-      if (queuedMessagesRef.current.length > 0) {
-        queuedMessagesRef.current = [];
-        setQueuedMessages([]);
-        return true;
-      }
-
-      // Stage 2: queue empty → abort current process
-      interruptedRunIdRef.current = activeRunIdRef.current;
-      const activeAgent = activeTurnRef.current?.agent ?? agent;
-      activeTurnRef.current = null;
-      clearLiveTurnUi();
-      activeAgent.abort();
-      return true;
+      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
+      const ctx: InterruptCtx = {
+        activeRunIdRef,
+        activeTurnRef,
+        agent,
+        btwAbortRef,
+        btwStateRef,
+        clearLiveTurnUi,
+        councilSteerModeRef,
+        interruptedRunIdRef,
+        isProcessingRef,
+        modalKeyboardOwnerRef,
+        pendingCouncilQuestionRef,
+        preflightCardStateRef,
+        queuedMessagesRef,
+        setBtwState,
+        setCouncilSteerMode,
+        setMessages,
+        setQueuedMessages,
+        showSlashMenuRef,
+      };
+      return interruptActiveTurn(key, ctx);
     },
     [agent, clearLiveTurnUi],
   );
