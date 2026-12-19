@@ -214,7 +214,6 @@ import {
   buildOutputLimitNotice,
   decideOutputLimitAction,
   getOutputLimitContinuationCap,
-  type OutputLimitAction,
 } from "./output-limit-continuation.js";
 import { stableCallId } from "./pending-calls.js";
 import { assertRequestFitsContext, createPromptMeasurer, recordPreparedRequest } from "./prompt-breakdown.js";
@@ -264,12 +263,7 @@ import {
   recordCompaction,
   recordElision,
 } from "./session-experience.js";
-import {
-  attemptStallRescue,
-  detectReplyLanguageHint,
-  pushStallToolResult,
-  type StallToolResult,
-} from "./stall-rescue.js";
+import { attemptStallRescue, detectReplyLanguageHint, pushStallToolResult } from "./stall-rescue.js";
 import {
   createStallWatchdog,
   STALL_ERROR_MESSAGE,
@@ -301,7 +295,7 @@ import { buildToolApprovalInfo, type ToolApprovalVerdict, toolApprovalDeniedResu
 import { runConveneCouncil, runWorkflowReviewCouncil, spliceConveneToolResult } from "./tool-engine-council.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
 import { coalesceReadOnlyMessages, rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
-import type { TurnState } from "./tool-engine-state.js";
+import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
 import {
   hasPendingPlanReview,
   hookFailed,
@@ -639,23 +633,52 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
       }
 
       deps.setCompactedThisTurn(false);
-      let assistantText = "";
-      // Count of stream parts received in THIS attempt. Stays 0 only when the
-      // provider never sent a first byte → the safe-to-re-prompt stall case.
-      let chunksThisAttempt = 0;
-      // Count of stream parts received since the last step boundary (reset in
-      // prepareStep). Distinguishes a mid-loop dead socket (a single step's
-      // request got zero bytes while every prior step completed) from a stall
-      // that interrupted text mid-generation. See shouldContinueAfterMidLoopStall.
-      let chunksThisStep = 0;
-      let completedStepMessages: ModelMessage[] = [];
-      // SDK onStepFinish can precede consumption/persistence of fullStream tool-call chunks.
-      // Only a completed result from an exposed native Flow tool establishes ownership here.
-      let currentTurnFlowUsed = false;
+      const attempt: AttemptState = {
+        assistantText: "",
+        // Count of stream parts received in THIS attempt. Stays 0 only when the
+        // provider never sent a first byte → the safe-to-re-prompt stall case.
+        chunksThisAttempt: 0,
+        // Count of stream parts received since the last step boundary (reset in
+        // prepareStep). Distinguishes a mid-loop dead socket (a single step's
+        // request got zero bytes while every prior step completed) from a stall
+        // that interrupted text mid-generation. See shouldContinueAfterMidLoopStall.
+        chunksThisStep: 0,
+        completedStepMessages: [],
+        // SDK onStepFinish can precede consumption/persistence of fullStream tool-call chunks.
+        // Only a completed result from an exposed native Flow tool establishes ownership here.
+        currentTurnFlowUsed: false,
+        // Tracks where `assistantText` was at the previous step boundary so
+        // `onStepFinish` can compute the text emitted within the just-finished
+        // step (input to the self-repetition detector).
+        _assistantTextAtLastStep: 0,
+        reasoningPreview: "",
+        encryptedReasoningHidden: false,
+        streamOk: false,
+        retryEmptyFinal: false,
+        // Call(s) recoverable from the markup the tool-markup guard suppressed in a text-only
+        // synthesis (session 7f24048ad75d 04:04:24: a whole `task` call arrived as text).
+        suppressedMarkupIntent: "",
+        finalAnswerFailed: false,
+        closeMcp: undefined,
+        disposeProviderWatchdog: undefined,
+        stepNumber: -1,
+        activeToolCalls: [],
+        ownedToolActivities: new Set<number>(),
+        stallErrorMessage: STALL_ERROR_MESSAGE,
+        toolActivityExpired: false,
+        // Capped digest of tool outputs gathered this attempt — fuels the
+        // best-effort answer rescue if the stream stalls mid-turn (see
+        // stall-rescue.ts). Reset per attempt; only the most recent results win.
+        turnToolResults: [],
+        // SAMR: track whether Phase 1 produced tool calls
+        phase1HadToolCalls: false,
+        _pendingStructuredResponse: null,
+        _pendingStructuredResponseLen: -1,
+      };
       // Same owned-scope facts the per-step completion guidance shows; context_load consults them
       // before accepting root_status="complete" (session 4edc02516a92 seq 680 claimed done; its plan dir has no VERIFY.md).
       taskContext.completionFacts = () =>
-        ownedCompletionScope(deps.bash.getCwd(), deps.session?.id, deps.executionRole, currentTurnFlowUsed);
+        ownedCompletionScope(deps.bash.getCwd(), deps.session?.id, deps.executionRole, attempt.currentTurnFlowUsed);
       // Host-measured deliverable requirements (commits the goal asked for, tracked files, fidelity probe).
       taskContext.deliverableRefusals = async () => (await deps.deliverableReport?.())?.refusals ?? [];
       // Decide whether a fired stall watchdog should re-prompt (re-issue the
@@ -668,8 +691,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             stallTriggered: turn.stallTriggered,
             stallRetryCount: turn.stallRetryCount,
             maxStallRetries,
-            chunksThisAttempt,
-            assistantTextEmpty: assistantText.trim() === "",
+            chunksThisAttempt: attempt.chunksThisAttempt,
+            assistantTextEmpty: attempt.assistantText.trim() === "",
             aborted: signal.aborted,
           })
         ) {
@@ -716,33 +739,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
         return backoffMs;
       };
-      // Tracks where `assistantText` was at the previous step boundary so
-      // `onStepFinish` can compute the text emitted within the just-finished
-      // step (input to the self-repetition detector).
-      let _assistantTextAtLastStep = 0;
-      let reasoningPreview = "";
-      let encryptedReasoningHidden = false;
-      let streamOk = false;
-      let retryEmptyFinal = false;
-      // Call(s) recoverable from the markup the tool-markup guard suppressed in a text-only
-      // synthesis (session 7f24048ad75d 04:04:24: a whole `task` call arrived as text).
-      let suppressedMarkupIntent = "";
-      let finalAnswerFailed = false;
-      let closeMcp: (() => Promise<void>) | undefined;
-      let disposeProviderWatchdog: (() => void) | undefined;
-      let stepNumber = -1;
-      const activeToolCalls: ToolCall[] = [];
-      const ownedToolActivities = new Set<number>();
-      let stallErrorMessage = STALL_ERROR_MESSAGE;
-      let toolActivityExpired = false;
-      // Capped digest of tool outputs gathered this attempt — fuels the
-      // best-effort answer rescue if the stream stalls mid-turn (see
-      // stall-rescue.ts). Reset per attempt; only the most recent results win.
-      const turnToolResults: StallToolResult[] = [];
-      // SAMR: track whether Phase 1 produced tool calls
-      let phase1HadToolCalls = false;
-      let _pendingStructuredResponse: { taskType: string; data: Record<string, unknown> } | null = null;
-      let _pendingStructuredResponseLen = -1;
 
       try {
         const { getDatabase } = await import("../storage/db.js");
@@ -978,7 +974,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             logger.error("mcp", "buildMcpToolSet failed, proceeding with builtins only", { error: err });
           }
           if (mcpBundle) {
-            closeMcp = mcpBundle.close;
+            attempt.closeMcp = mcpBundle.close;
             // Surface enabled-but-keyless servers to the TUI's inline fix card.
             // The bus dedupes per server per session, so re-publishing every
             // turn is a no-op after the first announcement.
@@ -1170,7 +1166,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // `bun test` with timeout=120000 against a 120s turn-idle window)
             // trips the idle timer and a healthy turn is killed as hung.
             const activityId = beginToolActivity((input as { timeout?: number } | undefined)?.timeout);
-            ownedToolActivities.add(activityId);
+            attempt.ownedToolActivities.add(activityId);
             return await withToolActivity(activityId, async () => {
               try {
                 if (!guarded) return await originalExecute(input, context);
@@ -1197,7 +1193,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 return await writeMutex.run(() => originalExecute(input, context));
               } finally {
                 endToolActivity(activityId);
-                ownedToolActivities.delete(activityId);
+                attempt.ownedToolActivities.delete(activityId);
                 setLoopBreadcrumb(`after-tool:${name}`);
               }
             });
@@ -1205,7 +1201,40 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
 
         captureToolSchemas(tools);
-        let responseToolCalled = false;
+        const stream: StreamCallState = {
+          responseToolCalled: false,
+          _responseToolEmitCount: 0,
+          // Capture finishReason so we can surface "round cap hit" as a visible
+          // toast — without this, the agent silently stops mid-flight when
+          // stepCountIs(maxToolRounds) fires and the user sees the TUI freeze
+          // (session 7dcf8fd7d6a4 hit exactly 100 rounds → looked like a crash).
+          _lastFinishReason: null,
+          // Output-limit handling decided once the stream drained (see the
+          // `_finalMessages` assembly below); acted on after the turn is persisted.
+          _outputLimitAction: "none",
+          // F3b — track hard cap hit for visible toast after stream ends.
+          _hardCapHit: false,
+          hysteresisState: initCompactionHysteresisState(),
+          // C3 — "ask before an automatic compaction" is a ONE-SHOT per turn.
+          // Same scope as hysteresisState above (this block runs once per
+          // streamText turn). Prior art for why this must be gated rather than
+          // fired per step: the identity contract in subagent-compactor.ts, where
+          // a no-op returning a fresh array made a note fire on every step.
+          compactConsultAskedThisTurn: false,
+          historyReplayRestored: false,
+          _noProgressHit: false,
+          // S1b (R30) — end the turn without the closing model call only when the
+          // model asked for it (endTurn:true on a dispatch-only step; see
+          // dispatch-only-turn.ts). Only where a finished job is guaranteed to
+          // wake the agent again: orchestrator role, TUI running the auto-wake
+          // poll, auto-wake on. Set by dynamicStopWhen, read by the F6 block.
+          // `hasWakePoll` is the per-agent half of that guarantee (the TUI main
+          // agent only); the same predicate gates the `endTurn` tool schema, so an
+          // agent that cannot be woken never sees the flag.
+          _dispatchEndTurn: null,
+          _topTokenIndex: 0,
+          observedStepNumber: -1,
+        };
         // A turn must surface exactly ONE final structured answer. Cheap
         // models sometimes emit the response tool MORE THAN ONCE in a single
         // step (session 9b1b39bf4dc6: grok emitted respond_general twice —
@@ -1216,9 +1245,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // most complete one (longest serialized data) after the stream
         // drains — robust to either ordering (hedge-then-answer or
         // answer-then-summary).
-        _pendingStructuredResponse = null;
-        _pendingStructuredResponseLen = -1;
-        let _responseToolEmitCount = 0;
+        attempt._pendingStructuredResponse = null;
+        attempt._pendingStructuredResponseLen = -1;
 
         // G3: providerOptions assembly is owned by the capability layer
         // (src/providers/capabilities.ts). buildTurnProviderOptions feeds
@@ -1382,7 +1410,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             ...measurePrompt(messages),
             ...activeParts.components,
             ...taskContext.measurements(messages, deps.executionRole),
-            requestHistoryReusedChars: historyReplayRestored ? 0 : (historyReplay?.savedChars ?? 0),
+            requestHistoryReusedChars: stream.historyReplayRestored ? 0 : (historyReplay?.savedChars ?? 0),
           };
           deps.setLastPromptBreakdown({
             ...measured,
@@ -1421,16 +1449,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // Task 2.6a — assign a fresh correlation ID for this top-level streamText call.
         const _topCallId = crypto.randomUUID();
         deps.setCurrentCallId(_topCallId);
-        // Capture finishReason so we can surface "round cap hit" as a visible
-        // toast — without this, the agent silently stops mid-flight when
-        // stepCountIs(maxToolRounds) fires and the user sees the TUI freeze
-        // (session 7dcf8fd7d6a4 hit exactly 100 rounds → looked like a crash).
-        let _lastFinishReason: string | null = null;
-        // Output-limit handling decided once the stream drained (see the
-        // `_finalMessages` assembly below); acted on after the turn is persisted.
-        let _outputLimitAction: OutputLimitAction = "none";
-        // F3b — track hard cap hit for visible toast after stream ends.
-        let _hardCapHit = false;
         // Phase B4: compact older tool_result parts before each top-level
         // step once cumulative message chars exceed the configured threshold.
         // The compactor preserves system + first user verbatim and keeps the
@@ -1449,13 +1467,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // so the provider prompt-cache prefix stays byte-stable across steps
         // instead of breaking every step as the keepLast boundary slides.
         const compactHysteresis = getTopLevelCompactHysteresis();
-        let hysteresisState = initCompactionHysteresisState();
-        // C3 — "ask before an automatic compaction" is a ONE-SHOT per turn.
-        // Same scope as hysteresisState above (this block runs once per
-        // streamText turn). Prior art for why this must be gated rather than
-        // fired per step: the identity contract in subagent-compactor.ts, where
-        // a no-op returning a fresh array made a note fire on every step.
-        let compactConsultAskedThisTurn = false;
         // Task 4b — per-step annotations appended into the last tool result
         // (mirror, completion scope, consult/pre-warning/compaction notes,
         // tool batching, scope reminder) are re-applied on every later step
@@ -1492,7 +1503,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         ]);
         if (taskContext.working.active() || taskContext.working.retainedToolIds().length > 0) requestHistory?.clear();
         const historyReplay = requestHistory?.project(_canonicalMessagesForCall, historyScope);
-        let historyReplayRestored = false;
         const _messagesForCall = historyReplay?.messages ?? _canonicalMessagesForCall;
         if (wireDebug.enabled) {
           wireDebug.logRequest({
@@ -1537,16 +1547,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           hardMaxToolRounds: Math.max(1, deps.hardMaxToolRounds - turn.emptyFinalSpentSteps),
         });
         const _noProgress = _stepLimits.stopOnNoProgress ? createNoProgressGuard() : null;
-        let _noProgressHit = false;
-        // S1b (R30) — end the turn without the closing model call only when the
-        // model asked for it (endTurn:true on a dispatch-only step; see
-        // dispatch-only-turn.ts). Only where a finished job is guaranteed to
-        // wake the agent again: orchestrator role, TUI running the auto-wake
-        // poll, auto-wake on. Set by dynamicStopWhen, read by the F6 block.
-        // `hasWakePoll` is the per-agent half of that guarantee (the TUI main
-        // agent only); the same predicate gates the `endTurn` tool schema, so an
-        // agent that cannot be woken never sees the flag.
-        let _dispatchEndTurn: { jobs: StartedJob[]; text: string } | null = null;
         const _endTurnAfterDispatch =
           deps.executionRole === "orchestrator" &&
           deps.hasWakePoll === true &&
@@ -1731,14 +1731,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // user. Prevents runaway sessions (session 526a83cf22df: 16 LLM
           // calls for a single user message, 2.44M total input tokens).
           if (state.steps.length > _stepLimits.hardCap) {
-            _hardCapHit = true;
+            stream._hardCapHit = true;
             return true;
           }
           // `/ideal` only (hardCap is Infinity there): end a loop that is going
           // nowhere — consecutive steps that only repeat earlier calls with the
           // same results.
           if (_noProgress?.(state.steps)) {
-            _noProgressHit = true;
+            stream._noProgressHit = true;
             return true;
           }
           // convene_council fast-path: if the model queued a council convening
@@ -1774,7 +1774,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           if (_endTurnAfterDispatch) {
             const endTurn = explicitEndTurnDispatch(state.steps.at(-1) as DispatchStepLike | undefined);
             if (endTurn) {
-              _dispatchEndTurn = endTurn;
+              stream._dispatchEndTurn = endTurn;
               return true;
             }
           }
@@ -1887,29 +1887,29 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // legitimately long reasoning burst that DOES emit output survives.
         const recordProviderStall = (kind: "idle" | "progress") => {
           turn.stallTriggered = true;
-          toolActivityExpired = ownedToolActivities.size > 0;
-          if (toolActivityExpired) {
-            stallErrorMessage =
+          attempt.toolActivityExpired = attempt.ownedToolActivities.size > 0;
+          if (attempt.toolActivityExpired) {
+            attempt.stallErrorMessage =
               "Tool execution exceeded its activity budget. The request was cancelled; review partial changes before retrying.";
           }
           const data = {
             kind,
             callId: _topCallId,
             model: turn.runtime.modelId,
-            phase: toolActivityExpired ? "tool-execution" : "provider-stream",
-            chunksThisAttempt,
-            chunksThisStep,
+            phase: attempt.toolActivityExpired ? "tool-execution" : "provider-stream",
+            chunksThisAttempt: attempt.chunksThisAttempt,
+            chunksThisStep: attempt.chunksThisStep,
           };
           breadcrumb("mainStream.provider.stall", { sessionId: deps.session?.id, ...data });
           logger.warn(
             "orchestrator",
-            toolActivityExpired ? "Tool activity deadline fired" : "Provider stream deadline fired",
+            attempt.toolActivityExpired ? "Tool activity deadline fired" : "Provider stream deadline fired",
             data,
           );
           try {
             if (deps.session)
               logInteraction(deps.session.id, "error", {
-                eventSubtype: toolActivityExpired ? "tool-stall" : "provider-stall",
+                eventSubtype: attempt.toolActivityExpired ? "tool-stall" : "provider-stall",
                 data,
               });
           } catch (err) {
@@ -1933,7 +1933,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             },
           },
           // Hold the stream open while a blocking `ask_user` card awaits a human.
-          () => isInteractivePaused() || isToolActivityLive(Date.now(), ownedToolActivities),
+          () => isInteractivePaused() || isToolActivityLive(Date.now(), attempt.ownedToolActivities),
         );
         // Round 5 (G8 HIGH #2): a request is now genuinely in flight, awaiting
         // its first byte. The single `pingTurnProgress()` above buys the
@@ -1972,7 +1972,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           stopFirstTokenPing();
           _origStallDispose();
         };
-        disposeProviderWatchdog = () => {
+        attempt.disposeProviderWatchdog = () => {
           stall.dispose();
           breadcrumb("mainStream.provider.end", { sessionId: deps.session?.id, callId: _topCallId });
         };
@@ -2027,12 +2027,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               requestHistory?.clear();
               if (historyReplay) {
                 stepMessages = historyReplay.restore(stepMessages);
-                historyReplayRestored = true;
+                stream.historyReplayRestored = true;
               }
             }
             taskContext.working.setSource(stepMessages);
             if (taskContext.enabled) stepMessages = taskContext.working.project(stepMessages);
-            chunksThisStep = 0;
+            attempt.chunksThisStep = 0;
             if (deps.isSubSession) {
               logger.info("orchestrator", "Sub-session executing tool round", {
                 stepNumber: sn,
@@ -2126,7 +2126,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 deps.bash.getCwd(),
                 deps.session?.id,
                 deps.executionRole,
-                currentTurnFlowUsed,
+                attempt.currentTurnFlowUsed,
               );
               const scoped = completionScope
                 ? stickyAnnotations.attach(projected, completionScopeGuidance(completionScope))
@@ -2174,7 +2174,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // that restored pair again (cross-turn-request-history: old-0).
             if (
               hasPreserve ||
-              (historyReplayRestored && (historyReplay?.savedChars ?? 0) > 0 && keepToolIds.length > 0)
+              (stream.historyReplayRestored && (historyReplay?.savedChars ?? 0) > 0 && keepToolIds.length > 0)
             ) {
               return withSteers({ messages: stripped });
             }
@@ -2339,9 +2339,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               const _forced = runCompaction(_proactiveCompact.instructions);
               const _didForce = _forced !== stripped;
               compacted = _forced;
-              hysteresisState = _didForce
+              stream.hysteresisState = _didForce
                 ? { frozenCompacted: _forced, frozenStrippedLen: stripped.length, lastCompactTriggerChars: currChars }
-                : hysteresisState;
+                : stream.hysteresisState;
               if (_didForce) {
                 recordCompaction(sn);
                 deps.noteDeliberateCompaction?.();
@@ -2374,17 +2374,17 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // pre-existing behaviour (compact silently, as before).
               let _consult: ReturnType<typeof evaluateCompactionConsult> = null;
               try {
-                if (!compactConsultAskedThisTurn && !getCompactionFocus()) {
+                if (!stream.compactConsultAskedThisTurn && !getCompactionFocus()) {
                   const _pressure = estimateCompactionPressure(stripped, compactOptsBase());
                   _consult = evaluateCompactionConsult({
                     wouldCompact: _pressure.wouldCompact,
-                    alreadyAsked: compactConsultAskedThisTurn,
+                    alreadyAsked: stream.compactConsultAskedThisTurn,
                     agentFocus: getCompactionFocus(),
                     ctxFill: _pressure.ctxFill,
                     contextWindowTokens,
                     estPromptTokens: _pressure.estPromptTokens,
                     stepNumber: sn,
-                    carriedPrefixReplayed: (historyReplay?.savedChars ?? 0) > 0 && !historyReplayRestored,
+                    carriedPrefixReplayed: (historyReplay?.savedChars ?? 0) > 0 && !stream.historyReplayRestored,
                   });
                 }
               } catch (err) {
@@ -2399,7 +2399,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // Hand this step back UN-compacted with the question attached.
                 // The compaction happens on the next step, honouring whatever
                 // focus the agent states (see resolveFocusNote above).
-                compactConsultAskedThisTurn = true;
+                stream.compactConsultAskedThisTurn = true;
                 return withSteers({ messages: stickyAttach(stripped, _consult.note) });
               }
 
@@ -2407,11 +2407,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 stripped,
                 currChars,
                 hysteresis: compactHysteresis,
-                state: hysteresisState,
+                state: stream.hysteresisState,
                 runCompaction,
               });
               compacted = _hyst.compacted;
-              hysteresisState = _hyst.state;
+              stream.hysteresisState = _hyst.state;
               // Count only ACTUAL (re)compactions, not held-boundary steps — the
               // compaction counter drives the cache-churn telemetry this fixes.
               if (_hyst.didRecompact) {
@@ -2428,7 +2428,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // rewrites it on step 1 (compact-at-turn-start). The flag also
                 // stops a later step re-consulting on the UN-compacted `stripped`
                 // and handing the full history back mid-turn.
-                compactConsultAskedThisTurn = true;
+                stream.compactConsultAskedThisTurn = true;
                 return withSteers({
                   messages: stickyAttach(coalesceReadOnlyMessages(compacted), _consult.note),
                 });
@@ -2608,7 +2608,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           ...(Object.keys(providerOpts).length > 0 ? { providerOptions: providerOpts } : {}),
           experimental_onStepStart: (event: unknown) => {
             turn.remainingMainSteps--;
-            stepNumber = getStepNumber(event, stepNumber + 1);
+            attempt.stepNumber = getStepNumber(event, attempt.stepNumber + 1);
           },
           onStepFinish: (event) => {
             if (providerSignal.aborted) return;
@@ -2621,10 +2621,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   Object.hasOwn(tools, part.toolName),
               )
             )
-              currentTurnFlowUsed = true;
-            completedStepMessages = event.response.messages as ModelMessage[];
-            const currentStep = getStepNumber(event, Math.max(stepNumber, 0));
-            stepNumber = Math.max(stepNumber, currentStep);
+              attempt.currentTurnFlowUsed = true;
+            attempt.completedStepMessages = event.response.messages as ModelMessage[];
+            const currentStep = getStepNumber(event, Math.max(attempt.stepNumber, 0));
+            attempt.stepNumber = Math.max(attempt.stepNumber, currentStep);
             const stepUsage = getUsage(event);
 
             // Background-job completions are NOT consumed here. prepareStep feeds
@@ -2651,13 +2651,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // a step with no text (pure tool call) records as empty, which
             // recordAssistantBurst treats as a no-op so the current run is
             // preserved across tool interludes.
-            const _stepText = assistantText.slice(_assistantTextAtLastStep);
-            _assistantTextAtLastStep = assistantText.length;
+            const _stepText = attempt.assistantText.slice(attempt._assistantTextAtLastStep);
+            attempt._assistantTextAtLastStep = attempt.assistantText.length;
             recordAssistantBurst(_ceilingSessionId, _stepText);
           },
           onFinish: ({ finishReason }) => {
             if (providerSignal.aborted) return;
-            _lastFinishReason = finishReason ?? null;
+            stream._lastFinishReason = finishReason ?? null;
             // Task 2.6b — emit llm-done (agent-mode only).
             try {
               const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
@@ -2667,7 +2667,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 t: "event",
                 kind: "llm-done",
                 correlationId: _topCallId,
-                totalChars: assistantText.length,
+                totalChars: attempt.assistantText.length,
                 finishReason: finishReason ?? "stop",
               });
             } catch (err) {
@@ -2686,8 +2686,6 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           },
         });
 
-        let _topTokenIndex = 0;
-        let observedStepNumber = -1;
         const _wireProviderIdTop = turn.runtime.modelInfo?.provider ?? "unknown";
         for await (const part of abortableStream(result.fullStream, providerSignal, `provider stream ${_topCallId}`, {
           type: "abort",
@@ -2695,7 +2693,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // AI SDK emits start before doStream resolves; this is not a provider byte.
           const providerPart = part.type !== "start" && part.type !== "start-step" && part.type !== "abort";
           if (providerPart) {
-            if (chunksThisAttempt === 0)
+            if (attempt.chunksThisAttempt === 0)
               breadcrumb("mainStream.firstProviderPart", {
                 sessionId: deps.session?.id,
                 callId: _topCallId,
@@ -2710,11 +2708,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // as an "abort" part — counting it would defeat the TTFB-stall gate
           // (a frozen-before-first-byte stall yields ONLY the abort part).
           if (providerPart) {
-            chunksThisAttempt++;
-            chunksThisStep++;
+            attempt.chunksThisAttempt++;
+            attempt.chunksThisStep++;
           }
           // SDK can prepare the next request before its previous step tail is drained.
-          if (part.type === "finish-step") chunksThisStep = 0;
+          if (part.type === "finish-step") attempt.chunksThisStep = 0;
           if (signal.aborted) {
             yield { type: "content", content: "\n\n[Cancelled]" };
             break;
@@ -2755,12 +2753,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // SDK callbacks can run ahead of this consumer. Ordered lifecycle
             // parts ensure JSON observers flush text after receiving it.
             case "start-step":
-              observedStepNumber++;
-              notifyObserver(observer?.onStepStart, { stepNumber: observedStepNumber, timestamp: Date.now() });
+              stream.observedStepNumber++;
+              notifyObserver(observer?.onStepStart, { stepNumber: stream.observedStepNumber, timestamp: Date.now() });
               break;
             case "finish-step":
               notifyObserver(observer?.onStepFinish, {
-                stepNumber: Math.max(observedStepNumber, 0),
+                stepNumber: Math.max(stream.observedStepNumber, 0),
                 timestamp: Date.now(),
                 finishReason: getFinishReason(part),
                 usage: getUsage(part),
@@ -2768,7 +2766,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               break;
             case "text-delta":
               stall.petProgress(); // real forward progress — reset the no-progress guard
-              assistantText += part.text;
+              attempt.assistantText += part.text;
               // Task 2.6b — emit llm-token (agent-mode only; high-volume, default-off per Phase 4).
               try {
                 const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
@@ -2779,7 +2777,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   kind: "llm-token",
                   correlationId: _topCallId,
                   delta: part.text,
-                  tokenIndex: _topTokenIndex++,
+                  tokenIndex: stream._topTokenIndex++,
                 });
               } catch {
                 /* best-effort */
@@ -2788,10 +2786,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               break;
 
             case "reasoning-delta":
-              reasoningPreview = `${reasoningPreview}${part.text}`.slice(-256);
-              if (containsEncryptedReasoning(reasoningPreview)) {
-                if (!encryptedReasoningHidden) {
-                  encryptedReasoningHidden = true;
+              attempt.reasoningPreview = `${attempt.reasoningPreview}${part.text}`.slice(-256);
+              if (containsEncryptedReasoning(attempt.reasoningPreview)) {
+                if (!attempt.encryptedReasoningHidden) {
+                  attempt.encryptedReasoningHidden = true;
                   yield { type: "reasoning", content: "[Encrypted reasoning hidden]" };
                 }
                 break;
@@ -2804,9 +2802,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             case "tool-call": {
               stall.petProgress(); // real forward progress — reset the no-progress guard
               const tc = toToolCall(part);
-              activeToolCalls.push(tc);
+              attempt.activeToolCalls.push(tc);
               // SAMR: track that Phase 1 produced tool calls → transition to Phase 2
-              if (turn.stepRouterPhase === "phase1") phase1HadToolCalls = true;
+              if (turn.stepRouterPhase === "phase1") attempt.phase1HadToolCalls = true;
 
               // Response tool = the terminal final answer (identity execute;
               // the payload lives in the call args). Buffer it (longest-wins)
@@ -2818,13 +2816,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // if the model spams past the cap, finalize NOW with the
               // buffered answer instead of streaming out the degenerate step.
               if (tools[tc.function.name] && isResponseTool(tc.function.name)) {
-                _responseToolEmitCount += 1;
+                stream._responseToolEmitCount += 1;
                 try {
                   const _payload = JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>;
                   const _len = JSON.stringify(_payload).length;
-                  if (_len > _pendingStructuredResponseLen) {
-                    _pendingStructuredResponseLen = _len;
-                    _pendingStructuredResponse = {
+                  if (_len > attempt._pendingStructuredResponseLen) {
+                    attempt._pendingStructuredResponseLen = _len;
+                    attempt._pendingStructuredResponse = {
                       taskType: getResponseTaskType(tc.function.name) ?? tc.function.name,
                       data: _payload,
                     };
@@ -2832,17 +2830,20 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 } catch {
                   /* keep the prior buffered payload */
                 }
-                responseToolCalled = true;
+                stream.responseToolCalled = true;
                 // Only the first response-tool call gets a UI indicator.
-                if (_responseToolEmitCount === 1) {
+                if (stream._responseToolEmitCount === 1) {
                   yield { type: "tool_calls", toolCalls: [tc] };
                 }
-                if (_responseToolEmitCount >= RESPONSE_TOOL_SPAM_CAP && _pendingStructuredResponse) {
+                if (stream._responseToolEmitCount >= RESPONSE_TOOL_SPAM_CAP && attempt._pendingStructuredResponse) {
                   if (deps.session) {
                     try {
                       logInteraction(deps.session.id, "f6_synthesis", {
                         eventSubtype: "response_tool_spam_abort",
-                        data: { emitted: _responseToolEmitCount, keptChars: _pendingStructuredResponseLen },
+                        data: {
+                          emitted: stream._responseToolEmitCount,
+                          keptChars: attempt._pendingStructuredResponseLen,
+                        },
                       });
                     } catch (err) {
                       // Intentional ignore: telemetry must never break the turn; logged at debug.
@@ -2853,11 +2854,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   // so history stays usable; the spam is dropped. Mirrors the
                   // tool-repetition abort: yield + done + return (do NOT await
                   // result.response — the stream is still spewing calls).
-                  const _data = _pendingStructuredResponse.data as { response?: unknown };
+                  const _data = attempt._pendingStructuredResponse.data as { response?: unknown };
                   const _answerText =
                     typeof _data.response === "string"
                       ? _data.response
-                      : JSON.stringify(_pendingStructuredResponse.data);
+                      : JSON.stringify(attempt._pendingStructuredResponse.data);
                   try {
                     deps.appendCompletedTurn(userModelMessage, [
                       { role: "assistant", content: _answerText } as ModelMessage,
@@ -2869,7 +2870,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   }
                   yield {
                     type: "structured_response" as StreamChunk["type"],
-                    structuredResponse: _pendingStructuredResponse,
+                    structuredResponse: attempt._pendingStructuredResponse,
                   };
                   yield { type: "done" };
                   return;
@@ -3113,14 +3114,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // processing — if the stream stalls after this, these outputs
               // are all we have to synthesize a final answer from.
               pushStallToolResult(
-                turnToolResults,
+                attempt.turnToolResults,
                 part.toolName,
                 typeof tr.output === "string" ? tr.output : JSON.stringify(tr.output),
               );
 
               // Pitfall 9: settle the pending call log entry.
               if (deps.pendingCalls) {
-                const pending = activeToolCalls.find((t) => t.id === part.toolCallId);
+                const pending = attempt.activeToolCalls.find((t) => t.id === part.toolCallId);
                 const callId = (pending as ToolCall & { _pendingCallId?: string })?._pendingCallId;
                 if (callId) {
                   const endStatus = signal.aborted ? "aborted" : "settled";
@@ -3149,7 +3150,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // AI SDK v5 wraps tool outputs as `{type:"json", value:{...}}`; unwrap
               // to expose the schema-shaped payload to the UI renderer.
               if (isResponseTool(part.toolName)) {
-                responseToolCalled = true;
+                stream.responseToolCalled = true;
                 // Payload was already buffered (longest-wins) from the
                 // tool-CALL args above; re-buffer from the executed result as
                 // a fallback (unwraps the AI-SDK `{type:"json",value}` shape).
@@ -3161,9 +3162,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     ? ((rawOutput as { value?: unknown }).value ?? {})
                     : (rawOutput ?? {});
                 const _len = JSON.stringify(unwrapped ?? {}).length;
-                if (_len > _pendingStructuredResponseLen) {
-                  _pendingStructuredResponseLen = _len;
-                  _pendingStructuredResponse = {
+                if (_len > attempt._pendingStructuredResponseLen) {
+                  attempt._pendingStructuredResponseLen = _len;
+                  attempt._pendingStructuredResponse = {
                     taskType: taskType ?? part.toolName,
                     data: unwrapped as Record<string, unknown>,
                   };
@@ -3315,28 +3316,28 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // swallowed on turn-finalize. Mirrors the tool-call / tool-result
               // buffering above.
               if (isResponseTool(errPart.toolName)) {
-                if (!_pendingStructuredResponse && errPart.input && typeof errPart.input === "object") {
+                if (!attempt._pendingStructuredResponse && errPart.input && typeof errPart.input === "object") {
                   const data = errPart.input as Record<string, unknown>;
                   const _len = JSON.stringify(data).length;
-                  if (_len > _pendingStructuredResponseLen) {
-                    _pendingStructuredResponseLen = _len;
-                    _pendingStructuredResponse = {
+                  if (_len > attempt._pendingStructuredResponseLen) {
+                    attempt._pendingStructuredResponseLen = _len;
+                    attempt._pendingStructuredResponse = {
                       taskType: getResponseTaskType(errPart.toolName) ?? errPart.toolName,
                       data,
                     };
                   }
                 }
-                if (!_pendingStructuredResponse) {
+                if (!attempt._pendingStructuredResponse) {
                   // Nothing recoverable (args never parsed). Do NOT suppress F6
                   // synthesis — let it produce a visible prose answer instead
                   // of an empty turn.
-                  responseToolCalled = false;
+                  stream.responseToolCalled = false;
                 }
               }
 
               // Settle pending-call ledger so we don't leak stale .tmp files.
               if (deps.pendingCalls) {
-                const pending = activeToolCalls.find((t) => t.id === errPart.toolCallId);
+                const pending = attempt.activeToolCalls.find((t) => t.id === errPart.toolCallId);
                 const callId = (pending as ToolCall & { _pendingCallId?: string })?._pendingCallId;
                 if (callId) void deps.pendingCalls.end(callId, "settled").catch(() => {});
               }
@@ -3448,7 +3449,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 const { transient: _partTransient } = classifyStreamError(part.error);
                 if (
                   _partTransient &&
-                  !assistantText.trim() &&
+                  !attempt.assistantText.trim() &&
                   turn.streamRetryCount < MAX_STREAM_RETRIES &&
                   !signal.aborted &&
                   !turn.stallTriggered
@@ -3546,8 +3547,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   let _appended = 0;
                   try {
                     const _resp = (
-                      completedStepMessages.length
-                        ? { messages: completedStepMessages }
+                      attempt.completedStepMessages.length
+                        ? { messages: attempt.completedStepMessages }
                         : await Promise.race([
                             result.response,
                             new Promise((_r, rej) => setTimeout(() => rej(new Error("response-timeout")), 3_000)),
@@ -3652,7 +3653,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // Safe to do here rather than at end-of-turn: `appendMessages`
               // upserts `status='completed'`, so if a later step still salvages
               // text for this turn the row is corrected on the way out.
-              if (deps.session && userWriteAheadSeq != null && !assistantText.trim()) {
+              if (deps.session && userWriteAheadSeq != null && !attempt.assistantText.trim()) {
                 try {
                   markMessageErrored(deps.session.id, userWriteAheadSeq);
                 } catch (markErr) {
@@ -3705,8 +3706,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 if (
                   shouldContinueAfterMidLoopStall({
                     stallTriggered: turn.stallTriggered,
-                    chunksThisAttempt,
-                    chunksThisStep,
+                    chunksThisAttempt: attempt.chunksThisAttempt,
+                    chunksThisStep: attempt.chunksThisStep,
                     retryCount: turn.midLoopStallRetryCount,
                     maxRetries: maxStallRetries,
                     aborted: signal.aborted,
@@ -3718,8 +3719,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     // aborted via stall.signal). Race a short timeout so a
                     // doubly-wedged provider can't re-hang the recovery itself.
                     const _resp = (
-                      completedStepMessages.length
-                        ? { messages: completedStepMessages }
+                      attempt.completedStepMessages.length
+                        ? { messages: attempt.completedStepMessages }
                         : await Promise.race([
                             result.response,
                             new Promise((_r, rej) => setTimeout(() => rej(new Error("response-timeout")), 3_000)),
@@ -3802,16 +3803,18 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // path returned before the post-loop structured_response yield,
                 // dropping the captured answer. A response tool is terminal,
                 // so there is nothing to rescue — just emit what we have.
-                if (_pendingStructuredResponse) {
-                  if (!streamOk) {
+                if (attempt._pendingStructuredResponse) {
+                  if (!attempt.streamOk) {
                     try {
-                      const _d = _pendingStructuredResponse.data as { response?: unknown };
+                      const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
                       const _ans =
-                        typeof _d.response === "string" ? _d.response : JSON.stringify(_pendingStructuredResponse.data);
+                        typeof _d.response === "string"
+                          ? _d.response
+                          : JSON.stringify(attempt._pendingStructuredResponse.data);
                       deps.appendCompletedTurn(userModelMessage, [
                         { role: "assistant", content: _ans } as ModelMessage,
                       ]);
-                      streamOk = true;
+                      attempt.streamOk = true;
                     } catch (persistErr) {
                       console.error(
                         `[message-processor] stall+response-tool persist failed: ${(persistErr as Error)?.message}`,
@@ -3820,7 +3823,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   }
                   yield {
                     type: "structured_response" as StreamChunk["type"],
-                    structuredResponse: _pendingStructuredResponse,
+                    structuredResponse: attempt._pendingStructuredResponse,
                   };
                   yield { type: "done" };
                   return;
@@ -3833,7 +3836,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // over the gathered tool outputs. forcedFinalize has its own
                 // stall timeout, so a still-dead provider just falls through.
                 let _rescued: string | null = null;
-                if (turnToolResults.length > 0 && !toolActivityExpired && turn.remainingMainSteps > 0) {
+                if (attempt.turnToolResults.length > 0 && !attempt.toolActivityExpired && turn.remainingMainSteps > 0) {
                   try {
                     const _userText =
                       typeof userModelMessage?.content === "string"
@@ -3842,7 +3845,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     _rescued = await attemptStallRescue({
                       baseMessages: _topMessagesForCall as unknown[],
                       userText: _userText.slice(0, 4000),
-                      toolResults: turnToolResults,
+                      toolResults: attempt.turnToolResults,
                       system: typeof systemForModel === "string" ? systemForModel : undefined,
                       finalize: (a) => {
                         turn.remainingMainSteps--;
@@ -3862,7 +3865,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       logInteraction(deps.session.id, "stall_rescue", {
                         data: {
                           outcome: _rescued ? "rescued" : "no_text",
-                          toolResultCount: turnToolResults.length,
+                          toolResultCount: attempt.turnToolResults.length,
                           chars: _rescued?.length ?? 0,
                         },
                       });
@@ -3873,7 +3876,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   }
                 }
                 if (_rescued) {
-                  assistantText += (assistantText ? "\n\n" : "") + _rescued;
+                  attempt.assistantText += (attempt.assistantText ? "\n\n" : "") + _rescued;
                   yield { type: "content", content: _rescued };
                 }
                 // Persist a record of the interrupted turn BEFORE returning so
@@ -3883,16 +3886,16 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // (live obs 2026-06-04, deepseek-v4-flash). When rescued, the
                 // note now carries the synthesized answer too (assistantText).
                 // Best-effort: never let persistence failure block surfacing.
-                if (!streamOk) {
+                if (!attempt.streamOk) {
                   try {
                     const _stallNote = buildInterruptedTurnNote(
-                      assistantText,
-                      activeToolCalls.map((c) => c.function.name),
+                      attempt.assistantText,
+                      attempt.activeToolCalls.map((c) => c.function.name),
                     );
                     deps.appendCompletedTurn(userModelMessage, [
                       { role: "assistant", content: _stallNote } as ModelMessage,
                     ]);
-                    streamOk = true;
+                    attempt.streamOk = true;
                   } catch {
                     /* best-effort — surface the stall regardless */
                   }
@@ -3909,8 +3912,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   yield { type: "done" };
                   return;
                 }
-                notifyObserver(observer?.onError, { message: stallErrorMessage, timestamp: Date.now() });
-                yield { type: "error", content: stallErrorMessage, isAuthError: false };
+                notifyObserver(observer?.onError, { message: attempt.stallErrorMessage, timestamp: Date.now() });
+                yield { type: "error", content: attempt.stallErrorMessage, isAuthError: false };
                 yield { type: "done" };
                 return;
               }
@@ -3931,7 +3934,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // convene tool_result, grafts into deps.messages, and restarts the step
         // so the model reads the conclusion as the tool result and continues.
         if (hasPendingCouncilConvene()) {
-          if (responseToolCalled) {
+          if (stream.responseToolCalled) {
             // The same step also emitted a terminal respond_* answer — the model
             // is done; discard the convene request rather than override the
             // answer (design-debate BUG 1: never let the flag leak across turns).
@@ -4046,8 +4049,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // so the buffered answer is yielded + persisted on this turn.
         if (
           turn.stepRouterPhase === "phase1" &&
-          phase1HadToolCalls &&
-          !responseToolCalled &&
+          attempt.phase1HadToolCalls &&
+          !stream.responseToolCalled &&
           turn.remainingMainSteps > 0
         ) {
           try {
@@ -4071,7 +4074,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // once, after the stream drained and after the Phase 1 transition —
         // collapses any duplicate response-tool emissions in the turn into a
         // single structured_response block for the UI.
-        if (_pendingStructuredResponse) {
+        if (attempt._pendingStructuredResponse) {
           // Schema-mismatch normalization: when the model calls a typed
           // respond_<task> (e.g. respond_analyze) but sends a payload shaped
           // like respond_general ({ response: "..." } without schema-specific
@@ -4081,15 +4084,18 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // Session 48d22fe436f6: respond_analyze({ response: "..." }) →
           // analyze renderer showed empty findings list → answer swallowed.
           const _normalizedType = normalizeStructuredResponseTaskType(
-            _pendingStructuredResponse.taskType,
-            _pendingStructuredResponse.data,
+            attempt._pendingStructuredResponse.taskType,
+            attempt._pendingStructuredResponse.data,
           );
-          if (_normalizedType !== _pendingStructuredResponse.taskType) {
-            _pendingStructuredResponse = { taskType: _normalizedType, data: _pendingStructuredResponse.data };
+          if (_normalizedType !== attempt._pendingStructuredResponse.taskType) {
+            attempt._pendingStructuredResponse = {
+              taskType: _normalizedType,
+              data: attempt._pendingStructuredResponse.data,
+            };
           }
           yield {
             type: "structured_response" as StreamChunk["type"],
-            structuredResponse: _pendingStructuredResponse,
+            structuredResponse: attempt._pendingStructuredResponse,
           };
           // Ensure DB has the answer as assistant row even if later _finalMessages
           // or buildChatEntries path drops the tool-call-only assistant (sanitize,
@@ -4097,9 +4103,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // "flashed then vanished" on finalizeActiveTurn + getChatEntries().
           if (deps.session) {
             try {
-              const _d = _pendingStructuredResponse.data as { response?: unknown };
+              const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
               const _ans =
-                typeof _d.response === "string" ? _d.response : JSON.stringify(_pendingStructuredResponse.data);
+                typeof _d.response === "string" ? _d.response : JSON.stringify(attempt._pendingStructuredResponse.data);
               deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: _ans } as ModelMessage]);
             } catch (err) {
               // Best-effort persistence of the structured-response assistant row — a
@@ -4111,11 +4117,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               );
             }
           }
-          if (_responseToolEmitCount > 1 && deps.session) {
+          if (stream._responseToolEmitCount > 1 && deps.session) {
             try {
               logInteraction(deps.session.id, "f6_synthesis", {
                 eventSubtype: "response_tool_deduped",
-                data: { emitted: _responseToolEmitCount, keptChars: _pendingStructuredResponseLen },
+                data: { emitted: stream._responseToolEmitCount, keptChars: attempt._pendingStructuredResponseLen },
               });
             } catch (err) {
               // Intentional ignore: telemetry must never break the turn; logged at debug.
@@ -4125,11 +4131,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
 
         if (signal.aborted) {
-          if (_pendingStructuredResponse) {
+          if (attempt._pendingStructuredResponse) {
             try {
-              const _d = _pendingStructuredResponse.data as { response?: unknown };
+              const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
               const _ans =
-                typeof _d.response === "string" ? _d.response : JSON.stringify(_pendingStructuredResponse.data);
+                typeof _d.response === "string" ? _d.response : JSON.stringify(attempt._pendingStructuredResponse.data);
               deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: _ans } as ModelMessage]);
             } catch (err) {
               // Same best-effort persist on abort — surface the failure rather than
@@ -4167,7 +4173,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // below — running both would double-bill and duplicate text.
             let _f6SynthesisText: string | null = null;
             // Assigned inside the dynamicStopWhen closure, which TS flow analysis does not see.
-            const _dispatchedEndTurn = _dispatchEndTurn as { jobs: StartedJob[]; text: string } | null;
+            const _dispatchedEndTurn = stream._dispatchEndTurn as { jobs: StartedJob[]; text: string } | null;
             const _f6LastMsg = scrubbed.at(-1);
             const _f6LastRole = _f6LastMsg?.role ?? "none";
             let _f6Outcome:
@@ -4190,7 +4196,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // the response tool (last scrubbed message is the response
             // tool-result, role "tool"), which would otherwise trip the
             // _needsSynthesis "ended on a tool" branch and double-respond.
-            if (responseToolCalled) {
+            if (stream.responseToolCalled) {
               _f6Outcome = "skip_response_tool";
             } else if (!_ceilingHit) {
               const _needsSynthesis = (() => {
@@ -4218,8 +4224,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     detectReplyLanguageHint(userMessage) === "Vietnamese",
                   );
                   _f6SynthesisText = status;
-                  const content = assistantText.length ? `\n\n${status}` : status;
-                  assistantText += content;
+                  const content = attempt.assistantText.length ? `\n\n${status}` : status;
+                  attempt.assistantText += content;
                   yield { type: "content", content };
                 }
               } else if (await hasPendingPlanReview(_f6LastMsg)) {
@@ -4231,13 +4237,13 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     : "Plan review is running in the background. FLOW is waiting for the review result.";
                 _f6SynthesisText = pending;
                 _f6Outcome = "pending_review";
-                const content = assistantText.length ? `\n\n${pending}` : pending;
-                assistantText += content;
+                const content = attempt.assistantText.length ? `\n\n${pending}` : pending;
+                attempt.assistantText += content;
                 yield { type: "content", content };
               } else if (turn.remainingMainSteps === 0) {
                 _f6Outcome = "skip_explicit_limit";
                 _f6SynthesisText = explicitLimitNotice;
-                assistantText += explicitLimitNotice;
+                attempt.assistantText += explicitLimitNotice;
                 yield { type: "content", content: explicitLimitNotice };
               } else {
                 const _f6Start = Date.now();
@@ -4253,7 +4259,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   _f6ChunkChars = (_ff.text ?? "").length;
                   if (_ff.text.trim()) {
                     _f6SynthesisText = _ff.text;
-                    assistantText += _ff.text;
+                    attempt.assistantText += _ff.text;
                     yield { type: "content", content: _ff.text };
                     _f6Outcome = "fired_text";
                   } else {
@@ -4265,7 +4271,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   _f6Error = (_err as Error)?.message?.slice(0, 200) ?? String(_err).slice(0, 200);
                   _f6MarkupFailure = _err instanceof ToolCallMarkupLeakError;
                   if (_err instanceof ToolCallMarkupLeakError) {
-                    suppressedMarkupIntent = describeLeakedToolCalls(_err.suppressed);
+                    attempt.suppressedMarkupIntent = describeLeakedToolCalls(_err.suppressed);
                   }
                   logger.file("warn", "orchestrator", "Final synthesis failed", {
                     error: _f6Error,
@@ -4275,25 +4281,25 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               }
             }
             if ((_f6Outcome === "error" || _f6Outcome === "fired_empty") && !signal.aborted) {
-              retryEmptyFinal =
+              attempt.retryEmptyFinal =
                 turn.remainingMainSteps > 0 &&
                 _f6MarkupFailure &&
                 !_toolsAreEmpty &&
                 turn.emptyFinalRecoveries < 1 &&
                 turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER &&
-                !_hardCapHit &&
-                !_noProgressHit &&
+                !stream._hardCapHit &&
+                !stream._noProgressHit &&
                 !_ceilingHit &&
-                _lastFinishReason !== "length" &&
-                stepNumber + 1 < _stepLimits.softCap &&
-                stepNumber + 1 < _stepLimits.hardCap;
+                stream._lastFinishReason !== "length" &&
+                attempt.stepNumber + 1 < _stepLimits.softCap &&
+                attempt.stepNumber + 1 < _stepLimits.hardCap;
               // Output-token truncation has its own bounded continuation below.
-              if (!retryEmptyFinal && _lastFinishReason !== "length") {
-                finalAnswerFailed = true;
+              if (!attempt.retryEmptyFinal && stream._lastFinishReason !== "length") {
+                attempt.finalAnswerFailed = true;
                 const notice =
                   "\n\n[Task incomplete: the model did not produce a usable final answer. Completed tool results have been retained. Retry the request or switch model.]";
                 _f6SynthesisText = notice;
-                assistantText += notice;
+                attempt.assistantText += notice;
                 yield { type: "content", content: notice };
                 if (deps.session)
                   logInteraction(deps.session.id, "final_answer_failure", {
@@ -4302,7 +4308,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       outcome: _f6Outcome,
                       markupFailure: _f6MarkupFailure,
                       recoveries: turn.emptyFinalRecoveries,
-                      completedToolCalls: activeToolCalls.length,
+                      completedToolCalls: attempt.activeToolCalls.length,
                     },
                   });
               }
@@ -4318,7 +4324,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     error: _f6Error,
                     ceilingHit: _ceilingHit,
                     scrubbedLen: scrubbed.length,
-                    recoveryScheduled: retryEmptyFinal,
+                    recoveryScheduled: attempt.retryEmptyFinal,
                     ...(_f6Outcome === "dispatch_end_turn" && _dispatchedEndTurn
                       ? {
                           dispatchedJobs: _dispatchedEndTurn.jobs.map((job) => job.id),
@@ -4338,9 +4344,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // Decide now — before the grounding footnote, which must not land
             // between the cut text and its continuation. An answer that came
             // from a response tool or the F6 synthesis is already complete.
-            _outputLimitAction = decideOutputLimitAction({
-              finishReason: _lastFinishReason,
-              answeredElsewhere: responseToolCalled || _f6SynthesisText !== null,
+            stream._outputLimitAction = decideOutputLimitAction({
+              finishReason: stream._lastFinishReason,
+              answeredElsewhere: stream.responseToolCalled || _f6SynthesisText !== null,
               continuations: turn.outputLimitContinuations,
               cap: turn.remainingMainSteps > 0 ? outputLimitContinuationCap : 0,
             });
@@ -4355,8 +4361,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             if (
               process.env.MUONROI_DISABLE_GROUNDING_CHECK !== "1" &&
               !isChitchat &&
-              _outputLimitAction !== "continue" &&
-              assistantText.trim().length > 0
+              stream._outputLimitAction !== "continue" &&
+              attempt.assistantText.trim().length > 0
             ) {
               try {
                 const _gParts: string[] = [];
@@ -4368,10 +4374,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   _gParts.push(typeof _gc === "string" ? _gc : JSON.stringify(_gc));
                 }
                 if (_gHadTool) {
-                  const _claims = findUnverifiedClaims(assistantText, _gParts.join("\n"));
+                  const _claims = findUnverifiedClaims(attempt.assistantText, _gParts.join("\n"));
                   if (_claims.length > 0) {
                     const _footnote = buildGroundingFootnote(_claims);
-                    assistantText += _footnote;
+                    attempt.assistantText += _footnote;
                     yield { type: "content", content: _footnote };
                     const _gar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
                       | { emitEvent: (e: unknown) => void }
@@ -4418,22 +4424,22 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             if (
               process.env.MUONROI_DISABLE_GROUNDING_CHECK !== "1" &&
               !isChitchat &&
-              _outputLimitAction !== "continue" &&
-              assistantText.trim().length > 0
+              stream._outputLimitAction !== "continue" &&
+              attempt.assistantText.trim().length > 0
             ) {
               try {
                 const _history = [...(deps.messages as unknown[]), ...(scrubbed as unknown[])];
                 const _recorded = recordVerifications(deps.session?.id ?? "_anon", outcomesFromMessages(_history));
-                const _vClaims = checkVerificationClaims(assistantText, _recorded);
+                const _vClaims = checkVerificationClaims(attempt.assistantText, _recorded);
                 // The repository is read only when the answer actually claims completion.
                 const _deliverables =
-                  deps.executionRole === "orchestrator" && findCompletionClaim(assistantText)
+                  deps.executionRole === "orchestrator" && findCompletionClaim(attempt.assistantText)
                     ? await taskContext.deliverableRefusals?.()
                     : undefined;
                 const _completion =
                   deps.executionRole === "orchestrator"
                     ? checkCompletionClaim(
-                        assistantText,
+                        attempt.assistantText,
                         taskContext.working.snapshot(),
                         taskContext.completionFacts?.() ?? null,
                         latestOpenTodos(_history),
@@ -4446,7 +4452,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 if (_vClaims.length > 0) {
                   const _footer = buildVerificationFootnote(_vClaims);
                   _hostFooters.push(_footer);
-                  assistantText += _footer;
+                  attempt.assistantText += _footer;
                   yield { type: "content", content: _footer };
                   const _texts = _vClaims.map((c) => `"${c.text}" (${c.reason})`);
                   _har?.emitEvent({
@@ -4470,7 +4476,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 if (_completion) {
                   const _footer = buildCompletionFooter(_completion);
                   _hostFooters.push(_footer);
-                  assistantText += _footer;
+                  attempt.assistantText += _footer;
                   yield { type: "content", content: _footer };
                   _har?.emitEvent({
                     t: "event",
@@ -4509,12 +4515,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // Out of continuations (or disabled): never let a cut reply pass
             // as finished. The notice goes into the persisted messages too —
             // the TUI re-renders the transcript from them when the turn ends.
-            if (_outputLimitAction === "notice") {
+            if (stream._outputLimitAction === "notice") {
               const _notice = buildOutputLimitNotice({
                 maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens,
                 continuations: turn.outputLimitContinuations,
               });
-              assistantText += _notice;
+              attempt.assistantText += _notice;
               yield { type: "content", content: _notice };
               appendNoticeToFinalMessages(_finalMessages, _notice);
               try {
@@ -4534,7 +4540,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               }
             }
             deps.appendCompletedTurn(userModelMessage, _finalMessages);
-            streamOk = true;
+            attempt.streamOk = true;
           }
         } catch (responseError: unknown) {
           // H4: recover from an input-overflow error via compact-and-retry-once.
@@ -4547,7 +4553,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             !turn.attemptedOverflowRecovery &&
             turn.modelInfo &&
             isContextLimitError(responseError) &&
-            (isCeilingError || !assistantText.trim())
+            (isCeilingError || !attempt.assistantText.trim())
           ) {
             turn.attemptedOverflowRecovery = true;
             continue;
@@ -4576,7 +4582,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             /* best-effort */
           }
           stall.dispose();
-          await closeMcp?.().catch(() => {});
+          await attempt.closeMcp?.().catch(() => {});
           continue;
         }
 
@@ -4588,14 +4594,16 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // termination AND maxToolRounds halt. Keeping the comment as a
         // breadcrumb for future archaeology.
 
-        if (!streamOk && assistantText.trim()) {
-          deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: stripDsmlMarkup(assistantText) }]);
+        if (!attempt.streamOk && attempt.assistantText.trim()) {
+          deps.appendCompletedTurn(userModelMessage, [
+            { role: "assistant", content: stripDsmlMarkup(attempt.assistantText) },
+          ]);
         }
 
-        if (retryEmptyFinal && streamOk && !signal.aborted) {
+        if (attempt.retryEmptyFinal && attempt.streamOk && !signal.aborted) {
           turn.emptyFinalRecoveries++;
           turn.textToolReSteerCount++;
-          turn.emptyFinalSpentSteps += stepNumber + 1;
+          turn.emptyFinalSpentSteps += attempt.stepNumber + 1;
           deps.conversation.append(
             {
               role: "user",
@@ -4604,30 +4612,30 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 "Continue the original request from the completed tool evidence above. Do not repeat completed actions. " +
                 "If further work is required, use the actual tool interface subject to its normal approvals; never write tool-call XML as text. " +
                 "Otherwise give the user the verified result and remaining blockers." +
-                suppressedMarkupIntent,
+                attempt.suppressedMarkupIntent,
             },
             null,
           );
-          suppressedMarkupIntent = "";
+          attempt.suppressedMarkupIntent = "";
           if (deps.session)
             logInteraction(deps.session.id, "final_answer_recovery", {
               model: turnModelId,
               data: { attempt: turn.emptyFinalRecoveries, spentSteps: turn.emptyFinalSpentSteps },
             });
           stall.dispose();
-          await closeMcp?.();
+          await attempt.closeMcp?.();
           continue;
         }
 
         // Fallback: model responded in text despite tool_choice=required
         // Attempt JSON extraction from assistant text → yield as structured_response
-        if (_hasResponseTools && !responseToolCalled && pilCtx.taskType && assistantText.trim()) {
+        if (_hasResponseTools && !stream.responseToolCalled && pilCtx.taskType && attempt.assistantText.trim()) {
           try {
-            const jsonMatch = assistantText.match(/\{[\s\S]*\}/);
+            const jsonMatch = attempt.assistantText.match(/\{[\s\S]*\}/);
             if (jsonMatch) {
               const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
               if (Object.keys(parsed).length > 0) {
-                responseToolCalled = true;
+                stream.responseToolCalled = true;
                 yield {
                   type: "structured_response" as StreamChunk["type"],
                   structuredResponse: {
@@ -4646,7 +4654,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         {
           const { setLastOutputMode } = await import("../pil/store.js");
           if (!_hasResponseTools) setLastOutputMode("conversational");
-          else if (responseToolCalled) setLastOutputMode("structured");
+          else if (stream.responseToolCalled) setLastOutputMode("structured");
           else setLastOutputMode("text-fallback");
         }
 
@@ -4664,7 +4672,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               taskHash,
               tier,
               turn.runtime.modelId,
-              finalAnswerFailed ? "fail" : "success",
+              attempt.finalAnswerFailed ? "fail" : "success",
               0, // retryCount: 0 for first attempt
               turnDuration,
             );
@@ -4672,7 +4680,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // HTTP path: also report via router store taskHash (covers warm/cold EE routes)
           const storeHash = routerStore.getState().taskHash;
           if (storeHash) {
-            reportRouteOutcome(storeHash, finalAnswerFailed ? "fail" : "success", turnDuration);
+            reportRouteOutcome(storeHash, attempt.finalAnswerFailed ? "fail" : "success", turnDuration);
           }
         }
 
@@ -4687,7 +4695,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // An earlier `activeToolCalls.length === 0` guard suppressed exactly
         // that case. Detector precision (structural invocation shape, not a bare
         // mention) guards against false-firing on a normal final answer.
-        const _textToolCall = detectTextEmittedToolCall(assistantText);
+        const _textToolCall = detectTextEmittedToolCall(attempt.assistantText);
 
         // Interaction log: agent response complete
         try {
@@ -4698,22 +4706,22 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // leaking into assistant text. Signature is `<｜｜DSML｜｜` (the
             // fullwidth vertical bars are NOT pipes, they're U+FF5C).
             const _dsmlSig = "｜｜DSML｜｜";
-            const _dsmlMatches = assistantText.includes(_dsmlSig);
-            const _codeBlockBash = /```\s*bash\b/i.test(assistantText);
+            const _dsmlMatches = attempt.assistantText.includes(_dsmlSig);
+            const _codeBlockBash = /```\s*bash\b/i.test(attempt.assistantText);
             logInteraction(deps.session.id, "agent_response", {
               model: turnModelId,
               inputTokens: sb.in_tokens,
               outputTokens: sb.out_tokens,
               durationMs: turnDurationMs,
               data: {
-                textLength: assistantText.length,
-                toolCallCount: activeToolCalls.length,
+                textLength: attempt.assistantText.length,
+                toolCallCount: attempt.activeToolCalls.length,
                 compacted: deps.getCompactedThisTurn(),
                 dsmlLeak: _dsmlMatches,
                 bashCodeBlock: _codeBlockBash,
                 textToolXmlLeak: _textToolCall.detected,
                 textToolXmlTool: _textToolCall.tool,
-                incomplete: finalAnswerFailed,
+                incomplete: attempt.finalAnswerFailed,
               },
             });
           }
@@ -4723,7 +4731,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
         // `/ideal` only: the turn has no step limit and was ended because it
         // stopped making progress. Say so — a silent stop reads like a crash.
-        if (_noProgressHit) {
+        if (stream._noProgressHit) {
           yield {
             type: "content",
             content:
@@ -4733,7 +4741,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
 
         // F3b — surface hard-cap stop (absolute ceiling, cannot be bumped).
-        if (_hardCapHit) {
+        if (stream._hardCapHit) {
           yield {
             type: "content",
             content:
@@ -4751,10 +4759,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // legitimately terminates mid-tool-call (rare) doesn't get a false
         // warning. No cap exists inside `/ideal`, so no such warning there.
         if (
-          _lastFinishReason === "tool-calls" &&
+          stream._lastFinishReason === "tool-calls" &&
           deps.explicitStepLimit === undefined &&
           Number.isFinite(_stepLimits.softCap) &&
-          stepNumber >= deps.maxToolRounds - 1
+          attempt.stepNumber >= deps.maxToolRounds - 1
         ) {
           yield {
             type: "content",
@@ -4772,9 +4780,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // as the text-tool re-steer below (in-memory user message + `continue`);
         // bounded per turn by outputLimitContinuationCap, after which the
         // finalize path appends a visible cut-off notice instead.
-        if (_outputLimitAction === "continue" && streamOk && !signal.aborted) {
+        if (stream._outputLimitAction === "continue" && attempt.streamOk && !signal.aborted) {
           turn.outputLimitContinuations++;
-          deps.conversation.append({ role: "user", content: buildOutputLimitContinuationPrompt(assistantText) }, null);
+          deps.conversation.append(
+            { role: "user", content: buildOutputLimitContinuationPrompt(attempt.assistantText) },
+            null,
+          );
           if (deps.session) {
             try {
               logInteraction(deps.session.id, "output_limit", {
@@ -4804,7 +4815,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           } catch {
             /* best-effort */
           }
-          await closeMcp?.().catch(() => {});
+          await attempt.closeMcp?.().catch(() => {});
           continue;
         }
 
@@ -4816,7 +4827,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // mistake plus the correction. Mirrors the proven phase-switch re-entry
         // (it also pushes to deps.messages then `continue`s); bounded by
         // MAX_TEXT_TOOL_RESTEER so a persistently-degrading model can't loop.
-        if (_textToolCall.detected && streamOk && turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
+        if (_textToolCall.detected && attempt.streamOk && turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
           turn.textToolReSteerCount++;
           // Recover the model's INTENT from the leaked markup (DeepSeek-native
           // DSML carries the tool + args) so the corrective restates the exact
@@ -4825,7 +4836,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           deps.conversation.append(
             {
               role: "user",
-              content: buildTextToolResteerMessage(_textToolCall.tool, assistantText),
+              content: buildTextToolResteerMessage(_textToolCall.tool, attempt.assistantText),
             },
             null,
           );
@@ -4851,14 +4862,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               text: `model wrote a ${_textToolCall.tool} tool call as text — re-steering to use the tool interface`,
             });
           }
-          await closeMcp?.().catch(() => {});
+          await attempt.closeMcp?.().catch(() => {});
           continue;
         }
 
         // Re-steer exhausted: inject DSML intent as a user message so the
         // model re-issues the same calls via the real tool interface.
         if (_textToolCall.detected) {
-          const _parsedDsml = assistantText ? parseLeakedToolCalls(assistantText) : [];
+          const _parsedDsml = attempt.assistantText ? parseLeakedToolCalls(attempt.assistantText) : [];
           if (_parsedDsml.length > 0 && turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
             turn.textToolReSteerCount++;
             const _intentStr = _parsedDsml
@@ -4876,7 +4887,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               },
               null,
             );
-            await closeMcp?.().catch(() => {});
+            await attempt.closeMcp?.().catch(() => {});
             continue;
           }
           // No parseable leaked call — surface the dead-end warning.
@@ -5006,7 +5017,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           return;
         }
 
-        if (!turn.attemptedOverflowRecovery && !assistantText.trim() && turn.modelInfo && isContextLimitError(err)) {
+        if (
+          !turn.attemptedOverflowRecovery &&
+          !attempt.assistantText.trim() &&
+          turn.modelInfo &&
+          isContextLimitError(err)
+        ) {
           turn.attemptedOverflowRecovery = true;
           continue;
         }
@@ -5032,7 +5048,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // Skip retry on a stall abort: the provider is unresponsive, so a retry
         // just burns another full stall timeout of silence — surface it instead.
         if (
-          !assistantText.trim() &&
+          !attempt.assistantText.trim() &&
           turn.streamRetryCount < MAX_STREAM_RETRIES &&
           !signal.aborted &&
           !turn.stallTriggered
@@ -5090,7 +5106,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // Stall aborts carry an opaque DOMException; show the clear stall
         // message instead of the raw abort reason.
         const friendly = turn.stallTriggered
-          ? stallErrorMessage
+          ? attempt.stallErrorMessage
           : humanizeApiError(err, { modelId: turn.runtime.modelId, providerId: turn.runtime.modelInfo?.provider });
         notifyObserver(observer?.onError, {
           message: friendly,
@@ -5125,12 +5141,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           content: friendly,
           isAuthError: authError,
         };
-        if (_pendingStructuredResponse) {
-          const _d = _pendingStructuredResponse.data as { response?: unknown };
-          const _ans = typeof _d.response === "string" ? _d.response : JSON.stringify(_pendingStructuredResponse.data);
+        if (attempt._pendingStructuredResponse) {
+          const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
+          const _ans =
+            typeof _d.response === "string" ? _d.response : JSON.stringify(attempt._pendingStructuredResponse.data);
           deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: _ans } as ModelMessage]);
-        } else if (assistantText.trim()) {
-          deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: stripDsmlMarkup(assistantText) }]);
+        } else if (attempt.assistantText.trim()) {
+          deps.appendCompletedTurn(userModelMessage, [
+            { role: "assistant", content: stripDsmlMarkup(attempt.assistantText) },
+          ]);
         } else if (deps.session && userWriteAheadSeq != null) {
           markMessageErrored(deps.session.id, userWriteAheadSeq);
         }
@@ -5171,8 +5190,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         yield { type: "done" };
         return;
       } finally {
-        disposeProviderWatchdog?.();
-        await closeMcp?.().catch(() => {});
+        attempt.disposeProviderWatchdog?.();
+        await attempt.closeMcp?.().catch(() => {});
       }
     }
   } catch (err) {
