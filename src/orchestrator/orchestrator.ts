@@ -193,6 +193,7 @@ import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
 import { isTransientError } from "./transient-error.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
+import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
 import { reportTurnToolLoad, type TurnToolLoadHost } from "./turn-tool-load.js";
 import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
@@ -208,6 +209,22 @@ export const __testGenTitle = genTitle;
 // (Phase 12.3 — `buildVisionUserMessages` was inlined into StreamRunner;
 // vision is an anti-feature per PROJECT.md Out-of-Scope so the helper is gone.)
 // ---------------------------------------------------------------------------
+
+/** The TurnRunnerDepsBase members both deps builders set (the rest are runner-specific). */
+type SharedTurnRunnerDeps = Omit<
+  TurnRunnerDepsBase,
+  | "requestHistory"
+  | "hasWakePoll"
+  | "explicitStepLimit"
+  | "reportTurnToolLoad"
+  | "verifyWorkerEvidence"
+  | "deliverableReport"
+>;
+
+/** Add `extras`' members to `base` as property descriptors: getters stay getters (a spread would evaluate them). */
+function withMembers<T extends B, B extends object>(base: B, extras: Omit<T, keyof B>): T {
+  return Object.defineProperties(base, Object.getOwnPropertyDescriptors(extras)) as T;
+}
 
 // ============================================================================
 // Agent class — fields, constructor, session management, core processing loop
@@ -2603,6 +2620,39 @@ export class Agent {
    */
   private _buildBatchTurnRunnerDeps(): BatchTurnRunnerDeps {
     const self = this;
+    return withMembers<BatchTurnRunnerDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase(), {
+      get maxTokens() {
+        return self.maxTokens;
+      },
+      getSessionId: () => self.session?.id ?? null,
+      getBatchClientOptions: (signal) => self.getBatchClientOptions(signal),
+      createTools: (bash, provider, mode, opts) => {
+        const native = createTools(bash, provider, mode, {
+          ...opts,
+          executionRole: self.executionRole,
+          hasWakePoll: self.hasWakePoll,
+          credentialedProvider: self.providerId,
+          planReviewBudget: self.requestPlanReviewBudget(),
+          startPlanReview: (input, signal) => self.startPlanReview(input, signal),
+          readPlanReview: (input) => self.readPlanReview(input),
+          verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
+          deliverableReport: () => self.deliverableReport(),
+        });
+        return filterExecutionTools(native, native, self.executionRole);
+      },
+      executeBatchToolCall: (tools, toolCall, messages, signal) =>
+        executeBatchToolCall(tools, toolCall, messages, signal),
+    });
+  }
+
+  /**
+   * The members both turn runners share (TurnRunnerDepsBase): getters read this Agent
+   * at use time, closures delegate to it. Each builder adds its own members with
+   * withMembers() — never a spread, which would evaluate the getters (a stale
+   * `messages` after an in-turn compaction).
+   */
+  private _turnRunnerDepsBase(): SharedTurnRunnerDeps {
+    const self = this;
     return {
       get executionRole() {
         return self.executionRole;
@@ -2628,16 +2678,12 @@ export class Agent {
       get hardMaxToolRounds() {
         return self.hardMaxToolRounds;
       },
-      get maxTokens() {
-        return self.maxTokens;
-      },
       get schedules() {
         return self.schedules;
       },
       get sendTelegramFile() {
         return self.sendTelegramFile;
       },
-      getSessionId: () => self.session?.id ?? null,
       getCompactedThisTurn: () => self._compactedThisTurn,
       setCompactedThisTurn: (v) => {
         self._compactedThisTurn = v;
@@ -2647,26 +2693,11 @@ export class Agent {
       },
       getCompactionStats: () => self.getCompactionStats(),
       getContextProtection: () => self.getContextProtection(),
-      getBatchClientOptions: (signal) => self.getBatchClientOptions(signal),
       getCompactionSettings: (cw) => self.getCompactionSettings(cw),
       compactForContext: (provider, system, cw, signal, settings, overflow) =>
         self.compactForContext(provider, system, cw, signal, settings, overflow),
       extendHardCeilingForAutoCompaction: () => self.extendHardCeilingForAutoCompaction(),
       postTurnCompact: (provider, system, cw, signal) => self.postTurnCompact(provider, system, cw, signal),
-      createTools: (bash, provider, mode, opts) => {
-        const native = createTools(bash, provider, mode, {
-          ...opts,
-          executionRole: self.executionRole,
-          hasWakePoll: self.hasWakePoll,
-          credentialedProvider: self.providerId,
-          planReviewBudget: self.requestPlanReviewBudget(),
-          startPlanReview: (input, signal) => self.startPlanReview(input, signal),
-          readPlanReview: (input) => self.readPlanReview(input),
-          verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
-          deliverableReport: () => self.deliverableReport(),
-        });
-        return filterExecutionTools(native, native, self.executionRole);
-      },
       runTask: (request, signal) => self.runTask(request, signal),
       runDelegation: (request, signal) => self.runDelegation(request, signal),
       readDelegation: (id, artifact) => self.readDelegation(id, artifact),
@@ -2678,8 +2709,6 @@ export class Agent {
       readPlanReview: (input) => self.readPlanReview(input),
       listDelegations: () => self.listDelegations(),
       killDelegation: (id) => self.killDelegation(id),
-      executeBatchToolCall: (tools, toolCall, messages, signal) =>
-        executeBatchToolCall(tools, toolCall, messages, signal),
       appendCompletedTurn: (user, asst) => {
         self.appendCompletedTurn(user, asst);
         self.acknowledgeProcessedResults(asst);
@@ -3630,11 +3659,8 @@ export class Agent {
    */
   private _buildMessageProcessorDeps(): MessageProcessorDeps {
     const self = this;
-    return {
+    return withMembers<MessageProcessorDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase(), {
       requestHistory: self._requestHistory,
-      get messages() {
-        return self.conversation.view();
-      },
       get conversation() {
         return self.conversation;
       },
@@ -3644,35 +3670,14 @@ export class Agent {
       get sessionStore() {
         return self.sessionStore;
       },
-      get bash() {
-        return self.bash;
-      },
-      get mode() {
-        return self.mode;
-      },
       get modelId() {
         return self.modelId;
-      },
-      get executionRole() {
-        return self.executionRole;
       },
       get hasWakePoll() {
         return self.hasWakePoll;
       },
-      get planReviewBudget() {
-        return self.requestPlanReviewBudget();
-      },
-      get reasoningEffort() {
-        return self.getReasoningEffort();
-      },
       get providerId() {
         return self.providerId;
-      },
-      get maxToolRounds() {
-        return self.maxToolRounds;
-      },
-      get hardMaxToolRounds() {
-        return self.hardMaxToolRounds;
       },
       get batchApi() {
         return self.batchApi;
@@ -3682,12 +3687,6 @@ export class Agent {
       },
       get permissionMode() {
         return self.permissionMode;
-      },
-      get schedules() {
-        return self.schedules;
-      },
-      get sendTelegramFile() {
-        return self.sendTelegramFile;
       },
       get externalAbortContext() {
         return self.externalAbortContext;
@@ -3743,18 +3742,9 @@ export class Agent {
       setCurrentCallId: (id) => {
         self._currentCallId = id;
       },
-      setLastProviderOptionsShape: (shape) => {
-        self._lastProviderOptionsShape = shape;
-      },
       setLastPromptBreakdown: (b) => {
         self._lastPromptBreakdown = b;
       },
-      setCompactedThisTurn: (v) => {
-        self._compactedThisTurn = v;
-      },
-      getCompactedThisTurn: () => self._compactedThisTurn,
-      getCompactionStats: () => self.getCompactionStats(),
-      getContextProtection: () => self.getContextProtection(),
       reportTurnToolLoad: (chars) => reportTurnToolLoad(self.turnStateHost(), chars),
       setTurnUserGoalExcerpt: (v) => {
         self._turnUserGoalExcerpt = v;
@@ -3796,24 +3786,8 @@ export class Agent {
       buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
       estimateProjectSize: () => self._estimateProjectSize(),
       countFilesTouched: () => self._countFilesTouched(),
-      getCompactionSettings: (cw) => self.getCompactionSettings(cw),
-      compactForContext: (provider, system, cw, signal, settings, overflow) =>
-        self.compactForContext(provider, system, cw, signal, settings, overflow),
-      extendHardCeilingForAutoCompaction: () => self.extendHardCeilingForAutoCompaction(),
-      postTurnCompact: (provider, system, cw, signal) => self.postTurnCompact(provider, system, cw, signal),
-      runTask: (request, signal) => self.runTask(request, signal),
-      runDelegation: (request, signal) => self.runDelegation(request, signal),
-      readDelegation: (id, artifact) => self.readDelegation(id, artifact),
-      sendDelegation: (id, message, replyTo, toolCallId, signal, writeScope) =>
-        self.sendDelegation(id, message, replyTo, toolCallId, signal, writeScope),
-      acceptDelegation: (input) => self.acceptDelegation(input),
-      startCouncil: (input) => self.startCouncil(input),
-      startPlanReview: (input, signal) => self.startPlanReview(input, signal),
-      readPlanReview: (input) => self.readPlanReview(input),
       verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
       deliverableReport: () => self.deliverableReport(),
-      listDelegations: () => self.listDelegations(),
-      killDelegation: (id) => self.killDelegation(id),
       drainSteerMessages: () => {
         const drained = self.steerDrain?.() ?? [];
         // One drain per prepareStep: a new one proves the previous request completed.
@@ -3821,13 +3795,6 @@ export class Agent {
         return drained;
       },
       appendMidTurnMessages: (msgs) => self.appendMidTurnMessages(msgs),
-      appendCompletedTurn: (user, asst) => {
-        self.appendCompletedTurn(user, asst);
-        self.acknowledgeProcessedResults(asst);
-      },
-      discardAbortedTurn: (user) => self.discardAbortedTurn(user),
-      recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
-      noteDeliberateCompaction: () => self.noteCacheCompaction(),
       askToolApproval: (info, signal) => askToolApproval(self.interactiveHandlerHost(), info, signal),
       askToolLoopContinue: (info) => askToolLoopContinue(self.interactiveHandlerHost(), info),
       askSafetyOverride: (info) => askSafetyOverride(self.interactiveHandlerHost(), info),
@@ -3841,7 +3808,7 @@ export class Agent {
       runCouncilV2: (msg, opts) => self.runCouncilV2(msg, opts),
       processMessage: (msg, obs, imgs) => self.processMessage(msg, obs, imgs),
       processMessageBatchTurn: (args) => self.processMessageBatchTurn(args),
-    };
+    });
   }
 
   /** Late-bound view of the UI-registered human handlers for interactive-handlers.ts. */
