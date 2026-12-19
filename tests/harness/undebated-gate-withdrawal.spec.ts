@@ -55,7 +55,7 @@ import { createRun } from "../../src/flow/run-manager.js";
 import { writeManifest } from "../../src/product-loop/artifact-io.js";
 import { writeUndebatedStanceRecord } from "../../src/product-loop/undebated-criteria-gate.js";
 import type { CouncilStanceRow } from "../../src/types/index.js";
-import { infrastructureRoleSpawn, spawnHarness } from "./helpers.js";
+import { infrastructureRoleSpawn, spawnHarness, waitUntil } from "./helpers.js";
 
 const MOCK_KEY = ["muonroi", "undebated", "gate", "net", "mock", "key"].join("-");
 /** Test-only gate deadline (undebated-criteria-gate.ts resolveUndebatedGateTimeoutMs). */
@@ -211,12 +211,15 @@ describe("undebated-criteria gate — withdrawal E2E, retained lifecycle (sessio
     expect(withdrawn.notice.toLowerCase()).toMatch(/ask again/);
 
     // 3) The card must be GONE — this is the whole point of the fix. A late
-    // keypress after this point has nothing to land on.
-    await driver.wait_for({ idle: true, timeoutMs: 5_000 }).catch((err: unknown) => {
-      // idle may already be current; the node check below is the real assertion.
-      console.error(
-        `[undebated-gate-withdrawal.spec] post-withdrawal idle wait did not fire: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    // keypress after this point has nothing to land on. The hook emits
+    // askcard-withdrawn in the same tick as the state setters that drop the card
+    // (use-app-logic.tsx, the cqw2 branch), so the event can reach us one frame
+    // before the tree without the card does. `idle` is edge-triggered and was
+    // often already current, so it did not wait for that frame: under load the
+    // query below still saw the card. Wait for the node to be gone instead.
+    await waitUntil(() => driver.query("id=askcard") === null, {
+      timeoutMs: 5_000,
+      label: "the askcard node to leave the tree after askcard-withdrawn",
     });
     expect(driver.query("id=askcard")).toBeNull();
   }, 45_000);
