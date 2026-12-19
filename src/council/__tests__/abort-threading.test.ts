@@ -323,3 +323,32 @@ describe("planDebate — forwards signal to the structured attempt", () => {
     expect(sig?.aborted).toBe(true);
   });
 });
+
+describe("withCouncilSignal — debate/research signal precedence (characterization before the council split)", () => {
+  it("injects the council signal into debate and research when the caller passes none", async () => {
+    const { llm, calls } = recordingLlm();
+    const ac = new AbortController();
+    const wrapped = withCouncilSignal(llm, ac.signal);
+
+    await wrapped.debate("m", "sys", "prompt");
+    await wrapped.research("m", "topic", "ctx");
+
+    expect(calls.map((c) => c.kind)).toEqual(["debate", "research"]);
+    expect(calls[0].signal).toBe(ac.signal);
+    expect(calls[1].signal).toBe(ac.signal);
+  });
+
+  it("lets an explicit per-call signal win over the injected one for debate and research", async () => {
+    const { llm, calls } = recordingLlm();
+    const injected = new AbortController().signal;
+    const explicitDebate = new AbortController().signal;
+    const explicitResearch = new AbortController().signal;
+    const wrapped = withCouncilSignal(llm, injected);
+
+    await wrapped.debate("m", "sys", "prompt", explicitDebate);
+    await wrapped.research("m", "topic", "ctx", explicitResearch);
+
+    expect(calls[0].signal).toBe(explicitDebate);
+    expect(calls[1].signal).toBe(explicitResearch);
+  });
+});
