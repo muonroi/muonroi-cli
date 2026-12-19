@@ -3,7 +3,7 @@
  * supplies plain cells instead of rendering the 9k-line hook).
  */
 import type { KeyEvent } from "@opentui/core";
-import { vi } from "vitest";
+import { type Mock, vi } from "vitest";
 
 /** A React state cell: `set` applies values or updaters like a useState setter; `ref` mirrors a useRef. */
 export function stateCell<T>(init: T) {
@@ -43,8 +43,21 @@ export async function* fakeStream<T>(chunks: readonly T[]): AsyncGenerator<T> {
   for (const c of chunks) yield c;
 }
 
+/** The spies a fake agent exposes (a handler test asserts on these). */
+export interface FakeAgent<T> {
+  abort: Mock<() => void>;
+  getModel: Mock<() => string>;
+  getProviderId: Mock<() => string>;
+  getMessages: Mock<() => unknown[]>;
+  processMessage: Mock<() => AsyncGenerator<T>>;
+  [extra: string]: unknown;
+}
+
 /** A vi.fn-backed agent: every method a handler calls is a spy; `processMessage` streams `chunks`. */
-export function fakeAgent<T = unknown>(chunks: readonly T[] = [], overrides: Record<string, unknown> = {}) {
+export function fakeAgent<T = unknown>(
+  chunks: readonly T[] = [],
+  overrides: Record<string, unknown> = {},
+): FakeAgent<T> {
   return {
     abort: vi.fn(),
     getModel: vi.fn(() => "test-model"),
