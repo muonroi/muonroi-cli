@@ -194,7 +194,10 @@ export interface DebateRunState {
   escalation: DebateState["escalation"] | undefined;
 }
 
-/** The initial values are the original `let` initializers in runDebate. */
+/**
+ * The initial values are the original `let` initializers in runDebate, except maxRounds: it starts
+ * at 0 and is written by the round-plan step (debate-step-round-plan.ts) before anything reads it.
+ */
 export function createDebateRunState(): DebateRunState {
   return {
     runningSummary: "",

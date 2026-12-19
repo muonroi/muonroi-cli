@@ -32,7 +32,7 @@ import type { LeaderEvaluation } from "./types.js";
 
 // Shared applier for the two stop-with-unmet boundaries (leader voluntarily
 // stopped, or the budget exhausted while stuck/at ceiling). Reassigns the
-// loop's round budget via closure; returns whether the debate should keep
+// loop's round budget on the shared run state (state.maxRounds etc.); returns whether the debate should keep
 // going. Caller must have already checked the gate (responder wired, flag on,
 // not yet escalated, criteria unmet).
 //

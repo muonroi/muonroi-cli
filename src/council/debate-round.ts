@@ -130,13 +130,13 @@ export async function* runDebateRound(
   // rounds fall back to arguing the whole plan, same as an unscoped debate.
   const roundItemFocus = perRoundFocus[round - 1];
   const roundRec = (
-    state: "running" | "done",
+    recState: "running" | "done",
     patch: Partial<import("../types/index.js").CouncilRoundRecord> = {},
   ): StreamChunk => ({
     type: "council_round" as const,
     councilRound: {
       round,
-      state,
+      state: recState,
       topic: roundTopic,
       itemId: roundItemFocus?.id,
       participants: roundParticipants,

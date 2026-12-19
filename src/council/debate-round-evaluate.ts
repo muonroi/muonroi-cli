@@ -50,6 +50,9 @@ export async function* runLeaderEvaluation(
     yield { type: "council_meta" as const, councilMeta: { panelLedger: panelLedger.snapshot() } };
   }
   const flatExchanges = [...exchangeLogs.values()].flat();
+  // A local copy on purpose: nothing in this step writes runningSummary (only the inter-round
+  // summary, finalize and resume restore do), and the shorthand below is pinned by
+  // leader-judging-context.test.ts. Read state.runningSummary if this step ever writes it.
   const { runningSummary } = state;
   // B2 — the judge gets the condensed state of the debate PLUS the widest
   // verbatim tail that fits the budget, not just the last 8 chunks. Fail open:
