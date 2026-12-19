@@ -50,6 +50,7 @@ import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
 import type { BashTool } from "./bash.js";
 import { type BashSliceMode, bashOutputNotFoundMessage, getBashRun, sliceBashOutput } from "./bash-output-cache.js";
+import { formatResult, MAX_TOOL_OUTPUT_CHARS, toolResultText, truncateOutput } from "./builtin-output.js";
 import { countUncommittedChanges, emptyLedgerRefusalMessage } from "./commit-ledger-refusal.js";
 import { registerContextLoader } from "./context-load.js";
 import type { FileResult } from "./file.js";
@@ -243,39 +244,9 @@ function resolveBashRepeatKey(sessionId: string | undefined): string {
   return `__no_session__:${process.pid}:${Date.now()}:${__anonRepeatCounter}`;
 }
 
-/**
- * Default per-tool-call output cap in characters (~8k tokens).
- *
- * Read-side tools (read_file, grep, bash, process_logs) previously returned
- * raw output uncapped, so a single large file read could dump ~28k tokens
- * straight into the next LLM prompt. We now apply the cap uniformly to all
- * tool results (head/tail-preserving), which is the primary cost-leak fix
- * for sub-agent loops that read multiple files in one turn.
- *
- * Override with env `MUONROI_MAX_TOOL_OUTPUT_CHARS` (10_000–200_000).
- */
-const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 32_000;
+export { MAX_TOOL_OUTPUT_CHARS, truncateOutput };
 
-function resolveMaxToolOutputChars(): number {
-  const raw = process.env.MUONROI_MAX_TOOL_OUTPUT_CHARS;
-  if (!raw) return DEFAULT_MAX_TOOL_OUTPUT_CHARS;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 10_000 || n > 200_000) return DEFAULT_MAX_TOOL_OUTPUT_CHARS;
-  return Math.floor(n);
-}
-
-export const MAX_TOOL_OUTPUT_CHARS = resolveMaxToolOutputChars();
 const WORKER_COMMAND_PREVIEW_CHARS = 8_000;
-
-export function truncateOutput(
-  text: string,
-  maxChars = MAX_TOOL_OUTPUT_CHARS,
-  recovery = "full output in transcript",
-): string {
-  if (text.length <= maxChars) return text;
-  const half = Math.floor(maxChars / 2);
-  return `${text.slice(0, half)}\n\n... [${text.length - maxChars} chars truncated; ${recovery}] ...\n\n${text.slice(-half)}`;
-}
 
 /**
  * Feed `run_gate` and `verification_run` outcomes to the push gate's ledger
@@ -323,10 +294,6 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
   }
 }
 
-function toolResultText(result: ToolResult): string {
-  return result.success ? (result.output ?? "OK") : `ERROR: ${result.error ?? result.output ?? "Unknown error"}`;
-}
-
 /**
  * A BashTool safety refusal (`BLOCKED (<kind>): …` from prepareCommand) in the
  * shape the tool-engine intercept reads: a failure whose text starts with the
@@ -351,10 +318,6 @@ const END_TURN_SCHEMA = {
   description:
     "Set true only when this background dispatch is your last action this turn and you have already written your user-facing update in this same step; the host then ends the turn without another call. Omit otherwise.",
 } as const;
-
-function formatResult(result: ToolResult): string {
-  return truncateOutput(toolResultText(result));
-}
 
 /**
  * Round 3 — EFFECT-BASED backstop for `autoCommit: false`. String-parsing a
