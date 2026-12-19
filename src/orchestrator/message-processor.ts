@@ -16,7 +16,7 @@ import { resolveModelRuntime } from "../providers/runtime.js";
 import { needsVisionProxy, proxyVision } from "../providers/vision-proxy.js";
 import { routerStore } from "../router/store.js";
 import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
-import { getLastApprovedPlan, getNextMessageSequence, persistMessageWriteAhead } from "../storage/index.js";
+import { getLastApprovedPlan } from "../storage/index.js";
 import type { StreamChunk } from "../types/index";
 import { logger } from "../utils/logger.js";
 import { loadValidSubAgents } from "../utils/settings";
@@ -33,6 +33,7 @@ import { decideTurnStepRouting, routeTurnModel } from "./turn-model-routing.js";
 import { derivePilTurnValues, syncFlowWorkflow } from "./turn-pil-context.js";
 import type { PrepEnv, TurnEnv } from "./turn-prep-env.js";
 import { resolveTurnProvider } from "./turn-provider.js";
+import { buildUserMessagePair, commitUserMessage } from "./turn-user-message.js";
 
 // Re-exports, so every caller keeps importing from message-processor.js:
 // stripDsmlMarkup (dsml-markup.ts leaf, also used by the tool-engine phases), the
@@ -124,33 +125,9 @@ export class MessageProcessor {
       } = routing;
       const { turnModelId, turnProvider } = await resolveTurnProvider(turnEnv, routing.turnModelId, orchestratorOnly);
 
-      // E4: prepend one-shot cwd note when setCwd() changed the working directory
-      // mid-session. Clears after injection so only the first subsequent turn sees it.
-      const cwdNote = deps.getPendingCwdNote();
-      deps.setPendingCwdNote(null);
-      const messageForDb = cwdNote ? `${cwdNote}\n\n${userMessage}` : userMessage;
-      // Append raw input so the model can distinguish system enrichment from user's original text.
-      const rawSuffix = pilCtx.raw && pilCtx.raw !== enrichedMessage ? `\n\n[Raw user input]\n${pilCtx.raw}` : "";
-      const messageForModel = (cwdNote ? `${cwdNote}\n\n${enrichedMessage}` : enrichedMessage) + rawSuffix;
-
-      let userModelMessage: ModelMessage;
-      let userEnrichedMessage: ModelMessage;
-      if (images?.length) {
-        const partsDb: Array<{ type: "text"; text: string } | { type: "image"; image: string; mediaType: string }> = [
-          { type: "text", text: messageForDb },
-        ];
-        const partsModel: Array<{ type: "text"; text: string } | { type: "image"; image: string; mediaType: string }> =
-          [{ type: "text", text: messageForModel }];
-        for (const img of images) {
-          partsDb.push({ type: "image", image: img.base64, mediaType: img.mediaType });
-          partsModel.push({ type: "image", image: img.base64, mediaType: img.mediaType });
-        }
-        userModelMessage = { role: "user", content: partsDb };
-        userEnrichedMessage = { role: "user", content: partsModel };
-      } else {
-        userModelMessage = { role: "user", content: messageForDb };
-        userEnrichedMessage = { role: "user", content: messageForModel };
-      }
+      const userPair = buildUserMessagePair(deps, userMessage, enrichedMessage, pilCtx, images);
+      const { messageForDb, messageForModel } = userPair;
+      let { userModelMessage, userEnrichedMessage } = userPair;
 
       // Vision proxy: convert images to text for models that don't support vision.
       // Process BOTH the current user message and any historical messages that
@@ -235,43 +212,7 @@ export class MessageProcessor {
         breadcrumb("pre-stream.visionProxy.end", { sessionId: _sessionIdForBreadcrumbs });
       }
 
-      // Provenance is host-owned, never inferred from user text. It hides only
-      // the wake receipt in the TUI; both full prompts remain in main's context.
-      if (options?.internalActivity) {
-        for (const message of [userModelMessage, userEnrichedMessage]) {
-          message.providerOptions = { ...message.providerOptions, muonroi: { internalActivity: true } };
-        }
-      }
-      // Phase A5 — write-ahead the user row so `recordUsage` mid-stream can
-      // attribute usage to a real `message_seq` instead of falling back to
-      // NULL (or to the previous turn's assistant seq for a session that has
-      // multi-turn history). The post-stream `appendCompletedTurn(...)` path
-      // upserts the same row to `status='completed'` via the
-      // `ON CONFLICT(session_id, seq) DO UPDATE` clause in `appendMessages`.
-      let userWriteAheadSeq: number | null = null;
-      if (deps.session) {
-        try {
-          const seq = getNextMessageSequence(deps.session.id);
-          // A failed INSERT must not leave the seq set: appendCompletedTurn
-          // would then treat the user row as persisted and write only the reply.
-          if (persistMessageWriteAhead(deps.session.id, seq, "user", JSON.stringify(userModelMessage))) {
-            userWriteAheadSeq = seq;
-          }
-        } catch (err) {
-          // Fail-open: if seq lookup throws, fall back to the legacy NULL
-          // path. The forensics anomaly returns but the turn proceeds.
-          logger.error(
-            "orchestrator",
-            `[message-processor] user message write-ahead failed: ${(err as Error).message}`,
-            {
-              sessionId: deps.session.id,
-            },
-          );
-          userWriteAheadSeq = null;
-        }
-      }
-      // Appended once the write-ahead settled, so it carries its seq (null = not persisted).
-      deps.conversation.append(userModelMessage, userWriteAheadSeq);
+      const userWriteAheadSeq = commitUserMessage(deps, userModelMessage, userEnrichedMessage, options);
 
       // Inject accumulated EE session guidance as a system message so the model
       // is informed of past warnings before making tool decisions this turn.
