@@ -15,10 +15,12 @@ import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import { expect, it, vi } from "vitest";
 import { installMockModel, textOnlyStream, toolCallStream } from "../../agent-harness/mock-model.js";
+import { flushArtifactDiskWrites } from "../../ee/artifact-cache.js";
 import { loadCatalog, MODELS } from "../../models/registry.js";
 import { closeDatabase } from "../../storage/db.js";
 import { appendMessages } from "../../storage/transcript.js";
 import * as settings from "../../utils/settings.js";
+import { DelegationManager } from "../delegations.js";
 import { Agent } from "../orchestrator.js";
 import { RequestHistory } from "../request-history.js";
 import { StickyAnnotations } from "../scope-reminder.js";
@@ -114,6 +116,8 @@ async function runTurn(sticky: "default" | "off", opts: { recompactEveryStep?: b
   vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
   const remember = vi.spyOn(RequestHistory.prototype, "remember");
   const retained = vi.spyOn(StickyAnnotations.prototype, "retainedChars");
+  // Calls through; its results are the host ACK sweeps the turn fires without awaiting.
+  const ackSweeps = vi.spyOn(DelegationManager.prototype, "acknowledgeProcessed");
   compactorEnvelopes.length = 0;
   const handle = installMockModel({
     fixture: {
@@ -165,6 +169,13 @@ async function runTurn(sticky: "default" | "off", opts: { recompactEveryStep?: b
     return { calls, remembered, retainedByStep, envelopes: [...compactorEnvelopes] };
   } finally {
     await agent.cleanup();
+    // The turn leaves fire-and-forget disk work behind: host ACK sweeps
+    // (Agent.acknowledgeProcessedResults) and artifact-cache appends
+    // (recordArtifact). Drain both while the temp home still exists, so none
+    // of them writes into a removed directory and logs after the file ends
+    // ("Closing rpc while onUserConsoleLog was pending").
+    await Promise.allSettled(ackSweeps.mock.results.map((r) => r.value));
+    await flushArtifactDiskWrites();
     handle.uninstall();
     closeDatabase();
     vi.restoreAllMocks();
