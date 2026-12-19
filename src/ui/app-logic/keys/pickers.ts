@@ -2,21 +2,21 @@
  * keys/pickers.ts — one job: handle keys while a picker owns the keyboard: the session picker,
  * the model picker (models / provider chips / search), the wallet picker and the sandbox picker.
  */
-import type { ApiKeyPromptState } from "../../modals/model-picker-modal.js";
-import type { Dispatch, SetStateAction } from "react";
 import type { KeyEvent } from "@opentui/core";
+import type { Dispatch, SetStateAction } from "react";
+import { PASS } from "./pass.js";
+import type { ToastLevel } from "../../components/Toast.js";
+import { getSandboxVisibleRows, WALLET_ROWS } from "../../constants.js";
 import type { LiveRef, LiveUpdate } from "../../live-state.js";
+import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
+import type { ApiKeyPromptState } from "../../modals/model-picker-modal.js";
+import type { AppProps, WalletDisplayInfo } from "../../types.js";
+import { isEscapeKey } from "../../utils/modal.js";
+import { relaunchWithSession } from "../../utils/relaunch.js";
+import { sanitizeSecretInput } from "../../utils/secret-input.js";
 import type { ProviderId } from "../../../providers/types.js";
 import type { ResumeEntry } from "../../../types/index.js";
 import type { SandboxMode, SandboxSettings } from "../../../utils/settings";
-import type { ToastLevel } from "../../components/Toast.js";
-import type { AppProps, WalletDisplayInfo } from "../../types.js";
-import { PASS } from "./pass.js";
-import { getSandboxVisibleRows, WALLET_ROWS } from "../../constants.js";
-import { isEscapeKey } from "../../utils/modal.js";
-import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
-import { relaunchWithSession } from "../../utils/relaunch.js";
-import { sanitizeSecretInput } from "../../utils/secret-input.js";
 
 export interface PickerKeyCtx {
   apiKeyPrompt: ApiKeyPromptState | null;

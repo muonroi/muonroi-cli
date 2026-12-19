@@ -2,18 +2,18 @@
  * keys/approval.ts — one job: handle keys while the payment / tool-approval card owns the keyboard
  * (move between rows, toggle, approve or deny).
  */
-import type { Agent } from "../../../orchestrator/orchestrator";
 import type { KeyEvent } from "@opentui/core";
-import type { PaymentApprovalCard } from "../../types.js";
 import type { RefObject } from "react";
-import type { ToastLevel } from "../../components/Toast.js";
-import type { ToolApprovalAskInfo } from "../../../orchestrator/tool-approval.js";
 import { PASS } from "./pass.js";
-import { handlePermissionsSlash } from "../../slash/permissions.js";
+import type { ToastLevel } from "../../components/Toast.js";
 import { isApprovalAllowed, type LiveUpdate, toggleApprovalSelection } from "../../live-state.js";
-import { isEscapeKey } from "../../utils/modal.js";
-import { logger } from "../../../utils/logger.js";
 import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
+import { handlePermissionsSlash } from "../../slash/permissions.js";
+import type { PaymentApprovalCard } from "../../types.js";
+import { isEscapeKey } from "../../utils/modal.js";
+import type { Agent } from "../../../orchestrator/orchestrator";
+import type { ToolApprovalAskInfo } from "../../../orchestrator/tool-approval.js";
+import { logger } from "../../../utils/logger.js";
 
 export interface ApprovalKeyCtx {
   agent: Agent;

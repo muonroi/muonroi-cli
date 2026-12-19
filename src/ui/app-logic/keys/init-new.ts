@@ -2,12 +2,12 @@
  * keys/init-new.ts — one job: handle keys while the /init new-project form owns the keyboard
  * (name entry, then the BB-template / FE-stack pickers, then scaffolding).
  */
+import type { KeyEvent } from "@opentui/core";
+import { PASS } from "./pass.js";
 import { BB_TEMPLATE_OPTIONS, FE_STACK_OPTIONS, type InitNewFormState } from "../../components/init-new-form-card.js";
 import type { LiveUpdate } from "../../live-state.js";
 import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
 import { isEscapeKey } from "../../utils/modal.js";
-import { PASS } from "./pass.js";
-import type { KeyEvent } from "@opentui/core";
 
 export interface InitNewKeyCtx {
   runScaffoldAttempt: (replayInputs: NonNullable<InitNewFormState["replayInputs"]>) => Promise<void>;

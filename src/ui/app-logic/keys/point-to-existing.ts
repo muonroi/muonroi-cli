@@ -2,16 +2,16 @@
  * keys/point-to-existing.ts — one job: handle keys while the point-to-existing-project form owns
  * the keyboard (path entry, then adopting the project and continuing the /ideal run).
  */
+import type { KeyEvent } from "@opentui/core";
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import { PASS } from "./pass.js";
+import type { PointToExistingFormState } from "../../components/point-to-existing-form-card.js";
+import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
+import { isEscapeKey } from "../../utils/modal.js";
 import type { Agent } from "../../../orchestrator/orchestrator";
 import { buildAdoptExistingContinuationPrompt } from "../../../scaffold/continuation-prompt.js";
 import { detectExistingProjectRecipe, pointToExisting } from "../../../scaffold/point-to-existing.js";
 import { logUIInteraction } from "../../../storage/index.js";
-import type { PointToExistingFormState } from "../../components/point-to-existing-form-card.js";
-import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
-import { isEscapeKey } from "../../utils/modal.js";
-import { PASS } from "./pass.js";
-import type { KeyEvent } from "@opentui/core";
-import type { Dispatch, RefObject, SetStateAction } from "react";
 
 export interface PointToExistingKeyCtx {
   agent: Agent;

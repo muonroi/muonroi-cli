@@ -2,11 +2,9 @@
  * keys/halt-card.ts — one job: handle keys while the /ideal halt-recovery card owns the keyboard
  * (move the selection, run the chosen recovery option, or dismiss).
  */
-import type { Agent } from "../../../orchestrator/orchestrator";
-import type { HaltChunk } from "../../../product-loop/types.js";
-import { continueAsCouncil } from "../../../scaffold/continue-as-council.js";
-import { logUIInteraction } from "../../../storage/index.js";
-import { logger } from "../../../utils/logger.js";
+import type { KeyEvent } from "@opentui/core";
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import { PASS } from "./pass.js";
 import { initialInitNewFormState, type InitNewFormState } from "../../components/init-new-form-card.js";
 import {
   initialPointToExistingFormState,
@@ -15,9 +13,11 @@ import {
 import type { LiveRef, LiveUpdate } from "../../live-state.js";
 import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
 import { isEscapeKey } from "../../utils/modal.js";
-import { PASS } from "./pass.js";
-import type { KeyEvent } from "@opentui/core";
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { Agent } from "../../../orchestrator/orchestrator";
+import type { HaltChunk } from "../../../product-loop/types.js";
+import { continueAsCouncil } from "../../../scaffold/continue-as-council.js";
+import { logUIInteraction } from "../../../storage/index.js";
+import { logger } from "../../../utils/logger.js";
 
 export interface HaltCardKeyCtx {
   activeHaltCard: HaltChunk | null;

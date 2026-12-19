@@ -2,13 +2,13 @@
  * keys/plan-questions.ts — one job: handle keys while the plan-questions panel owns the keyboard
  * (tab between questions, pick or type answers, confirm/submit or dismiss the plan).
  */
-import type { PlanQuestion } from "../../../types/index";
+import type { KeyEvent } from "@opentui/core";
+import { PASS } from "./pass.js";
 import type { LiveRef, LiveUpdate } from "../../live-state.js";
 import { modalOwnsKeyboard, type ModalSurfaceId } from "../../modal-focus.js";
 import type { PlanQuestionsState } from "../../plan";
 import { isEscapeKey } from "../../utils/modal.js";
-import { PASS } from "./pass.js";
-import type { KeyEvent } from "@opentui/core";
+import type { PlanQuestion } from "../../../types/index";
 
 export interface PlanQuestionsKeyCtx {
   dismissPlan: () => void;
