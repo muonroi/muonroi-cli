@@ -120,7 +120,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 14. turn-context-notes.ts.
 - [x] 15. turn-system-prompt.ts.
 - [x] 16. Driver + header rewrite. Full suites + harness subset.
-- [ ] 17. Test-first fix: pre-engine exits leak the turn's abort controller.
+- [x] 17. Test-first fix: pre-engine exits leak the turn's abort controller.
 - [ ] 18. Outcome.
 
 Line numbers are MP at bcec65aa; re-locate by name after each commit.

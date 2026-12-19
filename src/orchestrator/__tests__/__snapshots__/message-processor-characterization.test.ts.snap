@@ -697,6 +697,8 @@ exports[`MessageProcessor.run characterization (pre-stream path + engine bag) > 
     "deps.getCompactionStats()",
     "decide("do it", {"tenantId":"local","cwd":"/fixture/cwd","defaultModel":"model-a","defaultProvider":"prov-a","routingMode":"fixed","refuseModelSubstitution":true,"forcedModel":"model-a","forcedReason":"routing-fixed:orchestrator-flagship","pil":"<pil>"})",
     "pilSupplement.cancel()",
+    "deps.getAbortController()",
+    "deps.setAbortController(null)",
   ],
   "messages": [],
 }

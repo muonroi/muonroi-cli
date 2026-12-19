@@ -10,6 +10,7 @@
  *   - `log`: the ordered side effects — deps calls, breadcrumbs, status-bar
  *     writes, interaction-log rows, EE/telemetry calls, prompt builds.
  */
+import { getEventListeners } from "node:events";
 import type { ModelMessage } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BashTool } from "../../tools/bash";
@@ -45,6 +46,7 @@ const S = vi.hoisted(() => {
     recallPending: [] as Array<{ id: string; collection?: string }>,
     statusState: { routed_from: null as string | null, model: "model-a" },
     abortEvents: [] as Array<Record<string, unknown>>,
+    controllers: [] as AbortController[],
   };
   const short = (v: unknown): string => {
     if (typeof v === "function") return "[fn]";
@@ -380,6 +382,7 @@ function makeDeps(overrides: Partial<Deps> & { history?: ModelMessage[] } = {}):
     getAbortController: () => abortCtrl,
     setAbortController: (c) => {
       abortCtrl = c;
+      if (c) S.state.controllers.push(c);
     },
     getSessionStartHookFired: () => hookFired,
     setSessionStartHookFired: (v) => {
@@ -526,6 +529,7 @@ beforeEach(() => {
     disabled: new Set<string>(),
     textOnly: new Set<string>(),
     engineRelease: null,
+    controllers: [],
   });
 });
 afterEach(() => {
@@ -812,5 +816,65 @@ describe("MessageProcessor.run characterization (pre-stream path + engine bag)",
     await drive(deps, "nested");
     expect(deps.getAbortController()).toBe(owner);
     expect(S.state.bags[0]?.ownsController).toBe(false);
+  });
+});
+
+describe("MessageProcessor.run — pre-engine exits release the turn's abort scope", () => {
+  /** The controller this turn created, its listeners after the run, and what the NEXT turn sees. */
+  async function exitThenNextTurn(deps: Deps, exit: () => Promise<void>) {
+    await exit();
+    const owned = S.state.controllers[0];
+    const after = {
+      liveController: deps.getAbortController() !== null,
+      vetoListeners: owned ? getEventListeners(owned.signal, "abort").length : -1,
+    };
+    S.state.decision = null;
+    S.state.disabled.clear();
+    S.state.bags.length = 0;
+    await drive(deps, "next turn");
+    return { ...after, nextTurnOwnsController: S.state.bags[0]?.ownsController };
+  }
+
+  it("the orchestrator HALT return", async () => {
+    S.state.decision = { model: "HALT", reason: "cap-exceeded" };
+    const deps = makeDeps({ executionRole: "orchestrator" } as Partial<Deps>);
+    expect(
+      await exitThenNextTurn(deps, async () => {
+        await drive(deps, "do it");
+      }),
+    ).toEqual({ liveController: false, vetoListeners: 0, nextTurnOwnsController: true });
+  });
+
+  it("a pre-engine throw (orchestrator provider disabled)", async () => {
+    S.state.disabled.add("prov-a");
+    const deps = makeDeps({ executionRole: "orchestrator" } as Partial<Deps>);
+    expect(
+      await exitThenNextTurn(deps, async () => {
+        expect((await drive(deps, "do it")).error).toMatch(/orchestrator provider is disabled/);
+      }),
+    ).toEqual({ liveController: false, vetoListeners: 0, nextTurnOwnsController: true });
+  });
+
+  it("a consumer .return() while paused at the SessionStart notice yield", async () => {
+    const deps = makeDeps({
+      fireHook: async (input: unknown) => ({
+        blocked: false,
+        blockingErrors: [],
+        preventContinuation: false,
+        additionalContexts:
+          (input as { hook_event_name: string }).hook_event_name === "SessionStart" ? ["BRIEFING"] : [],
+        results: [],
+        eeMatches: [],
+      }),
+    });
+    deps.setSessionStartHookFired(false);
+    expect(
+      await exitThenNextTurn(deps, async () => {
+        const gen = new MessageProcessor(deps).run("hi");
+        const first = await gen.next();
+        expect(first.value).toMatchObject({ type: "content" });
+        await gen.return(undefined);
+      }),
+    ).toEqual({ liveController: false, vetoListeners: 0, nextTurnOwnsController: true });
   });
 });

@@ -76,162 +76,170 @@ export class MessageProcessor {
     beginTurnBoundary(deps, userMessage);
 
     const aborter = armAbortVeto(deps, signal);
-
-    const turnIntent = applyTurnIntent(deps, userMessage);
-    userMessage = turnIntent.userMessage;
-    const _budgetOverride = turnIntent._budgetOverride;
-
-    const _sessionIdForBreadcrumbs = deps.session?.id;
-
-    const turnEnv: TurnEnv = { deps, signal, sessionIdForBreadcrumbs: _sessionIdForBreadcrumbs };
-
-    yield* runPreStreamHooks(turnEnv, userMessage);
-
-    const _debugOn = isDebugEnabled();
-    const _debugSteps: PipelineStep[] = [];
-    const _debugTurnId = deps.messages.filter((m) => m.role === "user").length + 1;
-    const prepEnv: PrepEnv = { ...turnEnv, debug: { on: _debugOn, steps: _debugSteps } };
-
-    // Start optional background enrichment; the leader receives the original prompt immediately.
-    breadcrumb("pre-stream.pilPrep.start", { sessionId: _sessionIdForBreadcrumbs });
-    const prepResult = prepareTurnContext(deps, userMessage, _budgetOverride);
-    breadcrumb("pre-stream.pilPrep.end", { sessionId: _sessionIdForBreadcrumbs });
-    const { pilCtx, pilSupplement, _stepCeiling, _pilStart, _naturalCeiling, _ceilingTaskType, _ceilingSize } =
-      prepResult;
-
+    // Pre-engine exits (the orchestrator HALT return, a throw, a consumer .return() at a
+    // pre-engine yield) never reach the engine finally below, which releases the abort
+    // scope first on the engine path; this outer finally releases it for them.
+    let abortReleased = false;
     try {
-      syncFlowWorkflow(deps, pilCtx);
+      const turnIntent = applyTurnIntent(deps, userMessage);
+      userMessage = turnIntent.userMessage;
+      const _budgetOverride = turnIntent._budgetOverride;
 
-      // Track whether forced-finalize is needed (set by stopWhen when the
-      // ceiling fires). Read AFTER the streamText fullStream finishes.
-      const _ceilingHit = false;
+      const _sessionIdForBreadcrumbs = deps.session?.id;
 
-      const { isChitchat, enrichedMessage, _pilEnrichmentDeltaSnapshot } = await derivePilTurnValues(
-        prepEnv,
-        userMessage,
-        pilCtx,
-        _pilStart,
-      );
+      const turnEnv: TurnEnv = { deps, signal, sessionIdForBreadcrumbs: _sessionIdForBreadcrumbs };
 
-      const routing = yield* routeTurnModel(prepEnv, userMessage, pilCtx, images, options);
-      if (routing.kind === "halt") return;
-      const {
-        turnStartMs,
-        taskHash,
-        routingMode,
-        orchestratorOnly,
-        historyHasImages,
-        turnHasImages,
-        visionUnavailableNotice,
-      } = routing;
-      const { turnModelId, turnProvider } = await resolveTurnProvider(turnEnv, routing.turnModelId, orchestratorOnly);
+      yield* runPreStreamHooks(turnEnv, userMessage);
 
-      const userPair = buildUserMessagePair(deps, userMessage, enrichedMessage, pilCtx, images);
-      const { userModelMessage, userEnrichedMessage } = yield* proxyTurnVision(turnEnv, {
-        ...userPair,
-        turnModelId,
-        turnHasImages,
-        historyHasImages,
-        visionUnavailableNotice,
-      });
+      const _debugOn = isDebugEnabled();
+      const _debugSteps: PipelineStep[] = [];
+      const _debugTurnId = deps.messages.filter((m) => m.role === "user").length + 1;
+      const prepEnv: PrepEnv = { ...turnEnv, debug: { on: _debugOn, steps: _debugSteps } };
 
-      const userWriteAheadSeq = commitUserMessage(deps, userModelMessage, userEnrichedMessage, options);
+      // Start optional background enrichment; the leader receives the original prompt immediately.
+      breadcrumb("pre-stream.pilPrep.start", { sessionId: _sessionIdForBreadcrumbs });
+      const prepResult = prepareTurnContext(deps, userMessage, _budgetOverride);
+      breadcrumb("pre-stream.pilPrep.end", { sessionId: _sessionIdForBreadcrumbs });
+      const { pilCtx, pilSupplement, _stepCeiling, _pilStart, _naturalCeiling, _ceilingTaskType, _ceilingSize } =
+        prepResult;
 
-      await refreshTurnSessionNotes(deps);
-
-      const provider = turnProvider;
-      const {
-        subagents,
-        _pilResponseTools,
-        _hasResponseTools,
-        systemParts,
-        toolTurnParts,
-        playwrightGuidance,
-        system,
-        toolTurnSystem,
-        runtime,
-        modelInfo,
-      } = buildTurnSystemPrompts(deps, pilCtx, isChitchat, turnModelId, userMessage);
-
-      const { stepRouterPhase, phase2Runtime } = decideTurnStepRouting(
-        prepEnv,
-        turnModelId,
-        orchestratorOnly,
-        routingMode,
-      );
-
-      carryOverPlanContext(deps, userMessage);
-      const attemptedOverflowRecovery = false;
-      // Stream-retry state: track how many transient retries have been attempted
-      // for the current turn. Reset to 0 on each new user turn (we're in processMessage).
-      const streamRetryCount = 0;
-      const MAX_STREAM_RETRIES = 2; // 3 total attempts = 1 first try + 2 retries
-      // Re-steer budget for a tool-call emitted as plain text (wrong dialect). One
-      // corrective retry: if the model still emits text instead of invoking the
-      // tool, we surface the warning and stop rather than loop. Loop-persistent so
-      // a model that degrades every step can't burn unbounded re-steers.
-      const textToolReSteerCount = 0;
-      const MAX_TEXT_TOOL_RESTEER = 2; // DeepSeek often needs 2 re-steers (DSML text → real tool call)
-      const patternLoopInjectCount = 0;
-      const patternLoopForceHalt = false;
-      const agentLoopDecisionCount = 0;
-      const MAX_AGENT_LOOP_DECISIONS = 2;
       try {
-        yield* executeToolEngine({
-          deps,
-          ownsController,
-          stepRouterPhase,
-          phase2Runtime,
-          runtime,
-          modelInfo,
-          _debugSteps,
-          _ceilingHit,
+        syncFlowWorkflow(deps, pilCtx);
+
+        // Track whether forced-finalize is needed (set by stopWhen when the
+        // ceiling fires). Read AFTER the streamText fullStream finishes.
+        const _ceilingHit = false;
+
+        const { isChitchat, enrichedMessage, _pilEnrichmentDeltaSnapshot } = await derivePilTurnValues(
+          prepEnv,
           userMessage,
           pilCtx,
-          pilSupplement,
-          turnModelId,
-          turnProvider,
-          _stepCeiling,
-          userModelMessage,
-          userEnrichedMessage,
-          signal,
-          observer,
+          _pilStart,
+        );
+
+        const routing = yield* routeTurnModel(prepEnv, userMessage, pilCtx, images, options);
+        if (routing.kind === "halt") return;
+        const {
+          turnStartMs,
           taskHash,
-          provider,
-          system,
-          toolTurnSystem,
-          routerStore,
-          attemptedOverflowRecovery,
-          patternLoopForceHalt,
-          userWriteAheadSeq,
-          streamRetryCount,
-          MAX_STREAM_RETRIES,
+          routingMode,
+          orchestratorOnly,
+          historyHasImages,
+          turnHasImages,
+          visionUnavailableNotice,
+        } = routing;
+        const { turnModelId, turnProvider } = await resolveTurnProvider(turnEnv, routing.turnModelId, orchestratorOnly);
+
+        const userPair = buildUserMessagePair(deps, userMessage, enrichedMessage, pilCtx, images);
+        const { userModelMessage, userEnrichedMessage } = yield* proxyTurnVision(turnEnv, {
+          ...userPair,
+          turnModelId,
+          turnHasImages,
+          historyHasImages,
+          visionUnavailableNotice,
+        });
+
+        const userWriteAheadSeq = commitUserMessage(deps, userModelMessage, userEnrichedMessage, options);
+
+        await refreshTurnSessionNotes(deps);
+
+        const provider = turnProvider;
+        const {
           subagents,
+          _pilResponseTools,
+          _hasResponseTools,
           systemParts,
           toolTurnParts,
           playwrightGuidance,
-          _hasResponseTools,
-          _pilResponseTools,
-          patternLoopInjectCount,
-          agentLoopDecisionCount,
-          MAX_AGENT_LOOP_DECISIONS,
-          _naturalCeiling,
-          _ceilingTaskType,
-          _ceilingSize,
-          textToolReSteerCount,
-          MAX_TEXT_TOOL_RESTEER,
-          turnStartMs,
-          _debugOn,
-          _debugTurnId,
-          _pilEnrichmentDeltaSnapshot,
-          isChitchat,
-        });
+          system,
+          toolTurnSystem,
+          runtime,
+          modelInfo,
+        } = buildTurnSystemPrompts(deps, pilCtx, isChitchat, turnModelId, userMessage);
+
+        const { stepRouterPhase, phase2Runtime } = decideTurnStepRouting(
+          prepEnv,
+          turnModelId,
+          orchestratorOnly,
+          routingMode,
+        );
+
+        carryOverPlanContext(deps, userMessage);
+        const attemptedOverflowRecovery = false;
+        // Stream-retry state: track how many transient retries have been attempted
+        // for the current turn. Reset to 0 on each new user turn (we're in processMessage).
+        const streamRetryCount = 0;
+        const MAX_STREAM_RETRIES = 2; // 3 total attempts = 1 first try + 2 retries
+        // Re-steer budget for a tool-call emitted as plain text (wrong dialect). One
+        // corrective retry: if the model still emits text instead of invoking the
+        // tool, we surface the warning and stop rather than loop. Loop-persistent so
+        // a model that degrades every step can't burn unbounded re-steers.
+        const textToolReSteerCount = 0;
+        const MAX_TEXT_TOOL_RESTEER = 2; // DeepSeek often needs 2 re-steers (DSML text → real tool call)
+        const patternLoopInjectCount = 0;
+        const patternLoopForceHalt = false;
+        const agentLoopDecisionCount = 0;
+        const MAX_AGENT_LOOP_DECISIONS = 2;
+        try {
+          yield* executeToolEngine({
+            deps,
+            ownsController,
+            stepRouterPhase,
+            phase2Runtime,
+            runtime,
+            modelInfo,
+            _debugSteps,
+            _ceilingHit,
+            userMessage,
+            pilCtx,
+            pilSupplement,
+            turnModelId,
+            turnProvider,
+            _stepCeiling,
+            userModelMessage,
+            userEnrichedMessage,
+            signal,
+            observer,
+            taskHash,
+            provider,
+            system,
+            toolTurnSystem,
+            routerStore,
+            attemptedOverflowRecovery,
+            patternLoopForceHalt,
+            userWriteAheadSeq,
+            streamRetryCount,
+            MAX_STREAM_RETRIES,
+            subagents,
+            systemParts,
+            toolTurnParts,
+            playwrightGuidance,
+            _hasResponseTools,
+            _pilResponseTools,
+            patternLoopInjectCount,
+            agentLoopDecisionCount,
+            MAX_AGENT_LOOP_DECISIONS,
+            _naturalCeiling,
+            _ceilingTaskType,
+            _ceilingSize,
+            textToolReSteerCount,
+            MAX_TEXT_TOOL_RESTEER,
+            turnStartMs,
+            _debugOn,
+            _debugTurnId,
+            _pilEnrichmentDeltaSnapshot,
+            isChitchat,
+          });
+        } finally {
+          releaseTurnAbortScope(deps, { ownsController, signal }, aborter);
+          abortReleased = true;
+          reportDedupReserves(deps);
+        }
       } finally {
-        releaseTurnAbortScope(deps, { ownsController, signal }, aborter);
-        reportDedupReserves(deps);
+        pilSupplement.cancel();
       }
     } finally {
-      pilSupplement.cancel();
+      if (!abortReleased) releaseTurnAbortScope(deps, { ownsController, signal }, aborter);
     }
   }
 }
