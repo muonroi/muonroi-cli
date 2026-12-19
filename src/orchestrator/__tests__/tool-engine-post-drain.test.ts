@@ -230,3 +230,24 @@ describe("runPostDrainTransitions convene request lifetime", () => {
     expect(hasPendingCouncilConvene()).toBe(false);
   });
 });
+
+describe("runPostDrainTransitions aborted turn with a buffered structured answer", () => {
+  it.each([
+    ["with a session", { id: "fixture-session" }],
+    ["without a session", null],
+  ])("persists the answer once %s, then discards the aborted turn", async (_label, session) => {
+    const s = setup([user("question")], {});
+    const calls: string[] = [];
+    Object.assign(s.cx.deps, {
+      session,
+      appendCompletedTurn: (_u: unknown, msgs: ModelMessage[]) => calls.push(`persist:${JSON.stringify(msgs)}`),
+      discardAbortedTurn: () => calls.push("discard"),
+    });
+    Object.assign(s.cx, { signal: AbortSignal.abort() });
+    Object.assign(s.attempt, { _pendingStructuredResponse: { taskType: "general", data: { response: "ANS" } } });
+    expect(await drain(runPostDrainTransitions(s.turn, s.attempt, s.stream, s.cx))).toEqual({ kind: "end" });
+    // Each appendCompletedTurn call writes rows (orchestrator.ts appendCompletedTurn):
+    // a second call stores the same answer twice.
+    expect(calls).toEqual(['persist:[{"role":"assistant","content":"ANS"}]', "discard"]);
+  });
+});

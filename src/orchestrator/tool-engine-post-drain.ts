@@ -183,6 +183,8 @@ export async function* runPostDrainTransitions(
   // once, after the stream drained and after the Phase 1 transition —
   // collapses any duplicate response-tool emissions in the turn into a
   // single structured_response block for the UI.
+  // Set once the answer row is written, so the abort path below does not write it again.
+  let structuredAnswerPersisted = false;
   if (attempt._pendingStructuredResponse) {
     // Schema-mismatch normalization: when the model calls a typed
     // respond_<task> (e.g. respond_analyze) but sends a payload shaped
@@ -216,6 +218,7 @@ export async function* runPostDrainTransitions(
         const _ans =
           typeof _d.response === "string" ? _d.response : JSON.stringify(attempt._pendingStructuredResponse.data);
         deps.appendCompletedTurn(userModelMessage, [{ role: "assistant", content: _ans } as ModelMessage]);
+        structuredAnswerPersisted = true;
       } catch (err) {
         // Best-effort persistence of the structured-response assistant row — a
         // failure here must not lose the answer the user already saw, but it
@@ -240,7 +243,8 @@ export async function* runPostDrainTransitions(
   }
 
   if (signal.aborted) {
-    if (attempt._pendingStructuredResponse) {
+    // Only when the block above did not write it (no session, or its write threw).
+    if (attempt._pendingStructuredResponse && !structuredAnswerPersisted) {
       try {
         const _d = attempt._pendingStructuredResponse.data as { response?: unknown };
         const _ans =

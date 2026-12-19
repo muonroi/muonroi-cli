@@ -492,7 +492,7 @@ describe("runPostDrainTransitions characterization", () => {
     `);
   });
 
-  it("on abort surfaces, persists (twice) and discards the turn with the structured answer", async () => {
+  it("on abort surfaces, persists (once) and discards the turn with the structured answer", async () => {
     const f = fixture({ attempt: { _pendingStructuredResponse: { taskType: "general", data: { response: "ANS" } } } });
     f.abort.abort();
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
@@ -506,7 +506,6 @@ describe("runPostDrainTransitions characterization", () => {
           "kind": "end",
         },
         "trace": [
-          "persist:[{"role":"assistant","content":"ANS"}]",
           "persist:[{"role":"assistant","content":"ANS"}]",
           "discardAbortedTurn",
         ],
