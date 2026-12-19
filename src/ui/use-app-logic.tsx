@@ -105,7 +105,6 @@ import {
   shouldWakeForNotices,
 } from "../utils/background-jobs.js";
 import { logger } from "../utils/logger.js";
-import { signInMcpOAuth } from "../mcp/oauth-signin.js";
 import {
   type CustomSubagentConfig,
   getCurrentModel,
@@ -133,12 +132,23 @@ import { resolveSkillSlashCommand } from "../utils/skill-invocation.js";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
-import { buildSubagentBrowseRows, SUBAGENT_EDITOR_FIELDS } from "./agents-modal";
+import { buildSubagentBrowseRows } from "./agents-modal";
 import { handleApprovalKey } from "./app-logic/keys/approval.js";
 import { handleAskcardKey, handleCouncilPreflightKey } from "./app-logic/keys/askcard.js";
 import { handleBtwKey } from "./app-logic/keys/btw.js";
 import { handleHaltCardKey } from "./app-logic/keys/halt-card.js";
 import { handleInitNewFormKey } from "./app-logic/keys/init-new.js";
+import {
+  handleApiKeyModalKey,
+  handleConnectModalKey,
+  handleJobsModalKey,
+  handleMcpEditorKey,
+  handleMcpModalKey,
+  handleScheduleModalKey,
+  handleSubagentEditorKey,
+  handleSubagentsModalKey,
+  handleUpdateModalKey,
+} from "./app-logic/keys/modals.js";
 import { PASS } from "./app-logic/keys/pass.js";
 import { handlePlanQuestionsKey } from "./app-logic/keys/plan-questions.js";
 import {
@@ -147,6 +157,7 @@ import {
   handleSessionPickerKey,
   handleWalletPickerKey,
 } from "./app-logic/keys/pickers.js";
+import { handleEeConnectCardKey, handleLspSetupCardKey, handleNeedsKeyCardKey } from "./app-logic/keys/setup-cards.js";
 import { handlePointToExistingKey } from "./app-logic/keys/point-to-existing.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
@@ -219,7 +230,7 @@ import "./slash/export.js";
 import "./slash/status.js";
 import "./slash/ponytail.js";
 import "./slash/skills.js";
-import { CONNECT_CHANNELS, MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS } from "./constants.js";
+import { MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS } from "./constants.js";
 import type {
   ActiveTurnState,
   FileMentionBlock,
@@ -282,12 +293,7 @@ import { snoozeLspSetup } from "../lsp/lsp-setup-onboarding.js";
 import { detectProjectLanguages, type LspInstallStatus } from "../lsp/lsp-setup.js";
 import type { LspBuiltInServerId } from "../lsp/types.js";
 import type { LspSetupCardMode } from "./modals/lsp-setup-card.js";
-import {
-  buildLspSetupLanguages,
-  confirmLspSetup,
-  defaultLspSetupConfirmDeps,
-  toggleLspLanguage,
-} from "./lsp-setup-controller.js";
+import { confirmLspSetup, defaultLspSetupConfirmDeps } from "./lsp-setup-controller.js";
 import { makeTranscriptAppender } from "./streaming/detached-append.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { streamSmoothEnabled } from "./streaming/stream-engine.js";
@@ -6474,32 +6480,65 @@ export function useAppLogic(props: AppLogicProps) {
       // Bindings the extracted key handlers (app-logic/keys/*) read. Built inside the memoized callback so
       // they are exactly the closures this render captured — the deps array below still decides staleness.
       const ctx = {
+        activateEeConnectAction,
+        activateNeedsKeyAction,
         activeHaltCard,
         activeTurnRef,
+        advanceNeedsKeyQueue,
         agent,
+        agentRows,
         agentRuntime,
+        agentsEditorField,
+        agentsModalIndex,
         apiKeyPrompt,
         applySandboxMode,
         applySandboxSettings,
         askUserResolversRef,
+        beginTelegramFromConnect,
         btwState,
         cancelProviderOAuth,
         clearInterCardHeartbeat,
+        closeApiKeyModal,
         closeApprovalEvent,
         configuredProviders,
+        confirmLspSetupSelection,
+        connectModalIndex,
         councilCardStateRef,
+        cycleMcpEditorTransport,
+        deleteSavedMcp,
         dismissBtw,
+        dismissEeConnectCard,
+        dismissLspSetupCard,
         dismissPlan,
+        editingSubagent,
+        editSavedMcp,
+        eeConnectModeRef,
+        eeConnectVisibleRef,
         haltSelectedIndexRef,
         handleCommand,
         handlePlanSelect,
         interruptActiveRun,
         isSinglePlan,
+        jobRows,
+        jobsModalIndex,
         lastIdealIdeaRef,
+        lspSetupCursorRef,
+        lspSetupModeRef,
+        lspSetupSelectedRef,
+        lspSetupVisibleRef,
+        mcpEditorField,
+        mcpEditorFields,
+        mcpModalIndex,
+        mcpRows,
         model,
+        needsKeyModeRef,
+        needsKeyQueueRef,
         oauthLogin,
         oauthProviders,
         onRelaunch,
+        openCatalogMcp,
+        openMcpEditor,
+        openSubagentEditor,
         originalIdealPromptRef,
         pendingCouncilPreflight,
         pendingCouncilQuestionRef,
@@ -6513,26 +6552,53 @@ export function useAppLogic(props: AppLogicProps) {
         providersWithKey,
         pushToast,
         refreshBackgroundSnapshot,
+        removeEditingSubagent,
+        removeSchedule,
         runScaffoldAttempt,
+        runUpdateFromUi,
         safetyOverrideResolversRef,
         sandboxMode,
         sandboxSettings,
         sandboxSettingsEditBuffer,
         sandboxSettingsEditing,
         sandboxSettingsFocusIndexRef,
+        scheduleModalIndex,
+        scheduleRows,
         sessionId,
         sessionPickerIndexRef,
         sessionPickerList,
         setActiveHaltCard,
+        setAgentsEditorError,
+        setAgentsEditorField,
+        setAgentsEditorModelIndex,
+        setAgentsModalIndex,
+        setAgentsSearchQuery,
         setApiKeyPrompt,
         setAsDefaultProvider,
+        setConnectModalIndex,
         setCouncilCardStateSync,
         setCouncilProgress,
+        setEditingMcpId,
+        setEditingSubagent,
+        setEeConnectError,
+        setEeConnectIndex,
+        setEeConnectMode,
         setHaltSelectedIndex,
         setInitNewForm,
+        setJobsExpandedId,
+        setJobsModalIndex,
+        setLspSetupCursor,
+        setLspSetupSelected,
+        setMcpEditorError,
+        setMcpEditorField,
+        setMcpModalIndex,
+        setMcpSearchQuery,
         setMessages,
         setModelPickerFocus,
         setModelSearchQuery,
+        setNeedsKeyError,
+        setNeedsKeyIndex,
+        setNeedsKeyMode,
         setPendingCouncilPreflight,
         setPendingCouncilQuestionSync,
         setPendingPaymentApproval,
@@ -6543,24 +6609,51 @@ export function useAppLogic(props: AppLogicProps) {
         setSandboxSettingsEditBuffer,
         setSandboxSettingsEditing,
         setSandboxSettingsFocusIndex,
+        setScheduleModalIndex,
+        setScheduleSearchQuery,
         setSessionPickerIndex,
+        setShowAgentsEditor,
+        setShowAgentsModal,
+        setShowConnectModal,
+        setShowJobsModal,
+        setShowMcpEditor,
+        setShowMcpModal,
         setShowModelPicker,
         setShowSandboxPicker,
+        setShowScheduleModal,
         setShowSessionPicker,
+        setShowUpdateModal,
         setShowWalletPicker,
         settleToolApproval,
         setWalletFocusIndex,
         setWalletSettings,
+        showAgentsEditorRef,
+        showAgentsModalRef,
+        showApiKeyModalRef,
+        showConnectModalRef,
+        showJobsModalRef,
+        showMcpEditorRef,
+        showMcpModalRef,
         showModelPicker,
         showPlanPanel,
         showSandboxPicker,
+        showScheduleDetails,
+        showScheduleModalRef,
         showSessionPicker,
+        showUpdateModalRef,
         showWalletPicker,
         startInterCardHeartbeat,
         startProviderOAuth,
+        stopBackgroundJob,
+        submitApiKey,
+        submitEeConnectToken,
+        submitMcpEditor,
+        submitNeedsKeyKey,
         submitPlanAnswers,
         submitProviderKey,
+        submitSubagentEditor,
         toggleProviderEnabled,
+        toggleSavedMcp,
         toolLoopCapResolversRef,
         walletDisplayInfo,
         walletFocusIndexRef,
@@ -6848,400 +6941,16 @@ export function useAppLogic(props: AppLogicProps) {
       if (handleBtwKey(key, ctx) !== PASS) return;
       if (handleAskcardKey(key, ctx, modalOwnerNow) !== PASS) return;
       if (handlePlanQuestionsKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (showUpdateModalRef.current && modalOwnsKeyboard(modalOwnerNow, "update-modal")) {
-        if (isEscapeKey(key)) {
-          setShowUpdateModal(false);
-          return;
-        }
-        if (key.name === "return") {
-          runUpdateFromUi();
-          return;
-        }
-        return;
-      }
-      if (showMcpEditorRef.current && modalOwnsKeyboard(modalOwnerNow, "mcp-editor")) {
-        if (isEscapeKey(key)) {
-          setShowMcpEditor(false);
-          setMcpEditorError(null);
-          setMcpSearchQuery("");
-          return;
-        }
-        if (key.name === "return") {
-          submitMcpEditor();
-          return;
-        }
-        if (mcpEditorField === "transport" && (key.name === "left" || key.name === "right")) {
-          cycleMcpEditorTransport(key.name === "left" ? -1 : 1);
-          return;
-        }
-        if (key.name === "tab") {
-          const idx = mcpEditorFields.indexOf(mcpEditorField);
-          const nextIdx = (idx + (key.shift ? -1 : 1) + mcpEditorFields.length) % mcpEditorFields.length;
-          setMcpEditorField(mcpEditorFields[nextIdx]);
-          return;
-        }
-        if (mcpEditorField === "transport") {
-          return;
-        }
-      }
-      if (showAgentsEditorRef.current && modalOwnsKeyboard(modalOwnerNow, "subagent-editor")) {
-        if (isEscapeKey(key)) {
-          setShowAgentsEditor(false);
-          setAgentsEditorError(null);
-          return;
-        }
-        if (key.name === "x" && key.ctrl && editingSubagent) {
-          removeEditingSubagent();
-          return;
-        }
-        if (key.name === "return") {
-          submitSubagentEditor();
-          return;
-        }
-        if (
-          agentsEditorField === "model" &&
-          (key.name === "up" ||
-            key.name === "down" ||
-            key.name === "left" ||
-            key.name === "right" ||
-            key.name === "j" ||
-            key.name === "k")
-        ) {
-          const decrement = key.name === "up" || key.name === "left" || key.name === "k";
-          setAgentsEditorModelIndex((index) =>
-            decrement ? Math.max(0, index - 1) : Math.min(MODELS.length - 1, index + 1),
-          );
-          return;
-        }
-        if (key.name === "tab") {
-          const index = SUBAGENT_EDITOR_FIELDS.indexOf(agentsEditorField);
-          const nextIndex =
-            (index + (key.shift ? -1 : 1) + SUBAGENT_EDITOR_FIELDS.length) % SUBAGENT_EDITOR_FIELDS.length;
-          setAgentsEditorField(SUBAGENT_EDITOR_FIELDS[nextIndex]);
-          return;
-        }
-        if (agentsEditorField === "model") {
-          return;
-        }
-      }
-      if (showMcpModalRef.current && modalOwnsKeyboard(modalOwnerNow, "mcp-modal")) {
-        const row = mcpRows[mcpModalIndex];
-        if (isEscapeKey(key)) {
-          // Write the refs NOW, not in the post-commit effect: keys queued behind this Escape in
-          // the same stdin chunk run against this closure before React re-renders, and would still
-          // see the modal as open — typed text lands in the search box and Enter toggles the
-          // highlighted saved server (tests/harness/mcp-oauth.spec.ts, CI runs 43173666474 and 43000599014).
-          showMcpEditorRef.current = false;
-          showMcpModalRef.current = false;
-          setShowMcpEditor(false);
-          setShowMcpModal(false);
-          setMcpSearchQuery("");
-          setEditingMcpId(null);
-          setMcpEditorError(null);
-          return;
-        }
-        if (key.name === "up") {
-          setMcpModalIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setMcpModalIndex((i) => Math.min(mcpRows.length - 1, i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          if (row?.kind === "server") {
-            toggleSavedMcp(row.server);
-          } else if (row?.kind === "catalog") {
-            openCatalogMcp(row.entry);
-          } else {
-            openMcpEditor(createEmptyMcpEditorDraft());
-          }
-          return;
-        }
-        if (key.name === "a" && key.ctrl) {
-          openMcpEditor(createEmptyMcpEditorDraft());
-          return;
-        }
-        if (key.name === "e" && key.ctrl && row?.kind === "server") {
-          editSavedMcp(row.server);
-          return;
-        }
-        if (key.name === "o" && key.ctrl && row?.kind === "server") {
-          const oauthServer = row.server;
-          signInMcpOAuth(oauthServer)
-            .then((started) => {
-              if (started.status === "authorized") {
-                pushToast("info", `${oauthServer.label}: signed in.`);
-                return;
-              }
-              pushToast(
-                "info",
-                started.browserOpened
-                  ? `${oauthServer.label}: finish sign-in in your browser.`
-                  : `${oauthServer.label}: open this URL to sign in: ${started.authUrl ?? "(none)"}`,
-              );
-              return started.completion.then((outcome) => {
-                pushToast(
-                  outcome.ok ? "info" : "error",
-                  outcome.ok
-                    ? `${oauthServer.label}: signed in — tools available next turn.`
-                    : `${oauthServer.label}: sign-in failed — ${outcome.error}`,
-                );
-              });
-            })
-            .catch((err) => {
-              logger.error("mcp", `oauth sign-in failed: ${err?.message}`, { serverId: oauthServer.id });
-              pushToast("error", `${oauthServer.label}: sign-in failed — ${err?.message ?? String(err)}`);
-            });
-          return;
-        }
-        if (key.name === "x" && key.ctrl && row?.kind === "server") {
-          deleteSavedMcp(row.server);
-          return;
-        }
-        if (key.name === "backspace") {
-          setMcpSearchQuery((q) => q.slice(0, -1));
-          setMcpModalIndex(0);
-          return;
-        }
-        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
-          setMcpSearchQuery((q) => q + key.sequence);
-          setMcpModalIndex(0);
-          return;
-        }
-        return;
-      }
-      if (showScheduleModalRef.current && modalOwnsKeyboard(modalOwnerNow, "schedule-modal")) {
-        const row = scheduleRows[scheduleModalIndex];
-        if (isEscapeKey(key)) {
-          setShowScheduleModal(false);
-          setScheduleSearchQuery("");
-          return;
-        }
-        if (key.name === "up") {
-          setScheduleModalIndex((index) => Math.max(0, index - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setScheduleModalIndex((index) => Math.min(Math.max(0, scheduleRows.length - 1), index + 1));
-          return;
-        }
-        if (key.name === "return") {
-          if (row?.kind === "schedule") {
-            showScheduleDetails(row.schedule);
-          }
-          return;
-        }
-        if (key.name === "x" && key.ctrl && row?.kind === "schedule") {
-          removeSchedule(row.schedule);
-          return;
-        }
-        if (key.name === "backspace") {
-          setScheduleSearchQuery((query) => query.slice(0, -1));
-          setScheduleModalIndex(0);
-          return;
-        }
-        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
-          setScheduleSearchQuery((query) => query + key.sequence);
-          setScheduleModalIndex(0);
-          return;
-        }
-        return;
-      }
-      if (showJobsModalRef.current && modalOwnsKeyboard(modalOwnerNow, "jobs-modal")) {
-        const row = jobRows[jobsModalIndex];
-        if (isEscapeKey(key)) {
-          setShowJobsModal(false);
-          setJobsExpandedId(null);
-          return;
-        }
-        if (key.name === "up") {
-          setJobsModalIndex((index) => Math.max(0, index - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setJobsModalIndex((index) => Math.min(Math.max(0, jobRows.length - 1), index + 1));
-          return;
-        }
-        if (key.name === "return") {
-          if (row) setJobsExpandedId((open) => (open === row.id ? null : row.id));
-          return;
-        }
-        if (key.name === "x" && key.ctrl && row) {
-          stopBackgroundJob(row);
-          return;
-        }
-        return;
-      }
-      if (
-        showAgentsModalRef.current &&
-        !showAgentsEditorRef.current &&
-        modalOwnsKeyboard(modalOwnerNow, "subagents-modal")
-      ) {
-        const row = agentRows[agentsModalIndex];
-        if (isEscapeKey(key)) {
-          setShowAgentsModal(false);
-          setShowAgentsEditor(false);
-          setAgentsSearchQuery("");
-          setEditingSubagent(null);
-          setAgentsEditorError(null);
-          return;
-        }
-        if (key.name === "up") {
-          setAgentsModalIndex((index) => Math.max(0, index - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setAgentsModalIndex((index) => Math.min(Math.max(0, agentRows.length - 1), index + 1));
-          return;
-        }
-        if (key.name === "return") {
-          if (row?.kind === "agent") {
-            openSubagentEditor(row.agent);
-          }
-          return;
-        }
-        if (key.name === "a" && key.ctrl) {
-          openSubagentEditor(null);
-          return;
-        }
-        if (key.name === "backspace") {
-          setAgentsSearchQuery((query) => query.slice(0, -1));
-          setAgentsModalIndex(0);
-          return;
-        }
-        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
-          setAgentsSearchQuery((query) => query + key.sequence);
-          setAgentsModalIndex(0);
-          return;
-        }
-        return;
-      }
-      if (needsKeyQueueRef.current.length > 0 && modalOwnsKeyboard(modalOwnerNow, "mcp-needs-key-card")) {
-        const server = needsKeyQueueRef.current[0];
-        const mode = needsKeyModeRef.current;
-        if (mode === "validating") return; // swallow input while the key probe runs
-        if (mode === "input") {
-          if (isEscapeKey(key)) {
-            setNeedsKeyMode("actions");
-            setNeedsKeyError(null);
-            return;
-          }
-          if (key.name === "return") {
-            submitNeedsKeyKey(); // internally re-entry-guarded vs the textarea's own onSubmit
-          }
-          return; // typing goes to the focused textarea
-        }
-        if (isEscapeKey(key)) {
-          advanceNeedsKeyQueue(); // snooze for this session
-          return;
-        }
-        if (key.name === "up") {
-          setNeedsKeyIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          const max = server ? buildNeedsKeyActions(server).length - 1 : 0;
-          setNeedsKeyIndex((i) => Math.min(max, i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          activateNeedsKeyAction();
-          return;
-        }
-        return;
-      }
-      if (eeConnectVisibleRef.current && modalOwnsKeyboard(modalOwnerNow, "ee-connect-card")) {
-        const mode = eeConnectModeRef.current;
-        if (mode === "validating") return; // swallow input while the probe runs
-        if (mode === "input") {
-          if (isEscapeKey(key)) {
-            setEeConnectMode("actions");
-            setEeConnectError(null);
-            return;
-          }
-          if (key.name === "return") {
-            submitEeConnectToken(); // internally re-entry-guarded vs the textarea's own onSubmit
-          }
-          return; // typing goes to the focused textarea
-        }
-        if (mode === "how") {
-          if (isEscapeKey(key) || key.name === "return") {
-            setEeConnectMode("actions");
-          }
-          return;
-        }
-        if (isEscapeKey(key)) {
-          dismissEeConnectCard(true); // snooze — re-offered in a few sessions
-          return;
-        }
-        if (key.name === "up") {
-          setEeConnectIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          const max = buildEeConnectActions().length - 1;
-          setEeConnectIndex((i) => Math.min(max, i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          activateEeConnectAction();
-          return;
-        }
-        return;
-      }
-      if (lspSetupVisibleRef.current && modalOwnsKeyboard(modalOwnerNow, "lsp-setup-card")) {
-        // Multi-select card: this branch must consume EVERY key (including
-        // Space) so nothing falls through to the composer behind the modal.
-        const mode = lspSetupModeRef.current;
-        if (mode === "installing") return; // swallow input while installs run
-        if (mode === "result") {
-          if (isEscapeKey(key) || key.name === "return") {
-            dismissLspSetupCard(false); // setup already recorded — no snooze
-          }
-          return;
-        }
-        if (isEscapeKey(key)) {
-          dismissLspSetupCard(true); // snooze — re-offered in a few sessions
-          return;
-        }
-        // Cursor moves write the ref SYNCHRONOUSLY (not just via the deferred
-        // useEffect that mirrors state → ref). A fast Down+Space burst — a
-        // real user, and the E2E driver — otherwise reads a stale cursor in the
-        // Space branch below and toggles the wrong row, because React commits
-        // the mirror effect only after this synchronous key handler returns.
-        if (key.name === "up") {
-          const next = Math.max(0, lspSetupCursorRef.current - 1);
-          lspSetupCursorRef.current = next;
-          setLspSetupCursor(next);
-          return;
-        }
-        if (key.name === "down") {
-          const max = buildLspSetupLanguages().length - 1;
-          const next = Math.min(max, lspSetupCursorRef.current + 1);
-          lspSetupCursorRef.current = next;
-          setLspSetupCursor(next);
-          return;
-        }
-        if (key.name === "space" || key.sequence === " ") {
-          const lang = buildLspSetupLanguages()[lspSetupCursorRef.current];
-          if (lang) {
-            setLspSetupSelected((prev) => {
-              const next = toggleLspLanguage(prev, lang.id);
-              // Keep the ref in lock-step so an immediate Enter (confirm reads
-              // lspSetupSelectedRef) installs exactly the visible selection.
-              lspSetupSelectedRef.current = next;
-              return next;
-            });
-          }
-          return;
-        }
-        if (key.name === "return") {
-          confirmLspSetupSelection();
-          return;
-        }
-        return;
-      }
+      if (handleUpdateModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleMcpEditorKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleSubagentEditorKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleMcpModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleScheduleModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleJobsModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleSubagentsModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleNeedsKeyCardKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleEeConnectCardKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleLspSetupCardKey(key, ctx, modalOwnerNow) !== PASS) return;
       if (showTelegramTokenModalRef.current && modalOwnsKeyboard(modalOwnerNow, "telegram-token-modal")) {
         if (isEscapeKey(key)) {
           setShowTelegramTokenModal(false);
@@ -7264,36 +6973,8 @@ export function useAppLogic(props: AppLogicProps) {
         }
         return;
       }
-      if (showConnectModalRef.current && modalOwnsKeyboard(modalOwnerNow, "connect-modal")) {
-        if (isEscapeKey(key)) {
-          setShowConnectModal(false);
-          return;
-        }
-        if (key.name === "up") {
-          setConnectModalIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setConnectModalIndex((i) => Math.min(CONNECT_CHANNELS.length - 1, i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          const ch = CONNECT_CHANNELS[connectModalIndex];
-          if (ch?.id === "telegram") beginTelegramFromConnect();
-          return;
-        }
-        return;
-      }
-      if (showApiKeyModalRef.current && modalOwnsKeyboard(modalOwnerNow, "api-key-modal")) {
-        if (isEscapeKey(key)) {
-          closeApiKeyModal();
-          return;
-        }
-        if (key.name === "return") {
-          submitApiKey();
-        }
-        return;
-      }
+      if (handleConnectModalKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleApiKeyModalKey(key, ctx, modalOwnerNow) !== PASS) return;
       if (showSlashMenuRef.current) {
         if (isEscapeKey(key)) {
           setShowSlashMenuSync(false);
