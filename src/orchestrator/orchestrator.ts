@@ -7,7 +7,6 @@ import { extractSession } from "../ee/extract-session.js";
 import { bootstrapEEClient } from "../ee/intercept.js";
 import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
-import { runAnchoredStateRoot } from "../flow/run-root.js";
 import { ensureFlowDir } from "../flow/scaffold.js";
 import { executeEventHooks } from "../hooks/index";
 import type {
@@ -174,6 +173,7 @@ import {
   resetSessionCost,
   seedSessionCost,
 } from "./session-cost.js";
+import { rotateSessionIfNeeded } from "./session-rotation.js";
 import { genTitle } from "./session-title.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
@@ -2867,51 +2867,7 @@ export class Agent {
       }
     }
 
-    const shouldRotate =
-      host.executionRole !== "orchestrator" && (currentChars > threshold || routeAction === "ROTATE_SESSION");
-
-    if (shouldRotate && host.session && host.sessionStore) {
-      logger.info("orchestrator", "Triggering silent session rotation", {
-        parentSessionId: host.session.id,
-        currentChars,
-      });
-      yield { type: "content", content: "\n⋯ Xoay vòng session ngầm để tối ưu hóa context (Anti-Mù active)...\n" };
-      const parentSessionId = host.session.id;
-      try {
-        const path = await import("node:path");
-        const flowDir = path.join(runAnchoredStateRoot(host.bash.getCwd()), ".muonroi-flow");
-        const { deliberateCompact } = await import("../flow/compaction/index.js");
-        const { getDatabase } = await import("../storage/db.js");
-        const { appendCompaction, getNextMessageSequence } = await import("../storage/transcript.js");
-
-        const cr = await deliberateCompact(flowDir, host.conversation.view(), "", 4096, host.modelId);
-        if (!cr.summary.trim()) {
-          throw new Error("Compaction returned an empty summary; retaining the main session and history");
-        }
-
-        const newSession = host.sessionStore.createSession(host.modelId, host.mode, host.bash.getCwd());
-        const db = getDatabase();
-        host.sessionStore.linkChild(newSession.id, parentSessionId, "rotation");
-
-        const summaryMessage = createCompactionSummaryMessage(cr.summary);
-        const nextSeq = getNextMessageSequence(newSession.id);
-        appendCompaction(newSession.id, nextSeq, cr.summary, cr.tokensBeforeCompress);
-
-        host.session = host.sessionStore.getRequiredSession(newSession.id);
-        updateLogContext({ sessionId: newSession.id, parentSessionId });
-        host.conversation.restore([summaryMessage], [null]);
-
-        host.sessionStore.touchSession(newSession.id, host.bash.getCwd());
-        logger.info("orchestrator", "Silent session rotation completed successfully", {
-          parentSessionId,
-          newSessionId: newSession.id,
-          summaryLength: cr.summary.length,
-          tokensBeforeCompress: cr.tokensBeforeCompress,
-        });
-      } catch (err) {
-        logger.error("orchestrator", "silent session rotation failed", { error: err });
-      }
-    }
+    yield* rotateSessionIfNeeded(host, routeAction, currentChars, threshold);
 
     let isSubSessionForked = false;
     let parentSessionId: string | null = null;
