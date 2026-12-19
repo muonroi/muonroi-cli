@@ -33,6 +33,7 @@ import { readArtifact } from "../../flow/artifact-io.js";
 import { criterionIdFromText, seedCriteriaFromPlan } from "../criteria-seed.js";
 import { writePhasePlan } from "../phase-plan.js";
 import { phaseExitSatisfied, runPhases } from "../phase-runner.js";
+import { readSprintRunnerSource } from "./sprint-runner-source.js";
 
 const src = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
@@ -118,7 +119,7 @@ describe("N4(a) — phase spend reads the authoritative ledger, and never fails 
     expect(index).not.toMatch(/remainingUsd\s*:/);
 
     // The per-sprint Cost: line must be a measured delta, not a hardcoded 0.
-    const sprint = src("../sprint-runner.ts");
+    const sprint = readSprintRunnerSource();
     expect(sprint).toContain("const sprintSpendStart = readRunSpendUsd(ctx.sessionId);");
     expect(sprint).toContain("costUsd: sprintCostUsd,");
     expect(sprint).not.toMatch(/costUsd: 0, \/\/ Per-sprint cost is observed/);
@@ -164,7 +165,7 @@ describe("N4(b) — a phase's successCriteria become real Criterion rows", () =>
   });
 
   it("CALL SITE: runSprint seeds phaseScope.criteria before it seeds the plan's", () => {
-    const sprint = src("../sprint-runner.ts");
+    const sprint = readSprintRunnerSource();
     expect(sprint).toContain("const phaseCriteriaTexts = phaseScope?.criteria ?? [];");
     expect(sprint).toContain(
       "const seededPhase = await seedCriteriaFromPlan(ctx.flowDir, ctx.runId, phaseCriteriaTexts, sprintN);",

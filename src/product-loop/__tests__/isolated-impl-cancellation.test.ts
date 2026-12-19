@@ -21,8 +21,6 @@
  * below cannot pass while the wiring is absent.
  */
 
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskRequest, ToolResult } from "../../types/index.js";
 import {
@@ -30,6 +28,7 @@ import {
   runIsolatedImplWithDeadline,
   withIsolatedImplDeadline,
 } from "../sprint-runner.js";
+import { readSprintRunnerSource } from "./sprint-runner-source.js";
 
 const REQUEST: TaskRequest = { agent: "general", description: "Sprint 1 implementation", prompt: "do it" };
 
@@ -184,7 +183,7 @@ describe("call site — runIsolatedImplWithDeadline (gate 4)", () => {
   });
 
   it("the production call site in runSprint uses this seam (not a re-implemented race)", () => {
-    const src = readFileSync(fileURLToPath(new URL("../sprint-runner.ts", import.meta.url)), "utf8");
+    const src = readSprintRunnerSource();
     // Exactly one production invocation, inside runSprint's isolated branch.
     const callSites = src.match(/await runIsolatedImplWithDeadline\(\{/g) ?? [];
     expect(callSites).toHaveLength(1);

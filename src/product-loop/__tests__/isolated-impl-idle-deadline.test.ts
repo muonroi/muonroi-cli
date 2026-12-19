@@ -33,6 +33,7 @@ import {
   runIsolatedImplWithDeadline,
   withIsolatedImplDeadline,
 } from "../sprint-runner.js";
+import { readSprintRunnerSource } from "./sprint-runner-source.js";
 
 const REQUEST: TaskRequest = { agent: "general", description: "Sprint 3 implementation", prompt: "do it" };
 
@@ -321,9 +322,7 @@ describe("the two cancellations must read differently", () => {
 
 describe("call-site wiring (gate 4) — runSprint must pass BOTH bounds", () => {
   it("runSprint hands the isolated deadline the idle window and the ceiling, not the flat budget", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { fileURLToPath } = await import("node:url");
-    const src = readFileSync(fileURLToPath(new URL("../sprint-runner.ts", import.meta.url)), "utf8");
+    const src = readSprintRunnerSource();
     expect(src).toContain("totalMs: getIsolatedImplCeilingMs(),");
     expect(src).toContain("idleMs: getIsolatedImplIdleTimeoutMs(),");
     // The flat 15-min budget must no longer bound the isolated path — that is
