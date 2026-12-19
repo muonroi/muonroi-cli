@@ -9,6 +9,7 @@
  * `CouncilRunState` is passed by reference and written by several steps. Values
  * written once are returned by the step that writes them.
  */
+import type { PipelineContext } from "../pil/types.js";
 import type { StreamChunk } from "../types/index.js";
 import { getCouncilLanguage, isCouncilCostAware } from "../utils/settings.js";
 import type { FlowPhase } from "../workflow/types.js";
@@ -16,15 +17,20 @@ import { resolveContractCouncilLanguage } from "./contract-language.js";
 import { councilCostDelta, createCouncilBudgetGuard, formatCouncilCostLine, snapshotCouncilCost } from "./cost.js";
 import type { RunCouncilOptions } from "./council-run-setup.js";
 import { withCouncilSignal } from "./council-run-setup.js";
+import type { CouncilPanel } from "./council-step-roster.js";
 import type {
   ActionPlan,
+  ClarifiedSpec,
   CouncilBudgetGuard,
   CouncilCost,
   CouncilDegradedStep,
   CouncilLLM,
   CouncilPanelTierDecision,
   CouncilStats,
+  DebatePlan,
+  DebateState,
   EnhancedCouncilOutcome,
+  PhaseOutcomeEnvelope,
   PreflightResponder,
   QuestionResponder,
 } from "./types.js";
@@ -211,6 +217,22 @@ export interface CouncilRunState {
    * `PLAN-VERIFY.md` is purely the gate token.
    */
   flowStateBefore: CouncilFlowStateSnapshot | null;
+}
+
+/** What the post-debate modules (card, ask, routes, plan handoff) read; built once per run. */
+export interface CouncilPostDebateContext {
+  env: CouncilRunEnv;
+  state: CouncilRunState;
+  topic: string;
+  leaderModelId: string;
+  panelPool: CouncilPanel["panelPool"];
+  pinnedMembers: Set<string>;
+  spec: ClarifiedSpec;
+  pilCtx: PipelineContext | undefined;
+  debatePlan: DebatePlan;
+  debateState: DebateState;
+  outcomeEnvelope: PhaseOutcomeEnvelope;
+  randomUUID: () => string;
 }
 
 /** Initial values are the old `let` initialisers; synthesis assigns the four synthesis fields first. */
