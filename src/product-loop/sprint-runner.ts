@@ -118,6 +118,7 @@ import {
   sprintPlanPath,
 } from "./sprint-plan-support.js";
 import { createProductLlm } from "./sprint-product-llm.js";
+import { emitAgentRuntimeEvent, emitSprintStage } from "./sprint-state.js";
 import { upsertSprint } from "./sprint-store.js";
 import { buildVerifyAgent, runVerifyWithWatchdog } from "./sprint-verify-stage.js";
 import { mergeDerivedTestCommands } from "./test-command-signal.js";
@@ -351,20 +352,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     };
     // Emit sprint-halt BEFORE yielding the halt chunk so the driver receives the
     // event before the modal appears (agent-mode only; no-op otherwise).
-    try {
-      const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-        | { emitEvent: (e: unknown) => void }
-        | undefined;
-      _ar?.emitEvent({
-        t: "event",
-        kind: "sprint-halt",
-        sprintN,
-        reason: cb3.reason ?? "no_recipe",
-        runId: ctx.runId,
-      });
-    } catch {
-      /* best-effort */
-    }
+    emitAgentRuntimeEvent({
+      t: "event",
+      kind: "sprint-halt",
+      sprintN,
+      reason: cb3.reason ?? "no_recipe",
+      runId: ctx.runId,
+    });
     logUIInteraction(ctx.sessionId, {
       subtype: "sprint_halt",
       data: { sprintN, reason: cb3.reason ?? "no_recipe", runId: ctx.runId },
@@ -393,18 +387,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     startedAt: planStartedAt,
   });
   // 2.5a — planning stage entry
-  try {
-    const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-      | { emitEvent: (e: unknown) => void }
-      | undefined;
-    _ar?.emitEvent({ t: "event", kind: "sprint-stage", sprintIndex: sprintN, stage: "planning", runId: ctx.runId });
-  } catch {
-    /* best-effort */
-  }
-  logUIInteraction(ctx.sessionId, {
-    subtype: "sprint_stage",
-    data: { sprintIndex: sprintN, stage: "planning", runId: ctx.runId },
-  });
+  emitSprintStage(ctx, sprintN, "planning");
 
   const carryOverContext =
     history.length > 0
@@ -825,24 +808,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     startedAt: implStartedAt,
   });
   // 2.5b — implementation stage entry
-  try {
-    const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-      | { emitEvent: (e: unknown) => void }
-      | undefined;
-    _ar?.emitEvent({
-      t: "event",
-      kind: "sprint-stage",
-      sprintIndex: sprintN,
-      stage: "implementation",
-      runId: ctx.runId,
-    });
-  } catch {
-    /* best-effort */
-  }
-  logUIInteraction(ctx.sessionId, {
-    subtype: "sprint_stage",
-    data: { sprintIndex: sprintN, stage: "implementation", runId: ctx.runId },
-  });
+  emitSprintStage(ctx, sprintN, "implementation");
   // Defect fix (2026-07-08): the raw plan synthesis is a DECLARATIVE design
   // document ("## Agreed Architecture / Function Signatures / Acceptance
   // Criteria"). Passed verbatim as the orchestrator message it reads as
@@ -1332,24 +1298,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       startedAt: verifyStartedAt,
     });
     // 2.5c — verification stage entry
-    try {
-      const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-        | { emitEvent: (e: unknown) => void }
-        | undefined;
-      _ar?.emitEvent({
-        t: "event",
-        kind: "sprint-stage",
-        sprintIndex: sprintN,
-        stage: "verification",
-        runId: ctx.runId,
-      });
-    } catch {
-      /* best-effort */
-    }
-    logUIInteraction(ctx.sessionId, {
-      subtype: "sprint_stage",
-      data: { sprintIndex: sprintN, stage: "verification", runId: ctx.runId },
-    });
+    emitSprintStage(ctx, sprintN, "verification");
     // A — "Skip verify" recovery option: the user chose to bypass a broken verify
     // stage (e.g. shuru sandbox unavailable on Windows that hangs the watchdog
     // every sprint). Treat verify as a PASS with an explicit synthetic output so
@@ -1852,27 +1801,10 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         // The fixer edits code — the same class of work as the sprint's main
         // implementation stage. No new harness stage kind was added for this;
         // "implementation" is the existing value that fits.
-        try {
-          const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-            | { emitEvent: (e: unknown) => void }
-            | undefined;
-          _ar?.emitEvent({
-            t: "event",
-            kind: "sprint-stage",
-            sprintIndex: sprintN,
-            stage: "implementation",
-            runId: ctx.runId,
-          });
-        } catch {
-          /* best-effort */
-        }
         // `round` has no field on SprintStagePayload — the per-round detail is
         // already visible via the `[verify-fix] Round N: …` transcript chunks
         // this loop yields, so nothing is lost by not threading it through here.
-        logUIInteraction(ctx.sessionId, {
-          subtype: "sprint_stage",
-          data: { sprintIndex: sprintN, stage: "implementation", runId: ctx.runId },
-        });
+        emitSprintStage(ctx, sprintN, "implementation");
       },
     });
     verifyResult = fixLoop.final.verifyResult;
@@ -2202,18 +2134,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     startedAt: judgeStartedAt,
   });
   // 2.5d — judgment stage entry
-  try {
-    const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-      | { emitEvent: (e: unknown) => void }
-      | undefined;
-    _ar?.emitEvent({ t: "event", kind: "sprint-stage", sprintIndex: sprintN, stage: "judgment", runId: ctx.runId });
-  } catch {
-    /* best-effort */
-  }
-  logUIInteraction(ctx.sessionId, {
-    subtype: "sprint_stage",
-    data: { sprintIndex: sprintN, stage: "judgment", runId: ctx.runId },
-  });
+  emitSprintStage(ctx, sprintN, "judgment");
   // Plan-fidelity fix: judge the seeded acceptance criteria against what was
   // actually built (verify output + diff) BEFORE the done-gate reads them.
   // Without this the criteria stay "unmet" forever → score 0.00 and the gate can
