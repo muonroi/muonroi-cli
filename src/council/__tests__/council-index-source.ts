@@ -20,6 +20,7 @@ const RUN_COUNCIL_SOURCES = [
   "council-step-debate.ts",
   "council-step-synthesis.ts",
   "council-post-debate-card.ts",
+  "council-post-debate-ask.ts",
 ];
 
 /** File names relative to src/council, `index.ts` first. */
