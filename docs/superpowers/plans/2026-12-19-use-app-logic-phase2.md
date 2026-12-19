@@ -62,8 +62,11 @@ This is a refactor by responsibility, not by line count.
 | `app-logic/keys/pickers.ts` | Handles keys for the session, model, wallet and sandbox pickers. |
 | `app-logic/keys/approval.ts` | Handles keys for the payment / tool-approval card. |
 | `app-logic/keys/plan-questions.ts` | Handles keys while the plan-questions panel owns the keyboard. |
-| `app-logic/keys/askcard.ts` | Handles keys while the council question card (askcard) owns the keyboard, and /btw. |
-| `app-logic/keys/modal-surfaces.ts` | Handles keys for the update, MCP, subagent, schedule, jobs, agents, setup-card and connect/api-key modals. |
+| `app-logic/keys/askcard.ts` | Handles keys while a council question card owns the keyboard (askcard, council preflight card). |
+| `app-logic/keys/btw.ts` | Handles keys while the /btw side-question overlay is open. |
+| `app-logic/keys/modals.ts` | Handles keys for the list/editor modals (update, MCP editor/modal, subagent editor/modal, schedule, jobs, connect, API key). |
+| `app-logic/keys/setup-cards.ts` | Handles keys for the MCP needs-key, EE connect and LSP setup cards. |
+| `app-logic/keys/telegram-remnant.ts` | Handles keys for the removed Telegram feature's token/pair modals, unchanged. |
 | `app-logic/keys/slash-menu.ts` | Handles keys while the slash-command menu is open. |
 | `app-logic/keys/global-combos.ts` | Handles global Ctrl combos and scroll-lock navigation that run before modal ownership. |
 | `app-logic/keys/composer.ts` | Handles keys that edit, recall or submit the composer input. |
@@ -71,6 +74,7 @@ This is a refactor by responsibility, not by line count.
 | `app-logic/turn/interrupt.ts` | Decides whether Escape/Ctrl+C interrupts the active run and performs the interrupt. |
 | `app-logic/commands/builtins.ts` | Runs built-in slash commands as an ordered first-match table. |
 | `app-logic/commands/slash-result.ts` | Applies the sentinel results a slash-registry command returns (`__COMPACT__`, `__EXPAND__`, …). |
+| `app-logic/commands/dispatch.ts` | Routes one typed command: built-ins, then the slash registry and what it returns. |
 | `app-logic/commands/slash-menu-actions.ts` | Runs the action chosen in the slash-command menu. |
 | `app-logic/flows/council-run.ts` | Runs a /council debate end to end for the UI. |
 | `app-logic/flows/ideal-run.ts` | Runs an /ideal product loop end to end for the UI. |
@@ -78,7 +82,8 @@ This is a refactor by responsibility, not by line count.
 | `app-logic/composer/submit.ts` | Submits composer input (paste expansion, queueing, dispatch). |
 | `app-logic/composer/paste.ts` | Turns pasted text into composer paste blocks. |
 | `app-logic/turn/run-turn.ts` | Runs one agent turn and streams its output into the transcript. |
-| `app-logic/turn/autopilot.ts` | Starts follow-up turns while the /ideal host autopilot is engaged. |
+| `app-logic/turn/run-turn-ctx.ts` | Declares the bindings runTurn reads (type only). |
+| `app-logic/turn/autopilot.ts` | Applies the /ideal host autopilot's decision when a turn of the run ends. |
 | `app-logic/hooks/use-modal-actions.ts` | Owns modal open/close/save actions (MCP, jobs, subagents, schedule). |
 | `app-logic/hooks/use-provider-actions.ts` | Owns provider/model switching and API-key actions. |
 | `app-logic/hooks/use-council-view-state.ts` | Owns the council view state (statuses, cards, steer mode). |
@@ -131,6 +136,38 @@ shared fakes) land in the same commit as the code they cover.
   context; gate with smooth-streaming and scroll-lock specs. Per-file lint baselines → silent-catch
   `--update-baseline`, hardcoded-ids allowlist entries move with their code.
 
-## Status
+## Status (2026-12-19, branch refactor/use-app-logic-phase2)
 
-- [ ] Step 0 … 21 — updated as commits land.
+UAL: 9361 -> 4964 lines. Done-criteria counts (base -> now): `key.name ===` 151 -> 0, `c === "/` 19 -> 0,
+`startsWith("__` 14 -> 0, `for await` 3 -> 0, `agent.set*Handler` 9 -> 0, `setMessages(` 88 -> 26 (target < 10:
+needs steps 18-20). 31 app-logic modules (7437 lines), all <= 600 lines; the hook-contract snapshot is
+byte-identical at every commit.
+
+- [x] Step 0 — hook-contract snapshot, boundary test, fakes (d57356ed, 3f1fabf4).
+- [x] Steps 1-9 — keys/* + keys/route.ts; handleKey = ctx + routeKey (14d6997b .. 47200d92). The design's
+      keys/modal-surfaces was split into keys/modals.ts + keys/setup-cards.ts; /btw got keys/btw.ts; the
+      Telegram modal keys went to keys/telegram-remnant.ts so the router owns the full order.
+- [x] Step 10 — turn/interrupt.ts; modal-escape-interrupt imports it (cc633c7b). The stdin/internal-key
+      listener effects stay in UAL.
+- [x] Steps 11-14 — commands/builtins, commands/slash-result, flows/council-run, flows/ideal-run, then
+      commands/dispatch.ts (handleCommand = ctx + runCommand, FROZEN deps note) (3d20fcab .. c4989bf2).
+      detached-slash-interrupt runs both flows for real.
+- [x] Steps 15-17 — commands/slash-menu-actions, flows/scaffold, composer/{paste,submit}, turn/run-turn
+      (+ run-turn-ctx), turn/autopilot (eec21c6e .. 6ec10f5a). proactive-compact-args still slices source,
+      now from turn/run-turn.ts (a full runTurn behaviour test is a follow-up).
+- [x] Step 20 (part) — hooks/use-agent-prompts.ts (fdb625af).
+- [x] Step 21 (part) — module-scope Telegram stubs -> app-logic/telegram-remnant.ts (3c8ae4c9).
+- [ ] Step 18 — useModalActions / useProviderActions: not started (budget).
+- [ ] Step 19 — useCouncilViewState / useScrollLock / useToasts: not started (budget).
+- [ ] Step 20 (rest) — useSetupCards / useLiveTurnUi: not started (budget).
+- [ ] Step 21 (rest) — the Telegram hook state/callbacks are interleaved with live-turn code (not one
+      contiguous hook run); they move with useLiveTurnUi or via several hooks. Deleting the remnant stays a
+      separate behaviour-change follow-up.
+
+Follow-ups found while moving (not changed — behaviour or rewrite):
+- handleSlashMenuSelect (commands/slash-menu-actions.ts) carries a second, identical copy of the
+  slash-result sentinel branches; fold it onto applySlashResultSentinel.
+- FROZEN deps: handleCommand, processMessage and handleKey read non-stable bindings their deps omit
+  (handleKey: model, sessionId, providersWithKey, runScaffoldAttempt, settleToolApproval, ...).
+- 35 silent catches moved verbatim into app-logic modules (UAL 47 -> 12; total 502 -> 501, the -1 being src/index.ts at base).
+- runSlashMenuAction is one 260-line switch; splitting it rewrites the moved body.

@@ -13,7 +13,7 @@
 //
 // That cost a wrong conclusion: the tree-wide search "proved" the `ask_user` handler
 // was never wired and that every call returned the dismissed sentinel immediately.
-// Both were false — it is registered at `agent.setAskUserHandler(...)` in this file
+// Both were false — it is registered (`setAskUserHandler(...)`, now in app-logic/hooks/use-agent-prompts.ts)
 // and opens a real blocking card. Only a DB row that disagreed caught it.
 //
 // The classes are now escapes, which is semantically identical in a JS regex (proved
@@ -4670,6 +4670,11 @@ export function useAppLogic(props: AppLogicProps) {
       scrollToBottomForced,
       isPinnedExactly,
       clearScrollLock,
+      // FROZEN (phase 2 keeps this array byte-identical; fixing it is a behaviour change, phase 3).
+      // Read via ctx but omitted, so a key press can see a stale copy of: agentRuntime,
+      // clearInterCardHeartbeat, closeApprovalEvent, engageScrollLock, model, onRelaunch, providersWithKey,
+      // pushToast, refreshBackgroundSnapshot, runScaffoldAttempt, runUpdateFromUi, scrollToBottom, sessionId,
+      // setAsDefaultProvider, settleToolApproval, startInterCardHeartbeat, toggleTurnExpanded.
     ],
   );
   useKeyboard(handleKey);
