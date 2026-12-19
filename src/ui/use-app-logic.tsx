@@ -131,6 +131,7 @@ import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows } from "./agents-modal";
 import { runAgentCommand, runBuiltinCommand } from "./app-logic/commands/builtins.js";
 import { applySlashResultSentinel } from "./app-logic/commands/slash-result.js";
+import { runCouncilFlow } from "./app-logic/flows/council-run.js";
 import { PASS } from "./app-logic/keys/pass.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
@@ -4876,10 +4877,21 @@ export function useAppLogic(props: AppLogicProps) {
       // callback so they are exactly the closures this render captured; the FROZEN deps array below decides.
       const ctx = {
         agent,
+        agentRuntime,
+        applyCouncilMetaPatch,
+        applyCouncilRound,
         btwAbortRef,
         btwStateRef,
+        clearInterCardHeartbeat,
+        clearLiveTurnUi,
+        collapseCouncilUi,
+        councilDoneAtRef,
+        finishTurnProcessing,
+        getSide,
         handleExit,
         isProcessingRef,
+        makeLoopAppender,
+        maybeStripCouncilContent,
         model,
         openAgentsModal,
         openAskUserCard,
@@ -4893,20 +4905,33 @@ export function useAppLogic(props: AppLogicProps) {
         pushToast,
         queuedMessagesRef,
         resetToNewSession,
+        resolveStyle,
         runUpdateFromUi,
         setBtwState,
         setCompactRun,
         setConnectModalIndex,
+        setCouncilCardStateSync,
+        setCouncilMessages,
+        setCouncilPhases,
+        setCouncilPlaceholders,
+        setCouncilStatuses,
+        setIsProcessing,
         setMessages,
         setModelPickerIndex,
         setModelSearchQuery,
+        setPendingCouncilPreflight,
+        setPendingCouncilQuestionSync,
+        setPreflightCardStateSync,
         setQueuedMessages,
         setSessionPickerIndex,
         setSessionPickerList,
         setShowConnectModal,
         setShowModelPicker,
         setShowSessionPicker,
+        startInterCardHeartbeat,
+        storeQuote,
         subAgents,
+        t,
       };
       const c = cmd.trim().toLowerCase();
       const builtin = runBuiltinCommand(c, ctx);
@@ -5355,248 +5380,7 @@ export function useAppLogic(props: AppLogicProps) {
             }
 
             if (result.startsWith("__COUNCIL__")) {
-              const lines = result.split("\n");
-              const topic = lines.slice(2).join("\n");
-              // No "Council convening..." placeholder message — the council phase
-              // timeline + inter-card heartbeat already signal liveness, and a
-              // seeded assistant entry both (a) rendered a meaningless line at
-              // elapsed 0s and (b) got PREPENDED to the real synthesis because the
-              // content handler appends into the last assistant entry. The content
-              // handler below already creates a fresh assistant entry when the tail
-              // is the user message, so the anchor is unnecessary.
-              setMessages((prev) => [...prev, buildUserEntry(`/council ${topic}`)]);
-              // Fresh council run — clear any persisted phase timeline so old runs
-              // don't bleed into the new one (phaseIds collide across runs).
-              setCouncilPhases([]);
-              setCouncilStatuses([]);
-              councilDoneAtRef.current.clear();
-              // Mark the turn as processing for the lifetime of the council run.
-              // The /council slash command is dispatched via a DETACHED
-              // `dispatchSlash(...).then(...)` promise: the submit handler returns
-              // (and resets isProcessing) before this callback runs, so without
-              // re-arming it here `interruptActiveRun` bails on `!isProcessingRef`
-              // and Esc never reaches `agent.abort()` — the multi-minute council
-              // was uncancellable. Set the ref (read synchronously by the Esc
-              // handler) AND the state (drives the "esc to interrupt" affordance).
-              isProcessingRef.current = true;
-              setIsProcessing(true);
-              const loopAppender = makeLoopAppender();
-              try {
-                // Main starts a durable council and yields its receipt immediately.
-                const gen = agent.runCouncilV2(topic);
-                for await (const chunk of gen) {
-                  // Council emitted a chunk — clear the "Waiting for next phase"
-                  // inter-card heartbeat started after the last askcard answer.
-                  // The /council chunk loop never cleared it (only /ideal's did),
-                  // so on cancel/done it orphaned and kept overwriting the final
-                  // message — making a cancelled/finished run look stuck.
-                  // clearInterCardHeartbeat is idempotent.
-                  clearInterCardHeartbeat();
-                  if (chunk.type === "content") {
-                    const cText = maybeStripCouncilContent(chunk.content ?? "");
-                    if (cText) loopAppender.push(cText);
-                  }
-                  if (chunk.type === "council_question" && chunk.councilQuestion) {
-                    loopAppender.finish();
-                    const cq3 = chunk.councilQuestion;
-                    setPendingCouncilQuestionSync(cq3);
-                    setCouncilCardStateSync(initialCardState(cq3));
-                    // Task 2.2c — emit askcard-open in branch 3 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "askcard-open",
-                        questionId: cq3.questionId,
-                        question: cq3.question,
-                        phase: cq3.phase ?? "clarify",
-                        optionCount: cq3.options?.length ?? 0,
-                        defaultIndex: cq3.defaultIndex,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                    logUIInteraction(agent.getSessionId() ?? undefined, {
-                      subtype: "askcard_open",
-                      data: {
-                        questionId: cq3.questionId,
-                        question: cq3.question,
-                        phase: cq3.phase ?? "clarify",
-                        optionCount: cq3.options?.length ?? 0,
-                        defaultIndex: cq3.defaultIndex,
-                        optionLabels: cq3.options?.map((o) => o.label),
-                        recommendedLabel: cq3.options?.[cq3.defaultIndex ?? 0]?.label,
-                      },
-                    });
-                  }
-                  if (chunk.type === "council_question_withdrawn" && chunk.councilQuestionWithdrawn) {
-                    loopAppender.finish();
-                    const cqw3 = chunk.councilQuestionWithdrawn;
-                    if (pendingCouncilQuestionRef.current?.questionId === cqw3.questionId) {
-                      setPendingCouncilQuestionSync(null);
-                      setCouncilCardStateSync(null);
-                      clearInterCardHeartbeat();
-                    }
-                    setMessages((prev) => {
-                      const last = prev[prev.length - 1];
-                      if (last?.type === "assistant") {
-                        return [
-                          ...prev.slice(0, -1),
-                          { ...last, content: `${last.content ?? ""}\n  ⚠ ${cqw3.notice}\n` },
-                        ];
-                      }
-                      return [...prev, buildAssistantEntry(`\n  ⚠ ${cqw3.notice}\n`)];
-                    });
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "askcard-withdrawn",
-                        questionId: cqw3.questionId,
-                        reason: cqw3.reason,
-                        notice: cqw3.notice,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                    logUIInteraction(agent.getSessionId() ?? undefined, {
-                      subtype: "askcard_withdrawn",
-                      data: { questionId: cqw3.questionId, reason: cqw3.reason, notice: cqw3.notice },
-                    });
-                  }
-                  if (chunk.type === "council_preflight" && chunk.councilPreflight) {
-                    loopAppender.finish();
-                    setMessages((prev) => {
-                      const last = prev[prev.length - 1];
-                      if (last?.type === "assistant") {
-                        return [
-                          ...prev.slice(0, -1),
-                          { ...last, content: (last.content ?? "") + (chunk.content ?? "") },
-                        ];
-                      }
-                      return prev;
-                    });
-                    setPendingCouncilPreflight(chunk.councilPreflight);
-                    setPreflightCardStateSync(initialCardState(buildPreflightQuestion(chunk.councilPreflight)));
-                  }
-                  if (chunk.type === "council_meta" && chunk.councilMeta) {
-                    applyCouncilMetaPatch(chunk.councilMeta);
-                  }
-                  if (chunk.type === "council_round" && chunk.councilRound) {
-                    applyCouncilRound(chunk.councilRound);
-                  }
-                  if (chunk.type === "council_message" && chunk.councilMessage) {
-                    const cm = chunk.councilMessage;
-                    setCouncilMessages((prev) => [...prev, cm]);
-                    if (cm.kind === "debate" && cm.partner) {
-                      const pairKey = makePairKey(cm.speaker.role, cm.partner.role);
-                      storeQuote(pairKey, cm.speaker.role, cm.text);
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        for (const [id, p] of next) {
-                          if (p.role === cm.speaker.role) next.delete(id);
-                        }
-                        return next;
-                      });
-                    }
-                  }
-                  if (chunk.type === "council_status" && chunk.councilStatus) {
-                    const cs = chunk.councilStatus;
-                    // Placeholder "composing…" only for debate speaker turns
-                    // (opening/exchange) — see the council_status handler above.
-                    if (cs.state === "start" && cs.label && (cs.phase === "opening" || cs.phase === "exchange")) {
-                      const placeholderRole = cs.label;
-                      const isLeader = /^leader\b/i.test(placeholderRole);
-                      const styleForRole = isLeader ? null : resolveStyle(placeholderRole);
-                      const side: "left" | "right" = isLeader
-                        ? "left"
-                        : getSide(`placeholder::${placeholderRole}`, placeholderRole);
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        next.set(cs.statusId, {
-                          role: placeholderRole,
-                          side,
-                          color: styleForRole?.color ?? t.councilLeaderBorder,
-                          variant: isLeader ? "leader" : "participant",
-                          detail: cs.detail,
-                        });
-                        return next;
-                      });
-                    }
-                    if (cs.state === "done" || cs.state === "error") {
-                      councilDoneAtRef.current.set(cs.statusId, Date.now());
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        next.delete(cs.statusId);
-                        return next;
-                      });
-                    }
-                    setCouncilStatuses((prev) => upsertStatus(prev, cs));
-                    // Task 2.2b — emit council-speaker in branch 3 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent(mapCouncilStatusToSpeakerEvent(cs));
-                    } catch {
-                      /* best-effort */
-                    }
-                  }
-                  if (chunk.type === "council_collapse") {
-                    // Debate handed off to a continuation running INSIDE this
-                    // turn — collapse the live block now so what follows is not
-                    // rendered underneath it. See collapseCouncilUi.
-                    collapseCouncilUi();
-                  }
-                  if (chunk.type === "council_phase" && chunk.councilPhase) {
-                    const cp3 = chunk.councilPhase;
-                    setCouncilPhases((prev) => upsertPhase(prev, cp3));
-                    // Task 2.2 — emit council-step in branch 3 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "council-step",
-                        phaseId: cp3.phaseId,
-                        phaseKind: cp3.kind,
-                        state: cp3.state,
-                        label: cp3.label,
-                        elapsedMs: cp3.elapsedMs,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                  }
-                  if (chunk.type === "experience_warning" || chunk.type === "experience_injected") {
-                    recordInternalExperience(chunk);
-                  }
-                  if (chunk.type === "done") break;
-                  // C (latency UX): re-arm the inter-chunk heartbeat so the long
-                  // silent gaps BETWEEN council phases (planDebate, each debate
-                  // pair call, synthesis — 30-60s each on a slow provider) show a
-                  // ticking "⏳ Council working… elapsed Ns" instead of a
-                  // frozen-looking UI. The next chunk clears it at the top of the
-                  // loop (clearInterCardHeartbeat), and finally clears it on exit.
-                  startInterCardHeartbeat("Council working");
-                }
-                loopAppender.finish();
-              } catch (e: unknown) {
-                loopAppender.finish();
-                setMessages((prev) => [...prev, buildAssistantEntry(`Council error: ${e}`)]);
-              } finally {
-                loopAppender.dispose();
-                // Clear council ephemeral UI so the assistant message (containing
-                // synthesis output + stats) becomes the bottommost visible content.
-                // Without this, the persisted timeline AND the append-only debate
-                // block (turns/rounds/info cards) hide the final result and pin a
-                // stale debate to the sticky-bottom log, swallowing later messages.
-                // clearLiveTurnUi tears down every council ephemeral array, not
-                // just phases — matching the normal turn path's teardown.
-                clearLiveTurnUi();
-                setCouncilStatuses([]);
-                councilDoneAtRef.current.clear();
-                // Stop any orphaned inter-card heartbeat so a finished/cancelled
-                // run doesn't keep ticking "Waiting for next phase…".
-                clearInterCardHeartbeat();
-                // Release the processing flag re-armed before the run so the
-                // composer returns to idle and a subsequent turn isn't blocked.
-                // Drains the follow-up queue too (see the /ideal finally above).
-                finishTurnProcessing();
-              }
+              await runCouncilFlow(result, ctx);
               return;
             }
 

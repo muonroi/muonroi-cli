@@ -28,6 +28,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { type CouncilRunCtx, runCouncilFlow } from "../app-logic/flows/council-run.js";
 import { type InterruptCtx, interruptActiveTurn } from "../app-logic/turn/interrupt.js";
 
 const SRC = readFileSync(resolve("src/ui/use-app-logic.tsx"), "utf8");
@@ -75,12 +76,6 @@ describe("Escape must reach abort() for detached slash runs (P0-4)", () => {
       end: 'result.startsWith("__COUNCIL__")',
       run: "runProductLoopV1",
     },
-    {
-      label: "/council (__COUNCIL__)",
-      start: 'result.startsWith("__COUNCIL__")',
-      end: ".catch((err: unknown) => {",
-      run: "runCouncilV2",
-    },
   ];
 
   for (const b of branches) {
@@ -115,4 +110,46 @@ describe("Escape must reach abort() for detached slash runs (P0-4)", () => {
       });
     });
   }
+});
+
+/** A ctx where every binding the flow does not care about is a spy (refs hold null). */
+function proxyCtx<T extends object>(over: Record<string, unknown>): T {
+  const cache = new Map<string, unknown>(Object.entries(over));
+  return new Proxy({} as T, {
+    get(_t, prop: string) {
+      if (!cache.has(prop)) cache.set(prop, prop.endsWith("Ref") ? { current: null } : vi.fn());
+      return cache.get(prop);
+    },
+  });
+}
+
+describe("/council (__COUNCIL__) — app-logic/flows/council-run.ts, run for real", () => {
+  it("re-arms isProcessingRef before the council generator runs and releases it in the finally", async () => {
+    const isProcessingRef = { current: false };
+    const seenWhileRunning: boolean[] = [];
+    const finishTurnProcessing = vi.fn(() => {
+      isProcessingRef.current = false;
+    });
+    const agent = {
+      // biome-ignore lint/correctness/useYield: the run only needs to observe the ref, then end
+      runCouncilV2: vi.fn(async function* () {
+        seenWhileRunning.push(isProcessingRef.current);
+      }),
+    };
+    const ctx = proxyCtx<CouncilRunCtx>({
+      agent,
+      isProcessingRef,
+      councilDoneAtRef: { current: new Map() },
+      finishTurnProcessing,
+      makeLoopAppender: () => ({ push: vi.fn(), finish: vi.fn(), dispose: vi.fn() }),
+    });
+    await runCouncilFlow("__COUNCIL__\n3\nShould we ship?", ctx);
+    expect(agent.runCouncilV2).toHaveBeenCalledWith("Should we ship?");
+    // armed (ref AND the state that drives the "esc to interrupt" affordance) before the generator ran
+    expect(seenWhileRunning).toEqual([true]);
+    expect(ctx.setIsProcessing).toHaveBeenCalledWith(true);
+    // released in the finally through finishTurnProcessing (which also drains the follow-up queue)
+    expect(finishTurnProcessing).toHaveBeenCalledOnce();
+    expect(isProcessingRef.current).toBe(false);
+  });
 });
