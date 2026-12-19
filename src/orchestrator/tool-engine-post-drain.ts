@@ -95,8 +95,8 @@ export async function* runPostDrainTransitions(
               toolCallId: req?.toolCallId ?? null,
             });
           }
-          const guardNewMsgs = guardSpliced.slice(deps.messages.length);
-          for (const msg of guardNewMsgs) deps.conversation.append(msg as ModelMessage, null);
+          // response.messages holds only this call's messages (ai@6), never the prompt history.
+          for (const msg of guardSpliced) deps.conversation.append(msg as ModelMessage, null);
           return { kind: "restart" }; // re-enter with the suggestion as the tool result
         }
         turn.conveneRunsThisTurn++;
@@ -132,26 +132,26 @@ export async function* runPostDrainTransitions(
         // Graft the new messages (assistant tool-call + spliced tool-result)
         // into deps.messages, then restart the step so the model reads the
         // synthesis as the convene tool's result (SAMR restart precedent).
-        const newMsgs = spliced.slice(deps.messages.length);
-        for (const msg of newMsgs) deps.conversation.append(msg as ModelMessage, null);
+        // `spliced` is response.messages — only this call's messages in ai@6 —
+        // so all of it is new; slicing by the history length dropped the call.
+        for (const msg of spliced) deps.conversation.append(msg as ModelMessage, null);
         return { kind: "restart" }; // re-enter the loop with the spliced history
       }
     }
   }
 
   // ─── SAMR Phase 1 → Phase 2 transition ─────────────────────────
-  // Phase 1 (premium model) produced tool calls but the SDK stopped
-  // before executing them (stopWhen: stepCountIs(1)). Append the
-  // assistant message to deps.messages and restart the loop with
-  // the fast execution model. Phase 2's streamText call will see
-  // the pending tool calls and execute them automatically.
+  // Phase 1 (premium model) produced tool calls in its one step
+  // (stopWhen: stepCountIs(1)); the SDK ran them inside that step, so
+  // response.messages holds the assistant tool-calls AND their results.
+  // Graft both and restart the loop with the fast execution model —
+  // streamText does not execute a dangling tool-call from its input, it
+  // throws AI_MissingToolResultsError.
   //
   // EXCEPT when Phase 1 emitted a response tool: a `respond_*` call IS
   // the terminal structured answer (identity execute), not work to hand
-  // to Phase 2. Transitioning here would (a) skip the structured_response
-  // yield below — the answer never reaches the TUI — and (b) append a
-  // dangling assistant tool-call WITHOUT its tool-result (only assistant
-  // msgs are pushed), corrupting Phase 2's history. Fall through instead
+  // to Phase 2. Transitioning here would skip the structured_response
+  // yield below — the answer never reaches the TUI. Fall through instead
   // so the buffered answer is yielded + persisted on this turn.
   if (
     turn.stepRouterPhase === "phase1" &&
@@ -161,13 +161,8 @@ export async function* runPostDrainTransitions(
   ) {
     try {
       const phase1Response = await result.response;
-      // Append only new messages (assistant message with tool calls)
-      const newMsgs = phase1Response.messages.slice(deps.messages.length);
-      for (const msg of newMsgs) {
-        if (msg.role === "assistant") {
-          deps.conversation.append(msg, null);
-        }
-      }
+      // response.messages holds only this call's messages (ai@6): all of them are new.
+      for (const msg of phase1Response.messages) deps.conversation.append(msg, null);
     } catch {
       // If response extraction fails, fall through to normal completion
     }

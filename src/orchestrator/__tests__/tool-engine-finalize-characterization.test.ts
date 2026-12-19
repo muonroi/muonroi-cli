@@ -363,7 +363,7 @@ describe("runPostDrainTransitions characterization", () => {
     `);
   });
 
-  it("runs the council with no synthesis and a splice miss, grafting past deps.messages.length", async () => {
+  it("runs the council with no synthesis and a splice miss, grafting every response message", async () => {
     requestCouncilConvene("fixture reason", "cv1");
     h.spliceMiss = true;
     h.synthesis = "";
@@ -387,6 +387,7 @@ describe("runPostDrainTransitions characterization", () => {
           "council:{"externalTopic":true,"reason":"fixture reason"}",
           "logger.warn:convene: council returned no synthesis:{"reason":"fixture reason"}",
           "logger.warn:convene: tool_result splice found no matching toolCallId:{"toolCallId":"cv1"}",
+          "append(null):{"role":"assistant","content":[{"type":"tool-call","toolCallId":"cv1","toolName":"convene_council","input":{}}]}",
           "append(null):{"role":"tool","content":[{"type":"tool-result","toolCallId":"cv1","toolName":"convene_council","output":{"type":"text","value":"tool output"}}]}",
         ],
       }
@@ -424,7 +425,7 @@ describe("runPostDrainTransitions characterization", () => {
     `);
   });
 
-  it("hands SAMR phase-1 tool calls to phase 2, grafting only assistant messages", async () => {
+  it("hands SAMR phase-1 tool calls to phase 2, grafting the calls with their results", async () => {
     const f = fixture({
       turn: { stepRouterPhase: "phase1" },
       attempt: { phase1HadToolCalls: true },
@@ -440,6 +441,7 @@ describe("runPostDrainTransitions characterization", () => {
         "phase": "phase2",
         "trace": [
           "append(null):{"role":"assistant","content":[{"type":"tool-call","toolCallId":"s1","toolName":"read_file","input":{}}]}",
+          "append(null):{"role":"tool","content":[{"type":"tool-result","toolCallId":"s1","toolName":"read_file","output":{"type":"text","value":"tool output"}}]}",
         ],
       }
     `);
