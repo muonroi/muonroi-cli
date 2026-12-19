@@ -100,7 +100,6 @@ import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, injectOwnerMessages, waitForWorkerReply } from "./delegation-mailbox.js";
 import { loadDelegation, readReviewArtifact, saveDelegationToolResult } from "./delegations.js";
 import { isInteractivePaused } from "./interactive-pause.js";
-import { createNoProgressStopWhen } from "./no-progress-guard.js";
 import { filterExecutionTools, filterReviewTools, workerMcpGrantError } from "./orchestration-policy.js";
 import {
   applyModelConstraints,
@@ -114,7 +113,6 @@ import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { classifyStreamError } from "./retry-classifier.js";
-import { incSessionStep, resolveCeiling } from "./scope-ceiling.js";
 import {
   buildScopeReminder,
   type ComplexitySize,
@@ -151,6 +149,7 @@ import { createWorkerCallState, type WorkerCallEnv } from "./worker-call-state.j
 import { createWorkerContextFit } from "./worker-context-fit.js";
 import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
+import { createWorkerStopWhen } from "./worker-stop-when.js";
 import {
   LENGTH_CONTINUATION_PROMPT,
   MAX_LENGTH_CONTINUATIONS,
@@ -1100,35 +1099,7 @@ export class StreamRunner {
     };
     const { checkChildContext, makePersistSubArtifact, fitToGateCeiling } = await createWorkerContextFit(env);
     checkChildContext(projectTaskContext(subMessagesForCall, taskContext));
-    // Phase 4 Plan 04 (4B) — mirror top-level scope-ceiling integration.
-    // Sub-agent ceiling resolves against ("general", "medium") because the
-    // sub-agent has no PIL ctx of its own; the caller already bounded the
-    // work via maxSteps. We compose alongside that hard step cap so a
-    // wandering sub-agent loop trips whichever fires first (logical OR).
-    // Explore sub-agents are READ-ONLY research — a codebase investigation
-    // legitimately needs more grep/read steps than the tight general/medium=10
-    // cell allows. Cutting it early (esp. for reasoning models that front-load
-    // Sub-agent ceiling is no longer a hard halt. Per user request:
-    // "cũng áp dụng với sub agent nhé không nên hardcode maxtool mà nếu có
-    // vấn đề gì sẽ có main agent (khi spawn) kiểm soát đừng hard"
-    const _subCeiling = isExplore ? resolveCeiling("analyze", "large") : resolveCeiling("general", "medium");
-    const _subCounterKey = `subagent:${subCallId}`;
-    // `maxSteps` is Infinity only inside an `/ideal` run (see setup). A loop with no
-    // step count must still end when it is going nowhere: stop after consecutive
-    // steps that only repeat calls it already made with the same result.
-    const _subNoProgress = Number.isFinite(maxSteps) ? null : createNoProgressStopWhen();
-    const _subStopWhen = (async (state: { steps: ReadonlyArray<unknown> }) => {
-      incSessionStep(_subCounterKey); // Keep telemetry counter ticking
-      if (state.steps.length >= maxSteps) return true;
-      if (_subNoProgress?.(state)) {
-        console.error(
-          `[stream-runner] sub-agent stopped: consecutive steps only repeated earlier calls with identical results ` +
-            `(no progress) after ${state.steps.length} steps model=${childRuntime.modelId}`,
-        );
-        return true;
-      }
-      return false;
-    }) as unknown as Parameters<typeof streamText>[0]["stopWhen"];
+    const { _subCeiling, _subCounterKey, _subStopWhen } = createWorkerStopWhen(env);
 
     // Silent-hang guard — mirror the top-level loop (message-processor.ts).
     // A sub-agent provider connection can accept the request but never send a
