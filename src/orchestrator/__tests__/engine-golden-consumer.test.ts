@@ -135,7 +135,7 @@ describe("executeToolEngine golden — consumer and post-drain paths", () => {
     }
   }, 60_000);
 
-  it("passes a real registry bash block through as a plain result", async () => {
+  it("reports a real registry bash block as a failed result (safety fix d0667b66)", async () => {
     const run = await runGolden({
       streams: [bash("b0", "mkfs /dev/null-fixture"), textOnlyStream("REAL_BLOCK_DONE")],
       agentOptions: { executionRole: "worker" },
@@ -151,7 +151,7 @@ describe("executeToolEngine golden — consumer and post-drain paths", () => {
         ],
         "transcript": [
           "tool_calls:bash",
-          "tool_result:bash:ok",
+          "tool_result:bash:fail",
           "content:"REAL_BLOCK_DONE"",
           "done",
         ],
