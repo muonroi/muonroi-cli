@@ -78,11 +78,69 @@ and the council runner mocked) and pins chunks, outcomes and side effects with i
 
 ## Tasks
 
-- [ ] 1 docs: this plan.
-- [ ] 2 test: finalize characterization (tool-engine-finalize-characterization.test.ts).
-- [ ] 3 move `runPostDrainTransitions` -> tool-engine-post-drain.ts.
-- [ ] 4 extract F6 synthesis -> `synthesizeFinalAnswer` in tool-engine-final-answer.ts.
-- [ ] 5 extract grounding + host checks -> `runFinalAnswerChecks` in tool-engine-answer-checks.ts.
-- [ ] 6 move `runAttemptEpilogue` -> tool-engine-epilogue.ts.
-- [ ] 7 extract the four re-entry decisions -> tool-engine-reentry.ts.
-- [ ] 8 docs: final sizes, baselines, totals, findings.
+- [x] 1 docs: this plan.
+- [x] 2 test: finalize characterization (tool-engine-finalize-characterization.test.ts).
+- [x] 3 move `runPostDrainTransitions` -> tool-engine-post-drain.ts.
+- [x] 4 extract F6 synthesis -> `synthesizeFinalAnswer` in tool-engine-final-answer.ts.
+- [x] 5 extract grounding + host checks -> `runFinalAnswerChecks` in tool-engine-answer-checks.ts.
+- [x] 6 move `runAttemptEpilogue` -> tool-engine-epilogue.ts.
+- [x] 7 extract the four re-entry decisions -> tool-engine-reentry.ts.
+- [x] 8 docs: final sizes, baselines, totals, findings.
+
+## Status (2026-12-19: all tasks done)
+
+Commits on `refactor/tool-engine-finalize` (base develop e3755b00). Moved / non-moved = +/- lines that
+`git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change` colours as moved vs
+plain; every non-moved line is a header, import, wrapper (signature / destructuring / trailing
+return), call site, the silent-catch baseline, or a biome re-wrap of a shortened destructuring.
+
+| Commit | Task | Moved | Non-moved |
+|---|---|---|---|
+| 1a9ca378 | 1 plan | - | - |
+| 600d8de2 | 2 characterization (28 tests) | - | - |
+| 941e8b4c | 3 post-drain | 486 | 37 |
+| 0076c2fc | test: mask elapsedMs / durationMs / stacks (timing flake in task 2) | - | - |
+| 25327aa6 | 4 final-answer | 376 | 43 |
+| 025f3ad7 | 5 answer-checks | 332 | 46 |
+| 4075d207 | 6 epilogue (+ finalize header) | 970 | 40 |
+| e2314f9d | 7 reentry | 366 | 85 |
+
+Engine goldens unchanged and green at every commit; the characterization test changed only its
+import lines (and the timing masks in 0076c2fc).
+
+Sizes: tool-engine-finalize.ts 1246 -> 160. New: -post-drain 259, -final-answer 224,
+-answer-checks 194, -reentry 246, -epilogue 321 (1404 total; +158 = headers, imports, wrappers).
+
+Baselines: silent-catch total 496 -> 495 (src/index.ts 18 -> 17 was already removed upstream; the
+finalize split itself moves 10 handlers: post-drain 1, answer-checks 1, epilogue 2, reentry 6).
+`lint:reachability --rev HEAD` clean at every commit. biome lint clean on the six modules,
+tool-engine-attempt.ts and the characterization test (format diagnostics are the repo-wide CRLF
+config, same as untouched files).
+
+Verification at e2314f9d: tsc 0; `bunx vitest run` (MUONROI_TEST_WORKERS=2, 17m55s) 1260 files
+passed, 7 skipped / 12199 tests passed, 1 expected fail, 19 skipped, 2 todo; `bun run test:bun`
+15 pass / 0 fail; `bun run test:harness` (MUONROI_HARNESS_WORKERS=1, 11m50s) 100 files passed,
+3 skipped / 349 tests passed, 16 skipped, 3 todo.
+
+Findings pinned by the characterization (not fixed here):
+- Count-based history graft. post-drain grafts `spliced.slice(deps.messages.length)` (convene
+  and loop guard) and `phase1Response.messages.slice(deps.messages.length)` (SAMR), but AI SDK
+  6.0.169 documents `response.messages` as only "the response messages that were generated
+  during the call" (node_modules/ai/dist/index.d.ts:2512). The graft keeps messages only when the
+  call generated more messages than the history already holds. Evidence: the convene test with a
+  1-message history grafts the tool-result without its assistant tool-call; at e3755b00 the
+  graft loop bodies (finalize:172 guard, :241 SAMR) never ran in the goldens that took both paths.
+- A convene whose `result.response` rejects stays pending (`hasPendingCouncilConvene()` true
+  afterwards), so a later drain can consume it, against the "never let the flag leak across
+  turns" comment beside it.
+- An aborted turn with a buffered structured answer persists it twice: the surfacing block and
+  the abort block both call appendCompletedTurn.
+- The grounding footnote is streamed and added to assistantText but not appended to the
+  persisted messages, unlike the host footers; the turn-end re-render from persisted messages
+  drops it.
+- Route feedback, reportRouteOutcome, the PIL output mode and the agent_response log run before
+  the output-limit and text-tool re-entries, so every re-entered attempt reports again (the
+  output-limit test records routeFeedback, then the restart).
+- The 10 silent handlers that moved (best-effort toasts, `closeMcp().catch(() => {})`, the JSON
+  fallback parse, the agent_response fail-open, the grounding catch, the SAMR read) still log
+  nothing; left as-is because the moves are verbatim.
