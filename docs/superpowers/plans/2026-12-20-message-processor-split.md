@@ -113,7 +113,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 7. turn-boundary.ts.
 - [x] 8. pre-stream-hooks.ts.
 - [x] 9. turn-pil-context.ts.
-- [ ] 10. turn-model-routing.ts. Harness subset.
+- [x] 10. turn-model-routing.ts. Harness subset.
 - [ ] 11. turn-provider.ts.
 - [ ] 12. turn-user-message.ts.
 - [ ] 13. turn-vision-proxy.ts.
