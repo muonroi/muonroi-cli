@@ -261,3 +261,20 @@ describe("F3 N1 — degraded council: no paid redraft offered", () => {
     expect(card.context).toContain("DEGRADED: panel_select");
   });
 });
+
+describe("degraded card without concerns (characterization before the council split)", () => {
+  it("omits the Why block when there are no concerns but keeps the rerun guidance", () => {
+    const card = buildPostPlanCard({
+      planPath: ".planning/PLAN.md",
+      phases: [],
+      verdict: "block",
+      concerns: [],
+      degraded: { phases: ["panel_select", "synthesis"] },
+    });
+    expect(card.context).toBe(
+      "Plan: .planning/PLAN.md\nVerdict: degraded — rerun required (DEGRADED: panel_select, synthesis)" +
+        "\n\nRevise and execute are unavailable: this run's leader control steps fell back to defaults, so no redraft of this plan can be admitted. Rerun /council once the leader provider is healthy.",
+    );
+    expect(card.context).not.toContain("Why:");
+  });
+});
