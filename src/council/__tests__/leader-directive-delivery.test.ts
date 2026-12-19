@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildLeaderDirective } from "../debate.js";
 import { buildFollowupPrompt } from "../prompts.js";
 import type { ClarifiedSpec } from "../types.js";
+import { readDebateSource } from "./debate-source.js";
 
 /**
  * The leader graded every round with a real model call (`evaluateDebate`, using
@@ -78,7 +77,7 @@ describe("the leader's directive actually reaches the speakers", () => {
   it("is wired at the debate call site, not just available in the builder", () => {
     // The defect was never in the builder — it was that the call site passed
     // only `steerBlock`. A builder-only test would have stayed green through it.
-    const src = readFileSync(resolve("src/council/debate.ts"), "utf8");
+    const src = readDebateSource();
     const wired = src.split(/\r?\n/).filter((l) => l.includes("leaderDirective: leaderDirectiveBlock"));
     // Both speakers of the pair (a and b) must receive it.
     expect(wired.length).toBe(2);

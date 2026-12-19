@@ -16,6 +16,7 @@ import { readFileSync as readSrc } from "node:fs";
 import { setLogHostContext } from "../../utils/log-context.js";
 import { readReportEvents } from "../../utils/logger.js";
 import { logCouncilInteraction } from "../interaction-sink.js";
+import { DEBATE_SOURCE_FILES } from "./debate-source.js";
 
 let home: string;
 beforeEach(() => {
@@ -71,7 +72,7 @@ describe("F7 — logCouncilInteraction", () => {
   });
 
   it("no council production file still logs under a fabricated 'unknown' session id", () => {
-    const files = ["index.ts", "llm.ts", "debate.ts", "plan-execution.ts", "plan-phase.ts"].map(
+    const files = ["index.ts", "llm.ts", ...DEBATE_SOURCE_FILES, "plan-execution.ts", "plan-phase.ts"].map(
       (f) => [f, readSrc(join(__dirname, "..", f), "utf8")] as const,
     );
     for (const [f, text] of files) {

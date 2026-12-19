@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildLeaderEvidenceBundle, buildPriorVerdicts } from "../debate.js";
 import { buildLeaderEvaluationPrompt, type LeaderPriorVerdict } from "../prompts.js";
 import type { ClarifiedSpec } from "../types.js";
+import { readDebateSource } from "./debate-source.js";
 
 /**
  * The leader grades every round with a real model call and its verdict drives the
@@ -144,7 +143,7 @@ describe("the call site, not just the builders", () => {
   // The trap this file exists to avoid: a prompt-BUILDER test passes even when
   // debate.ts never hands the new data over. That is exactly how the leader's
   // directive stayed undelivered for so long.
-  const src = readFileSync(resolve("src/council/debate.ts"), "utf8");
+  const src = readDebateSource();
   const lines = src.split(/\r?\n/);
 
   it("passes priorVerdicts at BOTH evaluateDebate call sites (primary + fallback)", () => {
