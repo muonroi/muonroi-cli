@@ -23,7 +23,20 @@ import { Agent } from "../orchestrator.js";
  * is exactly that: first call hangs forever, later calls answer.
  */
 
-const IDLE_MS = "300";
+/**
+ * Turn idle budget. The hung call is what the watchdog must kill; everything before it must
+ * survive. The first-token pinger ticks once when the hung request is issued and next at 15 s,
+ * so the hang is killed after at most two windows.
+ *
+ * IDLE_MS must exceed the turn's longest UNPINGED stretch: the last `preStreamPhase` ping →
+ * tool-engine setup → compaction's ping (compaction.ts:112). Measured per turn (instrumented):
+ * idle box p50 54 / max 140 ms (20 turns); beside `vitest run src/orchestrator` at 2 workers
+ * max 155 ms (40 turns); plus 4 busy processes max 162 ms (40 turns) — always the file's
+ * cold first turn. At the old 300 ms a full window fit in that stretch on windows-latest
+ * (CI run 50506870956): the second message's turn and the tool-first turn were killed before
+ * answering / before draining steers. 1500 ms is 9× the loaded max and 5× what CI exceeded.
+ */
+const IDLE_MS = "1500";
 
 async function withAgent(
   run: (agent: Agent, calls: { n: number }) => Promise<void>,
