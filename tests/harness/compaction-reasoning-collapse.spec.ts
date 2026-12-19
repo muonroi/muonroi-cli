@@ -32,6 +32,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { diagnosticPath, listDiagnosticDays, readReportEvents } from "../../src/utils/logger.js";
 import { type CostLeakHarness, exitTuiAndWaitForDump, spawnCostLeakHarness } from "./cost-leak-tui-helpers.js";
+import { waitUntil } from "./helpers.js";
 import { type InspectedCall, isMainAgentCall, loadDumpedRecordings } from "./recording.js";
 
 const SUMMARIZER_SIGNATURE = "You are a context summarization assistant";
@@ -244,7 +245,12 @@ describe("compaction survives a reasoning summarizer that returns no text", () =
     h.driver.type(TURN3);
     h.driver.press("Enter");
     await waitFor(h, (c) => c.some((x) => isMainAgentCall(x) && x.userText.includes(TURN3)), 60_000);
-    await h.driver.wait_for({ idle: true, timeoutMs: 30_000 });
+    // Wait for the answer itself, not `idle`: idle is edge-triggered and can resolve on
+    // the edge from before TURN3 was submitted, leaving the screen without TURN3_DONE.
+    await waitUntil(() => h.driver.render_text().includes("TURN3_DONE"), {
+      timeoutMs: 30_000,
+      label: "TURN3_DONE on screen",
+    });
     const screen = h.driver.render_text();
     await exitTuiAndWaitForDump(h, 30_000);
 

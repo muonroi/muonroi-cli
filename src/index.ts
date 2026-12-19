@@ -1274,11 +1274,31 @@ program
           // (observed empirically — exit event reaches the parent, but the
           // exit-handler callbacks in the child never run). Patching
           // doStream guarantees the dump exists after at least one call.
-          const writeDumpAlways = (): void => {
+          //
+          // A failed write must be retried, not dropped. On Windows the rename
+          // inside dumpRecordings fails EPERM whenever the parent spec has the
+          // dump open for its poll (measured: 309 of 889 renames of a 5 MB file
+          // under a 20 ms reader). Dropping it left the dump one call behind
+          // until the NEXT model call, so a spec waiting on the LAST call of a
+          // phase timed out (compaction-reasoning-collapse.spec, 2026-12-19).
+          // The retry re-dumps the then-current recordings, so it can only
+          // bring the file forward.
+          let dumpRetry: ReturnType<typeof setTimeout> | null = null;
+          const writeDumpAlways = (attempt = 0): void => {
             try {
               dumpRecordings(dumpPath, modelHandle.model);
-            } catch {
-              // ignore — best-effort
+            } catch (err) {
+              process.stderr.write(
+                `[muonroi-cli] mock dump write failed (attempt ${attempt + 1}, ${dumpPath}): ${String(err)}\n`,
+              );
+              if (dumpRetry || attempt >= 40) return;
+              dumpRetry = setTimeout(
+                () => {
+                  dumpRetry = null;
+                  writeDumpAlways(attempt + 1);
+                },
+                Math.min(50 * 2 ** attempt, 500),
+              );
             }
           };
           const origDoStream = modelHandle.model.doStream.bind(modelHandle.model);
