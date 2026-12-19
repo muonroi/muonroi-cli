@@ -58,7 +58,6 @@ import type { HaltChunk, ProductStatusCardData, RecoveryOption } from "../produc
 import { getProviderCapabilities } from "../providers/capabilities.js";
 import { saveProviderCredentials, workspaceIdError } from "../providers/credential-setup.js";
 import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
-import { pageWorkerApprovalPreview } from "./modals/wallet-picker-modal.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
 import { buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
@@ -91,7 +90,6 @@ import type {
 } from "../types/index";
 import { MODES } from "../types/index";
 import { processAtMentions } from "../utils/at-mentions.js";
-import { readClipboardImage } from "../utils/clipboard-image";
 import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
 import {
@@ -133,47 +131,13 @@ import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/upda
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows } from "./agents-modal";
-import { handleApprovalKey } from "./app-logic/keys/approval.js";
-import { handleAskcardKey, handleCouncilPreflightKey } from "./app-logic/keys/askcard.js";
-import { handleBtwKey } from "./app-logic/keys/btw.js";
-import {
-  handleCouncilNavKey,
-  handleCouncilViewKey,
-  handleExperienceNoiseKey,
-  handleRailToggleKey,
-  handleScrollLockKey,
-} from "./app-logic/keys/global-combos.js";
-import { handleHaltCardKey } from "./app-logic/keys/halt-card.js";
-import { handleInitNewFormKey } from "./app-logic/keys/init-new.js";
-import {
-  handleApiKeyModalKey,
-  handleConnectModalKey,
-  handleJobsModalKey,
-  handleMcpEditorKey,
-  handleMcpModalKey,
-  handleScheduleModalKey,
-  handleSubagentEditorKey,
-  handleSubagentsModalKey,
-  handleUpdateModalKey,
-} from "./app-logic/keys/modals.js";
-import { PASS } from "./app-logic/keys/pass.js";
-import { handlePlanQuestionsKey } from "./app-logic/keys/plan-questions.js";
-import {
-  handleModelPickerKey,
-  handleSandboxPickerKey,
-  handleSessionPickerKey,
-  handleWalletPickerKey,
-} from "./app-logic/keys/pickers.js";
-import { handleEeConnectCardKey, handleLspSetupCardKey, handleNeedsKeyCardKey } from "./app-logic/keys/setup-cards.js";
-import { handleSlashMenuKey } from "./app-logic/keys/slash-menu.js";
-import { handlePointToExistingKey } from "./app-logic/keys/point-to-existing.js";
+import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
 import { upsertPhase } from "./components/council-phase-timeline.js";
 import { type CouncilCardState, initialCardState } from "./components/council-question-card.js";
 import { reapStatuses, upsertStatus } from "./components/council-status-list.js";
 import type { InitNewFormState } from "./components/init-new-form-card.js";
-import { findLastCollapsibleIndex } from "./components/message-view.js";
 import { type AgentActivity, collectAgentActivities, orderForJobsView } from "./utils/agent-activities.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
 import { reconcileTranscript } from "./utils/local-entries.js";
@@ -193,7 +157,6 @@ import {
   collectOpenModalSurfaces,
   createModalOpenOrder,
   type ModalSurfaceId,
-  modalOwnsKeyboard,
   reconcileModalOpenOrder,
   resolveModalKeyboardOwner,
 } from "./modal-focus.js";
@@ -6485,7 +6448,7 @@ export function useAppLogic(props: AppLogicProps) {
     (key: KeyEvent) => {
       // Bindings the extracted key handlers (app-logic/keys/*) read. Built inside the memoized callback so
       // they are exactly the closures this render captured — the deps array below still decides staleness.
-      const ctx = {
+      const ctx: KeyCtx = {
         activateEeConnectAction,
         activateNeedsKeyAction,
         activeHaltCard,
@@ -6510,12 +6473,14 @@ export function useAppLogic(props: AppLogicProps) {
         configuredProviders,
         confirmLspSetupSelection,
         connectModalIndex,
+        copyTuiSelectionToHost,
         councilCardStateRef,
         councilMessagesRef,
         councilRoundsRef,
         councilStatusesRef,
         councilSteerModeRef,
         cycleMcpEditorTransport,
+        cycleMode,
         deleteSavedMcp,
         dismissBtw,
         dismissEeConnectCard,
@@ -6529,11 +6494,18 @@ export function useAppLogic(props: AppLogicProps) {
         filteredSlashItems,
         haltSelectedIndexRef,
         handleCommand,
+        handleExit,
         handlePlanSelect,
         handleSlashMenuSelect,
+        historyDraftRef,
+        historyIndexRef,
+        initNewFormRef,
+        inputHistoryRef,
         inputRef,
         interruptActiveRun,
         isPinnedExactly,
+        isProcessing,
+        isProcessingRef,
         isSinglePlan,
         jobRows,
         jobsModalIndex,
@@ -6546,6 +6518,8 @@ export function useAppLogic(props: AppLogicProps) {
         mcpEditorFields,
         mcpModalIndex,
         mcpRows,
+        messages,
+        modalOpenOrderRef,
         model,
         needsKeyModeRef,
         needsKeyQueueRef,
@@ -6556,8 +6530,11 @@ export function useAppLogic(props: AppLogicProps) {
         openMcpEditor,
         openSubagentEditor,
         originalIdealPromptRef,
+        pasteBlocksRef,
+        pasteCounterRef,
         pendingCouncilPreflight,
         pendingCouncilQuestionRef,
+        pendingPaymentApprovalRef,
         planQuestions,
         planTabCount,
         pointToExistingForm,
@@ -6567,9 +6544,11 @@ export function useAppLogic(props: AppLogicProps) {
         providerChipIndexRef,
         providersWithKey,
         pushToast,
+        queuedMessagesRef,
         refreshBackgroundSnapshot,
         removeEditingSubagent,
         removeSchedule,
+        replacePasteBlocks,
         runScaffoldAttempt,
         runUpdateFromUi,
         safetyOverrideResolversRef,
@@ -6605,6 +6584,7 @@ export function useAppLogic(props: AppLogicProps) {
         setEeConnectError,
         setEeConnectIndex,
         setEeConnectMode,
+        setExpandedMessages,
         setHaltSelectedIndex,
         setInitNewForm,
         setJobsExpandedId,
@@ -6628,6 +6608,7 @@ export function useAppLogic(props: AppLogicProps) {
         setPqs,
         setPreflightCardStateSync,
         setProviderChipIndex,
+        setQueuedMessages,
         setRailVisible,
         setSandboxSettingsEditBuffer,
         setSandboxSettingsEditing,
@@ -6647,12 +6628,16 @@ export function useAppLogic(props: AppLogicProps) {
         setShowScheduleModal,
         setShowSessionPicker,
         setShowSlashMenuSync,
+        setShowTelegramPairModal,
+        setShowTelegramTokenModal,
         setShowUpdateModal,
         setShowWalletPicker,
         setSlashMenuIndex,
         setSlashSearchQuery,
         setStanceCell,
         setStanceMatrixOpen,
+        setTelegramPairError,
+        setTelegramTokenError,
         settleToolApproval,
         setWalletFocusIndex,
         setWalletSettings,
@@ -6670,6 +6655,8 @@ export function useAppLogic(props: AppLogicProps) {
         showScheduleModalRef,
         showSessionPicker,
         showSlashMenuRef,
+        showTelegramPairModalRef,
+        showTelegramTokenModalRef,
         showUpdateModalRef,
         showWalletPicker,
         slashMenuIndex,
@@ -6686,326 +6673,20 @@ export function useAppLogic(props: AppLogicProps) {
         submitPlanAnswers,
         submitProviderKey,
         submitSubagentEditor,
+        submitTelegramPair,
+        submitTelegramToken,
         toggleProviderEnabled,
         toggleSavedMcp,
         toggleTurnExpanded,
         toolLoopCapResolversRef,
+        typeaheadRef,
         walletDisplayInfo,
         walletFocusIndexRef,
         walletSettings,
         workerApprovalDecisionsRef,
+        workerApprovalScrollRef,
       };
-      // The approval card is read from its live ref, never the closure: an
-      // approve/deny must follow the row the user is on (see live-state.ts).
-      const approvalCardNow = pendingPaymentApprovalRef.current;
-      // Same for the init-new form: its pickers' Enter reads the live step/index.
-      const initNewFormNow = initNewFormRef.current;
-      if (handleExperienceNoiseKey(key, ctx) !== PASS) return;
-
-      if (handleCouncilViewKey(key, ctx) !== PASS) return;
-
-      if (handleRailToggleKey(key, ctx) !== PASS) return;
-
-      if (handleCouncilNavKey(key, ctx) !== PASS) return;
-
-      if (handleScrollLockKey(key, ctx, approvalCardNow) !== PASS) return;
-
-      // --- Modal keyboard ownership (see src/ui/modal-focus.ts) -----------
-      // Resolved synchronously here, not read off `modalKeyboardOwner`: a
-      // harness key burst can land before React commits the render that
-      // recomputed the memo, and the askcard branch below already reads
-      // `pendingCouncilQuestionRef` for exactly that reason. Reconcile is
-      // idempotent, so running it from both places is safe. The two can differ
-      // for at most one render (ref nulled, state not yet committed); routing
-      // always follows THIS resolution, and the published `focus` catches up on
-      // the commit that removes the card anyway.
-      // Flags mirror, expression for expression, the branch conditions below:
-      // a ref where the branch reads a ref, state where it reads state. Without
-      // that parity the guard and the branch it guards could disagree.
-      const openModalSurfacesNow = collectOpenModalSurfaces({
-        // `showPlanPanel` is exactly what the branch at the bottom tests; using
-        // the same identifier (not a re-derivation from `activePlan`) keeps the
-        // guard and the branch condition literally the same expression.
-        planQuestions: showPlanPanel,
-        paymentApproval: approvalCardNow !== null,
-        haltCard: activeHaltCard !== null,
-        initNewForm: initNewFormNow !== null,
-        pointToExistingForm: pointToExistingForm !== null,
-        askcard: pendingCouncilQuestionRef.current !== null,
-        preflight: pendingCouncilPreflight !== null,
-        apiKeyModal: showApiKeyModalRef.current,
-        updateModal: showUpdateModalRef.current,
-        mcpNeedsKeyCard: needsKeyQueueRef.current.length > 0,
-        eeConnectCard: eeConnectVisibleRef.current && needsKeyQueueRef.current.length === 0,
-        lspSetupCard:
-          lspSetupVisibleRef.current && needsKeyQueueRef.current.length === 0 && !eeConnectVisibleRef.current,
-        mcpModal: showMcpModalRef.current && !showMcpEditorRef.current,
-        mcpEditor: showMcpEditorRef.current,
-        scheduleModal: showScheduleModalRef.current,
-        jobsModal: showJobsModalRef.current,
-        subagentsModal: showAgentsModalRef.current && !showAgentsEditorRef.current,
-        subagentEditor: showAgentsEditorRef.current,
-        modelPicker: showModelPicker,
-        sessionPicker: showSessionPicker,
-        walletPicker: showWalletPicker,
-        sandboxPicker: showSandboxPicker,
-        connectModal: showConnectModalRef.current,
-        telegramTokenModal: showTelegramTokenModalRef.current,
-        telegramPairModal: showTelegramPairModalRef.current,
-      });
-      reconcileModalOpenOrder(modalOpenOrderRef.current, openModalSurfacesNow);
-      const modalOwnerNow = resolveModalKeyboardOwner(modalOpenOrderRef.current, openModalSurfacesNow);
-      if (
-        approvalCardNow?.workerApproval &&
-        modalOwnsKeyboard(modalOwnerNow, "payment-approval") &&
-        !key.ctrl &&
-        !key.meta &&
-        pageWorkerApprovalPreview(key, workerApprovalScrollRef.current)
-      )
-        return;
-      if (modalOwnerNow && isEscapeKey(key)) {
-        key.preventDefault();
-        key.stopPropagation();
-      }
-
-      if (handlePointToExistingKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleInitNewFormKey(key, ctx, initNewFormNow, modalOwnerNow) !== PASS) return;
-      if (handleHaltCardKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleBtwKey(key, ctx) !== PASS) return;
-      if (handleAskcardKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handlePlanQuestionsKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleUpdateModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleMcpEditorKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleSubagentEditorKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleMcpModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleScheduleModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleJobsModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleSubagentsModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleNeedsKeyCardKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleEeConnectCardKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleLspSetupCardKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (showTelegramTokenModalRef.current && modalOwnsKeyboard(modalOwnerNow, "telegram-token-modal")) {
-        if (isEscapeKey(key)) {
-          setShowTelegramTokenModal(false);
-          setTelegramTokenError(null);
-          return;
-        }
-        if (key.name === "return") {
-          submitTelegramToken();
-        }
-        return;
-      }
-      if (showTelegramPairModalRef.current && modalOwnsKeyboard(modalOwnerNow, "telegram-pair-modal")) {
-        if (isEscapeKey(key)) {
-          setShowTelegramPairModal(false);
-          setTelegramPairError(null);
-          return;
-        }
-        if (key.name === "return") {
-          void submitTelegramPair();
-        }
-        return;
-      }
-      if (handleConnectModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleApiKeyModalKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleSlashMenuKey(key, ctx) !== PASS) return;
-      if (handleSessionPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleModelPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleApprovalKey(key, ctx, modalOwnerNow, approvalCardNow) !== PASS) return;
-      if (handleCouncilPreflightKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleWalletPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
-      if (handleSandboxPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
-
-      if (isEscapeKey(key) && interruptActiveRun(key)) {
-        return;
-      }
-
-      // ↑ arrow while processing with queue → pop last queued message into input for editing
-      if (key.name === "up" && isProcessingRef.current && queuedMessagesRef.current.length > 0) {
-        const popped = queuedMessagesRef.current.pop()!;
-        setQueuedMessages(queuedMessagesRef.current.map((msg) => msg.displayText));
-        inputRef.current?.clear();
-        inputRef.current?.insertText(popped.displayText);
-        key.preventDefault();
-        key.stopPropagation();
-        return;
-      }
-
-      // No forced modal on keystroke when unauthenticated — the user can type
-      // freely; the provider picker opens on send instead (see handleSubmit).
-      if (key.sequence === "/" && !isProcessing) {
-        const text = inputRef.current?.plainText || "";
-        if (!text.trim()) {
-          setShowSlashMenuSync(true);
-          setSlashMenuIndex(0);
-          setSlashSearchQuery("");
-          // Mirror the leading "/" into the input field so the cursor stays
-          // visible to the user. Without this, the textarea is unfocused and
-          // the menu's filter keystrokes happen "invisibly".
-          inputRef.current?.clear();
-          inputRef.current?.insertText("/");
-          key.preventDefault?.();
-          return;
-        }
-      }
-
-      if (key.name === "e" && key.ctrl) {
-        // Toggle the NEWEST entry that actually renders a "ctrl+e" affordance —
-        // long user text, collapsed model narration, chain-of-thought, or a done
-        // tool group. Targeting only the last *user* message meant the key did
-        // nothing for every other affordance that advertises it.
-        const idx = findLastCollapsibleIndex(messages);
-        if (idx >= 0) {
-          setExpandedMessages((prev) => {
-            const next = new Set(prev);
-            if (next.has(idx)) next.delete(idx);
-            else next.add(idx);
-            return next;
-          });
-        }
-        return;
-      }
-      if (key.name === "c" && key.ctrl && key.shift) {
-        if (copyTuiSelectionToHost()) {
-          key.preventDefault();
-          key.stopPropagation();
-        }
-        return;
-      }
-      if (key.name === "y" && key.ctrl && copyTuiSelectionToHost()) {
-        key.preventDefault();
-        key.stopPropagation();
-        return;
-      }
-      // ⌘C: Kitty / iTerm report Command as `super`; some setups use `meta` instead.
-      if (key.name === "c" && !key.ctrl && (key.meta || key.super)) {
-        if (copyTuiSelectionToHost()) {
-          key.preventDefault();
-          key.stopPropagation();
-          return;
-        }
-      }
-      // Alt+V: paste image from clipboard (like Claude Code / Codex / Gemini CLI)
-      if (key.name === "v" && (key.meta || key.option)) {
-        const clip = readClipboardImage();
-        if (clip) {
-          const id = ++pasteCounterRef.current;
-          const block = {
-            id,
-            content: `__clipboard_image_${id}__`,
-            lines: 1,
-            isImage: true,
-            clipboardBase64: clip.base64,
-            clipboardMediaType: clip.mediaType,
-          } satisfies PasteBlock;
-          replacePasteBlocks([...pasteBlocksRef.current, block]);
-          inputRef.current?.insertText(getPasteBlockToken(block));
-        }
-        key.preventDefault();
-        key.stopPropagation();
-        return;
-      }
-      if (key.name === "c" && key.ctrl) {
-        if (copyTuiSelectionToHost()) {
-          key.preventDefault();
-          key.stopPropagation();
-          return;
-        }
-        const text = inputRef.current?.plainText || "";
-        if (text.trim()) {
-          inputRef.current?.clear();
-          replacePasteBlocks([]);
-        } else {
-          handleExit();
-        }
-        return;
-      }
-      if (typeaheadRef.current.visible) {
-        if (key.name === "up") {
-          typeaheadRef.current.navigateUp();
-          return;
-        }
-        if (key.name === "down") {
-          typeaheadRef.current.navigateDown();
-          return;
-        }
-        if (key.name === "tab" || key.name === "return") {
-          key.preventDefault();
-          key.stopPropagation();
-          typeaheadRef.current.accept();
-          return;
-        }
-        if (isEscapeKey(key)) {
-          typeaheadRef.current.dismiss();
-          return;
-        }
-      }
-      if (key.name === "tab" && !isProcessing) {
-        cycleMode();
-        return;
-      }
-      // Per-session input history: ArrowUp/ArrowDown navigate previously
-      // submitted prompts only when the cursor sits at the end of the buffer.
-      // If the cursor is mid-text the keys fall through so the textarea can
-      // move the caret between lines while editing a recalled prompt.
-      if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.meta) {
-        const ta = inputRef.current;
-        if (!ta) return;
-        const hist = inputHistoryRef.current;
-        if (hist.length === 0) return;
-        const browsing = historyIndexRef.current !== -1;
-        const buffer = ta.plainText || "";
-        const caret = typeof ta.cursorOffset === "number" ? ta.cursorOffset : buffer.length;
-        if (caret !== buffer.length) return;
-        if (key.name === "up") {
-          if (!browsing) {
-            historyDraftRef.current = buffer;
-            historyIndexRef.current = hist.length - 1;
-          } else if (historyIndexRef.current > 0) {
-            historyIndexRef.current -= 1;
-          } else {
-            key.preventDefault();
-            key.stopPropagation();
-            return;
-          }
-          const entry = hist[historyIndexRef.current] ?? "";
-          ta.setText(entry);
-          try {
-            ta.cursorOffset = entry.length;
-          } catch {
-            /* opentui versions vary */
-          }
-          key.preventDefault();
-          key.stopPropagation();
-          return;
-        }
-        if (key.name === "down") {
-          if (!browsing) return;
-          if (historyIndexRef.current < hist.length - 1) {
-            historyIndexRef.current += 1;
-            const entry = hist[historyIndexRef.current] ?? "";
-            ta.setText(entry);
-            try {
-              ta.cursorOffset = entry.length;
-            } catch {
-              /* noop */
-            }
-          } else {
-            historyIndexRef.current = -1;
-            const draft = historyDraftRef.current;
-            historyDraftRef.current = "";
-            ta.setText(draft);
-            try {
-              ta.cursorOffset = draft.length;
-            } catch {
-              /* noop */
-            }
-          }
-          key.preventDefault();
-          key.stopPropagation();
-          return;
-        }
-      }
+      routeKey(key, ctx);
     },
     [
       agent,
