@@ -6,22 +6,13 @@ import { appendSystemMessage, logInteraction } from "../storage/index.js";
 import { SessionStore } from "../storage/sessions.js";
 import type { StreamChunk } from "../types/index.js";
 import { advancePhase, setStateField } from "../workflow/workflow-engine.js";
-import { runPlanHandoff } from "./council-plan-handoff.js";
-import { askPostDebate } from "./council-post-debate-ask.js";
-import { buildPostDebateCard } from "./council-post-debate-card.js";
-import {
-  runFollowupSynthesis,
-  runRefineSections,
-  runRetrySynthesis,
-  runSprintPlanLock,
-} from "./council-post-debate-routes.js";
 import type { RunCouncilOptions } from "./council-run-setup.js";
-import type { CouncilPostDebateContext } from "./council-run-state.js";
 import { createCouncilRunEnv, createCouncilRunState } from "./council-run-state.js";
 import { runBriefStep } from "./council-step-brief.js";
 import { runDebateStep } from "./council-step-debate.js";
 import { runDebatePlanStep } from "./council-step-debate-plan.js";
 import { runLaunchStep } from "./council-step-launch.js";
+import { runPostDebateStep } from "./council-step-post-debate.js";
 import { runRosterStep } from "./council-step-roster.js";
 import { runSynthesisStep } from "./council-step-synthesis.js";
 import { detectOutOfStackProposals, writeDecisionsLock } from "./decisions-lock.js";
@@ -76,11 +67,11 @@ export async function* runCouncil(
 
   const panel = yield* runRosterStep(env, state, topic);
   if (panel.halted) return null;
-  const { leaderResolution, leaderModelId, pinnedMembers, panelPool } = panel;
+  const { leaderResolution, leaderModelId } = panel;
 
   const brief = yield* runBriefStep(env, panel, topic);
   if (brief.halted) return null;
-  const { active, spec, pilCtx } = brief;
+  const { active, spec } = brief;
 
   const debatePlanStep = yield* runDebatePlanStep(env, state, panel, brief);
   if (debatePlanStep.halted) return null;
@@ -98,96 +89,7 @@ export async function* runCouncil(
   const synthesis = yield* runSynthesisStep(env, state, panel, brief, debatePlanStep, launch, debateState, topic);
   if (synthesis.halted) return null;
   const { outcomeEnvelope } = synthesis;
-  /**
-   * C1 — the TERMINAL action the post-debate block resolved to, when that
-   * differs from the value the user picked on the card. `implement` is not a
-   * terminal action: it only REQUESTS a plan. The plan block below resolves it
-   * to `execute_plan` (the gated per-phase loop ran) or `save_exit` (the plan
-   * was saved and nothing ran) — and it is that resolution, never the raw
-   * `implement`, that gets relayed to the caller. Relaying `implement` is what
-   * made tool-engine.ts build `postDebateContinuation("implement", …)` and run
-   * a SECOND, ungated implementation turn on the raw synthesis after the phase
-   * loop had already finished (and after a halt, and after save_exit, and
-   * after Esc). null = the pick was already terminal; relay it verbatim.
-   */
-  let resolvedPostDebateAction: string | null = null;
-
-  // ── Post-Debate AskCard: What next? ─────────────────────────────────────────
-  // `suppressPostDebate` skips this ENTIRE interactive block (recommendation,
-  // option set, card, respondToQuestion, the planner/plan-review/post-plan-card
-  // path, postDebateAction, onPostDebateAction, and the whole routing tree). On
-  // that path the agent that called `convene_council` / `runDebate` decides what
-  // happens next — the CLI must not hardcode a post-council pick. The
-  // persistence block below still runs (audit trail, not a decision), and the
-  // function returns synthesisText as usual.
-  //
-  // NOTE this block holds the ONLY two consumers of the launch card's intent
-  // lock: `resolveRunKind(spec.intentKind, …)` below, and the `implement` branch
-  // that runs the planner + review + post-plan card. Suppressing it therefore
-  // makes the intent gate cosmetic — which is exactly what `/council` did while
-  // it passed the old combined `convenePath` flag (C2, 2026-08-06).
-  if (sessionId && !options?.suppressPostDebate) {
-    try {
-      const { randomUUID } = await import("crypto");
-      const postDebate: CouncilPostDebateContext = {
-        env,
-        state,
-        topic,
-        leaderModelId,
-        panelPool,
-        pinnedMembers,
-        spec,
-        pilCtx,
-        debatePlan,
-        debateState,
-        outcomeEnvelope,
-        randomUUID,
-      };
-      const card = buildPostDebateCard(postDebate);
-      const { refinementTopics, hasEmptySections } = card;
-
-      const { answer, isFollowupText, followupTopic } = yield* askPostDebate(postDebate, card);
-
-      if (answer === "retry_synthesis") {
-        yield* runRetrySynthesis(postDebate);
-      } else if (isFollowupText) {
-        yield* runFollowupSynthesis(postDebate, answer, followupTopic);
-      } else if (options?.sprintPlanningMode) {
-        yield* runSprintPlanLock(postDebate);
-      } else if (answer === "refine" && hasEmptySections) {
-        yield* runRefineSections(postDebate, refinementTopics);
-      } else if (answer === "implement") {
-        resolvedPostDebateAction = yield* runPlanHandoff(postDebate);
-      }
-      // "save_exit" falls through to normal persistence — "implement" is now
-      // handled above (D3/Task 8 plan draft → review → post-plan card).
-
-      // ── C1: the single, terminal post-debate relay ────────────────────────
-      // Fires exactly once, here, AFTER every branch has run — so what the
-      // caller sees is what the run actually ended on. `resolvedPostDebateAction`
-      // is set only by the plan block (implement → execute_plan | save_exit);
-      // every other pick is already terminal and relays verbatim.
-      //
-      // Measured defect this closes: index.ts fired this callback at the pick,
-      // before the plan block, and never re-fired. tool-engine.ts:852 read
-      // "implement" and ran postDebateContinuation's ~14K-char prose through
-      // processMessage — an ungated second implementation turn that fired even
-      // when the phase loop had HALTED on a failed verify.
-      const effectiveAction = resolvedPostDebateAction ?? answer;
-      state.postDebateAction = effectiveAction;
-      idealTrace("council.postDebate.effectiveAction", { sessionId, picked: answer, effectiveAction });
-      options?.onPostDebateAction?.(effectiveAction);
-    } catch (err) {
-      // Post-debate interaction (menu, follow-up re-synthesis, refine) is
-      // non-critical to the persisted outcome, so we swallow — but NEVER
-      // silently: a throw here previously vanished, hiding a "sprint plan lock
-      // stalled" root cause (originally traced under the now-removed
-      // `generate_plan` action id). Log it and breadcrumb it so blocker-5
-      // forensics can see whether the tail was reached via an exception.
-      console.error(`[council] post-debate interaction failed: ${(err as Error)?.message}`);
-      idealTrace("council.postDebate.threw", { sessionId, err: (err as Error)?.message });
-    }
-  }
+  yield* runPostDebateStep(env, state, panel, brief, debatePlanStep, debateState, outcomeEnvelope, topic);
 
   // Detached councils have no session row. Emit the same actual participants,
   // stances and round contributions to the host before optional DB persistence.
