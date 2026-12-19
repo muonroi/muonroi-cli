@@ -23,10 +23,10 @@ vi.mock("../../pil/llm-classify.js", async (importOriginal) => ({
  * Drive ONE complete helper → main handoff turn at the production idle budget
  * (MUONROI_TURN_IDLE_MS unset → 120s) so the turn path's one-time
  * first-execution cost (lazy `await import(...)`s, cold module caches) is paid
- * before any scenario arms a 150 ms watchdog.
+ * before any scenario arms its short TURN_IDLE_MS watchdog.
  *
  * Why: the scenarios below measure whether main's ACCEPTANCE step survives the
- * generic turn watchdog. But the helper turn runs first under the same 150 ms
+ * generic turn watchdog. But the helper turn runs first under the same short
  * idle budget, and part of its pre-stream setup is deliberately unpinged: from
  * `pre-stream.providerRedetect.end` to `pre-stream.toolEngine.end`, after which
  * tool-engine pings right before streamText ("a setup phase that issues no
@@ -83,6 +83,32 @@ async function warmHandoffTurnPath(): Promise<void> {
   }
 }
 
+/**
+ * Timing for the acceptance scenarios. What they prove: main's acceptance step is
+ * judged by the provider stall watchdog (re-promptable), never by the generic turn
+ * idle watchdog — which stays alive only through the first-token progress pings.
+ *
+ * TURN_IDLE_MS must exceed the turn's longest UNPINGED stretch, the one described
+ * above: the last `preStreamPhase` ping → tool-engine setup → compaction's ping
+ * (compaction.ts:112). Measured per turn (instrumented, 20 ms ping interval): idle box
+ * p50 64 / max 84 ms (40 turns); beside the orchestrator suite at 4 workers p50 95 /
+ * p99 218 / max 218 ms (80 turns). At the old 150 ms a full idle window fit inside
+ * that stretch — windows-latest CI run 50473731804 killed "wedged". 750 ms is 3.4×
+ * the loaded max.
+ *
+ * Every hang below must still outlast TWO idle windows (the pre-request ping buys
+ * one re-arm), so the test FAILS if the first-token pings stop: with tool-engine's
+ * first-token pinger disabled, "slow", "wedged" and "abort-ignored" end in "Turn ended
+ * by watchdog" (3/3 runs).
+ */
+const TURN_IDLE_MS = 750;
+const PROVIDER_STALL_MS = 2500; // > 2 × TURN_IDLE_MS
+const SLOW_FIRST_BYTE_MS = 2000; // > 2 × TURN_IDLE_MS, < PROVIDER_STALL_MS
+const PROVIDER_PROGRESS_MS = 2 * PROVIDER_STALL_MS; // the stall guard, not the progress guard, fires
+// mid-loop's second step hangs unpinged until the stall fires, so its idle budget
+// sits above the stall (same 3.3 s margin as before).
+const MID_LOOP_IDLE_MS = PROVIDER_STALL_MS + 3_300;
+
 describe("main handoff with real MessageProcessor and mock SDK stream", () => {
   beforeAll(warmHandoffTurnPath, 30_000);
 
@@ -112,12 +138,12 @@ describe("main handoff with real MessageProcessor and mock SDK stream", () => {
     process.env.USERPROFILE = home;
     process.env.MUONROI_FORCE_ROUTING_CLASSIFY = "1";
     process.env.MUONROI_EE_BASE_URL = "http://127.0.0.1:1";
-    process.env.MUONROI_TURN_IDLE_MS = scenario === "mid-loop" ? "4000" : "150";
+    process.env.MUONROI_TURN_IDLE_MS = String(scenario === "mid-loop" ? MID_LOOP_IDLE_MS : TURN_IDLE_MS);
     process.env.MUONROI_TURN_PROGRESS_PING_INTERVAL_MS = "20";
     closeDatabase();
     await loadCatalog();
-    const stallSpy = vi.spyOn(settings, "getProviderStallTimeoutMs").mockReturnValue(700);
-    const progressSpy = vi.spyOn(settings, "getProviderProgressTimeoutMs").mockReturnValue(2000);
+    const stallSpy = vi.spyOn(settings, "getProviderStallTimeoutMs").mockReturnValue(PROVIDER_STALL_MS);
+    const progressSpy = vi.spyOn(settings, "getProviderProgressTimeoutMs").mockReturnValue(PROVIDER_PROGRESS_MS);
     const backoffSpy = vi.spyOn(stallWatchdog, "stallRepromptBackoffMs").mockReturnValue(20);
     const handle = installMockModel({
       fixture: {
@@ -160,7 +186,7 @@ describe("main handoff with real MessageProcessor and mock SDK stream", () => {
             else options.abortSignal!.addEventListener("abort", abort, { once: true });
           });
         }
-        if (scenario === "slow") await new Promise((resolve) => setTimeout(resolve, 500));
+        if (scenario === "slow") await new Promise((resolve) => setTimeout(resolve, SLOW_FIRST_BYTE_MS));
         const parts =
           scenario === "mid-loop" && mainCalls === 1
             ? toolCallStream({
