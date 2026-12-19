@@ -22,6 +22,7 @@ import type {
   DebateArchiveEntry,
   DebateState,
   IsolatedTaskRunner,
+  ItemDebateFocus,
 } from "./types.js";
 
 /** runDebate's setup values: inputs, derived settings and in-place collections. */
@@ -60,6 +61,13 @@ export interface DebateEnv {
 export interface DebatePanelEnv extends DebateEnv {
   enrichedContext: string;
   panelLedger: PanelLedger;
+}
+
+/** The resolved round budget the round loop reads (the round-plan step returns it). */
+export interface DebateRoundPlan {
+  effectiveCeiling: number;
+  perRoundFocus: ItemDebateFocus[];
+  effectivePlannedRounds: number;
 }
 
 export interface DebateRunState {
