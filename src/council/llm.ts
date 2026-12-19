@@ -21,6 +21,7 @@ import { withVisibleRetry } from "../utils/visible-retry.js";
 import { addCouncilCallCost } from "./cost.js";
 import { breadcrumb, setBreadcrumbSession } from "./crash-breadcrumb.js";
 import type { CouncilCallContext } from "./llm-call-context.js";
+import { getMockLlm } from "./llm-mock.js";
 import {
   councilLlmTimeoutMs,
   councilRaceDeadlineMs,
@@ -76,23 +77,6 @@ export { recordCouncilUsage } from "./llm-telemetry.js";
 
 export type { CouncilCandidateFailure } from "./llm-traced.js";
 export { summarizeCandidateFailures, tracedAsync, tracedGenerate, tracedGenerateWithFallback } from "./llm-traced.js";
-
-// ── Mock-LLM bypass (agent harness / E2E tests) ──────────────────────────────
-//
-// When `globalThis.__muonroiMockLlm` is set (injected by --mock-llm startup),
-// council LLM calls are short-circuited through the mock fixture rather than
-// hitting a real provider.  This mirrors the hook already present in
-// src/providers/adapter.ts for the streaming path.
-
-declare global {
-  // biome-ignore lint/suspicious/noExplicitAny: intentionally untyped global
-  var __muonroiMockLlm: any;
-}
-
-function getMockLlm(): { complete(req: { prompt: string }): Promise<{ text: string }> } | null {
-  // biome-ignore lint/suspicious/noExplicitAny: intentionally untyped global access
-  return (globalThis as any).__muonroiMockLlm ?? null;
-}
 
 export function createCouncilLLM(
   bash: BashTool,
