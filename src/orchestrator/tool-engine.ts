@@ -1,45 +1,14 @@
-// MessageProcessor — extracted from orchestrator.ts as part of Phase 12.4.
+// tool-engine — the turn driver: run stream attempts for one model turn until one finishes.
 //
-// Owns the main streaming turn loop that lives in `Agent.processMessage`:
-//   - Abort wiring (external AbortContext + per-turn AbortController)
-//   - Trajectory + phase tracker observations on user_turn / abort
-//   - PIL enrichment pipeline (layers 1/3/6 — fail-open with logging)
-//   - ROUTE-11 per-turn model routing (decide + fallback to non-disabled
-//     provider via CouncilManager)
-//   - Vision proxy (history + current turn)
-//   - Auto-council gate (PIL taskType + heavy tier + role count) — routes
-//     into runCouncilV2 and re-enters processMessage with synthesis
-//   - System prompt assembly (chitchat / playwright gating + PIL suffix +
-//     model constraints)
-//   - SAMR step-aware routing (phase1 reasoning → phase2 execution)
-//   - Tool roundtrip loop:
-//       - Compaction (relax on overflow recovery, B4 top-level prepareStep)
-//       - Tool set assembly: builtin + MCP (smart filter for chitchat /
-//         browser-vocab) + PIL response tools, all wrapped with top-level
-//         cumulative cap (F1), cross-turn dedup (C3), read-path budget
-//       - ProviderOptions composition (buildTurnProviderOptions +
-//         taskTypeToReasoningEffort budget + thinkingType adaptive override
-//         + O1 shape capture)
-//       - streamText({...}) with prepareStep (top-level compactor +
-//         capability sanitizeHistory), onStepStart/Finish, onFinish
-//         (correlation cleanup)
-//       - fullStream consumer (text-delta / reasoning-delta / tool-call
-//         with EE PreToolUse intercept / tool-result with EE PostToolUse
-//         and vision-bridge / tool-error / tool-approval-request /
-//         error / abort)
-//   - Write-ahead persistence (Phase A4 tool_calls, A5 message_seq)
-//   - Context-overflow recovery + transient retry with exponential backoff
-//   - Post-turn compact + Stop / StopFailure hooks
-//   - Debug pipeline trace
+// Its single job is the attempt loop: build the turn's tool pipeline, call runStreamAttempt
+// (tool-engine-attempt.ts), restart on a {kind:"restart"} outcome and stop otherwise, with
+// the batch-API branch and the subagent-status reset in finally. Everything inside an attempt
+// lives in its own module (docs/superpowers/plans/2026-12-19-tool-engine-phase2.md):
+//   tool-engine-state (turn/attempt/stream state), -request (request assembly),
+//   -tools (tool set), -prepare-step, -stop-when, -watchdog, -stream-parts (per-part
+//   handlers), -recovery (error/abort parts, thrown errors), -finalize (post-drain + epilogue).
 //
-// Zero behavioral changes — every method body mirrors the original
-// `processMessage` (see commit history). The DI surface (`MessageProcessorDeps`)
-// is the minimum proxy onto Agent state needed to reach back into Agent
-// without holding a circular reference. Public `Agent.processMessage`
-// signature is unchanged and continues to be the entrypoint; internally it
-// constructs a `MessageProcessor` per call.
-//
-// Cost-leak code paths preserved here:
+// Cost-leak code paths preserved across the tool-engine modules (by function name):
 //   - F1 (top-level cumulative cap)         — wrapToolSetWithCap (top-level)
 //   - F1 (openai.promptCacheKey)            — buildTurnProviderOptions
 //   - G1 (OAuth `maxOutputTokens` drop)     — resolveMaxOutputTokensParam → shouldDropParam
@@ -53,26 +22,7 @@
 import type { ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
-import { getCachedAuthToken, getCachedServerBaseUrl } from "../ee/auth.js";
-import { routeModel } from "../ee/bridge.js";
-import { getMistakeDetector } from "../ee/mistake-detector.js";
-import { fireAndForgetPhaseOutcome } from "../ee/phase-outcome.js";
-import * as phaseTracker from "../ee/phase-tracker.js";
-import { buildScope as buildScopeForVeto } from "../ee/scope.js";
-import { fireTrajectoryEvent } from "../ee/session-trajectory.js";
-import { getTenantId as getTenantIdForVeto } from "../ee/tenant.js";
-import type { SessionStartHookInput, UserPromptSubmitHookInput } from "../hooks/types";
-import type { DiscoveryInteractionHandler } from "../pil/discovery-types.js";
-import { applyPilSuffix, getResponseToolSet, runPipeline } from "../pil/index.js";
 import { isContinuationPhrase } from "../pil/layer1-intent.js";
-import { loadKeyForProvider } from "../providers/keychain.js";
-import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
-import { detectProviderForModel, type ResolvedModelRuntime } from "../providers/runtime.js";
-import { needsVisionProxy, proxyVision } from "../providers/vision-proxy.js";
-import { decideStepRouting, eeSamrGuidance, getStepRouterConfig } from "../router/step-router.js";
-import { routerStore } from "../router/store.js";
-import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
-import { persistMessageWriteAhead, persistToolCallWriteAhead } from "../storage/index.js";
 import type { StreamChunk } from "../types/index";
 import { appendDecisionLog } from "../usage/decision-log.js";
 import { logger } from "../utils/logger.js";
@@ -82,25 +32,15 @@ import {
   getSteerInjectionEnabled,
   getTopLevelToolBudgetChars,
   isAutoCouncilEnabled,
-  isProviderDisabled,
-  loadValidSubAgents,
 } from "../utils/settings";
 import { createPlanReviewBudget } from "../workflow/review-budget.js";
 import { ownedFlowTaskStage } from "./completion-scope.js";
 import type { CrossTurnDedup } from "./cross-turn-dedup.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { getOutputLimitContinuationCap } from "./output-limit-continuation.js";
-import { applyModelConstraints, buildSystemPromptParts } from "./prompts";
 import type { ReadPathBudget } from "./read-path-budget.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
-import {
-  getSessionLastTask,
-  parseBudgetOverride,
-  recordSessionLastTask,
-  resetSessionStep,
-  resolveCeiling,
-} from "./scope-ceiling.js";
 import type { SubAgentCapOptions, SubAgentCapState } from "./sub-agent-cap.js";
 import { wrapToolSetWithCap } from "./sub-agent-cap.js";
 import { TaskContext } from "./task-context.js";
