@@ -11,6 +11,7 @@ import { logUIInteraction } from "../storage/index.js";
 import type { ToolResult, VerifyRecipe } from "../types/index.js";
 import { logger } from "../utils/logger.js";
 import type { ContinueFeedback } from "./feedback-routing.js";
+import type { RunSpend } from "./run-spend.js";
 import type { SprintPlanArtifact } from "./sprint-plan-artifact.js";
 import type { DriverContext, IterationState, ProductSpec, RoleSlot } from "./types.js";
 import type { FloorDelta } from "./verify-baseline.js";
@@ -35,6 +36,19 @@ export interface RunSprintArgs {
    * scoring. Prompts still receive the full criteria set for agent context.
    */
   phaseScope?: { criteria: string[]; scope: string };
+}
+
+/**
+ * What every sprint step READS and none writes: runSprint's arguments plus what it
+ * derives from them once, before Step 2.
+ */
+export interface SprintEnv extends RunSprintArgs {
+  runDir: string;
+  cwd: string;
+  /** N4(a) — the spend gauge at sprint entry; Step 8 reports the delta. */
+  sprintSpendStart: RunSpend;
+  /** The host loop handed to a council when the driver wired none. */
+  noopProcess: NonNullable<DriverContext["processMessageFn"]>;
 }
 
 /**
