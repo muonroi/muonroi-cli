@@ -43,6 +43,7 @@ import {
   willShowLaunchCard,
   withCouncilSignal,
 } from "./council-run-setup.js";
+import { createCouncilRunState } from "./council-run-state.js";
 import { reflectReplacementInTierDecision, separateCriticFromAuthor } from "./critic-author.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
@@ -129,6 +130,8 @@ export async function* runCouncil(
   options?: RunCouncilOptions,
 ): AsyncGenerator<StreamChunk, string | null, unknown> {
   const stats: CouncilStats = options?.councilStats ?? { calls: 0, startMs: Date.now(), phases: [] };
+  // Values more than one council step writes (council-run-state.ts).
+  const state = createCouncilRunState();
   // F7 — sprint-planning passes the product-RUN id as sessionId (no session row:
   // interaction_logs FK-reference sessions(id)); route those rows like a sessionless
   // council instead of inserting under an id that has no row.
@@ -210,9 +213,7 @@ export async function* runCouncil(
   // needs a user pin (roleModels) or a leader-stated reason; the decision is
   // recorded on the council trace. The leader's own model is not affected.
   const pinnedMembers = pinnedMemberModels();
-  let panelTierDecision: import("./types.js").CouncilPanelTierDecision | undefined;
   let panelPool: Awaited<ReturnType<typeof buildCouncilCandidatePool>> | undefined;
-  let criticIsAuthor: true | undefined;
   let leaderSelectedPanel = false;
   if (participants.length >= 2 && isTaskAwarePanelEnabled()) {
     try {
@@ -226,7 +227,7 @@ export async function* runCouncil(
         onDegraded,
         pinnedModels: pinnedMembers,
         onTierDecision: (d) => {
-          panelTierDecision = d;
+          state.panelTierDecision = d;
         },
       });
       if (taskAware && taskAware.length >= 2) {
@@ -253,7 +254,7 @@ export async function* runCouncil(
         source: "default_roster",
       });
       participants = applied.roster;
-      panelTierDecision = applied.decision;
+      state.panelTierDecision = applied.decision;
       if (applied.decision) {
         logger.info("orchestrator", "[council] member tier policy applied to the default roster", {
           leaderModelId,
@@ -689,9 +690,9 @@ export async function* runCouncil(
         isBlocked: (id) => llm.isModelBlocked?.(id) === true,
       });
       active.splice(0, active.length, ...separated.active);
-      if (separated.criticIsAuthor) criticIsAuthor = true;
-      panelTierDecision = reflectReplacementInTierDecision(
-        panelTierDecision,
+      if (separated.criticIsAuthor) state.criticIsAuthor = true;
+      state.panelTierDecision = reflectReplacementInTierDecision(
+        state.panelTierDecision,
         separated.changes,
         new Set(separated.active.map((p) => p.model)),
         pool,
@@ -1098,7 +1099,7 @@ export async function* runCouncil(
     yield* terminalDone();
     return null;
   }
-  let { outcome, plan, synthesisText } = planResult.value;
+  ({ outcome: state.outcome, plan: state.plan, synthesisText: state.synthesisText } = planResult.value);
   // F3 — say it where the verdict is read. Every leader control step has run by
   // now (panel, research need, plan, round evals), so the list is complete.
   if (degraded.length > 0) {
@@ -1134,15 +1135,10 @@ export async function* runCouncil(
         "\n",
     };
   }
-  // `let`, not `const`: sprintPlanningMode re-invokes `runPlanning` a SECOND
-  // time (the plan-lock re-synthesis below) and reassigns `synthesisText` from
-  // that call's result — this must track the reason for THAT run's failure,
-  // not go stale on whichever ran first. See the "empty-synthesis" bailReason
-  // set at this function's final `return`.
-  let synthesisFailReason = planResult.value.synthesisFailReason;
-  if (options?.synthesisOutputContract?.trim() && synthesisFailReason) {
-    stats.bailReason = { kind: "empty-synthesis", detail: synthesisFailReason };
-    yield { type: "error", content: `Council synthesis failed: ${synthesisFailReason}` };
+  state.synthesisFailReason = planResult.value.synthesisFailReason;
+  if (options?.synthesisOutputContract?.trim() && state.synthesisFailReason) {
+    stats.bailReason = { kind: "empty-synthesis", detail: state.synthesisFailReason };
+    yield { type: "error", content: `Council synthesis failed: ${state.synthesisFailReason}` };
     yield* terminalDone();
     return null;
   }
@@ -1152,8 +1148,8 @@ export async function* runCouncil(
     debateState.finalCriteriaDeferred,
   );
   const outcomeEnvelope: PhaseOutcomeEnvelope = buildPhaseOutcomeEnvelope({
-    outcome,
-    synthesisFailReason,
+    outcome: state.outcome,
+    synthesisFailReason: state.synthesisFailReason,
     participantCount: launchParticipants.length,
     activeCount: debateState.active.length,
     evidenceDensity: debateState.finalEvidenceDensity,
@@ -1163,21 +1159,10 @@ export async function* runCouncil(
   });
   if (outcomeEnvelope.visibilityMessage) {
     yield { type: "content", content: `\n> ${outcomeEnvelope.visibilityMessage}\n` };
-    if (synthesisText.trim() && !options?.synthesisOutputContract?.trim()) {
-      synthesisText = `${synthesisText}\n\n## Decision Quality\n- ${outcomeEnvelope.visibilityMessage}`;
+    if (state.synthesisText.trim() && !options?.synthesisOutputContract?.trim()) {
+      state.synthesisText = `${state.synthesisText}\n\n## Decision Quality\n- ${outcomeEnvelope.visibilityMessage}`;
     }
   }
-  // Post-debate action the user picked (hoisted so the completed-status guard +
-  // the caller's auto-continue can both read it). Undefined until the card is
-  // answered.
-  let postDebateAction: string | undefined;
-  // Set only when the user picks "execute_plan" on the post-plan card below —
-  // Phase E (bottom of this function) gates the new per-phase runPlanExecution
-  // loop on this, never on the old flat ActionPlan `plan` variable. null under
-  // `suppressPostDebate` too: that path skips this whole interactive block by
-  // design (the calling agent decides what happens next, not the CLI — see the
-  // option's doc comment above), so it correctly never auto-executes.
-  let executePlanPath: string | null = null;
   /**
    * C1 — the TERMINAL action the post-debate block resolved to, when that
    * differs from the value the user picked on the card. `implement` is not a
@@ -1191,35 +1176,6 @@ export async function* runCouncil(
    * after Esc). null = the pick was already terminal; relay it verbatim.
    */
   let resolvedPostDebateAction: string | null = null;
-  /**
-   * I5 — the FLOW workflow state as it stood BEFORE this council touched it.
-   *
-   * `runPlanReview` writes `Plan Verified: yes` + `advancePhase(cwd,"execute")`
-   * + `PLAN-VERIFY.md verdict: pass` (plan-phase.ts:454-460). Those are
-   * CWD-SCOPED files that `canExecute(cwd, depth)` reads for EVERY subsequent
-   * turn in that repo (workflow-engine.ts:227-243), and they persist after the
-   * run — so a debate launched merely to discuss would leave the heavy-depth
-   * mutation gate open indefinitely, and `advancePhase("execute")` silently
-   * overwrites the `Phase` of an in-flight `/ideal` run in the same cwd.
-   *
-   * Captured before the plan block writes, restored after Phase E finishes, so
-   * the unlock is scoped to the run that earned it. null when the snapshot
-   * itself failed — then nothing is restored (better than restoring a guess).
-   *
-   * `PLAN-VERIFY.md` is snapshotted as raw content because it — not STATE.md's
-   * `Plan Verified` — is what `canExecute` checks FIRST
-   * (workflow-engine.ts:229-237, via `readPlanVerifyVerdict`). Restoring only
-   * the STATE.md field would leave the gate wide open. The REVIEW itself is not
-   * lost by this: the full reviewer output stays in `PLAN-REVIEW.md`;
-   * `PLAN-VERIFY.md` is purely the gate token.
-   */
-  let flowStateBefore: {
-    phase: import("../workflow/types.js").FlowPhase | null;
-    planVerified: boolean;
-    planVerifyPath: string;
-    /** Raw prior content, or null when the file did not exist. */
-    planVerifyDoc: string | null;
-  } | null = null;
   stats.phases.push({ name: "planning", durationMs: Date.now() - planStart });
 
   // Log interaction: synthesis
@@ -1253,9 +1209,9 @@ export async function* runCouncil(
     try {
       const { randomUUID } = await import("crypto");
       const refinementTopics: string[] = [];
-      if (outcome) {
-        if (outcome.sections) {
-          for (const [key, val] of Object.entries(outcome.sections)) {
+      if (state.outcome) {
+        if (state.outcome.sections) {
+          for (const [key, val] of Object.entries(state.outcome.sections)) {
             const strVal = typeof val === "string" ? val : Array.isArray(val) ? val.join("") : JSON.stringify(val);
             if (!strVal || strVal.trim().length === 0) {
               const sectionLabel = debatePlan.outputShape.sections.find((s) => s.key === key)?.heading ?? key;
@@ -1266,13 +1222,13 @@ export async function* runCouncil(
       }
 
       const questionId = randomUUID();
-      const hasPlan = plan && plan.steps.length > 0;
+      const hasPlan = state.plan && state.plan.steps.length > 0;
       const hasEmptySections = refinementTopics.length > 0;
 
       // ── Confidence badge (CQ-6) ──────────────────────────────────────────
       const evidenceDensity = debateState.finalEvidenceDensity ?? 0;
       const taggedClaims = debateState.finalTaggedClaims ?? 0;
-      const synthesisFailed = !!synthesisFailReason || !outcome || synthesisText.trim().length < 20;
+      const synthesisFailed = !!state.synthesisFailReason || !state.outcome || state.synthesisText.trim().length < 20;
       // "Not measured" ≠ "0%". When the debate emitted zero tagged claims the
       // density formula returns 0 by convention, but that means grounding was
       // never measured — not that every claim was refuted. Surfacing "Low 0%"
@@ -1300,7 +1256,7 @@ export async function* runCouncil(
       // expected to do the synthesizer's job. Surface WHY confidence is low
       // and offer concrete recovery actions instead.
       const confidenceReasonBase: string = synthesisFailed
-        ? (synthesisFailReason ??
+        ? (state.synthesisFailReason ??
           "The synthesizer produced no usable output. The debate exchanges above are still readable, but no structured outcome could be extracted.")
         : confidenceNotMeasured
           ? "The debate produced no explicitly tagged claims ([CONFIRMED]/[REFUTED]/[UNVERIFIED]), so evidence grounding could not be measured — this is NOT a 0% score. The exchanges above may still be substantive; read them directly, or re-run with research enabled to force citations."
@@ -1345,7 +1301,7 @@ export async function* runCouncil(
       // resolveRunKind's doc comment). Reused below by resolvePostDebateDefaultIndex
       // (Amendment A2) so the fallback ranking reads the same lock the
       // recommendation itself was computed from — a single source, not two.
-      const runKind = resolveRunKind(spec.intentKind, synthesisText);
+      const runKind = resolveRunKind(spec.intentKind, state.synthesisText);
 
       // Session 115a59c9bb9e/49f6b8c1d8d6 — the intent signal reachable at this
       // call site beyond the council's own locked `runKind`. `pilCtx` (set
@@ -1379,7 +1335,9 @@ export async function* runCouncil(
       // apply" menu was wrong regardless of intent). Fall back to the
       // deterministic set on synthesis failure or when the model emitted none.
       const modelActions =
-        !synthesisFailed && outcome?.nextActions && outcome.nextActions.length > 0 ? outcome.nextActions : null;
+        !synthesisFailed && state.outcome?.nextActions && state.outcome.nextActions.length > 0
+          ? state.outcome.nextActions
+          : null;
 
       if (modelActions) {
         for (const a of modelActions) {
@@ -1769,7 +1727,7 @@ export async function* runCouncil(
       if (transition !== "continue") {
         const fallbackAction =
           outcomeEnvelope.trustLevel === "invalidated"
-            ? synthesisFailReason
+            ? state.synthesisFailReason
               ? "retry_synthesis"
               : "save_exit"
             : "ask_followup";
@@ -1854,10 +1812,10 @@ export async function* runCouncil(
           refineResult = await refineGen.next();
           if (!refineResult.done && refineResult.value) yield refineResult.value;
         } while (!refineResult.done);
-        outcome = refineResult.value.outcome;
-        plan = refineResult.value.plan;
-        synthesisText = refineResult.value.synthesisText;
-        synthesisFailReason = refineResult.value.synthesisFailReason;
+        state.outcome = refineResult.value.outcome;
+        state.plan = refineResult.value.plan;
+        state.synthesisText = refineResult.value.synthesisText;
+        state.synthesisFailReason = refineResult.value.synthesisFailReason;
       } else if (isFollowupText) {
         // Re-synthesize with the follow-up framed as user input. `answer` carries
         // the user's own text when they typed one; when they picked the pinned
@@ -1883,10 +1841,10 @@ export async function* runCouncil(
           refineResult = await refineGen.next();
           if (!refineResult.done && refineResult.value) yield refineResult.value;
         } while (!refineResult.done);
-        outcome = refineResult.value.outcome;
-        plan = refineResult.value.plan;
-        synthesisText = refineResult.value.synthesisText;
-        synthesisFailReason = refineResult.value.synthesisFailReason;
+        state.outcome = refineResult.value.outcome;
+        state.plan = refineResult.value.plan;
+        state.synthesisText = refineResult.value.synthesisText;
+        state.synthesisFailReason = refineResult.value.synthesisFailReason;
       } else if (options?.sprintPlanningMode) {
         // A1 FIX: "Lock plan and execute Sprint 1" — stay within sprint-runner.
         //
@@ -1905,17 +1863,17 @@ export async function* runCouncil(
         // Step 4 (implementation), Step 5 (verification), Step 6 (judgment), etc.
         //
         // P7 optimization: skip re-synthesis when action items already exist.
-        const existingActionItems = pickActionItemsFromOutcome(outcome);
+        const existingActionItems = pickActionItemsFromOutcome(state.outcome);
         if (existingActionItems.length >= 3) {
           // S3a: carry the raw action-item objects out to sprint-runner.ts via the
           // by-reference stats object BEFORE synthesizePlanFromActionItems flattens
           // them below — see CouncilStats.structuredActionItems.
           stats.structuredActionItems = existingActionItems;
           const synthesizedPlan = synthesizePlanFromActionItems(existingActionItems);
-          plan = synthesizedPlan;
+          state.plan = synthesizedPlan;
           // Mirror plan onto the outcome so downstream persistence sees it.
-          if (outcome) {
-            outcome.plan = synthesizedPlan;
+          if (state.outcome) {
+            state.outcome.plan = synthesizedPlan;
           }
           yield {
             type: "content",
@@ -1925,7 +1883,7 @@ export async function* runCouncil(
           };
           // Serialize the plan steps into synthesisText so sprint-runner's
           // processMessageFn receives a human-readable implementation prompt.
-          synthesisText =
+          state.synthesisText =
             `Sprint plan locked (${existingActionItems.length} steps):\n` +
             synthesizedPlan.steps.map((s) => `- [${s.priority}] ${s.description}`).join("\n");
           idealTrace("council.generatePlan.locked.fast", {
@@ -1952,10 +1910,10 @@ export async function* runCouncil(
             refineResult = await refineGen.next();
             if (!refineResult.done && refineResult.value) yield refineResult.value;
           } while (!refineResult.done);
-          outcome = refineResult.value.outcome;
-          plan = refineResult.value.plan;
-          synthesisText = refineResult.value.synthesisText;
-          synthesisFailReason = refineResult.value.synthesisFailReason;
+          state.outcome = refineResult.value.outcome;
+          state.plan = refineResult.value.plan;
+          state.synthesisText = refineResult.value.synthesisText;
+          state.synthesisFailReason = refineResult.value.synthesisFailReason;
           yield {
             type: "content",
             content:
@@ -1963,7 +1921,7 @@ export async function* runCouncil(
           };
           idealTrace("council.generatePlan.locked.synth", {
             sessionId,
-            synthesisLen: synthesisText?.length ?? 0,
+            synthesisLen: state.synthesisText?.length ?? 0,
           });
         }
         // sprintPlanningMode does not execute here — it returns synthesisText to
@@ -2036,10 +1994,10 @@ export async function* runCouncil(
           refineResult = await refineGen.next();
           if (!refineResult.done && refineResult.value) yield refineResult.value;
         } while (!refineResult.done);
-        outcome = refineResult.value.outcome;
-        plan = refineResult.value.plan;
-        synthesisText = refineResult.value.synthesisText;
-        synthesisFailReason = refineResult.value.synthesisFailReason;
+        state.outcome = refineResult.value.outcome;
+        state.plan = refineResult.value.plan;
+        state.synthesisText = refineResult.value.synthesisText;
+        state.synthesisFailReason = refineResult.value.synthesisFailReason;
       } else if (answer === "implement") {
         // D3/Task 8 — the reviewed-plan handoff. Previously "implement" fell
         // through to normal persistence and postDebateContinuation fed the RAW
@@ -2065,7 +2023,7 @@ export async function* runCouncil(
         try {
           const s = readState(planCwd);
           const planVerifyPath = planningArtifact(planCwd, "PLAN-VERIFY.md");
-          flowStateBefore = {
+          state.flowStateBefore = {
             phase: s.phase,
             planVerified: s.planVerified,
             planVerifyPath,
@@ -2075,7 +2033,7 @@ export async function* runCouncil(
           console.error(`[council] could not snapshot FLOW state before the plan phase: ${(err as Error)?.message}`);
         }
         const exchangesText = resolveDebateSummary(debateState);
-        let draftSynthesis = synthesisText;
+        let draftSynthesis = state.synthesisText;
         const MAX_MANUAL_PLAN_REVISIONS = 3;
         // D-3 — the manual revision loop's own convergence tracking, distinct
         // from runPlanReview's INTERNAL bounded retry (getPlanReviewDebateRetries):
@@ -2099,7 +2057,7 @@ export async function* runCouncil(
               pinned: pinnedMembers,
               isBlocked: (id: string) => llm.isModelBlocked?.(id) === true,
               onResult: (result: import("./critic-author.js").CriticAuthorResult) => {
-                if (result.criticIsAuthor) criticIsAuthor = true;
+                if (result.criticIsAuthor) state.criticIsAuthor = true;
               },
             };
           } catch (err) {
@@ -2253,7 +2211,7 @@ export async function* runCouncil(
           }
 
           if (planAnswer === "execute_plan") {
-            executePlanPath = plannerOutcome.planPath;
+            state.executePlanPath = plannerOutcome.planPath;
             resolvedPostDebateAction = "execute_plan";
             break;
           }
@@ -2312,7 +2270,7 @@ export async function* runCouncil(
       // processMessage — an ungated second implementation turn that fired even
       // when the phase loop had HALTED on a failed verify.
       const effectiveAction = resolvedPostDebateAction ?? answer;
-      postDebateAction = effectiveAction;
+      state.postDebateAction = effectiveAction;
       idealTrace("council.postDebate.effectiveAction", { sessionId, picked: answer, effectiveAction });
       options?.onPostDebateAction?.(effectiveAction);
     } catch (err) {
@@ -2347,15 +2305,15 @@ export async function* runCouncil(
     participants: debateState.active.map((a) => ({ role: a.role, model: a.model, stance: a.stance })),
     finalPositions: debateState.active.map((a) => ({ role: a.role, position: a.position })),
     archive: debateState.archive ?? [],
-    synthesis: synthesisText,
+    synthesis: state.synthesisText,
     confidence: {
       level: confidenceLevelPersist,
       evidenceDensity: evidenceDensityPersist,
       rounds: debateState.roundCount,
     },
     degraded: [...degraded],
-    ...(panelTierDecision ? { panelTierPolicy: panelTierDecision } : {}),
-    ...(criticIsAuthor ? { criticIsAuthor } : {}),
+    ...(state.panelTierDecision ? { panelTierPolicy: state.panelTierDecision } : {}),
+    ...(state.criticIsAuthor ? { criticIsAuthor: state.criticIsAuthor } : {}),
     // T-obs — the grounding-verify citation check, auditable after the run.
     ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
     // FC3 — what this council spent, and the optional work the budget skipped. A budget
@@ -2366,7 +2324,11 @@ export async function* runCouncil(
     timestamp: new Date().toISOString(),
   };
   if (options?.onCouncilRecord && !userAborted()) await options.onCouncilRecord(councilRecord);
-  idealTrace("council.persist.start", { sessionId, hasOutcome: !!outcome, postDebateAction });
+  idealTrace("council.persist.start", {
+    sessionId,
+    hasOutcome: !!state.outcome,
+    postDebateAction: state.postDebateAction,
+  });
   if (userAborted()) {
     stats.bailReason = { kind: "aborted", detail: "Council cancelled before persistence." };
     yield* terminalDone();
@@ -2382,14 +2344,14 @@ export async function* runCouncil(
       // the whole block — silently taking writeDecisionsLock down with it. The
       // file-based decisions.lock still writes below (outside this guard).
       if (!options?.sprintPlanningMode) {
-        if (outcome) {
-          const agreedLine = outcome.agreed?.length ? `\nAgreed: ${outcome.agreed.join("; ")}` : "";
-          const recLine = outcome.recommendation ? `\nRecommendation: ${outcome.recommendation}` : "";
+        if (state.outcome) {
+          const agreedLine = state.outcome.agreed?.length ? `\nAgreed: ${state.outcome.agreed.join("; ")}` : "";
+          const recLine = state.outcome.recommendation ? `\nRecommendation: ${state.outcome.recommendation}` : "";
           appendSystemMessage(
             sessionId,
-            `[Council Decision]\nTopic: ${topic}\n${outcome.summary}${agreedLine}${recLine}`,
+            `[Council Decision]\nTopic: ${topic}\n${state.outcome.summary}${agreedLine}${recLine}`,
           );
-          appendSystemMessage(sessionId, `[Council Outcome]\n${JSON.stringify(outcome)}`);
+          appendSystemMessage(sessionId, `[Council Outcome]\n${JSON.stringify(state.outcome)}`);
         }
         appendSystemMessage(sessionId, `[Council Memory] ${JSON.stringify(councilRecord)}`);
 
@@ -2412,7 +2374,7 @@ export async function* runCouncil(
             roundCount: debateState.roundCount,
             participantCount: debateState.active.length,
             stances: stancesForLog,
-            synthesisExcerpt: synthesisText.slice(0, 1500),
+            synthesisExcerpt: state.synthesisText.slice(0, 1500),
             evidenceDensity: evidenceDensityPersist,
             confidenceLevel: confidenceLevelPersist,
             degradedPhases: degradedPhases(degraded),
@@ -2420,8 +2382,8 @@ export async function* runCouncil(
             ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
             cost: recordCost,
             ...(recordBudgetStop ? { budgetStop: recordBudgetStop } : {}),
-            recommendation: outcome?.recommendation?.slice(0, 400) ?? null,
-            agreedCount: outcome?.agreed?.length ?? 0,
+            recommendation: state.outcome?.recommendation?.slice(0, 400) ?? null,
+            agreedCount: state.outcome?.agreed?.length ?? 0,
           },
         });
       }
@@ -2436,7 +2398,7 @@ export async function* runCouncil(
         );
         idealTrace("council.persist.writeDecisionsLock.skippedDegraded", { sessionId, runDir: options.runDir });
       } else if (options?.runDir) {
-        const rejectedProposals = detectOutOfStackProposals(synthesisText, spec);
+        const rejectedProposals = detectOutOfStackProposals(state.synthesisText, spec);
         idealTrace("council.persist.writeDecisionsLock.before", { sessionId, runDir: options.runDir });
         await writeDecisionsLock({
           runId: sessionId,
@@ -2459,7 +2421,7 @@ export async function* runCouncil(
             stance: a.stance,
             position: a.position,
           })),
-          synthesisExcerpt: synthesisText.slice(0, 2000),
+          synthesisExcerpt: state.synthesisText.slice(0, 2000),
           rejectedProposals: rejectedProposals.length > 0 ? rejectedProposals : undefined,
         }).catch((err) => {
           // writeDecisionsLock logs its own errors and returns false; this guard
@@ -2487,7 +2449,7 @@ export async function* runCouncil(
   const markSessionCompleted = () => {
     // EXCEPT on "continue_session", where the agent keeps working in this
     // session; marking it completed is what dropped it from the resume picker.
-    if (!sessionId || postDebateAction === "continue_session") return;
+    if (!sessionId || state.postDebateAction === "continue_session") return;
     try {
       new SessionStore(options?.cwd ?? process.cwd()).setStatus(sessionId, "completed");
     } catch (err) {
@@ -2499,7 +2461,7 @@ export async function* runCouncil(
 
   // CQ-16: Judge synthesis quality; confidence < 0.5 → [NEEDS HUMAN REVIEW] flag
   // CQ-17: Record council outcome to EE brain (fire-and-forget)
-  void judgeCouncilOutcome(synthesisText)
+  void judgeCouncilOutcome(state.synthesisText)
     .then((verdict) => {
       if (userAborted()) return;
       // CQ-16: Append review flag if confidence < 0.5
@@ -2514,7 +2476,7 @@ export async function* runCouncil(
         }
       }
       // CQ-17: Record to EE brain
-      recordCouncilOutcome(topic, synthesisText, verdict, {
+      recordCouncilOutcome(topic, state.synthesisText, verdict, {
         sessionId,
         durationMs: Date.now() - stats.startMs,
       });
@@ -2534,12 +2496,12 @@ export async function* runCouncil(
   // the terminal `{type:"done"}` below — and on the slash path also skipping
   // orchestrator.ts's `innerDoneSeen` re-emit, so the TUI consumer's `for await`
   // would never see its break boundary and the turn would hang mounted.
-  if (executePlanPath) {
+  if (state.executePlanPath) {
     const execStart = Date.now();
     try {
       const execResult = yield* runPlanExecution({
         cwd: options?.cwd ?? process.cwd(),
-        planPath: executePlanPath,
+        planPath: state.executePlanPath,
         processMessage: processMessageFn,
         sessionId,
       });
@@ -2550,11 +2512,11 @@ export async function* runCouncil(
       });
     } catch (err) {
       const message = (err as Error)?.message ?? String(err);
-      console.error(`[council] plan execution threw at ${executePlanPath}: ${message}`);
+      console.error(`[council] plan execution threw at ${state.executePlanPath}: ${message}`);
       idealTrace("council.execution.threw", { sessionId, err: message });
       yield {
         type: "content",
-        content: `\n> Plan execution stopped: ${message}\n> The plan is still on disk at ${executePlanPath} — re-run it after fixing the cause.\n`,
+        content: `\n> Plan execution stopped: ${message}\n> The plan is still on disk at ${state.executePlanPath} — re-run it after fixing the cause.\n`,
       };
     } finally {
       stats.phases.push({ name: "execution", durationMs: Date.now() - execStart });
@@ -2571,25 +2533,26 @@ export async function* runCouncil(
   // the plan block, now that execution (if any) is over: the unlock is scoped to
   // the run that earned it. `PLAN-REVIEW.md` (the actual review content) is
   // deliberately left in place — it is the audit trail, not the gate token.
-  if (flowStateBefore) {
+  if (state.flowStateBefore) {
     const restoreCwd = options?.cwd ?? process.cwd();
     try {
-      if (flowStateBefore.planVerifyDoc === null) {
-        if (existsSync(flowStateBefore.planVerifyPath)) rmSync(flowStateBefore.planVerifyPath, { force: true });
+      if (state.flowStateBefore.planVerifyDoc === null) {
+        if (existsSync(state.flowStateBefore.planVerifyPath))
+          rmSync(state.flowStateBefore.planVerifyPath, { force: true });
       } else {
-        writeFileSync(flowStateBefore.planVerifyPath, flowStateBefore.planVerifyDoc, "utf8");
+        writeFileSync(state.flowStateBefore.planVerifyPath, state.flowStateBefore.planVerifyDoc, "utf8");
       }
-      setStateField(restoreCwd, "Plan Verified", flowStateBefore.planVerified ? "yes" : "no");
+      setStateField(restoreCwd, "Plan Verified", state.flowStateBefore.planVerified ? "yes" : "no");
       // Only restorable when a phase existed: `advancePhase` cannot express
       // "there was no Phase field". Leaving the council's `execute` in that case
       // is harmless — canExecute checks the PLAN-VERIFY verdict FIRST
       // (workflow-engine.ts:229-237) and that is now back to its prior value.
-      if (flowStateBefore.phase) advancePhase(restoreCwd, flowStateBefore.phase);
+      if (state.flowStateBefore.phase) advancePhase(restoreCwd, state.flowStateBefore.phase);
       idealTrace("council.flowState.restored", {
         sessionId,
-        phase: flowStateBefore.phase,
-        planVerified: flowStateBefore.planVerified,
-        hadPlanVerifyDoc: flowStateBefore.planVerifyDoc !== null,
+        phase: state.flowStateBefore.phase,
+        planVerified: state.flowStateBefore.planVerified,
+        hadPlanVerifyDoc: state.flowStateBefore.planVerifyDoc !== null,
       });
     } catch (err) {
       console.error(`[council] could not restore FLOW state in ${restoreCwd}: ${(err as Error)?.message}`);
@@ -2624,7 +2587,7 @@ export async function* runCouncil(
 
     yield { type: "done" };
   }
-  idealTrace("council.return", { sessionId, synthesisLen: (synthesisText || "").length });
+  idealTrace("council.return", { sessionId, synthesisLen: (state.synthesisText || "").length });
   // The debate and synthesis both genuinely RAN here (unlike the early bails
   // above) — an empty `synthesisText` at this point means the synthesizer
   // itself produced nothing usable, which is a materially different failure
@@ -2632,10 +2595,10 @@ export async function* runCouncil(
   // there is nothing else to return, so a later refinement that DID succeed
   // (synthesisFailReason cleared by that call) never gets overwritten by a
   // stale early failure.
-  if (!synthesisText.trim() && synthesisFailReason) {
-    stats.bailReason = { kind: "empty-synthesis", detail: synthesisFailReason };
+  if (!state.synthesisText.trim() && state.synthesisFailReason) {
+    stats.bailReason = { kind: "empty-synthesis", detail: state.synthesisFailReason };
   }
-  return synthesisText || null;
+  return state.synthesisText || null;
 }
 
 export type { ClarifiedSpec, CouncilLLM, CouncilParticipant, CouncilStats } from "./types.js";
