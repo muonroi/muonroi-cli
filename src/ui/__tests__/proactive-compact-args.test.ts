@@ -21,7 +21,10 @@ const body = ts.transpileModule(branch, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
-async function runBranch(finalContent: string) {
+async function runBranch(
+  finalContent: string,
+  models: { closure: string; current: string } = { closure: "model-under-test", current: "model-under-test" },
+) {
   // Mirrors the guard at the top of the real deliberateCompact
   // (src/flow/compaction/index.ts): a non-string modelId is an argument-order bug.
   const deliberateCompact = vi.fn(async (...args: unknown[]) => {
@@ -58,7 +61,10 @@ async function runBranch(finalContent: string) {
     path,
     agent,
     deliberateCompact,
-    model: "model-under-test",
+    // `model` is the value processMessage closed over at its last memoization (its deps omit
+    // `model`); `modelRef` is synced on every render, so it holds the model in effect now.
+    model: models.closure,
+    modelRef: { current: models.current },
     getNextMessageSequence: vi.fn(),
     appendCompaction: vi.fn(),
     createCompactionSummaryMessage: (s: string) => ({ role: "user", content: s }),
@@ -90,6 +96,11 @@ describe("proactive /compact from the model's own turn", () => {
     expect(r.logger.error).not.toHaveBeenCalled();
     expect(r.entries.some((c) => c.startsWith("Compaction failed"))).toBe(false);
     expect(r.resumed).toHaveBeenCalledWith(buildCompactResumeMessage("keep the failing test names"));
+  });
+
+  it("uses the model in effect now, not the one processMessage closed over before a /model switch", async () => {
+    const r = await runBranch("/compact keep going", { closure: "model-before-switch", current: "model-after-switch" });
+    expect(r.deliberateCompact.mock.calls[0][4]).toBe("model-after-switch");
   });
 
   it("passes undefined instructions when the /compact line has no focus", async () => {

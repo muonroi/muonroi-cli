@@ -4618,7 +4618,9 @@ export function useAppLogic(props: AppLogicProps) {
                     agent.getMessages(),
                     "",
                     4096,
-                    model,
+                    // processMessage's deps omit `model`, so the closure can hold the id from
+                    // before a /model switch; modelRef is synced on every render.
+                    modelRef.current,
                     _pc.instructions ?? undefined,
                   );
                   const sessionId = agent.getSessionId();
