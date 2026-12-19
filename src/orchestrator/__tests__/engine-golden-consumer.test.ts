@@ -330,8 +330,9 @@ describe("executeToolEngine golden — consumer and post-drain paths", () => {
         return () => setDebugEnabled(false);
       },
     });
-    // Durations, token counts and spend vary run to run; the trace's shape does not.
-    const stable = { ...run, transcript: run.transcript.map((line) => line.replace(/\d+(\.\d+)?/g, "#")) };
+    // Durations, token counts and spend vary run to run; the trace's shape does not. A fast
+    // runner prints "<1ms" where a slow one prints "3ms" (CI run 50501508311), so the "<" goes too.
+    const stable = { ...run, transcript: run.transcript.map((line) => line.replace(/<?\d+(\.\d+)?/g, "#")) };
     expect(stable).toMatchInlineSnapshot(`
       {
         "agentCalls": 1,
