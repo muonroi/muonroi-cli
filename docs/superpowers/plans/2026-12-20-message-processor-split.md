@@ -121,10 +121,56 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 15. turn-system-prompt.ts.
 - [x] 16. Driver + header rewrite. Full suites + harness subset.
 - [x] 17. Test-first fix: pre-engine exits leak the turn's abort controller.
-- [ ] 18. Outcome.
+- [x] 18. Outcome.
 
 Line numbers are MP at bcec65aa; re-locate by name after each commit.
 
+## Outcome (2026-12-20)
+
+All 18 commits landed on `refactor/message-processor-split` (base develop bcec65aa; not pushed).
+`MessageProcessor.run` is a 177-line driver that sequences the phase modules and calls
+`executeToolEngine` with the unchanged argument bag; message-processor.ts 1789 -> 245 lines.
+Every new module has a one-job header; the longest function is `routeTurnModel` (210 lines).
+
+| Commit | Module | Lines | dimmed-zebra moved / non-moved (+/-) |
+|---|---|---|---|
+| 26779d70 | characterization test (17 scenarios) | 816 + snapshot | test only |
+| c42e2ebe | engine-golden-prestream.test.ts (4 real-Agent goldens) | — | test only |
+| 32bd0fe7 | dead copies + 141 unused import bindings + stale header | MP 1789 -> 1566 | deletions only |
+| b8b52e85 | session-start-notice.ts, pre-stream-phase.ts | 333, 74 | 375 / +25 -3 |
+| d5d95b48 | turn-abort-scope.ts | 130 | 102 / +27 -0 |
+| fe6caafe | turn-boundary.ts | 112 | 82 / +27 -0 |
+| b2f47fd8 | pre-stream-hooks.ts, turn-prep-env.ts | 119, 20 | 97 / +37 -0 |
+| eb26e375 | turn-pil-context.ts | 175 | 135 / +42 -5 (biome reflow of 2 expressions) |
+| 635cfb2d | turn-model-routing.ts | 289 | 216 / +86 -8 (HALT `return { kind: "halt" }`) |
+| 2d4e0daa | turn-provider.ts | 94 | 70 / +26 -10 (biome reflow of 1 call) |
+| 737bc302 | turn-user-message.ts | 101 | 55 / +47 -9 (biome reflow of 2 statements) |
+| 92ee0748 | turn-vision-proxy.ts | 110 | 83 / +32 -2 |
+| a8a11434 | turn-context-notes.ts | 75 | 57 / +17 -2 (biome reflow of 1 arrow) |
+| b7c32f78 | turn-system-prompt.ts | 121 | 76 / +53 -0 |
+| d35a142c | driver header + class doc | MP 245 | comments only, +18 -13 |
+| 5cdecd7c | abort-scope release on pre-engine exits (the one behaviour change) | MP 245 | 123 re-indented / +15 -6 |
+
+Non-moved counts are non-blank changed lines that dimmed-zebra did not detect as moved
+(headers, imports, signatures, returns, driver call lines, and biome reflows after an indent
+drop). Silent-catch: MP 12 -> 0 (2 deleted with the dead `computeEnvelopeChars`; 10 travelled:
+turn-abort-scope 4, turn-boundary 1, pre-stream-hooks 2, turn-pil-context 2,
+turn-model-routing 1); total 485 -> 483.
+
+Behaviour change (commit 17): the orchestrator HALT return, pre-engine throws and a consumer
+`.return()` at a pre-engine yield used to leave the turn's controller installed with its veto
+listener attached, so the next turn saw a live controller and ran as nested
+(`nextTurnOwnsController: false`, `vetoListeners: 1`). An outer try/finally now releases the
+scope when the engine's finally did not; the engine path's order is unchanged (all 17 earlier
+characterization snapshots byte-identical).
+
+Not done / deferred: none of the 18 steps was skipped.
+
+Final verification at 5cdecd7c (MUONROI_TEST_WORKERS=2, MUONROI_HARNESS_WORKERS=1): `bunx vitest
+run` 1279 files passed / 7 skipped, 12446 tests passed + 1 expected fail; `bun run test:bun` 15
+pass 0 fail; full harness 100 files passed / 3 skipped, 349 tests passed (16 skipped, 3 todo).
+`tsc --noEmit` clean; `lint:reachability --rev HEAD` clean after every commit.
+
 ## Status
 
-In progress.
+Done (18/18).
