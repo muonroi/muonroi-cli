@@ -171,8 +171,11 @@ export async function* runPostDrainTransitions(
       const phase1Response = await result.response;
       // response.messages holds only this call's messages (ai@6): all of them are new.
       for (const msg of phase1Response.messages) deps.conversation.append(msg, null);
-    } catch {
-      // If response extraction fails, fall through to normal completion
+    } catch (err) {
+      // Fall through to phase 2 without the graft, but say why the phase-1 work is missing.
+      logger.warn("orchestrator", "SAMR: failed to read the phase-1 response; phase 2 starts without it", {
+        error: (err as Error)?.message,
+      });
     }
     turn.stepRouterPhase = "phase2";
     return { kind: "restart" }; // Re-enter while loop with Phase 2 (fast) model

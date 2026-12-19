@@ -10,6 +10,7 @@
 
 import { logInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index";
+import { logger } from "../utils/logger.js";
 import { buildOutputLimitContinuationPrompt } from "./output-limit-continuation.js";
 import {
   buildTextToolResteerMessage,
@@ -19,6 +20,15 @@ import {
 import type { DrainOutcome, FinalizeContext } from "./tool-engine-finalize.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
 import { logTelemetryFailure } from "./tool-engine-support.js";
+
+/** `.catch` for closing the attempt's MCP clients before a re-entry: logged, never fatal. */
+function closeMcpFailed(reentry: string): (err: unknown) => void {
+  return (err) => {
+    logger.warn("orchestrator", `closeMcp failed before the ${reentry} re-entry`, {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  };
+}
 
 /** A pattern-loop halt forced by the stopWhen loop detector re-runs the attempt. */
 export async function reenterOnPatternLoop(
@@ -39,11 +49,12 @@ export async function reenterOnPatternLoop(
         level: "info",
         text: "vòng lặp tool được phát hiện — đang tự động tiêm prompt nhắc nhở để agent tự sửa đổi",
       });
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      // Best-effort toast: never blocks the re-entry.
+      logTelemetryFailure("pattern_loop_toast", err);
     }
     stall.dispose();
-    await attempt.closeMcp?.().catch(() => {});
+    await attempt.closeMcp?.().catch(closeMcpFailed("pattern-loop"));
     return { kind: "restart" };
   }
   return { kind: "next" };
@@ -132,10 +143,11 @@ export async function reenterForOutputLimit(
         level: "info",
         text: `reply hit the output-token limit — continuing (${turn.outputLimitContinuations}/${outputLimitContinuationCap})`,
       });
-    } catch {
-      /* best-effort */
+    } catch (err) {
+      // Best-effort toast: never blocks the re-entry.
+      logTelemetryFailure("output_limit_toast", err);
     }
-    await attempt.closeMcp?.().catch(() => {});
+    await attempt.closeMcp?.().catch(closeMcpFailed("output-limit"));
     return { kind: "restart" };
   }
   return { kind: "next" };
@@ -196,7 +208,7 @@ export async function* reenterForTextToolCall(
         text: `model wrote a ${_textToolCall.tool} tool call as text — re-steering to use the tool interface`,
       });
     }
-    await attempt.closeMcp?.().catch(() => {});
+    await attempt.closeMcp?.().catch(closeMcpFailed("text-tool re-steer"));
     return { kind: "restart" };
   }
 
@@ -221,7 +233,7 @@ export async function* reenterForTextToolCall(
         },
         null,
       );
-      await attempt.closeMcp?.().catch(() => {});
+      await attempt.closeMcp?.().catch(closeMcpFailed("DSML intent"));
       return { kind: "restart" };
     }
     // No parseable leaked call — surface the dead-end warning.

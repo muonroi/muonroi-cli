@@ -448,7 +448,7 @@ describe("runPostDrainTransitions characterization", () => {
     `);
   });
 
-  it("still switches SAMR to phase 2 when the phase-1 response cannot be read", async () => {
+  it("still switches SAMR to phase 2 (logged) when the phase-1 response cannot be read", async () => {
     const f = fixture({
       turn: { stepRouterPhase: "phase1" },
       attempt: { phase1HadToolCalls: true },
@@ -462,7 +462,9 @@ describe("runPostDrainTransitions characterization", () => {
           "kind": "restart",
         },
         "phase": "phase2",
-        "trace": [],
+        "trace": [
+          "logger.warn:SAMR: failed to read the phase-1 response; phase 2 starts without it:{"error":"fixture response failure"}",
+        ],
       }
     `);
   });
@@ -781,7 +783,7 @@ describe("finalizeResponse characterization", () => {
     `);
   });
 
-  it("ignores a throwing grounding check", async () => {
+  it("logs and skips a throwing grounding check", async () => {
     const f = fixture({
       attempt: { assistantText: "GTHROW" },
       response: { messages: [toolCallMsg("y1"), toolResultMsg("y1"), textMsg("GTHROW")] },
@@ -795,6 +797,7 @@ describe("finalizeResponse characterization", () => {
         },
         "trace": [
           "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
+          "logger.warn:Grounding check failed; answer delivered without the footnote:{"error":"fixture grounding failure"}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"y1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"y1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":[{"type":"text","text":"GTHROW"}]}]",
         ],
       }

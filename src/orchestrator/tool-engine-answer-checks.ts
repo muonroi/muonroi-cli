@@ -97,8 +97,11 @@ export async function* runFinalAnswerChecks(
           }
         }
       }
-    } catch {
-      /* grounding check is best-effort — never break finalize */
+    } catch (err) {
+      // Best-effort: never break finalize, but a broken check must not vanish.
+      logger.warn("orchestrator", "Grounding check failed; answer delivered without the footnote", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

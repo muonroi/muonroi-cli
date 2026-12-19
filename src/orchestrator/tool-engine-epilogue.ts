@@ -15,6 +15,7 @@ import { statusBarStore } from "../state/status-bar-store.js";
 import { recordTurnTrace, type TurnTrace } from "../state/turn-trace.js";
 import { logInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index";
+import { logger } from "../utils/logger.js";
 import { stripDsmlMarkup } from "./dsml-markup.js";
 import { detectTextEmittedToolCall } from "./text-tool-call-detector.js";
 import type { DrainOutcome, FinalizeContext } from "./tool-engine-finalize.js";
@@ -25,7 +26,7 @@ import {
   reenterOnPatternLoop,
 } from "./tool-engine-reentry.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
-import { hookFailed, postTurnCompactFailed } from "./tool-engine-support.js";
+import { hookFailed, logTelemetryFailure, postTurnCompactFailed } from "./tool-engine-support.js";
 
 /**
  * The attempt's epilogue once the turn is persisted: pattern-loop and empty-final re-entry,
@@ -100,8 +101,11 @@ export async function* runAttemptEpilogue(
           };
         }
       }
-    } catch {
-      // JSON parse failed — leave as text-fallback
+    } catch (err) {
+      // JSON parse failed — leave as text-fallback (expected for prose; debug only).
+      logger.debug("orchestrator", "structured fallback: answer JSON did not parse; kept as text", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -180,8 +184,9 @@ export async function* runAttemptEpilogue(
         },
       });
     }
-  } catch {
-    /* fail-open */
+  } catch (err) {
+    // Fail-open: telemetry must never break the turn.
+    logTelemetryFailure("agent_response", err);
   }
 
   // `/ideal` only: the turn has no step limit and was ended because it
