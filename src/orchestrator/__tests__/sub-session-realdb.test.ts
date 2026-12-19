@@ -101,6 +101,8 @@ const capturedHelperPrompts: string[][] = [];
 let simulatedCdTo: string | null = null;
 let cancelHelper = false;
 let failHelper = false;
+/** When not undefined, the helper turn throws exactly this value (Error or not). */
+let helperThrow: unknown;
 let helperDelegationFixture: { id: string; jobPath: string; abortAfterRead: boolean } | null = null;
 let helperReadObservation: { deliveredVersion?: string; ackChannel?: boolean } = {};
 
@@ -160,6 +162,7 @@ vi.mock("../message-processor.js", () => ({
         return;
       }
       if (failHelper) throw new Error("Controlled helper failure");
+      if (helperThrow !== undefined) throw helperThrow;
       if (helperDelegationFixture && this.deps.readDelegation) {
         const fixture = helperDelegationFixture;
         const result = await this.deps.readDelegation(fixture.id);
@@ -245,6 +248,7 @@ beforeEach(() => {
   simulatedCdTo = null;
   cancelHelper = false;
   failHelper = false;
+  helperThrow = undefined;
   helperDelegationFixture = null;
   helperReadObservation = {};
   capturedTurnModelIds.length = 0;
@@ -1056,6 +1060,54 @@ describe("sub-session SPAWN on real SQLite — labeling + absorption + parent le
 // either triggering a full real LLM compaction pass or the full
 // stream-runner sub-agent dispatch pipeline, both far heavier than the
 // thing actually under test (which task kinds get `pinned: true`).
+// Characterization before the orchestrator split (plan Task 3): the forked
+// helper's catch retries only when `isTransientError(err)` is true, and that
+// predicate answers false for anything that is not an Error instance — even a
+// thrown string or plain object whose text says "rate limit". Pinned through
+// the one existing caller (processMessageCore's sub-session retry loop).
+describe("sub-session helper retry — isTransientError's non-Error arm", () => {
+  const RETRY_NOTICE = "Đang thử lại";
+
+  async function runFailingHelper(thrown: unknown) {
+    mockClassify.mockResolvedValue({ action: "SPAWN_SUB_SESSION", confidence: 0.98, reason: "multi-step" });
+    helperThrow = thrown;
+    const agent = new Agent("sk-dummy", undefined, "deepseek-v4-flash", undefined, {
+      persistSession: true,
+      executionRole: "infrastructure",
+    });
+    const chunks: Array<{ type: string; content?: string; toastLevel?: string }> = [];
+    for await (const chunk of agent.processMessage("Inspect")) chunks.push(chunk);
+    return {
+      retryNotices: chunks.filter((c) => c.type === "content" && c.content?.includes(RETRY_NOTICE)),
+      warnToasts: chunks.filter((c) => c.type === "toast" && c.toastLevel === "warn"),
+      transcript: JSON.stringify(agent.getConversationForTest().view()),
+    };
+  }
+
+  it.each([
+    ["a thrown string", "fetch failed: 429 rate limit", "fetch failed: 429 rate limit"],
+    ["a thrown plain object", { message: "503 network timeout" }, "[object Object]"],
+  ])("%s with transient-looking text is NOT retried: it fails over to main at once", async (_label, thrown, shown) => {
+    const { retryNotices, warnToasts, transcript } = await runFailingHelper(thrown);
+    expect(retryNotices).toHaveLength(0);
+    // One helper turn, then main's receipt turn — no re-built helper processor.
+    expect(capturedTurnModelIds).toHaveLength(2);
+    expect(warnToasts).toStrictEqual([{ type: "toast", toastLevel: "warn", content: shown }]);
+    expect(transcript).toContain("Status: failed");
+  });
+
+  it("an Error with the same text IS retried until the attempt cap (contrast for the arm above)", async () => {
+    const { retryNotices, warnToasts } = await runFailingHelper(new Error("fetch failed: 429 rate limit"));
+    expect(retryNotices.map((c) => c.content)).toStrictEqual([
+      "\n⚠️ Có lỗi mạng hoặc rate limit xảy ra trong sub-session (lần thử 1/3). Đang thử lại...\n",
+      "\n⚠️ Có lỗi mạng hoặc rate limit xảy ra trong sub-session (lần thử 2/3). Đang thử lại...\n",
+    ]);
+    // Three helper attempts, then main's receipt turn.
+    expect(capturedTurnModelIds).toHaveLength(4);
+    expect(warnToasts).toStrictEqual([{ type: "toast", toastLevel: "warn", content: "fetch failed: 429 rate limit" }]);
+  });
+});
+
 describe("_resolveModelForTask — round 3: the pin applies to delegated dispatch, NOT to compaction", () => {
   it("passes pinned:false for task='compact' and pinned:true for every other task, when the project pins a model", async () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "muonroi-subsess-pin-compact-"));
