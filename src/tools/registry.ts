@@ -9,24 +9,18 @@
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import { displayedRecallEntries } from "../ee/native-context.js";
 import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
-import {
-  type AskUserAskInfo,
-  type AskUserOption,
-  askUserVisibleText,
-  resolveAskUserJobReferences,
-} from "../orchestrator/ask-user.js";
+import { type AskUserOption, askUserVisibleText, resolveAskUserJobReferences } from "../orchestrator/ask-user.js";
 import { requestProactiveCompact } from "../orchestrator/compact-request.js";
 import { requestCouncilConvene } from "../orchestrator/council-request.js";
 import { findInternalId, nonToolCallIdKind, wrongIdKindPointer } from "../orchestrator/internal-ids.js";
 import {
-  type ExecutionRole,
   filterExecutionTools,
   workerModelIdSchema,
   workerModelInventory,
 } from "../orchestrator/orchestration-policy.js";
 import { parseSafetyBlock } from "../orchestrator/safety-intercept.js";
 import { carriesElidedArgsMarker } from "../orchestrator/subagent-compactor.js";
-import { TaskContext } from "../orchestrator/task-context.js";
+import type { TaskContext } from "../orchestrator/task-context.js";
 import { canonicalizeBashCommand } from "../orchestrator/tool-args-hash.js";
 import { isUnattendedTurn } from "../orchestrator/unattended-turn.js";
 import { assembleWorkerPrompt, WORKER_BRIEF_SCHEMA } from "../orchestrator/worker-brief.js";
@@ -40,22 +34,21 @@ import {
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { mostRecentVisionSessionId } from "../providers/vision-session.js";
 import { listToolEvidence } from "../storage/tool-evidence-index.js";
-import type { AgentMode, TaskRequest, ToolResult } from "../types/index.js";
+import type { AgentMode, ToolResult } from "../types/index.js";
 import { longestSleepSeconds, SLEEP_POLL_THRESHOLD_SECONDS, sleepPollRefusal } from "../utils/background-jobs.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import { loadMcpServers } from "../utils/settings.js";
 import { isIdealToolEntryEnabled } from "../workflow/flags.js";
-import type { PlanReviewBudget } from "../workflow/review-budget.js";
 import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
 import type { BashTool } from "./bash.js";
 import { type BashSliceMode, bashOutputNotFoundMessage, getBashRun, sliceBashOutput } from "./bash-output-cache.js";
+import { createBuiltinToolContext } from "./builtin-context.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, toolResultText, truncateOutput } from "./builtin-output.js";
+import type { ToolRegistryOpts } from "./builtin-types.js";
 import { countUncommittedChanges, emptyLedgerRefusalMessage } from "./commit-ledger-refusal.js";
 import { registerContextLoader } from "./context-load.js";
-import type { FileResult } from "./file.js";
 import { editFile, readFiles, writeFile } from "./file.js";
-import { FileTracker } from "./file-tracker.js";
 import { beginGitEffectGuard, effectViolationMessage } from "./git-effect-guard.js";
 import {
   analyzeGitCommand,
@@ -75,126 +68,15 @@ import {
   recordCommandOutcome,
   recordGateRun,
   recordVerificationRun,
-  stagingWarning,
 } from "./git-safety.js";
 import { executeGrep } from "./grep.js";
 import { registerNativeMuonroiTools } from "./native-tools.js";
 import { registerNativeResearchTools } from "./research.js";
-import { type GateCatalog, registerRunGateTool, requiredTestGates, resolveGateCatalog } from "./run-gate.js";
+import { registerRunGateTool, requiredTestGates, resolveGateCatalog } from "./run-gate.js";
 import { registerSkillTools } from "./skill-tools.js";
 import { VISION_TOOL_NAMES } from "./vision-gate.js";
 import { workerProcessRefusal } from "./worker-process-boundary.js";
-import { filterScopedWorkerTools, WORKER_ISOLATION_CAPABILITIES, WorkerWriteScope } from "./worker-write-scope.js";
-
-interface ToolRegistryOpts {
-  writeScope?: string[];
-  boundWriteScope?: WorkerWriteScope;
-  runScopedWrite?: (operation: (scope: WorkerWriteScope) => Promise<FileResult>) => Promise<FileResult>;
-  /** run_gate: current host scope (durable jobs re-read their record); defaults to boundWriteScope. */
-  currentWriteScope?: () => Promise<WorkerWriteScope>;
-  /** run_gate: host observation sink for out-of-scope effects / failed detection. */
-  onGateViolation?: (observation: string) => void;
-  /** run_gate: precomputed catalog (tests); defaults to resolveGateCatalog(cwd). */
-  gateCatalog?: GateCatalog;
-  /** Final permitted set for this child; never borrow the parent's global inventory. */
-  getToolSet?: () => ToolSet;
-  executionRole?: ExecutionRole;
-  /** Orchestrator agent runs inside the TUI auto-wake poll; only then is `endTurn` offered on dispatches. */
-  hasWakePoll?: boolean;
-  credentialedProvider?: import("../providers/types.js").ProviderId;
-  /** Live worker inventory ids (workerModelIds); task/delegate modelId becomes this enum. */
-  workerModelIds?: readonly string[];
-  /** Orchestrator model; worker_models lists only models that cost less (workerCostCeiling). */
-  orchestratorModelId?: string;
-  taskContext?: TaskContext;
-  runTask?: (request: TaskRequest, abortSignal?: AbortSignal) => Promise<ToolResult>;
-  runDelegation?: (request: TaskRequest, abortSignal?: AbortSignal) => Promise<ToolResult>;
-  readDelegation?: (
-    id: string,
-    artifact?: import("../types/index.js").DelegationArtifactReadInput,
-  ) => Promise<ToolResult>;
-  sendDelegation?: (
-    id: string,
-    message: string,
-    replyTo: string | undefined,
-    toolCallId: string,
-    signal?: AbortSignal,
-    writeScope?: string[],
-  ) => Promise<ToolResult>;
-  workerMessage?: (
-    kind: "progress" | "question",
-    message: string,
-    toolCallId: string,
-    waitForReply: boolean,
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ) => Promise<ToolResult>;
-  acceptDelegation?: (input: import("../types/index.js").DelegationAcceptanceInput) => Promise<ToolResult>;
-  startCouncil?: (input: {
-    topic: string;
-    reason: string;
-    context: string;
-    outputContract: string;
-  }) => Promise<ToolResult>;
-  startPlanReview?: import("../workflow/async-plan-review.js").AsyncPlanReviewHost["startPlanReview"];
-  readPlanReview?: import("../workflow/async-plan-review.js").AsyncPlanReviewHost["readPlanReview"];
-  /** Host-recorded evidence of the session's finished workers, for the FLOW verify council. */
-  verifyWorkerEvidence?: () => Promise<string>;
-  /** Host-measured deliverable facts and refusals (commits, tracked files, fidelity probe) for the completion/verify gate. */
-  deliverableReport?: () => Promise<import("../orchestrator/deliverable-gate.js").DeliverableReport | null>;
-  listDelegations?: () => Promise<ToolResult>;
-  killDelegation?: (id: string) => Promise<ToolResult>;
-  modelId?: string;
-  /** L1 model depth tier — gates flow_plan_review registration. */
-  depthTier?: "quick" | "standard" | "heavy";
-  consultParentSession?: (question: string) => Promise<string>;
-  /**
-   * When false, the 3 vision-proxy tools (analyze_image, ask_vision_proxy,
-   * list_vision_cache) are omitted even for vision-proxy models. Used by the
-   * orchestrator to drop them on pure-text turns with no image involvement
-   * (see src/tools/vision-gate.ts). Defaults to true (include them) so every
-   * other caller keeps its current behaviour. todo_write is never affected.
-   */
-  includeVisionTools?: boolean;
-  /**
-   * Phase 4R: session id used to key the bash canonical-repeat detector
-   * state across multiple createBuiltinTools() rebuilds within the same
-   * agent session. When omitted, each registry instance gets its own
-   * isolated state (legacy per-closure behaviour).
-   */
-  sessionId?: string;
-  planReviewBudget?: PlanReviewBudget;
-  runDebate?: import("../workflow/workflow-tools.js").FlowWorkflowToolOpts["runDebate"];
-  /**
-   * When true, the `convene_council` tool is registered so the agent can
-   * convene the multi-model council on demand mid-turn. Set by the tool-engine
-   * only when the council is actually usable for this session
-   * (`configuredRoleCount >= getAutoCouncilMinRoles()`); omitted/false → the
-   * tool is absent so the model never calls a council that cannot convene.
-   */
-  councilConfigured?: boolean;
-  /** Optional turn-local background information; never waits for PIL. */
-  readPilContext?: () => ToolResult;
-  /**
-   * When provided, the `ask_user` tool is registered so the agent can ask the
-   * human a question mid-turn and receive their answer AS the tool result. The
-   * handler blocks until the human responds (or dismisses). Omitted (headless
-   * with no answerer) → the tool is absent, so the model never calls a card
-   * that can never be answered.
-   */
-  askUser?: (info: AskUserAskInfo) => Promise<string>;
-  resolveAskUserJobTitle?: (id: string) => Promise<string | undefined>;
-  /** Retain the original text before trimming a worker's command result. */
-  retainWorkerBashOutput?: (toolCallId: string, output: string) => boolean;
-  /**
-   * Feature B2 — when provided, the `enter_ideal` tool is registered so the agent
-   * can request entry into /ideal product-loop mode after the user agreed to start
-   * building what was discussed. The callback records a pending request on the
-   * orchestrator; the top-level loop is dispatched AFTER the current turn's tool
-   * phase completes (the tool cannot stream the loop itself). Omitted → tool absent.
-   */
-  enterIdeal?: (idea: string) => void;
-}
+import { filterScopedWorkerTools, WORKER_ISOLATION_CAPABILITIES } from "./worker-write-scope.js";
 
 /**
  * Phase 4R: session-scoped bash repeat detector state.
@@ -390,10 +272,8 @@ export function setLiveToolSet(next: ToolSet | null): void {
 }
 
 export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolRegistryOpts): ToolSet {
-  const boundWriteScope =
-    opts?.boundWriteScope ??
-    (opts?.writeScope !== undefined ? new WorkerWriteScope(bash.getCwd(), opts.writeScope) : undefined);
-  const tools: ToolSet = {};
+  const ctx = createBuiltinToolContext(bash, mode, opts);
+  const { tools, boundWriteScope, taskContext, fileTracker, gitSafetyKey } = ctx;
   if (opts?.workerMessage) {
     tools.worker_message = dynamicTool({
       description:
@@ -425,7 +305,6 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
         ),
     });
   }
-  const taskContext = opts?.taskContext ?? new TaskContext(opts?.sessionId ?? crypto.randomUUID(), bash.getCwd());
   registerContextLoader(tools, taskContext, () => bash.getCwd(), opts?.executionRole);
   // Agent Skills: skill_load for every role (workers too); skill_create only for
   // a main that can write (agent mode or the orchestrator), never for workers.
@@ -433,9 +312,6 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     allowCreate: opts?.executionRole !== "worker" && (mode === "agent" || opts?.executionRole === "orchestrator"),
     askUser: opts?.askUser && !isUnattendedTurn() ? opts.askUser : undefined,
   });
-  // One tracker per tool registry instance — shared across read/write/edit
-  // calls in this tool run. A rebuilt registry starts a fresh read/write ledger.
-  const fileTracker = new FileTracker();
 
   // Native research tools (fetch_url, web_search) — always available.
   // These are the in-process replacements for the old external MCP research servers.
@@ -725,16 +601,6 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // user turns / askcards no longer wipes it. See getBashRepeatState().
   const repeatState = getBashRepeatState();
   const repeatKey = resolveBashRepeatKey(opts?.sessionId);
-  // Git-safety state key. MUST be stable across createBuiltinTools() rebuilds
-  // within one process — otherwise a failed-test record made before a registry
-  // rebuild (askcard answer, sub-agent turn) would be invisible to the push
-  // gate after the rebuild. Unlike resolveBashRepeatKey's anon fallback (which
-  // intentionally generates a fresh key per instance to isolate repeat-reminder
-  // state), we want the gate to PERSIST: use the real sessionId when present,
-  // else a single process-stable key. Over-sharing here is the safe direction
-  // (it can only over-block a push, never wrongly allow one).
-  const gitSafetyKey =
-    opts?.sessionId && opts.sessionId.length > 0 ? opts.sessionId : `__proc_default__:${process.pid}`;
   // Per-session empty-bash streak counter: escalates from guidance (strike 1-2)
   // to hard block (strike 3+) so a cheap model that repeatedly emits `bash: {}`
   // cannot loop indefinitely (live: deepseek session bf58d0f46b51 — 8+ empty calls).
