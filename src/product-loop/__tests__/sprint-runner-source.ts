@@ -17,6 +17,7 @@ const SPRINT_RUNNER_SOURCE_FILES = [
   "sprint-step-preflight.ts",
   "sprint-step-plan.ts",
   "sprint-step-implement.ts",
+  "sprint-step-adherence.ts",
 ] as const;
 
 export function readSprintRunnerSource(): string {
