@@ -23,6 +23,7 @@ import type {
   DebateState,
   IsolatedTaskRunner,
   ItemDebateFocus,
+  LeaderEvaluation,
 } from "./types.js";
 
 /** runDebate's setup values: inputs, derived settings and in-place collections. */
@@ -90,6 +91,13 @@ export interface RoundContext {
   stanceRoster: string[];
   roundPhaseId: string;
   p2Start: number;
+}
+
+/** What the evaluate step hands the rest of the round: the verdict (null = unavailable) + its phase. */
+export interface RoundEvaluation {
+  evaluation: LeaderEvaluation | null;
+  evalPhaseId: string;
+  evalStart: number;
 }
 
 export interface DebateRunState {
