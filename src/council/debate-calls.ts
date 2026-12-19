@@ -11,19 +11,6 @@ import { buildResearchSourcePreference } from "./research-mode.js";
 import type { CouncilCallUsage, CouncilLLM, IsolatedTaskRunner } from "./types.js";
 
 /**
- * Wraps a single llm.debate() call with one retry attempt on truly-empty
- * output (or transient provider exception). Session cd238632c2bf showed ~50%
- * turn-skip rate because the provider intermittently returned "" mid-debate
- * under load — a single retry with the same prompt recovers most of these
- * cases without inflating cost or context.
- *
- * Only EMPTY responses trigger retry — short-but-non-empty (e.g., a one-line
- * agreement) is valid content. Returns failureReason (instead of throwing)
- * when both attempts fail so the downstream renderer can surface *why* a turn
- * was skipped. The outer try/catch in the pair runner still catches anything
- * that escapes this helper.
- */
-/**
  * Retry wrapper for opening statements. `llm.generate` has no built-in retry,
  * so a single timeout/error during the opening phase permanently removes that
  * stance from `active[]` and disables it for every subsequent round. We retry
@@ -356,6 +343,18 @@ export async function researchWithFallback(
 }
 
 /**
+ * Wraps a single llm.debate() call with one retry attempt on truly-empty
+ * output (or transient provider exception). Session cd238632c2bf showed ~50%
+ * turn-skip rate because the provider intermittently returned "" mid-debate
+ * under load — a single retry with the same prompt recovers most of these
+ * cases without inflating cost or context.
+ *
+ * Only EMPTY responses trigger retry — short-but-non-empty (e.g., a one-line
+ * agreement) is valid content. Returns failureReason (instead of throwing)
+ * when both attempts fail so the downstream renderer can surface *why* a turn
+ * was skipped. The outer try/catch in the pair runner still catches anything
+ * that escapes this helper.
+ *
  * Times every `debateWithRetryInner` exit path — success, retry, fallback and
  * total failure all cost wall-clock, and a slow FAILING speaker is exactly the
  * case worth seeing. Wrapping is why `durationMs` cannot drift out of sync with

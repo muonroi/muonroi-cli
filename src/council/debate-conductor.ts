@@ -407,6 +407,13 @@ export function buildLeaderVerdict(criteria: string[], met: boolean[], reason: s
   return lines.join("\n");
 }
 
+/**
+ * Format a speaker list as newline-joined "Name — lens" rows for the composing
+ * placeholder (A: live debate preview). Prefers the concrete `focus`, falls back
+ * to the one-sentence `lens`, then to bare name. Dedups identical rows so a
+ * speaker in multiple pairs renders once. Returns undefined when nothing useful
+ * is available so the UI falls back to label-only.
+ */
 export function formatSpeakerRoster(list: Array<{ stance?: DebateStance; model: string }>): string | undefined {
   const rows: string[] = [];
   for (const s of list) {
