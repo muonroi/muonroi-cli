@@ -130,7 +130,7 @@ describe("C3 — the agent is consulted before an automatic compaction", () => {
   });
 
   it("is wired into the auto-compaction branch of tool-engine prepareStep", () => {
-    const src = readFileSync(join(process.cwd(), "src/orchestrator/tool-engine.ts"), "utf8");
+    const src = readFileSync(join(process.cwd(), "src/orchestrator/tool-engine-prepare-step.ts"), "utf8");
     expect(src).toContain("evaluateCompactionConsult(");
     expect(src).toContain("estimateCompactionPressure(");
     // Deferral must return the UN-compacted history with the note attached.
