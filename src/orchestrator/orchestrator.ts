@@ -21,7 +21,6 @@ import type {
 import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
-import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { apiBaseFor } from "../providers/endpoints.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
@@ -91,7 +90,7 @@ import {
 } from "../utils/settings";
 import { runSideQuestion, type SideQuestionResult } from "../utils/side-question";
 import { runVerifyOrchestration } from "../verify/orchestrator";
-import { isIdealNlEntryEnabled, isIdealToolEntryEnabled } from "../workflow/flags.js";
+import { isIdealNlEntryEnabled } from "../workflow/flags.js";
 import { createPlanReviewBudget, type PlanReviewBudget } from "../workflow/review-budget.js";
 import type {
   AgentOptions,
@@ -142,6 +141,7 @@ import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
 import { IdealCoordinator } from "./ideal-coordinator.js";
+import { dispatchPendingEnterIdeal, enterIdealFromRoute } from "./ideal-turn-entry.js";
 import {
   askSafetyOverride,
   askToolApproval,
@@ -2860,27 +2860,7 @@ export class Agent {
     // stranded. Skipped when the flag is off (routes as a normal task instead).
     if (routeAction === "ENTER_IDEAL") {
       if (isIdealNlEntryEnabled()) {
-        logger.info("orchestrator", "ENTER_IDEAL route — dispatching product loop for this turn", {});
-        try {
-          yield {
-            type: "toast",
-            toastLevel: "info",
-            content: "Đang vào chế độ /ideal để xây dựng những gì đã thảo luận...",
-          };
-          yield* host.runProductLoopV1(
-            {
-              subcommand: "start",
-              idea: userMessage,
-              flags: { ...IDEAL_LOOP_DEFAULTS },
-            },
-            { observer },
-          );
-          return;
-        } catch (err) {
-          logger.error("orchestrator", "ENTER_IDEAL dispatch failed — falling back to normal turn", { error: err });
-          // Fall through to the ordinary turn below (routeAction stays ENTER_IDEAL
-          // but no branch consumes it beyond here, so it behaves like DIRECT_ANSWER).
-        }
+        if (yield* enterIdealFromRoute(host, userMessage, observer)) return;
       } else {
         // Flag off — treat as an ordinary multi-step task so the intent isn't lost.
         routeAction = "SPAWN_SUB_SESSION";
@@ -3531,35 +3511,7 @@ export class Agent {
       }
     }
 
-    // Feature B2 — post-turn dispatch of a pending `enter_ideal` request. The
-    // enter_ideal tool ran during this turn's tool phase and recorded the idea;
-    // now that the tool phase (and any sub-session absorb) is done, dispatch the
-    // product loop and stream its chunks into the same turn output. Cleared first
-    // so a dispatch failure or re-entrancy cannot loop. The conversation context
-    // flows automatically via Feature A inside runProductLoopV1.
-    const pendingEnterIdeal = host._pendingEnterIdeal;
-    host._pendingEnterIdeal = null;
-    if (pendingEnterIdeal && isIdealToolEntryEnabled()) {
-      logger.info("orchestrator", "enter_ideal tool — dispatching product loop after turn", {});
-      try {
-        yield {
-          type: "toast",
-          toastLevel: "info",
-          content: "Đang vào chế độ /ideal để xây dựng những gì đã thảo luận...",
-        };
-        yield* host.runProductLoopV1(
-          {
-            subcommand: "start",
-            idea: pendingEnterIdeal.idea,
-            flags: { ...IDEAL_LOOP_DEFAULTS },
-          },
-          { observer },
-        );
-      } catch (err) {
-        logger.error("orchestrator", "enter_ideal dispatch failed", { error: err });
-        yield { type: "toast", toastLevel: "warn", content: "Không thể vào /ideal — vui lòng chạy /ideal thủ công." };
-      }
-    }
+    yield* dispatchPendingEnterIdeal(host, observer);
   }
 
   /** Late-bound view of this Agent for the user-turn modules (turn-host.ts): fields as accessors, methods as closures. */
