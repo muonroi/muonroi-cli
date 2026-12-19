@@ -3,7 +3,7 @@ import type { ToolSet } from "ai";
 import { withFileLock } from "../utils/file-lock.js";
 import { logger, redactSecrets } from "../utils/logger.js";
 import { type PermissionMode, toolNeedsApproval } from "../utils/permission-mode.js";
-import { loadDelegation, type StoredDelegation, writeDelegationRecord } from "./delegations.js";
+import { loadDelegation, type StoredDelegation, writeDelegationRecord } from "./delegation-store.js";
 import { beginBoundedWorkerWait, endBoundedWorkerWait } from "./interactive-pause.js";
 
 export const WORKER_APPROVAL_LIMITS = {

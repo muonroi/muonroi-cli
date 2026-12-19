@@ -2,7 +2,7 @@ import type { FileResult } from "../tools/file.js";
 import { WorkerWriteScope } from "../tools/worker-write-scope.js";
 import { withFileLock } from "../utils/file-lock.js";
 import { logger } from "../utils/logger.js";
-import { loadDelegation } from "./delegations.js";
+import { loadDelegation } from "./delegation-store.js";
 
 /**
  * The job's CURRENT host scope, read under the job lock (so it is never a torn

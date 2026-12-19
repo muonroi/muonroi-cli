@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
 import type { ToolResult } from "../types/index.js";
 import { withFileLock } from "../utils/file-lock.js";
-import { loadDelegation, type StoredDelegation, writeDelegationRecord } from "./delegations.js";
+import { loadDelegation, type StoredDelegation, writeDelegationRecord } from "./delegation-store.js";
 import { beginBoundedWorkerWait, endBoundedWorkerWait } from "./interactive-pause.js";
 
 /** Per-job lifetime limits. Delivery does not delete history or replenish capacity. */

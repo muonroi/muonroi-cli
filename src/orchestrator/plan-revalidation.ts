@@ -8,7 +8,7 @@ import type { PlanReviewRead } from "../workflow/async-plan-review.js";
 import { planningArtifact, planningRoot } from "../workflow/paths.js";
 import { inspectStructuredVerdict } from "../workflow/verdict-schema.js";
 import { readCouncilReport } from "./council-report.js";
-import type { StoredDelegation } from "./delegations.js";
+import type { StoredDelegation } from "./delegation-store.js";
 import { parseReviewVerdict } from "./review-evidence.js";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");

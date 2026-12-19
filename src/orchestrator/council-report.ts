@@ -7,7 +7,7 @@ import type { CouncilMemoryRecord } from "../council/types.js";
 import { isLinkFreeBelow } from "../utils/link-free-path.js";
 import { verdictFindings } from "../workflow/review-findings.js";
 import { extractStructuredVerdict } from "../workflow/verdict-schema.js";
-import type { StoredDelegation } from "./delegations.js";
+import type { StoredDelegation } from "./delegation-store.js";
 
 export interface CouncilReportManifest {
   version: 1;
