@@ -2,7 +2,6 @@
 
 import { randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
-import { getLastOpenPhase } from "../council/crash-breadcrumb.js";
 import { extractSession } from "../ee/extract-session.js";
 import { bootstrapEEClient } from "../ee/intercept.js";
 import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
@@ -43,7 +42,6 @@ import {
   loadRawTranscript,
   loadSessionChainTranscriptState,
   logInteraction,
-  markLatestPendingMessageErrored,
   markMessageCompleted,
   persistApprovedPlan,
   recordUsageEvent,
@@ -131,6 +129,7 @@ import * as delegationGuards from "./delegation-guards.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
+import { acceptHelperEvidence } from "./helper-acceptance.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
@@ -143,7 +142,6 @@ import {
   askUser,
   type InteractiveHandlerHost,
 } from "./interactive-handlers.js";
-import { isInteractivePaused } from "./interactive-pause.js";
 import { MessageProcessor, type MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
 import {
@@ -175,19 +173,17 @@ import { absorbSubSession, releaseHelperOwnership } from "./sub-session-absorb.j
 import { captureParentState, enterSubSession } from "./sub-session-fork.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
-import { isToolActivityLive } from "./tool-activity.js";
 import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
-import { isTransientError } from "./transient-error.js";
 import type { TurnHost } from "./turn-host.js";
 import { withTurnLogging } from "./turn-logging.js";
-import { hasTurnProgressSince } from "./turn-progress.js";
 import { decideTurnRoute } from "./turn-routing.js";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
 import { reportTurnToolLoad, type TurnToolLoadHost } from "./turn-tool-load.js";
 import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
+import { runWatchedTurn, type TurnWatchdogKit } from "./watched-turn.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
 
 export { fallbackTitle } from "./session-title.js";
@@ -2863,7 +2859,7 @@ export class Agent {
     const fork = yield* enterSubSession(host, userMessage, routeAction, parent, isMockMode, forceClassify);
     const { isSubSessionForked, parentSessionId, subSessionId } = fork;
 
-    let processor = new MessageProcessor(host._buildMessageProcessorDeps());
+    const processor = new MessageProcessor(host._buildMessageProcessorDeps());
     // Persisted boundary for THIS helper turn. Sequence numbers survive the
     // compaction that can replace/shrink the conversation before handoff. They also
     // exclude earlier answers when a resumed child produces no new deliverable.
@@ -2888,6 +2884,7 @@ export class Agent {
     const { withTurnWatchdog, TurnStallError } = await import("./turn-watchdog.js");
     const turnIdleMs = Number(process.env.MUONROI_TURN_IDLE_MS ?? 120_000);
     const turnTotalMs = Number(process.env.MUONROI_TURN_TOTAL_MS ?? 0);
+    const watchdog: TurnWatchdogKit = { withTurnWatchdog, TurnStallError, turnIdleMs, turnTotalMs };
     // One controller owns helper execution AND main's acceptance step. Nested
     // processors must not clear it between those two parts of the same turn.
     const ownsHelperController = isSubSessionForked && !host.abortController;
@@ -2903,164 +2900,18 @@ export class Agent {
     let helperReceipt: string | null = null;
 
     try {
-      let attempts = 0;
-      const maxAttempts = 3;
-      const conversationSnapshot = host.conversation.snapshot();
-
-      while (attempts < maxAttempts) {
-        try {
-          attempts++;
-          try {
-            const stream = withTurnWatchdog(processor.run(userMessage, observer, images, turnOptions), {
-              idleMs: turnIdleMs,
-              totalMs: turnTotalMs,
-              label: "assistant turn",
-              // Hold the turn open while a human is answering a blocking card
-              // OR while a tool call is still inside its own deadline. The idle
-              // timer only resets on yielded chunks, so a single long tool call
-              // is indistinguishable from a wedge without this — see
-              // tool-activity.ts (session 708f0fc4ac8b).
-              shouldSuppressFire: () => isInteractivePaused() || isToolActivityLive(),
-              // Re-arm (once per fresh signal) when a request was issued to the
-              // provider inside the window that just elapsed, so pre-stream setup,
-              // retry backoff and the model's time-to-first-byte stop sharing a
-              // single 120s budget. See turn-progress.ts.
-              hasProgressSince: (sinceMs) => hasTurnProgressSince(sinceMs),
-            });
-            for await (const chunk of stream) {
-              if (isSubSessionForked) {
-                if (chunk.type === "error") {
-                  helperFailure = chunk.content ?? "Helper reported an error";
-                  yield { type: "toast", toastLevel: "warn", content: helperFailure };
-                  continue;
-                }
-                // Helper prose is evidence for main, not the user's final answer.
-                if (["content", "reasoning", "structured_response", "done"].includes(chunk.type)) continue;
-              }
-              yield chunk;
-            }
-          } catch (stallErr) {
-            // A hung turn is NOT a transient error — retrying it (below) would
-            // just hang again. Abort, surface a toast, and terminate the turn.
-            if (stallErr instanceof TurnStallError) {
-              logger.warn("orchestrator", "Top-level turn watchdog fired — finalizing turn", {
-                kind: stallErr.kind,
-                message: stallErr.message,
-              });
-              const killedController = host.abortController;
-              killedController?.abort(new DOMException(stallErr.message, "TimeoutError"));
-              // The killed turn's own `finally` is what normally clears the controller, but
-              // it only runs once the hung provider call settles — and a call that ignores
-              // the abort never does. Left in place, the aborted controller made every
-              // later `processMessage` throw in its routing preamble (session
-              // 7f24048ad75d: 21 typed messages, no turn). A top-level turn releases it
-              // here; the killed run's finally compares identity, so it stays harmless.
-              if (isTopLevelTurn && killedController && host.abortController === killedController) {
-                host.abortController = null;
-              }
-              // Messages typed during the killed request were drained into it and never
-              // answered. Hand them back to the host to re-queue; with no host hook say so.
-              const unanswered = host._steersInFlight;
-              host._steersInFlight = [];
-              let unansweredNotice = "";
-              if (unanswered.length > 0) {
-                let handedBack = false;
-                try {
-                  if (host.steerRestore) {
-                    host.steerRestore(unanswered);
-                    handedBack = true;
-                  }
-                } catch (restoreErr) {
-                  logger.error("orchestrator", "steer hand-back after watchdog kill failed", {
-                    error: (restoreErr as Error)?.message,
-                    count: unanswered.length,
-                  });
-                }
-                if (!handedBack) {
-                  unansweredNotice = ` Not answered: ${unanswered.map((t) => JSON.stringify(t.slice(0, 120))).join(", ")}.`;
-                }
-              }
-              // A watchdog kill must leave the SAME three artifacts a thrown
-              // provider error leaves (tool-engine.ts error path) — otherwise it
-              // ends the turn more quietly than a crash and the whole failure is
-              // invisible: session 1096fc59144c lost two glm-4.7 turns with zero
-              // `error` rows, zero transcript entries and both user rows stuck at
-              // `status='pending'`, so the screen was simply blank and the DB
-              // could not distinguish it from a turn that never ran.
-              //   1. a durable `error` interaction_log row (forensics),
-              //   2. the write-ahead user row flipped off `pending`,
-              //   3. an `error` chunk, not a toast — the UI folds `error` content
-              //      into the transcript, while a toast auto-dismisses.
-              const stallMessage = `Turn ended by watchdog: ${stallErr.message}${unansweredNotice}`;
-              // Attribute the hang to the phase that STARTED without a closing
-              // breadcrumb — see the `preStreamPhase` helper in
-              // message-processor.ts and the coarse "pre-stream.toolEngine"
-              // pair in tool-engine.ts. Scoped to THIS turn's session id:
-              // `getLastOpenPhase` tracks open phases per session, so a
-              // concurrent nested run (a forked sub-session, an `/ideal`
-              // sprint) can no longer shadow the run that actually hung. A
-              // session with nothing open yields null — the honest answer, and
-              // still far better than the prior "no evidence at all" state
-              // (session 1e9db4d68da0: a watchdog kill with zero
-              // interaction_logs / call_accounting rows anywhere in the
-              // 120s window).
-              let lastOpenPhase: string | null = null;
-              try {
-                lastOpenPhase = getLastOpenPhase(host.session?.id);
-              } catch (breadcrumbErr) {
-                logger.error("orchestrator", "watchdog lastPhase lookup failed", {
-                  error: (breadcrumbErr as Error)?.message,
-                });
-              }
-              if (host.session) {
-                try {
-                  logInteraction(host.session.id, "error", {
-                    eventSubtype: "watchdog",
-                    data: { message: stallMessage.slice(0, 200), kind: stallErr.kind, lastPhase: lastOpenPhase },
-                  });
-                } catch (logErr) {
-                  logger.error("orchestrator", "watchdog error-log failed", { error: logErr });
-                }
-                try {
-                  // No-op when the inner path already salvaged + finalized the
-                  // row (the UPDATE is scoped to status='pending').
-                  markLatestPendingMessageErrored(host.session.id);
-                } catch (markErr) {
-                  logger.error("orchestrator", "watchdog pending-message mark failed", { error: markErr });
-                }
-              }
-              yield { type: "error", content: stallMessage, isAuthError: false, isWatchdogStall: true };
-              yield { type: "done" };
-            } else {
-              throw stallErr;
-            }
-          }
-          break;
-        } catch (err) {
-          if (isSubSessionForked && isTransientError(err) && attempts < maxAttempts && subSessionId) {
-            logger.warn("orchestrator", "Transient error in sub-session, retrying", {
-              attempt: attempts,
-              error: err,
-            });
-            yield {
-              type: "content",
-              content: `\n⚠️ Có lỗi mạng hoặc rate limit xảy ra trong sub-session (lần thử ${attempts}/${maxAttempts}). Đang thử lại...\n`,
-            };
-            host.conversation.restoreSnapshot(conversationSnapshot);
-            processor = new MessageProcessor(host._buildMessageProcessorDeps());
-          } else if (isSubSessionForked && !helperController?.signal.aborted) {
-            helperFailure = err instanceof Error ? err.message : String(err);
-            logger.error("orchestrator", "Helper failed; returning control to main", {
-              subSessionId,
-              error: helperFailure,
-            });
-            yield { type: "toast", toastLevel: "warn", content: helperFailure };
-            break;
-          } else {
-            throw err;
-          }
-        }
-      }
+      helperFailure = yield* runWatchedTurn(
+        host,
+        userMessage,
+        observer,
+        images,
+        turnOptions,
+        processor,
+        fork,
+        helperController,
+        isTopLevelTurn,
+        watchdog,
+      );
       helperTurnSettled = true;
 
       if (autoCommitOn) {
@@ -3094,49 +2945,18 @@ export class Agent {
           helperTurnSettled,
           helperFailure,
         );
-        if (
-          helperReceipt &&
-          helperTurnSettled &&
-          !helperController?.signal.aborted &&
-          host.session?.id === parentSessionId
-        ) {
-          yield { type: "toast", toastLevel: "info", content: "Main đang đánh giá kết quả từ helper..." };
-          const mainProcessor = new MessageProcessor(host._buildMessageProcessorDeps());
-          try {
-            yield* withTurnWatchdog(
-              mainProcessor.run(userMessage, observer, images, { retainModel: true, ...turnOptions }),
-              {
-                idleMs: turnIdleMs,
-                totalMs: turnTotalMs,
-                label: "main acceptance turn",
-                shouldSuppressFire: () => isInteractivePaused() || isToolActivityLive(),
-                hasProgressSince: (sinceMs) => hasTurnProgressSince(sinceMs),
-              },
-            );
-          } catch (err) {
-            logger.error("orchestrator", "Main helper acceptance failed", { parentSessionId, error: String(err) });
-            if (err instanceof TurnStallError) {
-              helperController?.abort(new DOMException(err.message, "TimeoutError"));
-              if (host.session) {
-                logInteraction(host.session.id, "error", {
-                  eventSubtype: "watchdog",
-                  data: { message: err.message, phase: "main-acceptance" },
-                });
-                markLatestPendingMessageErrored(host.session.id);
-              }
-              yield {
-                type: "error",
-                content: `Turn ended by watchdog: ${err.message}`,
-                isAuthError: false,
-                isWatchdogStall: true,
-              };
-              yield { type: "done" };
-            } else {
-              // biome-ignore lint/correctness/noUnsafeFinally: Main acceptance is a new turn; propagate its failure after the nested ownership cleanup.
-              throw err;
-            }
-          }
-        }
+        yield* acceptHelperEvidence(
+          host,
+          userMessage,
+          observer,
+          images,
+          turnOptions,
+          helperReceipt,
+          helperTurnSettled,
+          helperController,
+          parentSessionId,
+          watchdog,
+        );
       } finally {
         releaseHelperOwnership(host, parent, ownsHelperController, helperController, forwardHelperAbort);
       }

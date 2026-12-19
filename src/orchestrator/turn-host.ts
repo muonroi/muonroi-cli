@@ -52,3 +52,16 @@ export interface TurnHost {
     options?: { observer?: ProcessMessageObserver; userModelMessage?: ModelMessage },
   ): AsyncGenerator<StreamChunk, void, unknown>;
 }
+
+/** `Agent.processMessage`'s images (mirrors its inline parameter type). */
+export type TurnImages = Array<{ path: string; mediaType: string; base64: string }>;
+
+/** `Agent.processMessage`'s turn options (mirrors its inline parameter type). */
+export interface TurnOptions {
+  /** Host-started and hidden from the transcript (background wake). */
+  internalActivity?: boolean;
+  /** Host-started `/ideal` autopilot turn: visible in the transcript, not the user's. */
+  autopilotContinuation?: boolean;
+  /** `/ideal start|resume` itself: the user's turn, which owns the autopilot it just armed. */
+  idealAutopilotOwner?: boolean;
+}
