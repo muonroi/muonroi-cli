@@ -36,7 +36,6 @@ import {
   readSprintPlanArtifact,
   renderResumeDigest,
   type SprintItemDebateRecord,
-  type SprintVerifyFixRecord,
   writeSprintAdherence,
   writeSprintItemDebate,
   writeSprintOutcome,
@@ -63,7 +62,6 @@ import {
 import { formatProjectContextForPrompt } from "./discovery-context-format.js";
 import { readProjectContext } from "./discovery-persistence.js";
 import { evaluateDoneGate } from "./done-gate.js";
-import type { ContinueFeedback } from "./feedback-routing.js";
 import { buildContinueFeedback } from "./feedback-routing.js";
 import { idealTrace } from "./ideal-trace.js";
 import { applyItemDebateToPlanArtifact } from "./item-debate-apply.js";
@@ -98,12 +96,7 @@ import {
   shouldUseIsolatedImpl,
   withImplIdleWatchdog,
 } from "./sprint-impl-stage.js";
-import {
-  buildSprintPlanArtifact,
-  buildTaskChecklistBlock,
-  computePlanHash,
-  type SprintPlanArtifact,
-} from "./sprint-plan-artifact.js";
+import { buildSprintPlanArtifact, buildTaskChecklistBlock, computePlanHash } from "./sprint-plan-artifact.js";
 import {
   applyTaskVerdictsToPlanArtifact,
   buildAdherenceRecord,
@@ -118,13 +111,13 @@ import {
   sprintPlanPath,
 } from "./sprint-plan-support.js";
 import { createProductLlm } from "./sprint-product-llm.js";
-import { emitAgentRuntimeEvent, emitSprintStage } from "./sprint-state.js";
+import { createSprintState, emitAgentRuntimeEvent, emitSprintStage, type RunSprintArgs } from "./sprint-state.js";
 import { upsertSprint } from "./sprint-store.js";
 import { buildVerifyAgent, runVerifyWithWatchdog } from "./sprint-verify-stage.js";
 import { mergeDerivedTestCommands } from "./test-command-signal.js";
 import { measureTestRunnerEvidence } from "./test-runner-evidence.js";
 import { readCriteriaSnapshot } from "./typed-artifacts.js";
-import type { DriverContext, HaltChunk, IterationState, ProductSpec, RoleSlot } from "./types.js";
+import type { DriverContext, HaltChunk, IterationState } from "./types.js";
 import { readUndebatedGateRecord } from "./undebated-criteria-gate.js";
 import type { FloorDelta } from "./verify-baseline.js";
 import { loadVerifyFailureSignatures, recordVerifyFailureAndMaybePush } from "./verify-failure-tracking.js";
@@ -165,6 +158,7 @@ export {
   sprintPlanPath,
 } from "./sprint-plan-support.js";
 export { createProductLlm, detectRoleFromSystem } from "./sprint-product-llm.js";
+export type { RunSprintArgs } from "./sprint-state.js";
 export {
   buildVerifyTimeoutMessage,
   computeVerifyBudget,
@@ -198,26 +192,6 @@ export {
   type VerifyFailureSignatures,
 } from "./verify-failure-tracking.js";
 
-export interface RunSprintArgs {
-  sprintN: number;
-  ctx: DriverContext;
-  productSpec: ProductSpec;
-  roleAssignments: Map<RoleSlot, { modelId: string; provider: string; tier?: string }>;
-  history: IterationState[];
-  /**
-   * Optional carry-over from previous sprint's failed done-gate condition.
-   * Sprint-runner prepends it to the planner topic so the council plans for it.
-   */
-  carryOver?: ContinueFeedback;
-  /**
-   * Optional phase scope for subsystem E phase-orchestrator.
-   * When present the done-gate evaluates only the subset of criteria whose ids
-   * are listed in `criteria`; all other criteria are excluded from the gate
-   * scoring. Prompts still receive the full criteria set for agent context.
-   */
-  phaseScope?: { criteria: string[]; scope: string };
-}
-
 /**
  * Run a single sprint. Yields StreamChunk events for the UI and returns the
  * resulting IterationState (already persisted to iterations.md before return).
@@ -248,6 +222,8 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       reason: sprintSpendStart.reason,
     });
   }
+
+  const state = createSprintState();
 
   // ── Step 2: Detect verify recipe BEFORE the planner spends any token ──────
   // CB-3 fires deterministically on sprint 1 if recipe is null or coverage === 0.
@@ -691,12 +667,6 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     /* non-critical — a missing criteria seed degrades to the prior empty-criteria behavior */
   }
 
-  // S3b — hoisted so it survives past the S3a build/persist try block below:
-  // both the implementation-prompt checklist and the task-aware
-  // plan-adherence review read it. Stays null when nothing could be built —
-  // every consumer below treats null the same as "no tasks known".
-  let planArtifact: SprintPlanArtifact | null = null;
-
   // S3a — persist the sprint's structured OUTCOME + task plan as
   // `sprints/<n>-plan.json`, right here at the criteria-seeding point where
   // `planSynthesis` is finally known. S3b reads `planArtifact` (hoisted above
@@ -716,18 +686,18 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     // matches the CURRENT planSynthesis (planHash mismatch) — a stale
     // artifact from a different plan text is worse than none, since S3b will
     // drive implementation off these tasks.
-    planArtifact = await readSprintPlanArtifact(ctx.flowDir, ctx.runId, sprintN);
+    state.planArtifact = await readSprintPlanArtifact(ctx.flowDir, ctx.runId, sprintN);
     const currentPlanHash = computePlanHash(planSynthesis ?? "");
-    if (planArtifact && planArtifact.planHash !== currentPlanHash) {
+    if (state.planArtifact && state.planArtifact.planHash !== currentPlanHash) {
       logger.debug("orchestrator", "[sprint-plan] persisted plan artifact is stale — rebuilding", {
         runId: ctx.runId,
         sprintN,
-        persistedHash: planArtifact.planHash,
+        persistedHash: state.planArtifact.planHash,
         currentHash: currentPlanHash,
       });
-      planArtifact = null;
+      state.planArtifact = null;
     }
-    if (!planArtifact) {
+    if (!state.planArtifact) {
       // D5 — real, non-invented fallbacks for the artifact's `outcome.goal` /
       // `outcome.acceptance` when the fast-path plan text carries neither
       // (run `muauw6u93e1c`: both empty). Best-effort: a read failure here
@@ -763,7 +733,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         );
       }
 
-      planArtifact = buildSprintPlanArtifact({
+      state.planArtifact = buildSprintPlanArtifact({
         sprintN,
         runId: ctx.runId,
         planSynthesis: planSynthesis ?? "",
@@ -772,14 +742,14 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         backlogFocus,
         criteriaFallback,
       });
-      await writeSprintPlanArtifact(ctx.flowDir, ctx.runId, planArtifact);
+      await writeSprintPlanArtifact(ctx.flowDir, ctx.runId, state.planArtifact);
     }
     // Replace the S1 placeholder goal in sprint-plan.json now that the real
     // one is known. `upsertSprint` merges by field, so this never disturbs
     // status/itemIds/timestamps `markSprintStarted` already set for this
     // sprint. Never writes an invented goal.
-    if (planArtifact.outcome.goal.trim()) {
-      await upsertSprint(ctx.flowDir, ctx.runId, sprintN, { goal: planArtifact.outcome.goal });
+    if (state.planArtifact.outcome.goal.trim()) {
+      await upsertSprint(ctx.flowDir, ctx.runId, sprintN, { goal: state.planArtifact.outcome.goal });
     }
   } catch (err) {
     console.error(
@@ -867,13 +837,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // `buildTaskChecklistBlock` returns an empty block for an empty task list,
   // so this is a no-op rather than a conditional the caller has to reason
   // about twice.
-  if (planArtifact && planArtifact.source !== "none" && planArtifact.tasks.length > 0) {
-    const { block: taskChecklistBlock, notes: taskChecklistNotes } = buildTaskChecklistBlock(planArtifact.tasks);
+  if (state.planArtifact && state.planArtifact.source !== "none" && state.planArtifact.tasks.length > 0) {
+    const { block: taskChecklistBlock, notes: taskChecklistNotes } = buildTaskChecklistBlock(state.planArtifact.tasks);
     if (taskChecklistBlock) {
       implPrompt = `${implPrompt}${taskChecklistBlock}`;
       yield {
         type: "content",
-        content: `\n> [task-checklist] ${planArtifact.tasks.length} sprint task(s) queued for this sprint, in topological order.\n`,
+        content: `\n> [task-checklist] ${state.planArtifact.tasks.length} sprint task(s) queued for this sprint, in topological order.\n`,
       };
       if (taskChecklistNotes.length > 0) {
         yield {
@@ -1108,61 +1078,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // MUONROI_IDEAL_ADHERENCE_REVIEW=0. Never halts — verify + the criteria done-gate
   // remain the hard gates; this tightens plan fidelity before verification so a
   // cheap implementer's divergence is caught and corrected, not shipped.
-  // Plan deviations that survive the bounded fixer rounds — carried into the next
-  // sprint's focus (Step 9) so "chưa tuân thủ" work continues rather than being
-  // silently dropped after the review.
-  let residualPlanDeviations: string[] = [];
-  // S3b — unfinished sprint tasks (the reviewer's own verdict, never diff-touch
-  // alone) survive into the next sprint's focus the same way, right below.
-  let unfinishedTasks: Array<{ id: string; title: string }> = [];
-  // S5 — a build break the verify floor could NOT honestly excuse as
-  // pre-existing (run-introduced or unattributable, see describeBuildMustFix in
-  // verify-baseline.ts) carries into the next sprint's focus the same way.
-  let floorMustFixNote: string | undefined;
-  // The floor's own evidence for the LAST pass this sprint reached, hoisted out
-  // of `runVerifyAndFloorPass` / the S4 loop so the end-of-sprint message can
-  // quote it. Without it a `gate-could-not-run` failure — which already knows
-  // the exact missing module (`detectGateCouldNotRun`) — reached the user as the
-  // done-gate's coarse `verify_FAIL` and the precise fact was discarded.
-  let floorDeltaFinal: FloorDelta | undefined;
-  let floorChecksFinal: FloorCheck[] | undefined;
-  // The floor's formatted per-command record for the LAST pass this sprint
-  // reached, persisted into `sprints/<n>-verify.md`. Hoisted for the same reason
-  // as the two above, and needed for one more: the floor's measured build/test
-  // results were previously absent from that artifact on EVERY path — it only
-  // ever reached `verifyResult.error` on a downgrade — so a sprint whose gates
-  // ran green left no record of it having happened at all.
-  let floorDetailFinal: string | undefined;
-  // S6 — the final project-registration-check result for this sprint (the
-  // last verify+floor pass the S4 loop reached), used to write
-  // `sprints/<n>-structure.json` and a note in `sprints/<n>-verify.md`.
-  let structureCheckFinal: import("./project-registration-check.js").ProjectRegistrationCheckResult | undefined;
-  /**
-   * F5/K — the commit this run started from, for the goal gate's committed half.
-   *
-   * Assigned inside `runVerifyAndFloorPass` off the SAME baseline record the
-   * project-registration check there already loads, rather than by a second git
-   * call or a second file read: `verify-baseline.json`'s `gitCommit` is the only
-   * SHA the run records anywhere (`SprintOutcome` in ../flow/run-artifacts.ts has
-   * no such field, and a scan of run muc2joffe506's sprint artifacts for a 40-hex
-   * string found none). Declared at THIS scope, not inside that pass, because the
-   * goal gate runs after the pass returns; re-assignment across verify-fix rounds
-   * writes the same value.
-   *
-   * Null when no baseline was captured — `readChangeDiff` then uses its bounded
-   * fallback range, which is still not a one-commit window.
-   *
-   * It is a RUN base, not a per-sprint one, so from sprint 2 on it also covers
-   * earlier sprints' commits. That is the safe direction for a gate:
-   * over-inclusion costs at worst one iteration, under-inclusion is the rubber
-   * stamp measured in goal-contradiction-gate.ts.
-   */
-  let goalGateBaseCommit: string | null = null;
   // Only pass tasks into a task-aware review when the artifact actually named
   // some (`source !== "none"`) — an empty/absent array falls the review back
   // to the legacy plan-text-only path, unchanged.
   const adherenceTasks =
-    planArtifact && planArtifact.source !== "none" && planArtifact.tasks.length > 0 ? planArtifact.tasks : undefined;
+    state.planArtifact && state.planArtifact.source !== "none" && state.planArtifact.tasks.length > 0
+      ? state.planArtifact.tasks
+      : undefined;
   if (ctx.runIsolatedTask && planSynthesis.trim() && process.env.MUONROI_IDEAL_ADHERENCE_REVIEW !== "0") {
     const adhPhaseId = `sprint-${sprintN}-adherence`;
     const adhStartedAt = Date.now();
@@ -1197,7 +1119,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         adherent: verdict.adherent,
         deviations: verdict.deviations.length,
       });
-      if (!verdict.adherent) residualPlanDeviations = verdict.deviations;
+      if (!verdict.adherent) state.residualPlanDeviations = verdict.deviations;
       // S3b — fold the reviewer's per-task verdicts back into
       // sprints/<n>-plan.json (status/evidence/touchedTargets) and carry
       // unfinished task ids+titles into this sprint's nextFocus (Step 9).
@@ -1205,12 +1127,12 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       // losing this update must never break `/ideal`, same as the S3a build.
       if (verdict.taskVerdicts && verdict.taskVerdicts.length > 0) {
         try {
-          const baseArtifact = planArtifact ?? (await readSprintPlanArtifact(ctx.flowDir, ctx.runId, sprintN));
+          const baseArtifact = state.planArtifact ?? (await readSprintPlanArtifact(ctx.flowDir, ctx.runId, sprintN));
           if (baseArtifact) {
             const updatedArtifact = applyTaskVerdictsToPlanArtifact(baseArtifact, verdict.taskVerdicts);
             const persisted = await writeSprintPlanArtifact(ctx.flowDir, ctx.runId, updatedArtifact);
             if (persisted) {
-              planArtifact = updatedArtifact;
+              state.planArtifact = updatedArtifact;
             } else {
               console.error(
                 `[sprint-runner] could not persist task-verdict statuses for sprint ${sprintN} (run ${ctx.runId})`,
@@ -1222,7 +1144,9 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
             `[sprint-runner] applying plan-adherence task verdicts failed (sprint ${sprintN}, run ${ctx.runId}): ${(err as Error).message}`,
           );
         }
-        unfinishedTasks = verdict.taskVerdicts.filter((v) => !v.done).map((v) => ({ id: v.taskId, title: v.title }));
+        state.unfinishedTasks = verdict.taskVerdicts
+          .filter((v) => !v.done)
+          .map((v) => ({ id: v.taskId, title: v.title }));
       }
       await writeSprintAdherence(
         ctx.flowDir,
@@ -1612,7 +1536,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
           })()
         : null;
       // The one recorded SHA in the run — see `goalGateBaseCommit`'s declaration.
-      goalGateBaseCommit = parsedBaseline?.gitCommit ?? null;
+      state.goalGateBaseCommit = parsedBaseline?.gitCommit ?? null;
       structureCheckResult = await checkProjectRegistration({ cwd, baseline: parsedBaseline });
       if (hasProjectRegistrationViolations(structureCheckResult)) {
         const structureMustFix = formatProjectRegistrationMustFix(structureCheckResult);
@@ -1712,14 +1636,14 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   }
 
   const initialVerifyPass = yield* runVerifyAndFloorPass("");
-  let verifyResult = initialVerifyPass.verifyResult;
-  let verifyVerdict = initialVerifyPass.verifyVerdict;
-  let recipeFromVerify = initialVerifyPass.recipeFromVerify;
-  if (initialVerifyPass.floorMustFixNote) floorMustFixNote = initialVerifyPass.floorMustFixNote;
-  if (initialVerifyPass.structureCheck) structureCheckFinal = initialVerifyPass.structureCheck;
-  floorDeltaFinal = initialVerifyPass.floorDelta;
-  floorChecksFinal = initialVerifyPass.floorChecks;
-  floorDetailFinal = initialVerifyPass.floorDetail;
+  state.verifyResult = initialVerifyPass.verifyResult;
+  state.verifyVerdict = initialVerifyPass.verifyVerdict;
+  state.recipeFromVerify = initialVerifyPass.recipeFromVerify;
+  if (initialVerifyPass.floorMustFixNote) state.floorMustFixNote = initialVerifyPass.floorMustFixNote;
+  if (initialVerifyPass.structureCheck) state.structureCheckFinal = initialVerifyPass.structureCheck;
+  state.floorDeltaFinal = initialVerifyPass.floorDelta;
+  state.floorChecksFinal = initialVerifyPass.floorChecks;
+  state.floorDetailFinal = initialVerifyPass.floorDetail;
 
   // ── S4 — bounded verify -> fix -> re-verify loop ─────────────────────────
   // A FAIL used to go straight to judgment, and the NEXT sprint re-planned from
@@ -1732,10 +1656,9 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // MUONROI_IDEAL_VERIFY_FIX_ROUNDS=0.
   const verifyFixStartedAtIso = new Date().toISOString();
   const verifyFixOpenTasks =
-    planArtifact && planArtifact.source !== "none"
-      ? planArtifact.tasks.filter((t) => t.status !== "done").map((t) => `[${t.id}] ${t.title}`)
+    state.planArtifact && state.planArtifact.source !== "none"
+      ? state.planArtifact.tasks.filter((t) => t.status !== "done").map((t) => `[${t.id}] ${t.title}`)
       : [];
-  let verifyFixRecord: SprintVerifyFixRecord | undefined;
   try {
     const fixLoop = yield* runVerifyFixLoop({
       sprintN,
@@ -1744,9 +1667,9 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       fixModelId: ctx.sessionModelId,
       runIsolatedTask: ctx.runIsolatedTask,
       initial: {
-        verifyResult,
-        verifyVerdict,
-        recipeFromVerify,
+        verifyResult: state.verifyResult,
+        verifyVerdict: state.verifyVerdict,
+        recipeFromVerify: state.recipeFromVerify,
         floorDelta: initialVerifyPass.floorDelta,
         floorChecks: initialVerifyPass.floorChecks,
         floorDetail: initialVerifyPass.floorDetail,
@@ -1807,17 +1730,17 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         emitSprintStage(ctx, sprintN, "implementation");
       },
     });
-    verifyResult = fixLoop.final.verifyResult;
-    verifyVerdict = fixLoop.final.verifyVerdict;
-    recipeFromVerify = fixLoop.final.recipeFromVerify;
-    if (fixLoop.final.floorMustFixNote) floorMustFixNote = fixLoop.final.floorMustFixNote;
-    if (fixLoop.final.structureCheck) structureCheckFinal = fixLoop.final.structureCheck;
+    state.verifyResult = fixLoop.final.verifyResult;
+    state.verifyVerdict = fixLoop.final.verifyVerdict;
+    state.recipeFromVerify = fixLoop.final.recipeFromVerify;
+    if (fixLoop.final.floorMustFixNote) state.floorMustFixNote = fixLoop.final.floorMustFixNote;
+    if (fixLoop.final.structureCheck) state.structureCheckFinal = fixLoop.final.structureCheck;
     // The loop's final pass supersedes the initial one — a round that fixed the
     // build must not leave the end-of-sprint message quoting the stale break.
-    if (fixLoop.final.floorDelta) floorDeltaFinal = fixLoop.final.floorDelta;
-    if (fixLoop.final.floorChecks) floorChecksFinal = fixLoop.final.floorChecks;
-    if (fixLoop.final.floorDetail) floorDetailFinal = fixLoop.final.floorDetail;
-    verifyFixRecord = {
+    if (fixLoop.final.floorDelta) state.floorDeltaFinal = fixLoop.final.floorDelta;
+    if (fixLoop.final.floorChecks) state.floorChecksFinal = fixLoop.final.floorChecks;
+    if (fixLoop.final.floorDetail) state.floorDetailFinal = fixLoop.final.floorDetail;
+    state.verifyFixRecord = {
       version: 1,
       sprintN,
       runId: ctx.runId,
@@ -1838,13 +1761,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       startedAt: verifyFixStartedAtIso,
       finishedAt: new Date().toISOString(),
     };
-    await writeSprintVerifyFix(ctx.flowDir, ctx.runId, verifyFixRecord);
+    await writeSprintVerifyFix(ctx.flowDir, ctx.runId, state.verifyFixRecord);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[sprint-runner] verify-fix loop failed (sprint ${sprintN}): ${message}`, {
       stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
     });
-    verifyFixRecord = {
+    state.verifyFixRecord = {
       version: 1,
       sprintN,
       runId: ctx.runId,
@@ -1857,7 +1780,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       finishedAt: new Date().toISOString(),
       errorMessage: message,
     };
-    await writeSprintVerifyFix(ctx.flowDir, ctx.runId, verifyFixRecord);
+    await writeSprintVerifyFix(ctx.flowDir, ctx.runId, state.verifyFixRecord);
   }
 
   // S6 — persist the project-registration check's final result as its own
@@ -1869,10 +1792,10 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // reasoning that already gives plan-adherence its own `<n>-adherence.json`
   // beside it. Best-effort: a write failure is logged and never derails the
   // sprint, same discipline as every other sprint artifact write.
-  if (structureCheckFinal) {
+  if (state.structureCheckFinal) {
     try {
       const { writeSprintStructure } = await import("../flow/run-artifacts.js");
-      await writeSprintStructure(ctx.flowDir, ctx.runId, sprintN, structureCheckFinal);
+      await writeSprintStructure(ctx.flowDir, ctx.runId, sprintN, state.structureCheckFinal);
     } catch (err) {
       console.error(
         `[sprint-runner] could not persist the project-registration check record (sprint ${sprintN}, run ${ctx.runId}): ${err instanceof Error ? err.message : String(err)}`,
@@ -1885,7 +1808,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // to FAIL so the loop iterates again with feedback.
   // Default ON in local dev; OFF in CI, and opt out with
   // MUONROI_SPRINT_SELF_VERIFY=0 (see isEnabled() in sprint-self-verify.ts:66).
-  if (verifyVerdict === "PASS") {
+  if (state.verifyVerdict === "PASS") {
     try {
       const { runSprintSelfVerify } = await import("./sprint-self-verify.js");
       const sv = await runSprintSelfVerify({
@@ -1893,9 +1816,9 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         baseRef: "HEAD~1",
       });
       if (sv.ran && sv.verdict === "fail") {
-        verifyVerdict = "FAIL";
+        state.verifyVerdict = "FAIL";
         const tail = sv.detail ? `\n\n[self-verify] ${sv.detail}` : "";
-        verifyResult.error = (verifyResult.error ?? "") + tail;
+        state.verifyResult.error = (state.verifyResult.error ?? "") + tail;
         yield {
           type: "content",
           content: `\n> [self-verify] Sprint ${sprintN} verdict downgraded to FAIL by Tier 1 self-QA (${sv.elapsedMs}ms).\n`,
@@ -1917,7 +1840,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       console.error(`[sprint-runner] self-verify failed to run (sprint ${sprintN}, run ${ctx.runId}): ${message}`, {
         stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
       });
-      verifyResult.error = `${verifyResult.error ?? ""}\n\n[self-verify] did not run: ${message}`;
+      state.verifyResult.error = `${state.verifyResult.error ?? ""}\n\n[self-verify] did not run: ${message}`;
       yield {
         type: "content",
         content: `\n> [self-verify] Tier 1 self-QA did not run for sprint ${sprintN}: ${message}\n`,
@@ -1946,7 +1869,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // a ship-only gate would have had nothing to inspect; and in the looped run
   // two further sprints were planned on top of the broken change. The gate
   // belongs at the smallest unit of completed work.
-  if (verifyVerdict === "PASS") {
+  if (state.verifyVerdict === "PASS") {
     // The judge's identity, declared out here so the catch below can still name
     // it in the record it writes when the gate never got as far as running —
     // but RESOLVED inside the try, because model resolution is itself allowed to
@@ -1983,7 +1906,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         // 1,103 characters of leftover test databases. `null` here is honest
         // (no baseline for this run) and degrades to the gate's bounded commit
         // range, not to the `HEAD~1` window that missed three of those four.
-        sinceCommit: goalGateBaseCommit ?? undefined,
+        sinceCommit: state.goalGateBaseCommit ?? undefined,
       });
       idealTrace("sprint.goal-gate.after", {
         runId: ctx.runId,
@@ -2002,8 +1925,8 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
         toGoalGateRecord(goalGate, { runId: ctx.runId, sprintN, modelId: goalJudgeModelId }),
       );
       if (goalGate.fired) {
-        verifyVerdict = "FAIL";
-        verifyResult.error = `${verifyResult.error ?? ""}\n\n[goal-gate] ${goalGate.detail}`;
+        state.verifyVerdict = "FAIL";
+        state.verifyResult.error = `${state.verifyResult.error ?? ""}\n\n[goal-gate] ${goalGate.detail}`;
         yield {
           type: "content",
           content:
@@ -2080,10 +2003,10 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
           {
             fired: false,
             source: "verdict-not-pass",
-            detail: `goal gate skipped — the verify verdict was ${verifyVerdict}, and the gate only runs on PASS`,
+            detail: `goal gate skipped — the verify verdict was ${state.verifyVerdict}, and the gate only runs on PASS`,
             contradictions: [],
           },
-          { runId: ctx.runId, sprintN, modelId: "", verifyVerdict },
+          { runId: ctx.runId, sprintN, modelId: "", verifyVerdict: state.verifyVerdict },
         ),
       );
     } catch (err) {
@@ -2091,21 +2014,23 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       logger.error("orchestrator", `[sprint-runner] could not record the skipped goal gate (sprint ${sprintN})`, {
         runId: ctx.runId,
         sprintN,
-        verifyVerdict,
+        verifyVerdict: state.verifyVerdict,
         error: err instanceof Error ? err.message : String(err),
         stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
       });
     }
     yield {
       type: "content",
-      content: `\n> [goal-gate] Sprint ${sprintN} was NOT checked against the goal — verify verdict was ${verifyVerdict}, not PASS.\n`,
+      content: `\n> [goal-gate] Sprint ${sprintN} was NOT checked against the goal — verify verdict was ${state.verifyVerdict}, not PASS.\n`,
     };
   }
 
   // P3.3: Track repeating failures; push to EE judge-worker when count hits 3.
-  if (verifyVerdict === "FAIL" || verifyVerdict === "ERROR") {
-    const errorMessage = verifyResult.error?.trim() ? verifyResult.error : (verifyResult.output ?? "");
-    const verifyCommand = (recipeFromVerify as { command?: string } | null)?.command ?? "unknown";
+  if (state.verifyVerdict === "FAIL" || state.verifyVerdict === "ERROR") {
+    const errorMessage = state.verifyResult.error?.trim()
+      ? state.verifyResult.error
+      : (state.verifyResult.output ?? "");
+    const verifyCommand = (state.recipeFromVerify as { command?: string } | null)?.command ?? "unknown";
     // fileTouched: sprint-runner has no fine-grained file context at this depth;
     // use "unknown" as a stable fallback so the signature still incorporates the
     // verify command and error message for deduplication.
@@ -2144,13 +2069,15 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     const judgeModelId =
       roleAssignments.get("Reviewer")?.modelId ?? roleAssignments.get("PO")?.modelId ?? ctx.sessionModelId;
     const diffSummary = buildJudgeDiffSummary(cwd, sprintN, ctx.runId);
-    const verifyOutputForJudge = (verifyResult.error?.trim() ? verifyResult.error : (verifyResult.output ?? "")).trim();
+    const verifyOutputForJudge = (
+      state.verifyResult.error?.trim() ? state.verifyResult.error : (state.verifyResult.output ?? "")
+    ).trim();
     const { judged, total } = await judgeCriteriaAgainstVerify({
       flowDir: ctx.flowDir,
       runId: ctx.runId,
       llm: productLlm,
       modelId: judgeModelId,
-      verifyVerdict,
+      verifyVerdict: state.verifyVerdict,
       verifyOutput: verifyOutputForJudge,
       diffSummary,
     });
@@ -2186,13 +2113,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   }
 
   const verdict = await evaluateDoneGate({
-    lastVerify: verifyResult,
+    lastVerify: state.verifyResult,
     // Hand over the verdict the verify FLOOR already adjudicated. Without
     // this the gate re-parses `verifyResult` and sees only the sub-agent's
     // narration, so a floor upgrade (green exit codes, silent model) would be
     // discarded here and the sprint would still score `engineering_floor`.
-    verifyVerdict,
-    recipe: recipeFromVerify,
+    verifyVerdict: state.verifyVerdict,
+    recipe: state.recipeFromVerify,
     criteria: evalCriteria,
     history,
     roleAssignments,
@@ -2282,7 +2209,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     costUsd: sprintCostUsd,
     actualCost: sprintCostUsd,
     score: verdict.score,
-    lastVerifyResult: verifyVerdict,
+    lastVerifyResult: state.verifyVerdict,
   };
 
   await appendIteration(ctx.flowDir, ctx.runId, iter);
@@ -2300,14 +2227,14 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   const nextActionAdvice = deriveNextAction({
     sprintN,
     verdict,
-    verifyVerdict,
-    floorDelta: floorDeltaFinal,
-    floorChecks: floorChecksFinal,
+    verifyVerdict: state.verifyVerdict,
+    floorDelta: state.floorDeltaFinal,
+    floorChecks: state.floorChecksFinal,
     // The sub-agent's narration, so a floor-green/model-red sprint can have the
     // un-runnable gate it hit named from the narration's own measured line rather
     // than reported as a code failure. Read only in that branch — see
     // `NextActionInput.verifyOutput`.
-    verifyOutput: verifyResult.output ?? undefined,
+    verifyOutput: state.verifyResult.output ?? undefined,
     testRunnerEvidence: verdict.pass ? undefined : await measureTestRunnerEvidence(cwd),
   });
 
@@ -2321,7 +2248,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       nextAction: nextActionAdvice.action,
       sprintN,
       score: verdict.score,
-      verify: verifyVerdict,
+      verify: state.verifyVerdict,
       updatedAt: new Date().toISOString(),
     }),
   );
@@ -2335,7 +2262,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       sprintN,
       pass: verdict.pass,
       score: verdict.score,
-      verify: verifyVerdict,
+      verify: state.verifyVerdict,
       failedCondition: verdict.failedCondition ?? undefined,
       // F9 - the done-gate computed a precise cause (`no_recipe` |
       // `no_test_commands` | `zero_coverage` | `verify_FAIL` for the
@@ -2356,7 +2283,8 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       // attaches a delta on exactly the pass/fail paths (the `unavailable` returns
       // carry none), so the pair distinguishes all three outcomes from "no floor
       // ran at all" without carrying a fourth parallel field.
-      floorVerdict: floorDetailFinal === undefined ? undefined : (floorDeltaFinal?.verdict ?? "unavailable"),
+      floorVerdict:
+        state.floorDetailFinal === undefined ? undefined : (state.floorDeltaFinal?.verdict ?? "unavailable"),
       criteriaMet: iter.criteriaMet,
       criteriaPartial: iter.criteriaPartial,
       criteriaUnmet: iter.criteriaUnmet,
@@ -2367,13 +2295,13 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     // `error` and drop it, which is how run muc2joffe506's three verified phases
     // became the single word ERROR. `buildVerifyReportBody` keeps a single-channel
     // result byte-identical to before.
-    const verifyReport = buildVerifyReportBody({ error: verifyResult.error, output: verifyResult.output });
+    const verifyReport = buildVerifyReportBody({ error: state.verifyResult.error, output: state.verifyResult.output });
     // S4 — only when the verify-fix loop actually ran something: with it
     // disabled or never triggered, this report stays byte-identical to before
     // S4 (no addendum line for a loop that never acted).
     const verifyFixNote =
-      verifyFixRecord?.enabled && verifyFixRecord.triggered
-        ? `\nVerify-fix: ${verifyFixRecord.rounds.length} round(s), stopReason=${verifyFixRecord.stopReason}\n`
+      state.verifyFixRecord?.enabled && state.verifyFixRecord.triggered
+        ? `\nVerify-fix: ${state.verifyFixRecord.rounds.length} round(s), stopReason=${state.verifyFixRecord.stopReason}\n`
         : "";
     // S6 — a project-registration note, only when there is something to say
     // (see formatProjectRegistrationNote); a sprint that added no new project
@@ -2381,7 +2309,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     let structureNote = "";
     try {
       const { formatProjectRegistrationNote } = await import("./project-registration-check.js");
-      const note = formatProjectRegistrationNote(structureCheckFinal);
+      const note = formatProjectRegistrationNote(state.structureCheckFinal);
       if (note) structureNote = `\n${note}\n`;
     } catch (err) {
       console.error(
@@ -2398,14 +2326,14 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     // `verifyResult.error` on purpose: `parseVerifyResult` maps any non-empty
     // error to ERROR, so a record routed through that field would rewrite the
     // verdict it exists to stand beside.
-    const floorNote = floorDetailFinal
-      ? `\n## Deterministic verify floor\n\n\`\`\`\n${floorDetailFinal.slice(0, 4000)}\n\`\`\`\n`
+    const floorNote = state.floorDetailFinal
+      ? `\n## Deterministic verify floor\n\n\`\`\`\n${state.floorDetailFinal.slice(0, 4000)}\n\`\`\`\n`
       : "";
     await writeSprintVerify(
       ctx.flowDir,
       ctx.runId,
       sprintN,
-      `# Sprint ${sprintN} verify — ${verifyVerdict} (score ${verdict.score.toFixed(2)})\n${verifyFixNote}${structureNote}${floorNote}\n\`\`\`\n${verifyReport.slice(0, 8000)}\n\`\`\`\n`,
+      `# Sprint ${sprintN} verify — ${state.verifyVerdict} (score ${verdict.score.toFixed(2)})\n${verifyFixNote}${structureNote}${floorNote}\n\`\`\`\n${verifyReport.slice(0, 8000)}\n\`\`\`\n`,
     );
   } catch (err) {
     // Non-critical — sprint artifacts are a review surface, never derail the loop.
@@ -2440,7 +2368,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
       ctx.runId,
       slot,
       sprintN,
-      `Sprint ${sprintN}: verify=${verifyVerdict}, score=${verdict.score.toFixed(2)}, pass=${verdict.pass}`,
+      `Sprint ${sprintN}: verify=${state.verifyVerdict}, score=${verdict.score.toFixed(2)}, pass=${verdict.pass}`,
     ).catch(() => {
       /* memory failure is non-fatal */
     });
@@ -2451,7 +2379,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     sessionId: ctx.runId,
     sprintN,
     outcome: verdict.pass ? "pass" : "fail",
-    evidence: { score: verdict.score, verifyResult: verifyVerdict },
+    evidence: { score: verdict.score, verifyResult: state.verifyVerdict },
   }).catch(() => {
     /* EE failures must not derail the loop */
   });
@@ -2464,12 +2392,12 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     kind: "sprint-execution",
     phaseRef: `runs/${ctx.runId}#sprint-${sprintN}`,
     sessionId: ctx.runId,
-    text: `Sprint ${sprintN} ${verdict.pass ? "passed" : "failed"} (score ${verdict.score.toFixed(2)}, verify ${verifyVerdict})${describeVerdictFailure(verdict) ? ` — ${describeVerdictFailure(verdict)}` : ""}`,
+    text: `Sprint ${sprintN} ${verdict.pass ? "passed" : "failed"} (score ${verdict.score.toFixed(2)}, verify ${state.verifyVerdict})${describeVerdictFailure(verdict) ? ` — ${describeVerdictFailure(verdict)}` : ""}`,
     payload: {
       sprintN,
       pass: verdict.pass,
       score: verdict.score,
-      verify: verifyVerdict,
+      verify: state.verifyVerdict,
       failedCondition: verdict.failedCondition ?? null,
       reason: verdict.reason ?? null,
     },
@@ -2477,26 +2405,26 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
 
   // ── Step 9: If not done, surface continue-feedback to the user ───────────
   if (!verdict.pass) {
-    const fb = buildContinueFeedback(verdict, verifyResult, currentCriteria);
+    const fb = buildContinueFeedback(verdict, state.verifyResult, currentCriteria);
     // Fold any residual plan deviations (surviving the adherence fixer) into the
     // carry-over focus so the next sprint continues the non-adherent/risky parts.
     const deviationNote =
-      residualPlanDeviations.length > 0
-        ? `\n\nPlan deviations still open (address these next):\n${residualPlanDeviations
+      state.residualPlanDeviations.length > 0
+        ? `\n\nPlan deviations still open (address these next):\n${state.residualPlanDeviations
             .map((d) => `- ${d}`)
             .join("\n")}`
         : "";
     // S3b — carry unfinished sprint tasks (the reviewer's own verdict, never
     // diff-touch alone) into the next sprint's focus, same as plan deviations.
     const taskCarryOverNote =
-      unfinishedTasks.length > 0
-        ? `\n\nUnfinished sprint tasks (continue these):\n${unfinishedTasks
+      state.unfinishedTasks.length > 0
+        ? `\n\nUnfinished sprint tasks (continue these):\n${state.unfinishedTasks
             .map((t) => `- [${t.id}] ${t.title}`)
             .join("\n")}`
         : "";
     // S5 — carry a run-introduced/unattributable build break into the next
     // sprint's focus as a must-fix item, same as plan deviations and tasks.
-    const floorMustFixText = floorMustFixNote ? `\n\n${floorMustFixNote}` : "";
+    const floorMustFixText = state.floorMustFixNote ? `\n\n${state.floorMustFixNote}` : "";
     // The next sprint is planned against this text, so it leads with the derived
     // action rather than `fb.focus` alone. When the fix is not one a sprint owns
     // (a manifest declaration, a missing dependency, a human decision) say so —
@@ -2533,7 +2461,7 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
   // sprint's planSynthesis was pure unparsed prose) means C1 has no tasks to
   // select from either way, so the block is skipped outright: no record, no
   // model call, same as a disabled feature.
-  if (planArtifact) {
+  if (state.planArtifact) {
     const itemDebateStartedAtIso = new Date().toISOString();
     let itemDebateStanceRows: CouncilStanceRow[] | undefined;
     try {
@@ -2546,11 +2474,11 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
     }
 
     const itemDebateResult = yield* runItemDebate({
-      plan: planArtifact,
+      plan: state.planArtifact,
       criteria: currentCriteria,
       stanceRows: itemDebateStanceRows,
-      structureCheck: structureCheckFinal,
-      verifyFix: verifyFixRecord ? { triggered: verifyFixRecord.triggered } : undefined,
+      structureCheck: state.structureCheckFinal,
+      verifyFix: state.verifyFixRecord ? { triggered: state.verifyFixRecord.triggered } : undefined,
       councilTopic,
       sessionModelId: ctx.sessionModelId,
       runId: ctx.runId,
@@ -2591,9 +2519,9 @@ export async function* runSprint(args: RunSprintArgs): AsyncGenerator<StreamChun
 
       if (itemDebateResult.triggered && itemDebateResult.items.length > 0) {
         try {
-          const applied = applyItemDebateToPlanArtifact(planArtifact, itemDebateRecord);
+          const applied = applyItemDebateToPlanArtifact(state.planArtifact, itemDebateRecord);
           const persisted = await writeSprintPlanArtifact(ctx.flowDir, ctx.runId, applied.artifact);
-          if (persisted) planArtifact = applied.artifact;
+          if (persisted) state.planArtifact = applied.artifact;
           const changedLines = applied.changes
             .filter((c) => c.changeKind !== "none" && c.ok)
             .map((c) => `[${c.itemId}] ${c.detail}`);
