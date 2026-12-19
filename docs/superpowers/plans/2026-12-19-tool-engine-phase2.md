@@ -63,22 +63,26 @@ tool-engine.ts: statements 984/1471 (66.9%), branches 723/1318 (54.9%), lines 94
 
 ## Tasks
 
-- [ ] 1 test: `engine-transcript.ts` helper + recovery goldens (TTFB re-prompt, mid-loop continuation,
+- [x] 1 test: `engine-transcript.ts` helper + recovery goldens (TTFB re-prompt, mid-loop continuation,
   stall rescue, stall error, error-part retry/surface, thrown transient, thrown overflow, thrown fatal).
-- [ ] 2 test: consumer/post-drain goldens (spam cap, safety block, repetition abort, convene + guard,
+- [x] 2 test: consumer/post-drain goldens (spam cap, safety block, repetition abort, convene + guard,
   SAMR, pattern halt, DSML dead-end, debug trace, explicit step limit).
-- [ ] 3 move `stripDsmlMarkup` to a leaf module + re-export.
-- [ ] 4 move hookFailed / postTurnCompactFailed / logTelemetryFailure / RESPONSE_TOOL_SPAM_CAP /
+- [ ] 3 move `stripDsmlMarkup` to a leaf module + re-export. **Skipped:** it deletes the definition
+  from message-processor.ts, which the parallel cleanup branch owns. Later modules that need it
+  (epilogue, thrown-error handler) should receive it through their context from TE instead.
+- [x] 4 move hookFailed / postTurnCompactFailed / logTelemetryFailure / RESPONSE_TOOL_SPAM_CAP /
   hasPendingPlanReview → tool-engine-support.ts.
-- [ ] 5 TurnState in place (tool-engine-state.ts; no moves).
-- [ ] 6 AttemptState + StreamCallState in place, fresh per iteration.
-- [ ] 7 watchdog → tool-engine-watchdog.ts. Specs: turn-watchdog-prestream-and-first-token,
+- [x] 5 TurnState in place (tool-engine-state.ts; no moves).
+- [x] 6 AttemptState + StreamCallState in place, fresh per iteration.
+- [x] 7 watchdog → tool-engine-watchdog.ts. Specs: turn-watchdog-prestream-and-first-token,
   watchdog-kill-releases-turn, harness watchdog-recovery.
-- [ ] 8 stopWhen → tool-engine-stop-when.ts. Specs: no-progress-*, dispatch-only-turn-end, scope-ceiling.
-- [ ] 9 prepareStep + computeEnvelopeChars → tool-engine-prepare-step.ts (+ the 3 pinned specs).
+- [x] 8 stopWhen → tool-engine-stop-when.ts. Specs: no-progress-*, dispatch-only-turn-end, scope-ceiling.
+- [x] 9 prepareStep + computeEnvelopeChars → tool-engine-prepare-step.ts (+ the 3 pinned specs).
   Specs: dedup-compaction-interaction, compaction-consult/focus, steer-inject, cost-leak-b4(-tui),
   scope-adherence-tui.
-- [ ] 10 request assembly → tool-engine-request.ts (+ hardcoded-ids entry). Specs:
+- [x] 10 request assembly → tool-engine-request.ts (+ hardcoded-ids entry). The prompt measurer
+  (`capturePromptBreakdown`) stays in TE: its closure reads `_topCallId` and `historyReplay`, both
+  declared after it, so extracting it needs those declarations moved first. Specs:
   cache-turnstart-prefix, system-fold-prepare-chain.
 - [ ] 11 tools → tool-engine-tools.ts (pipeline call stays). Specs: model-owned-council-entry,
   select-raw-tool-set, tool-pipeline-arg-guard; harness flow-hard-gate, safe-mode-tool-approval.
@@ -95,3 +99,28 @@ tool-engine.ts: statements 984/1471 (66.9%), branches 723/1318 (54.9%), lines 94
 - [ ] 20 docs: this plan's final baselines/sizes.
 
 Line numbers are TE at b0d48e76 and shift after each move: re-locate by symbol name.
+
+## Status (end of session 2026-12-19)
+
+Done: tasks 1, 2, 4-10 (commits 26a68f39..ddbc9862 on `refactor/tool-engine-phase2`). Not started:
+11-19 (tools, stream consumer handlers, recovery, finalize, epilogue, thrown-error handler,
+attempt shell) — remaining session budget went to per-commit verification. Each later task can
+start from the state objects and the verified tools in this plan's process (checker-driven
+`x -> turn.x` rewrites, verbatim block moves with context destructuring, moved-line counts).
+
+Sizes now: tool-engine.ts 3999 lines (5224 at b0d48e76); new modules: -state 90, -support 70,
+-watchdog 204, -stop-when 315, -prepare-step 724, -request 288.
+
+Baselines: silent-catch total unchanged (507; no silent catch moved, so no per-file update was
+needed); hardcoded-ids: the `"anthropic"` entry moved from tool-engine.ts to tool-engine-request.ts;
+biome on tool-engine.ts 32 -> 28 warnings (4 noExplicitAny moved with their code: 2 to
+-prepare-step, 2 to -request), no new diagnostics.
+
+Findings recorded by the goldens (not fixed here):
+- The engine's bash safety intercept never fires for real registry blocks: registry.ts
+  `toolResultText` returns the string `ERROR: BLOCKED (...)`, `toToolResult` maps a string output
+  to `success: true`, and `parseSafetyBlock` anchors on `^BLOCKED`. Golden: "passes a real
+  registry bash block through as a plain result".
+- `respond_*` response tools never reach a turn's tool set: `filterExecutionTools` keeps only
+  native tools and granted `mcp_*` tools (since b014c9b9), so response-tool buffering and the
+  spam cap run only behind the test shim.
