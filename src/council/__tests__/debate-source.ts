@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
  * list, not a glob: every listed file must exist (a missing one throws), and the
  * list grows in the commit that creates a file.
  */
-export const DEBATE_SOURCE_FILES = ["debate.ts"] as const;
+export const DEBATE_SOURCE_FILES = ["debate.ts", "debate-run-state.ts", "debate-grounding-pass.ts"] as const;
 
 export function readDebateSource(): string {
   return DEBATE_SOURCE_FILES.map((file) =>
