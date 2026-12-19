@@ -1,0 +1,1639 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`G1 — roster, brief, debate plan, launch card > PIL failure, inference failure, launch card start 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->start",
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"intent":"evaluation","participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":false,"external":false}",
+    "runPlanning#0:{"participants":2}",
+    "respondToQuestion:<uuid>->save_exit",
+    "trace:council.postDebate.answer:{"sessionId":"sess-golden","answer":"save_exit"}",
+    "trace:council.postDebate.effectiveAction:{"sessionId":"sess-golden","picked":"save_exit","effectiveAction":"save_exit"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true,"postDebateAction":"save_exit"}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [
+    "save_exit",
+  ],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [
+      "spec_synthesis:degraded",
+    ],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Address the topic: Should we use gRPC internally?
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n> **DEGRADED: spec_synthesis** — leader control step(s) fell back to defaults; confidence is capped at low and this verdict does not count as plan admission. Re-run when the leader is healthy.\\n>   - spec_synthesis: golden: inference failed\\n"",
+    "question:post-debate:What would you like to do next?
+  header=## Debate Synthesis Complete
+
+> ⚠ DEGRADED: spec_synthesis — confidence capped at low (✅ High confidence (evidence density 0.75))
+>
+> **Run:** 2 rounds · 1/1 criteria met · 1m01s
+>
+> Council cost: $0.25 (cache 25%)
+>
+> **Why:** Leader control steps fell back to defaults (spec_synthesis: golden: inference failed), so confidence is capped at low. 75% of claims were cited or resolved.
+
+**Recommended:** Stop — council degraded; rerun /council later — DEGRADED: spec_synthesis: leader control step(s) fell back to defaults, so this outcome is not a full council decision and cannot be admitted as a plan. Save the notes and stop; rerun /council once the leader provider is healthy.
+
+📋 All 2 debate round(s) are archived — run \`/council inspect sess-golden\` to re-read the full exchange.
+
+Leader: \`mock-leader\`. What would you like to do next?
+  context=2 rounds · 1/1 criteria met · 1m01s
+Council cost: $0.25 (cache 25%)
+⚠ DEGRADED: spec_synthesis — confidence capped at low (✅ High confidence (evidence density 0.75))
+Leader control steps fell back to defaults (spec_synthesis: golden: inference failed), so confidence is capped at low. 75% of claims were cited or resolved.
+→ DEGRADED: spec_synthesis: leader control step(s) fell back to defaults, so this outcome is not a full council decision and cannot be admitted as a plan. Save the notes and stop; rerun /council once the leader provider is healthy.
+  options=save_exit|choice|Stop — council degraded; rerun /council later ; continue_session|choice|Continue with council context
+  default=0",
+    "content:"\\n  ↳ Stop — council degraded; rerun /council later\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":["spec_synthesis"],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context","intentKind":"evaluation"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":[{"phase":"spec_synthesis","reason":"golden: inference failed","severity":"degraded"}],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"low","degradedPhases":["spec_synthesis"],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > auto-promoted leader, healthy run, save_exit 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "respondToQuestion:<uuid>->save_exit",
+    "trace:council.postDebate.answer:{"sessionId":"sess-golden","answer":"save_exit"}",
+    "trace:council.postDebate.effectiveAction:{"sessionId":"sess-golden","picked":"save_exit","effectiveAction":"save_exit"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true,"postDebateAction":"save_exit"}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [
+    "save_exit",
+  ],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader auto-promoted within session provider: \`mock-small\` (balanced) → \`mock-leader\`. Synthesis benefits from the highest tier available on the same provider. Set \`roleModels.leader\` to override.\\n"",
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "question:post-debate:What would you like to do next?
+  header=## Debate Synthesis Complete
+
+> ✅ High confidence (evidence density 0.75)
+>
+> **Run:** 2 rounds · 1/1 criteria met · 1m01s
+>
+> Council cost: $0.25 (cache 25%)
+>
+> **Why:** 75% of claims were cited or resolved.
+
+**Recommended:** Save & Exit — Save the debate outcome and finish
+
+📋 All 2 debate round(s) are archived — run \`/council inspect sess-golden\` to re-read the full exchange.
+
+Leader: \`mock-leader\`. What would you like to do next?
+  context=2 rounds · 1/1 criteria met · 1m01s
+Council cost: $0.25 (cache 25%)
+✅ High confidence (evidence density 0.75)
+75% of claims were cited or resolved.
+→ Save the debate outcome and finish
+  options=save_exit|choice|Save & Exit ; continue_session|choice|Continue with council context ; implement|choice|Start Implementation
+  default=0",
+    "content:"\\n  ↳ Save & Exit\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > cancelled before the brief (signal already aborted) 1`] = `
+{
+  "calls": [],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Council cancelled by user.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > external topic skips the research-need call 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[false,false],"autoAccept":true,"external":true}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > interactive clarify seeded by PIL, cancelled during clarification 1`] = `
+{
+  "calls": [
+    "runClarification:Should we use gRPC internally?",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Clarification seeded by PIL (1 gray-area question).\\n"",
+    "content:"[clarify]"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "content:"\\n> Council cancelled by user.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > launch card cancel 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->cancel",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Pick a transport"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Pick a transport
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"\\n> Council cancelled before the debate started. Nothing was spent.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > launch card cheap run + intent lock 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->cheap",
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Pick a transport"],"intent":"evaluation","participants":["mock-a/Analyst","mock-b/Critic"],"rounds":2,"costAware":true,"research":[true,false],"autoAccept":false,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "respondToQuestion:<uuid>->save_exit",
+    "trace:council.postDebate.answer:{"sessionId":"sess-golden","answer":"save_exit"}",
+    "trace:council.postDebate.effectiveAction:{"sessionId":"sess-golden","picked":"save_exit","effectiveAction":"save_exit"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true,"postDebateAction":"save_exit"}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [
+    "save_exit",
+  ],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Pick a transport"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Pick a transport
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"\\n> Cheap run: 2 round(s), 2 panelists, cost-aware model tier.\\n"",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "question:post-debate:What would you like to do next?
+  header=## Debate Synthesis Complete
+
+> ✅ High confidence (evidence density 0.75)
+>
+> **Run:** 2 rounds · 1/1 criteria met · 1m01s
+>
+> Council cost: $0.25 (cache 25%)
+>
+> **Why:** 75% of claims were cited or resolved.
+
+**Recommended:** Save & Exit — Save the debate outcome and finish
+
+📋 All 2 debate round(s) are archived — run \`/council inspect sess-golden\` to re-read the full exchange.
+
+Leader: \`mock-leader\`. What would you like to do next?
+  context=2 rounds · 1/1 criteria met · 1m01s
+Council cost: $0.25 (cache 25%)
+✅ High confidence (evidence density 0.75)
+75% of claims were cited or resolved.
+→ Save the debate outcome and finish
+  options=save_exit|choice|Save & Exit ; continue_session|choice|Continue with council context ; implement|choice|Start Implementation
+  default=0",
+    "content:"\\n  ↳ Save & Exit\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Pick a transport"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context","intentKind":"evaluation"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > launch card edit → corrected topic reaches the debate, synthesis and record 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->edit_topic_outcome",
+    "respondToQuestion:council-edit-topic-sess-golden-1->Pick between gRPC and REST",
+    "respondToQuestion:council-edit-outcome-sess-golden-1->Latency budget met",
+    "respondToQuestion:council-setup-sess-golden-1->start",
+    "runDebate:{"topic":"Pick between gRPC and REST","problem":"Pick between gRPC and REST","criteria":["Latency budget met"],"intent":"evaluation","participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":false,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "respondToQuestion:<uuid>->save_exit",
+    "trace:council.postDebate.answer:{"sessionId":"sess-golden","answer":"save_exit"}",
+    "trace:council.postDebate.effectiveAction:{"sessionId":"sess-golden","picked":"save_exit","effectiveAction":"save_exit"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true,"postDebateAction":"save_exit"}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [
+    "save_exit",
+  ],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Pick a transport"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Pick a transport
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "question:council-setup:What should the topic / problem statement actually be?
+  header=
+  context=Current: Should we use gRPC internally?
+
+Leave blank to keep it unchanged.
+  options=|freetext|Type the corrected topic
+  default=0",
+    "question:council-setup:What outcome should this run aim for?
+  header=
+  context=Current:
+- Pick a transport
+
+One per line. Leave blank to keep unchanged.
+  options=|freetext|Type the corrected outcome
+  default=0",
+    "content:"\\n> Topic/outcome updated — showing the corrected card.\\n"",
+    "question:council-setup:Pick between gRPC and REST
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Latency budget met
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "question:post-debate:What would you like to do next?
+  header=## Debate Synthesis Complete
+
+> ✅ High confidence (evidence density 0.75)
+>
+> **Run:** 2 rounds · 1/1 criteria met · 1m01s
+>
+> Council cost: $0.25 (cache 25%)
+>
+> **Why:** 75% of claims were cited or resolved.
+
+**Recommended:** Save & Exit — Save the debate outcome and finish
+
+📋 All 2 debate round(s) are archived — run \`/council inspect sess-golden\` to re-read the full exchange.
+
+Leader: \`mock-leader\`. What would you like to do next?
+  context=2 rounds · 1/1 criteria met · 1m01s
+Council cost: $0.25 (cache 25%)
+✅ High confidence (evidence density 0.75)
+75% of claims were cited or resolved.
+→ Save the debate outcome and finish
+  options=save_exit|choice|Save & Exit ; continue_session|choice|Continue with council context ; implement|choice|Start Implementation
+  default=0",
+    "content:"\\n  ↳ Save & Exit\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Pick between gRPC and REST","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Pick between gRPC and REST","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Pick between gRPC and REST","problem":"Pick between gRPC and REST","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Pick between gRPC and REST
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Pick between gRPC and REST","spec":{"problemStatement":"Pick between gRPC and REST","constraints":[],"successCriteria":["Latency budget met"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context","intentKind":"evaluation"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Pick between gRPC and REST","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Pick between gRPC and REST:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > launch card intent pick locks the intent 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->decision",
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Pick a transport"],"intent":"decision","participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":false,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "respondToQuestion:<uuid>->save_exit",
+    "trace:council.postDebate.answer:{"sessionId":"sess-golden","answer":"save_exit"}",
+    "trace:council.postDebate.effectiveAction:{"sessionId":"sess-golden","picked":"save_exit","effectiveAction":"save_exit"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true,"postDebateAction":"save_exit"}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [
+    "save_exit",
+  ],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Pick a transport"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Pick a transport
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"\\n> Intent locked: Decide between options.\\n"",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "question:post-debate:What would you like to do next?
+  header=## Debate Synthesis Complete
+
+> ✅ High confidence (evidence density 0.75)
+>
+> **Run:** 2 rounds · 1/1 criteria met · 1m01s
+>
+> Council cost: $0.25 (cache 25%)
+>
+> **Why:** 75% of claims were cited or resolved.
+
+**Recommended:** Save & Exit — Save the debate outcome and finish
+
+📋 All 2 debate round(s) are archived — run \`/council inspect sess-golden\` to re-read the full exchange.
+
+Leader: \`mock-leader\`. What would you like to do next?
+  context=2 rounds · 1/1 criteria met · 1m01s
+Council cost: $0.25 (cache 25%)
+✅ High confidence (evidence density 0.75)
+75% of claims were cited or resolved.
+→ Save the debate outcome and finish
+  options=save_exit|choice|Save & Exit ; continue_session|choice|Continue with council context ; implement|choice|Start Implementation
+  default=0",
+    "content:"\\n  ↳ Save & Exit\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Pick a transport"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context","intentKind":"decision"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > launch card refine → Council not started 1`] = `
+{
+  "calls": [
+    "inferSpecFromTopicOnly:Should we use gRPC internally?",
+    "respondToQuestion:council-setup-sess-golden-0->refine",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Pick a transport"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Pick a transport"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "question:council-setup:Should we use gRPC internally?
+  header=
+  context=mock-leader will lead · 2 panelists resolved from catalog
+Outcome: - Pick a transport
+Intent: Evaluate / review
+Panel: Analyst · Critic
+Round budget: 3 max (leader may stop early on convergence)
+Research: off
+Language: auto (follows your brief)
+Est. cost: $0.09–$0.24 (from this machine's past council rounds)
+  options=evaluation|choice|Evaluate / review (recommended) ; implementation_plan|choice|Implement — plan it, review it, then build ; action_items|choice|Produce action items ; decision|choice|Decide between options ; investigation|choice|Debug / investigate ; resolve_question|choice|Answer a question ; start|choice|Start debate ; cheap|choice|Cheap run ; edit_topic_outcome|choice|Edit topic or outcome ; refine|choice|Refine the topic first ; cancel|choice|Cancel
+  default=0",
+    "content:"\\n> Council not started — refine the topic and run \`/council\` again. Nothing was spent.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > leader research + EE warnings, cancelled after the debate plan 1`] = `
+{
+  "calls": [
+    "evaluateResearchNeed",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":true}",
+    "content:"\\n  ↳ Leader recommends research (empty workspace — internet-first if a web tier is reachable) — running it.\\n"",
+    "content:"\\n> [Experience] 2 past warning(s) loaded — Experience Auditor will calibrate debate.\\n"",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"\\n> Council cancelled by user.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > no reachable provider bails before the brief 1`] = `
+{
+  "calls": [],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": "{"kind":"no-reachable-participants","detail":"No reachable provider. Check API keys in user-settings.json or environment."}",
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\nNo reachable provider. Check API keys in user-settings.json or environment.\\n"",
+    "done",
+  ],
+  "writes": [
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > plan author separation marks criticIsAuthor on the record 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-b/Analyst","mock-a/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-b/Analyst","critic/mock-a/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-b","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-a","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-b","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-a","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > research-need check throws, extra panelist trimmed to the stance count 1`] = `
+{
+  "calls": [
+    "evaluateResearchNeed",
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[false,null],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`, \`mock-c\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b","mock-c"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:3 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b\\n- mock-c"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > task-aware panel failure keeps the default roster and marks panel_select degraded 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [
+      "panel_select:degraded",
+    ],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n> **DEGRADED: panel_select** — leader control step(s) fell back to defaults; confidence is capped at low and this verdict does not count as plan admission. Re-run when the leader is healthy.\\n>   - panel_select: golden: panel pick failed\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":["panel_select"],"panelTierPolicy":{"source":"default_roster","kept":[],"replaced":[]},"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":[{"phase":"panel_select","reason":"golden: panel pick failed","severity":"degraded"}],"panelTierPolicy":{"source":"default_roster","kept":[],"replaced":[]},"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"low","degradedPhases":["panel_select"],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G1 — roster, brief, debate plan, launch card > task-aware panel pick replaces the roster and records the tier decision 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-c/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-c\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-c"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-c"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","verify/mock-c/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"panelTierPolicy":{"source":"leader_selection","kept":["mock-c"],"replaced":[]},"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"verify","model":"mock-c","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"verify","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"panelTierPolicy":{"source":"leader_selection","kept":["mock-c"],"replaced":[]},"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"verify","model":"mock-c","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G2 — debate > cancelled during the debate → skips synthesis 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": "{"kind":"aborted","detail":"Council cancelled by user before synthesis."}",
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"\\n> Council cancelled by user — skipping synthesis.\\n"",
+    "done",
+  ],
+  "writes": [
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G2 — debate > escalation outcome reaches stats; debate transcript keeps only real lines 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": {
+      "action": "accept",
+      "auto": true,
+    },
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G2 — debate > no panelist opened → Council aborted 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": "{"kind":"no-openings","detail":"Every panelist failed to produce an opening statement after 3 attempts.\\n  • mock-a: golden: provider closed the stream\\n  • mock-b: golden: provider closed the stream"}",
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"\\n**Council aborted — no panelist produced an opening statement.**\\nEvery participant failed after 3 attempts, so there is nothing to debate and nothing to synthesize. Synthesizing from the brief alone would be a fabricated verdict, not a council decision.\\n  • mock-a: golden: provider closed the stream\\n  • mock-b: golden: provider closed the stream\\n\\nThis is usually a transient provider/network fault — re-run the council, or switch providers if it repeats.\\n"",
+    "done",
+  ],
+  "writes": [
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":0}",
+    "log:sess-golden:council/aborted_no_openings:{"topic":"Should we use gRPC internally?","failures":[{"model":"mock-a","role":"analyst","error":"golden: provider closed the stream"},{"model":"mock-b","role":"critic","error":"golden: provider closed the stream"}]}",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G2 — debate > sessionless council logs without a session and skips post-debate 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"hasOutcome":true}",
+    "trace:council.persist.done:{}",
+    "trace:council.stats:{}",
+    "trace:council.return:{"synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G3 — synthesis > cancelled during synthesis 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": "{"kind":"aborted","detail":"Council cancelled during synthesis."}",
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G3 — synthesis > contract council synthesis failure → error chunk + empty-synthesis bail 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false,"language":"english"}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced","contract":"Return JSON","language":"english"}",
+  ],
+  "postDebateActions": [],
+  "ret": null,
+  "stats": {
+    "bailReason": "{"kind":"empty-synthesis","detail":"leader returned no JSON object"}",
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "error:"Council synthesis failed: leader returned no JSON object"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G3 — synthesis > degraded + recovered leader steps are reported where the verdict is read 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [
+      "round_eval:degraded",
+      "summary:recovered",
+    ],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n> **DEGRADED: round_eval** — leader control step(s) fell back to defaults; confidence is capped at low and this verdict does not count as plan admission. Re-run when the leader is healthy.\\n>   - round_eval: leader timed out\\n"",
+    "content:"\\n> RECOVERED: summary — a leader step failed and was covered (conservative default or another model); confidence and admission are unaffected.\\n>   - summary: stand-in model\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":["round_eval","summary"],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"low","evidenceDensity":0.75,"rounds":2},"degraded":[{"phase":"round_eval","reason":"leader timed out","severity":"degraded"},{"phase":"summary","reason":"stand-in model","severity":"recovered"}],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"low","degradedPhases":["round_eval"],"recoveredPhases":["summary"],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G3 — synthesis > good synthesis is the return value 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":2,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":63}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst","critic/mock-b/Critic"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}},{"role":"critic","model":"mock-b","stance":{"name":"Critic","lens":"Challenge assumptions"}}],"finalPositions":[{"role":"analyst","position":"final position 0"},{"role":"critic","position":"final position 1"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":2,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"final position 0"},{"role":"critic","model":"mock-b","stanceName":"Critic","finalPositionExcerpt":"final position 1"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
+
+exports[`G3 — synthesis > partial panel → Decision Quality note appended to the synthesis 1`] = `
+{
+  "calls": [
+    "runDebate:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","criteria":["Address the topic: Should we use gRPC internally?"],"participants":["mock-a/Analyst","mock-b/Critic"],"rounds":3,"costAware":false,"research":[true,false],"autoAccept":true,"external":false}",
+    "runPlanning#0:{"participants":1,"outputStyle":"balanced"}",
+    "trace:council.persist.start:{"sessionId":"sess-golden","hasOutcome":true}",
+    "trace:council.persist.done:{"sessionId":"sess-golden"}",
+    "trace:council.stats:{"sessionId":"sess-golden"}",
+    "trace:council.return:{"sessionId":"sess-golden","synthesisLen":197}",
+  ],
+  "postDebateActions": [],
+  "ret": "## Decision
+Use gRPC for internal calls; keep REST at the edge.
+
+## Decision Quality
+- Decision quality degraded: one or more panelists failed, so the decision was synthesized from a partial panel.",
+  "stats": {
+    "bailReason": undefined,
+    "degraded": [],
+    "escalation": undefined,
+    "phases": [
+      "clarify+preflight",
+      "plan_debate",
+      "debate",
+      "planning",
+    ],
+    "structuredActionItems": undefined,
+  },
+  "transcript": [
+    "content:"\\n> Leader: \`mock-leader\` · Panel: \`mock-a\`, \`mock-b\`\\n"",
+    "meta:{"topic":"Should we use gRPC internally?","leader":"mock-leader","panel":["mock-a","mock-b"],"costAware":false}",
+    "content:"\\n> Auto-council: skipping clarification (PIL pre-classified).\\n"",
+    "meta:{"successCriteria":["Address the topic: Should we use gRPC internally?"],"criteriaMet":[false]}",
+    "phase:phase:preflight:active:2 participants",
+    "card:Discussion Brief:[{"heading":"Problem","body":"Should we use gRPC internally?"},{"heading":"Constraints","body":"- None specified"},{"heading":"Success Criteria","body":"- Address the topic: Should we use gRPC internally?"},{"heading":"Scope","body":"Determined by conversation context"},{"heading":"Panel","body":"- mock-a\\n- mock-b"},{"heading":"Research phase","body":"Yes — internet-first (empty workspace) (you can skip it after approving)"}]",
+    "phase:phase:preflight:done:auto-approved (spec ready)",
+    "meta:{"researchMode":false}",
+    "phase:phase:debate-plan:active:stances + output shape",
+    "phase:phase:debate-plan:done:2 stances · shape: evaluation",
+    "card:Debate Plan:[{"heading":"Intent","body":"Decide the transport"},{"heading":"Proposed Stances","body":"- Analyst — Analyze carefully\\n- Critic — Challenge assumptions"},{"heading":"Output Shape (evaluation)","body":"- findings → Findings"}]",
+    "content:"[debate rounds]"",
+    "content:"[synthesis]"",
+    "content:"\\n> Decision quality degraded: one or more panelists failed, so the decision was synthesized from a partial panel.\\n"",
+    "content:"\\n---\\n> Council stats: 0 API calls, <s> total, 2 participants, 2 rounds\\n> Phases: clarify+preflight=<s>, plan_debate=<s>, debate=<s>, planning=<s>\\n> Council cost: $0.25 (cache 25%)\\n"",
+    "done",
+  ],
+  "writes": [
+    "system:sess-golden:[Debate Transcript]
+Rounds: 2
+
+Analyst: gRPC wins on latency
+Critic: agreed with a flag",
+    "log:sess-golden:council/debate_complete:{"topic":"Should we use gRPC internally?","roundCount":2}",
+    "log:sess-golden:council/synthesis:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":1}",
+    "onCouncilRecord:{"topic":"Should we use gRPC internally?","problem":"Should we use gRPC internally?","leaderModel":"mock-leader","participants":["analyst/mock-a/Analyst"],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.\\n\\n## Decision Quality\\n- Decision quality degraded: one or more panelists failed, so the decision was synthesized from a partial panel.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":0.25,"phases":["clarify+preflight","plan_debate","debate","planning"]}",
+    "system:sess-golden:[Council Decision]
+Topic: Should we use gRPC internally?
+Use gRPC for internal calls.
+Agreed: gRPC internally
+Recommendation: Adopt gRPC behind a feature flag.",
+    "system:sess-golden:[Council Outcome]
+{"summary":"Use gRPC for internal calls.","agreed":["gRPC internally"],"recommendation":"Adopt gRPC behind a feature flag.","sections":{"findings":["docs/Council.md:42 shows the flow"]}}",
+    "system:sess-golden:[Council Memory] {"topic":"Should we use gRPC internally?","spec":{"problemStatement":"Should we use gRPC internally?","constraints":[],"successCriteria":["Address the topic: Should we use gRPC internally?"],"scope":"Determined by conversation context","rawQA":[],"parentContext":"mock context"},"debatePlan":{"intentSummary":"Decide the transport","stances":[{"name":"Analyst","lens":"Analyze carefully"},{"name":"Critic","lens":"Challenge assumptions"}],"outputShape":{"kind":"evaluation","sections":[{"key":"findings","heading":"Findings","prompt":"List","shape":"list"}],"guardrails":[]}},"leaderModel":"mock-leader","participants":[{"role":"analyst","model":"mock-a","stance":{"name":"Analyst","lens":"Analyze carefully"}}],"finalPositions":[{"role":"analyst","position":"only one"}],"archive":[],"synthesis":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.\\n\\n## Decision Quality\\n- Decision quality degraded: one or more panelists failed, so the decision was synthesized from a partial panel.","confidence":{"level":"high","evidenceDensity":0.75,"rounds":2},"degraded":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"stats":{"calls":0,"durationMs":<n>,"phases":[{"name":"clarify+preflight","durationMs":<n>},{"name":"plan_debate","durationMs":<n>},{"name":"debate","durationMs":<n>},{"name":"planning","durationMs":<n>}]},"timestamp":"<t>"}",
+    "log:sess-golden:council/council_summary:{"topic":"Should we use gRPC internally?","roundCount":2,"participantCount":1,"stances":[{"role":"analyst","model":"mock-a","stanceName":"Analyst","finalPositionExcerpt":"only one"}],"synthesisExcerpt":"## Decision\\nUse gRPC for internal calls; keep REST at the edge.\\n\\n## Decision Quality\\n- Decision quality degraded: one or more panelists failed, so the decision was synthesized from a partial panel.","evidenceDensity":0.75,"confidenceLevel":"high","degradedPhases":[],"recoveredPhases":[],"cost":{"usd":0.25,"inputTokens":1000,"cachedInputTokens":250,"outputTokens":0,"byPhase":{}},"recommendation":"Adopt gRPC behind a feature flag.","agreedCount":1}",
+    "setStatus:sess-golden:completed",
+    "recordCouncilOutcome:Should we use gRPC internally?:0.8",
+    "flow:planVerifyExists=false",
+  ],
+}
+`;
