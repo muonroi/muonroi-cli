@@ -1,0 +1,56 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`executeToolEngine golden — consumer and post-drain paths > auto-approves a lower-severity block in yolo mode 1`] = `
+{
+  "agentCalls": 2,
+  "events": [],
+  "interactions": [
+    "tool_call/bash",
+    "tool_result/bash",
+    "f6_synthesis",
+  ],
+  "transcript": [
+    "tool_calls:bash",
+    "content:"[yolo: auto-approved blocked command: git-safety]\\n[User approved blocked command: git-safety — allow-once]\\n"",
+    "tool_result:bash:ok",
+    "content:"SAFETY_git-safety_DONE"",
+    "done",
+  ],
+}
+`;
+
+exports[`executeToolEngine golden — consumer and post-drain paths > auto-blocks an empty-bash block without asking 1`] = `
+{
+  "agentCalls": 2,
+  "events": [],
+  "interactions": [
+    "tool_call/bash",
+    "tool_result/bash",
+    "f6_synthesis",
+  ],
+  "transcript": [
+    "tool_calls:bash",
+    "tool_result:bash:fail",
+    "content:"SAFETY_empty-bash_DONE"",
+    "done",
+  ],
+}
+`;
+
+exports[`executeToolEngine golden — consumer and post-drain paths > keeps a catastrophic block blocked when no override handler answers 1`] = `
+{
+  "agentCalls": 2,
+  "events": [],
+  "interactions": [
+    "tool_call/bash",
+    "tool_result/bash",
+    "f6_synthesis",
+  ],
+  "transcript": [
+    "tool_calls:bash",
+    "tool_result:bash:fail",
+    "content:"SAFETY_catastrophic_DONE"",
+    "done",
+  ],
+}
+`;
