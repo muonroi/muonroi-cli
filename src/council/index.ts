@@ -14,19 +14,12 @@ import { SessionStore } from "../storage/sessions.js";
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
-import {
-  getCouncilExperienceMode,
-  getCouncilLanguage,
-  isCouncilCostAware,
-  isCouncilMultiProviderPreferred,
-} from "../utils/settings.js";
+import { getCouncilExperienceMode, getCouncilLanguage, isCouncilMultiProviderPreferred } from "../utils/settings.js";
 import { isFlowHardGateEnabled, isTaskAwarePanelEnabled } from "../workflow/flags.js";
 import { planningArtifact } from "../workflow/paths.js";
 import { advancePhase, canExecute, readState, setStateField } from "../workflow/workflow-engine.js";
 import { buildSpecFromTopic, inferSpecFromTopicOnly, runClarification } from "./clarifier.js";
 import { buildCouncilContext, buildProjectSnapshot } from "./context.js";
-import { resolveContractCouncilLanguage } from "./contract-language.js";
-import { councilCostDelta, createCouncilBudgetGuard, formatCouncilCostLine, snapshotCouncilCost } from "./cost.js";
 import {
   buildPostPlanCard,
   pickPostDebateRecommendation,
@@ -41,9 +34,8 @@ import {
   MAX_LAUNCH_CARD_EDIT_ROUNDS,
   resolveCappedChoice,
   willShowLaunchCard,
-  withCouncilSignal,
 } from "./council-run-setup.js";
-import { createCouncilRunState } from "./council-run-state.js";
+import { createCouncilRunEnv, createCouncilRunState } from "./council-run-state.js";
 import { reflectReplacementInTierDecision, separateCriticFromAuthor } from "./critic-author.js";
 import { evaluateResearchNeed, MAX_OPENING_ATTEMPTS, runDebate } from "./debate.js";
 import { planDebate } from "./debate-planner.js";
@@ -82,10 +74,8 @@ import { makeStanceRecall } from "./stance-recall.js";
 import type {
   ActionPlan,
   ClarifiedSpec,
-  CouncilCost,
   CouncilLLM,
   CouncilParticipant,
-  CouncilStats,
   EnhancedCouncilOutcome,
   PhaseOutcomeEnvelope,
   PreflightResponder,
@@ -129,79 +119,34 @@ export async function* runCouncil(
   processMessageFn: (message: string) => AsyncGenerator<StreamChunk, void, unknown>,
   options?: RunCouncilOptions,
 ): AsyncGenerator<StreamChunk, string | null, unknown> {
-  const stats: CouncilStats = options?.councilStats ?? { calls: 0, startMs: Date.now(), phases: [] };
+  const env = createCouncilRunEnv({
+    sessionModelId,
+    messages,
+    sessionId,
+    rawLlm,
+    respondToQuestion,
+    respondToPreflight,
+    processMessageFn,
+    options,
+  });
+  const {
+    stats,
+    interactionSessionId,
+    budgetGuard,
+    councilCostNow,
+    councilCostLine,
+    costAware,
+    llm,
+    userAborted,
+    terminalDone,
+    degraded,
+    onDegraded,
+    contractLanguage,
+  } = env;
   // Values more than one council step writes (council-run-state.ts).
   const state = createCouncilRunState();
-  // F7 — sprint-planning passes the product-RUN id as sessionId (no session row:
-  // interaction_logs FK-reference sessions(id)); route those rows like a sessionless
-  // council instead of inserting under an id that has no row.
-  const interactionSessionId = options?.sprintPlanningMode ? undefined : sessionId;
-  // FC3 — this council's spend: the stats object its LLM bills into (the same object
-  // as `stats` on the orchestrator path), measured from here so a stats object shared
-  // with other councils still yields a per-council figure. The budget guard counts
-  // from the same baseline, so pre-debate calls (plan, leader steps) count too.
-  const costStats: CouncilStats = rawLlm.councilStats ?? stats;
-  const costBaseline = snapshotCouncilCost(costStats);
-  const budgetGuard = createCouncilBudgetGuard(costStats);
-  const councilCostNow = (): CouncilCost => councilCostDelta(costBaseline, snapshotCouncilCost(costStats));
-  const councilCostLine = (): string => formatCouncilCostLine(councilCostNow(), budgetGuard.stop());
-  const costAware = isCouncilCostAware();
-  // Inject the user-abort signal into every generate-based sub-call (clarify,
-  // research-need, leader-eval, opening, summary, synthesis, debate-plan retry).
-  // No-op passthrough when options.signal is undefined.
-  const llm = withCouncilSignal(rawLlm, options?.signal);
-
-  // Hard-stop guard. Threading the signal into LLM calls makes them abortable,
-  // but every council sub-phase wraps its work in fail-open try/catch that
-  // swallows the resulting AbortError and returns normally — so without an
-  // explicit check at each phase boundary the loop would march on to the next
-  // phase after a cancel. `userAborted()` is checked between phases; when true
-  // the run stops cleanly rather than burning the remaining (debate, synthesis)
-  // LLM budget. Cancellation latency is bounded by one in-flight sub-call.
-  const userAborted = (): boolean => options?.signal?.aborted === true;
-
-  /**
-   * The TURN terminator, emitted only when this council IS a turn.
-   *
-   * `{type:"done"}` is what the TUI's `for await` over a run treats as "the turn
-   * ended" (`use-app-logic.tsx`: `if (chunk.type === "done") break;`). Under
-   * `sprintPlanningMode` this council is a SUB-STEP of `/ideal`'s sprint runner,
-   * not a turn — so a `done` leaking out of here breaks the enclosing `/ideal`
-   * for-await and tears the whole product-loop run down with no halt card, no
-   * error and no terminal event (the P0-1 "wedge": measured 2026-09-04, sprint 1
-   * Planning bailed at the `participants.length < 2` guard below and the run
-   * simply stopped, `sprint.planCouncil.after` never reached).
-   *
-   * The terminal `done` at the end of the run was already gated on this flag;
-   * the eight EARLY-BAIL sites were not. Route every one of them through here so
-   * a future bail cannot reintroduce the leak.
-   */
-  const terminalDone = function* (): Generator<StreamChunk, void, unknown> {
-    if (!options?.sprintPlanningMode) yield { type: "done" };
-  };
-
-  // F3 — every leader control step that falls back to a default lands here.
-  // Non-empty caps the record's confidence at "low", adds a visible DEGRADED
-  // line, and keeps a plan review from treating the verdict as admission.
-  const degraded: import("./types.js").CouncilDegradedStep[] = [];
-  // F3b — live view for callers of a run that bails before the record is built (they read
-  // `councilStats` only); replaced by a stable copy when the record is built below.
-  stats.degraded = degraded;
-  const onDegraded = (step: import("./types.js").CouncilDegradedStep): void => {
-    degraded.push(step);
-  };
 
   // ── Resolve models ──────────────────────────────────────────────────────────
-  // R35 — a WORKFLOW contract council (caller-owned output format AND a fixed
-  // language policy or an explicit caller language) gets a FIXED output
-  // language: the councilLanguage setting if set, else the caller's language,
-  // else English — never inferred from its machine-built topic. User-requested
-  // contract councils (/council, convene_council via startCouncil) keep the
-  // setting ("auto") exactly as before (fix round 2, N1).
-  const contractLanguage =
-    options?.synthesisOutputContract?.trim() && (options.languagePolicy === "fixed" || options.outputLanguage?.trim())
-      ? resolveContractCouncilLanguage(getCouncilLanguage(), options.outputLanguage)
-      : undefined;
   const leaderResolution = await resolveLeaderModelDetailed(sessionModelId);
   const leaderModelId = leaderResolution.modelId;
   let participants = await resolveParticipants(sessionModelId, isCouncilMultiProviderPreferred());
