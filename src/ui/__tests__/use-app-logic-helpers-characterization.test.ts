@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { sanitizeSecretInput, stripControlBytes } from "../utils/secret-input.js";
 
 const source = readFileSync(new URL("../use-app-logic.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -25,11 +26,6 @@ function load<T>(from: string, to: string, names: string[]): T {
   }).outputText;
   return new Function(`${js}\nreturn { ${names.join(", ")} };`)() as T;
 }
-
-const { stripControlBytes, sanitizeSecretInput } = load<{
-  stripControlBytes: (raw: string) => string;
-  sanitizeSecretInput: (raw: string) => string;
-}>("function stripControlBytes(", "const DEFAULT_MODEL", ["stripControlBytes", "sanitizeSecretInput"]);
 
 const { getPasteBlockToken, getFileMentionToken } = load<{
   getPasteBlockToken: (block: { id: number; lines: number; isImage?: boolean }) => string;

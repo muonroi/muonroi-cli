@@ -191,6 +191,7 @@ import { handlePermissionsSlash } from "./slash/permissions.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
 import { relaunchWithSession } from "./utils/relaunch.js";
+import { sanitizeSecretInput, stripControlBytes } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
 import "./slash/discuss.js";
@@ -304,32 +305,6 @@ const SPRINT_FAILED_RECOVERY_OPTIONS: readonly RecoveryOption[] = [
   },
   { id: "abort", label: "Abort run", description: "Hard-kill this run. It can no longer be resumed." },
 ];
-
-/**
- * Strip terminal bracketed-paste guards (ESC[200~ / ESC[201~), all control
- * bytes, and DEL from pasted/typed text. Keeps printable characters including
- * spaces (a master password may legitimately contain them).
- */
-function stripControlBytes(raw: string): string {
-  return (
-    raw
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal bracketed-paste guards (ESC[200~ / ESC[201~)
-      .replace(/\x1b?\[20[01]~/g, "")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip control bytes + DEL from typed/pasted secrets
-      .replace(/[\x00-\x1f\x7f]/g, "")
-  );
-}
-
-/**
- * Sanitize text destined for a single-line secret field (provider API key).
- * stripControlBytes + removes every whitespace character — an API key never
- * contains whitespace, and terminal paste often arrives wrapped in guards or
- * with a trailing newline. Shared by the keydown and paste handlers so both
- * input routes behave identically.
- */
-function sanitizeSecretInput(raw: string): string {
-  return stripControlBytes(raw).replace(/\s+/g, "");
-}
 
 const DEFAULT_MODEL = getCurrentModel();
 

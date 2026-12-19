@@ -39,7 +39,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const SOURCE_PATH = fileURLToPath(new URL("../use-app-logic.tsx", import.meta.url));
+const SOURCE_PATH = fileURLToPath(new URL("../utils/secret-input.ts", import.meta.url));
 const SRC_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const NUL = String.fromCharCode(0x00);
