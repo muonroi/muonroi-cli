@@ -23,6 +23,8 @@
  * log with context, but bounded).
  */
 
+import type { RecoveryOption } from "../product-loop/types.js";
+
 const MAX_ERROR_MESSAGE_CHARS = 2_000;
 const MAX_ERROR_STACK_LINES = 5;
 
@@ -49,3 +51,21 @@ export function buildSprintFailedHaltData(
     ...(errorStack ? { errorStack } : {}),
   };
 }
+
+/**
+ * A — recovery options shown when an /ideal run breaks mid-sprint. Resume /
+ * Retry / Abort all auto-detect the newest incomplete run (see runResume /
+ * runAbort auto-detect), so the user never has to know the runId; Skip verify
+ * sets MUONROI_SPRINT_SKIP_VERIFY=1 before resuming so a broken verify sandbox
+ * (e.g. shuru unavailable on Windows) does not re-hang every sprint.
+ */
+export const SPRINT_FAILED_RECOVERY_OPTIONS: readonly RecoveryOption[] = [
+  { id: "resume", label: "Resume", description: "Continue the run from where it broke (restarts the failed sprint)." },
+  { id: "retry", label: "Retry sprint", description: "Re-run the sprint that just failed from a clean slate." },
+  {
+    id: "skip_verify",
+    label: "Skip verify & resume",
+    description: "Bypass the verify stage (use when the sandbox/verify is what hangs), then continue.",
+  },
+  { id: "abort", label: "Abort run", description: "Hard-kill this run. It can no longer be resumed." },
+];

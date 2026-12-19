@@ -25,22 +25,10 @@
  * this. This test is the only thing that does.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type CouncilRunCtx, runCouncilFlow } from "../app-logic/flows/council-run.js";
+import { type IdealRunCtx, runIdealFlow } from "../app-logic/flows/ideal-run.js";
 import { type InterruptCtx, interruptActiveTurn } from "../app-logic/turn/interrupt.js";
-
-const SRC = readFileSync(resolve("src/ui/use-app-logic.tsx"), "utf8");
-
-/** Slice from `startNeedle` up to the next `endNeedle` after it. */
-function branchBody(startNeedle: string, endNeedle: string): string {
-  const start = SRC.indexOf(startNeedle);
-  expect(start, `could not locate ${startNeedle}`).toBeGreaterThan(-1);
-  const end = SRC.indexOf(endNeedle, start + startNeedle.length);
-  expect(end, `could not locate ${endNeedle} after ${startNeedle}`).toBeGreaterThan(start);
-  return SRC.slice(start, end);
-}
 
 describe("Escape must reach abort() for detached slash runs (P0-4)", () => {
   it("interruptActiveRun still bails on !isProcessingRef — the reason re-arming matters", () => {
@@ -68,48 +56,6 @@ describe("Escape must reach abort() for detached slash runs (P0-4)", () => {
     expect(interruptActiveTurn(undefined, ctx(true))).toBe(true);
     expect(abort).toHaveBeenCalledOnce();
   });
-
-  const branches: Array<{ label: string; start: string; end: string; run: string }> = [
-    {
-      label: "/ideal (__PRODUCT_LOOP__)",
-      start: 'result.startsWith("__PRODUCT_LOOP__")',
-      end: 'result.startsWith("__COUNCIL__")',
-      run: "runProductLoopV1",
-    },
-  ];
-
-  for (const b of branches) {
-    describe(b.label, () => {
-      const body = branchBody(b.start, b.end);
-
-      it("re-arms isProcessingRef BEFORE starting the run", () => {
-        const arm = body.indexOf("isProcessingRef.current = true;");
-        const run = body.indexOf(b.run);
-        expect(arm, `${b.label} never re-arms isProcessingRef — Escape cannot reach abort()`).toBeGreaterThan(-1);
-        expect(run, `${b.label} should call ${b.run}`).toBeGreaterThan(-1);
-        expect(arm, `${b.label} must re-arm isProcessingRef before ${b.run}`).toBeLessThan(run);
-      });
-
-      it("also mirrors the ref into isProcessing state (drives the 'esc to interrupt' affordance)", () => {
-        const arm = body.indexOf("isProcessingRef.current = true;");
-        const setState = body.indexOf("setIsProcessing(true);", arm);
-        expect(setState).toBeGreaterThan(arm);
-      });
-
-      it("releases the flag in its finally so the composer returns to idle", () => {
-        const fin = body.lastIndexOf("} finally {");
-        expect(fin, `${b.label} should tear down in a finally`).toBeGreaterThan(-1);
-        // finishTurnProcessing() clears isProcessingRef/isProcessing AND hands the next queued
-        // follow-up to a fresh turn; a bare reset stranded messages typed while the run was busy
-        // (session 7f24048ad75d). Either spelling releases the flag.
-        const finish = body.indexOf("finishTurnProcessing();", fin);
-        if (finish > fin) return;
-        const release = body.indexOf("isProcessingRef.current = false;", fin);
-        expect(release, `${b.label} must release isProcessingRef in its finally`).toBeGreaterThan(fin);
-        expect(body.indexOf("setIsProcessing(false);", release)).toBeGreaterThan(release);
-      });
-    });
-  }
 });
 
 /** A ctx where every binding the flow does not care about is a spy (refs hold null). */
@@ -151,5 +97,41 @@ describe("/council (__COUNCIL__) — app-logic/flows/council-run.ts, run for rea
     // released in the finally through finishTurnProcessing (which also drains the follow-up queue)
     expect(finishTurnProcessing).toHaveBeenCalledOnce();
     expect(isProcessingRef.current).toBe(false);
+  });
+});
+
+describe("/ideal (__PRODUCT_LOOP__) — app-logic/flows/ideal-run.ts, run for real", () => {
+  it("re-arms isProcessingRef before the product loop runs and releases it in the finally", async () => {
+    const isProcessingRef = { current: false };
+    const seenWhileRunning: boolean[] = [];
+    const finishTurnProcessing = vi.fn(() => {
+      isProcessingRef.current = false;
+    });
+    const agent = {
+      // biome-ignore lint/correctness/useYield: the run only needs to observe the ref, then end
+      runProductLoopV1: vi.fn(async function* () {
+        seenWhileRunning.push(isProcessingRef.current);
+      }),
+    };
+    const autopilotStep = vi.fn();
+    const ctx = proxyCtx<IdealRunCtx>({
+      agent,
+      isProcessingRef,
+      councilDoneAtRef: { current: new Map() },
+      idealAutopilotStepRef: { current: autopilotStep },
+      lastIdealIdeaRef: { current: "" },
+      originalIdealPromptRef: { current: null },
+      lastProductSprintNRef: { current: null },
+      finishTurnProcessing,
+      makeLoopAppender: () => ({ push: vi.fn(), finish: vi.fn(), dispose: vi.fn() }),
+    });
+    await runIdealFlow(`__PRODUCT_LOOP__\n${JSON.stringify({ subcommand: "start", idea: "a todo app" })}`, ctx);
+    expect(agent.runProductLoopV1).toHaveBeenCalledWith({ subcommand: "start", idea: "a todo app" });
+    expect(seenWhileRunning).toEqual([true]);
+    expect(ctx.setIsProcessing).toHaveBeenCalledWith(true);
+    expect(finishTurnProcessing).toHaveBeenCalledOnce();
+    expect(isProcessingRef.current).toBe(false);
+    // `/ideal start` ran one turn of the run: the host autopilot decides about the next
+    expect(autopilotStep).toHaveBeenCalledOnce();
   });
 });

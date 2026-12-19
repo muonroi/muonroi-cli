@@ -54,7 +54,7 @@ import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "../orchestrat
 import { planSafetyAskcard } from "../orchestrator/safety-askcard.js";
 
 import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js";
-import type { HaltChunk, ProductStatusCardData, RecoveryOption } from "../product-loop/types.js";
+import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
 import { saveProviderCredentials, workspaceIdError } from "../providers/credential-setup.js";
 import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
@@ -132,6 +132,7 @@ import { buildSubagentBrowseRows } from "./agents-modal";
 import { runAgentCommand, runBuiltinCommand } from "./app-logic/commands/builtins.js";
 import { applySlashResultSentinel } from "./app-logic/commands/slash-result.js";
 import { runCouncilFlow } from "./app-logic/flows/council-run.js";
+import { runIdealFlow } from "./app-logic/flows/ideal-run.js";
 import { PASS } from "./app-logic/keys/pass.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
@@ -267,25 +268,7 @@ import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 import { createContextStatsReader } from "./utils/context-stats.js";
 import { sanitizeContent } from "./utils/text.js";
 import { buildAskcardAnswerEntry } from "./askcard-transcript.js";
-import { buildSprintFailedHaltData } from "./sprint-failed-halt.js";
-
-/**
- * A — recovery options shown when an /ideal run breaks mid-sprint. Resume /
- * Retry / Abort all auto-detect the newest incomplete run (see runResume /
- * runAbort auto-detect), so the user never has to know the runId; Skip verify
- * sets MUONROI_SPRINT_SKIP_VERIFY=1 before resuming so a broken verify sandbox
- * (e.g. shuru unavailable on Windows) does not re-hang every sprint.
- */
-const SPRINT_FAILED_RECOVERY_OPTIONS: readonly RecoveryOption[] = [
-  { id: "resume", label: "Resume", description: "Continue the run from where it broke (restarts the failed sprint)." },
-  { id: "retry", label: "Retry sprint", description: "Re-run the sprint that just failed from a clean slate." },
-  {
-    id: "skip_verify",
-    label: "Skip verify & resume",
-    description: "Bypass the verify stage (use when the sandbox/verify is what hangs), then continue.",
-  },
-  { id: "abort", label: "Abort run", description: "Hard-kill this run. It can no longer be resumed." },
-];
+import { SPRINT_FAILED_RECOVERY_OPTIONS } from "./sprint-failed-halt.js";
 
 const DEFAULT_MODEL = getCurrentModel();
 
@@ -4889,17 +4872,22 @@ export function useAppLogic(props: AppLogicProps) {
         finishTurnProcessing,
         getSide,
         handleExit,
+        idealAutopilotStepRef,
         isProcessingRef,
+        lastIdealIdeaRef,
+        lastProductSprintNRef,
         makeLoopAppender,
         maybeStripCouncilContent,
         model,
         openAgentsModal,
         openAskUserCard,
+        openHaltCard,
         openJobsModal,
         openMcpModal,
         openSandboxPicker,
         openScheduleModal,
         openWalletPicker,
+        originalIdealPromptRef,
         pendingCouncilQuestionRef,
         processMessage,
         pushToast,
@@ -4922,6 +4910,7 @@ export function useAppLogic(props: AppLogicProps) {
         setPendingCouncilPreflight,
         setPendingCouncilQuestionSync,
         setPreflightCardStateSync,
+        setProductStatus,
         setQueuedMessages,
         setSessionPickerIndex,
         setSessionPickerList,
@@ -4998,384 +4987,7 @@ export function useAppLogic(props: AppLogicProps) {
             if ((await applySlashResultSentinel(result, ctx)) !== PASS) return;
 
             if (result.startsWith("__PRODUCT_LOOP__") || result.includes("\n__PRODUCT_LOOP__\n")) {
-              const sentinelIdx = result.indexOf("__PRODUCT_LOOP__\n");
-              const warningPrefix = sentinelIdx > 0 ? result.slice(0, sentinelIdx) : "";
-              const json = result.slice(sentinelIdx + "__PRODUCT_LOOP__\n".length);
-              let payload: any;
-              try {
-                payload = JSON.parse(json);
-              } catch (e) {
-                setMessages((prev) => [...prev, buildAssistantEntry(`/ideal parse error: ${e}`)]);
-                return;
-              }
-              // Plan 23-02 — capture the original idea for EE-driven BB design.
-              if (payload.subcommand === "start" && typeof payload.idea === "string") {
-                lastIdealIdeaRef.current = payload.idea;
-                originalIdealPromptRef.current = payload.idea;
-                // A — a brand-new run re-enables verification even if a prior
-                // recovery chose "Skip verify", and clears the last sprint marker.
-                delete process.env.MUONROI_SPRINT_SKIP_VERIFY;
-                lastProductSprintNRef.current = null;
-              }
-              const heading =
-                payload.subcommand === "start"
-                  ? `/ideal "${payload.idea ?? ""}"`
-                  : `/ideal ${payload.subcommand}${payload.runId ? ` ${payload.runId}` : ""}`;
-              // status/abort are answered locally and at once; announcing a
-              // "Product loop starting…" for them described something that never ran.
-              const startsLoop = payload.subcommand !== "status" && payload.subcommand !== "abort";
-              const startingLine = startsLoop
-                ? "Product loop starting… (initializing council + discovery — first phase usually appears within 30s)\n"
-                : "";
-              // status/abort never reach the model, so neither the echo nor the
-              // streamed answer is in saved history: mark them host-local so the
-              // end-of-turn rebuild keeps them (utils/local-entries.ts).
-              const localOnly = !startsLoop;
-              setMessages((prev) => [
-                ...prev,
-                buildUserEntry(heading, localOnly ? { local: true } : undefined),
-                buildAssistantEntry(
-                  warningPrefix ? `${warningPrefix}\n${startingLine}` : startingLine,
-                  localOnly ? { local: true } : undefined,
-                ),
-              ]);
-              // Fresh product-loop run — clear any persisted council UI (phases,
-              // statuses, AND leftover debate arrays from a prior /council or
-              // /ideal turn) so old runs don't bleed into the new one (phaseIds
-              // collide across runs; a stale debate block would pin to the log).
-              clearLiveTurnUi();
-              setCouncilStatuses([]);
-              councilDoneAtRef.current.clear();
-              // Liveness heartbeat — between "Product loop starting…" and the
-              // first phase event (CB-1 + discovery + leader call can take
-              // 5-60s), the UI used to look frozen with no indication of
-              // activity. We append a single-line elapsed counter every second
-              // that is REPLACED in place (not appended) until the first real
-              // chunk arrives. The counter is then cleared so the normal phase
-              // flow takes over.
-              const heartbeatStartedAt = Date.now();
-              let firstChunkSeen = false;
-              const heartbeatLineMarker = "\n⏳ Initializing… elapsed ";
-              const writeHeartbeat = () => {
-                if (firstChunkSeen) return;
-                const elapsed = Math.floor((Date.now() - heartbeatStartedAt) / 1000);
-                setMessages((prev) => {
-                  const last = prev[prev.length - 1];
-                  if (!last || last.type !== "assistant") return prev;
-                  const base = (last.content ?? "").split(heartbeatLineMarker)[0] ?? last.content ?? "";
-                  return [...prev.slice(0, -1), { ...last, content: `${base}${heartbeatLineMarker}${elapsed}s\n` }];
-                });
-              };
-              const heartbeatInterval = setInterval(writeHeartbeat, 1_000);
-              const clearHeartbeat = () => {
-                if (firstChunkSeen) return;
-                firstChunkSeen = true;
-                clearInterval(heartbeatInterval);
-                // Strip the heartbeat line from the assistant message so the
-                // normal phase output starts on a clean slate.
-                setMessages((prev) => {
-                  const last = prev[prev.length - 1];
-                  if (!last || last.type !== "assistant") return prev;
-                  const base = (last.content ?? "").split(heartbeatLineMarker)[0] ?? last.content ?? "";
-                  return [...prev.slice(0, -1), { ...last, content: base.endsWith("\n") ? base : `${base}\n` }];
-                });
-              };
-              // Mark the turn as processing for the lifetime of the product loop.
-              // Same shape (and same bug) as /council above: `/ideal` is dispatched
-              // via a DETACHED `dispatchSlash(...).then(...)` promise, so the submit
-              // handler has already returned — and already reset isProcessing — by
-              // the time this callback runs. Without re-arming the ref here,
-              // `interruptActiveRun` bails on `!isProcessingRef.current`
-              // (use-app-logic.tsx:3847) and Esc never reaches `agent.abort()`,
-              // leaving a multi-minute (or wedged) /ideal run uncancellable. Set the
-              // ref (read synchronously by the Esc handler) AND the state (drives the
-              // "esc to interrupt" affordance).
-              isProcessingRef.current = true;
-              setIsProcessing(true);
-              let slashErrorText: string | null = null;
-              const loopAppender = makeLoopAppender();
-              try {
-                const gen = (agent as any).runProductLoopV1(payload);
-                for await (const chunk of gen) {
-                  clearHeartbeat();
-                  clearInterCardHeartbeat();
-                  if (process.env.MUONROI_DEBUG_LEADER === "1") {
-                    const cq = chunk.councilQuestion;
-                    process.stderr.write(
-                      `[ideal-chunk-rx] type=${chunk.type}, questionId=${cq?.questionId ?? "n/a"}\n`,
-                    );
-                  }
-                  const _chunkType = chunk.type;
-                  if (chunk.type === "content") {
-                    const cText = maybeStripCouncilContent(chunk.content ?? "");
-                    if (cText) loopAppender.push(cText);
-                  }
-                  if (chunk.type === "council_question" && chunk.councilQuestion) {
-                    loopAppender.finish();
-                    const cq2 = chunk.councilQuestion;
-                    setPendingCouncilQuestionSync(cq2);
-                    setCouncilCardStateSync(initialCardState(cq2));
-                    // Task 2.2c — emit askcard-open in branch 2 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "askcard-open",
-                        questionId: cq2.questionId,
-                        question: cq2.question,
-                        phase: cq2.phase ?? "clarify",
-                        optionCount: cq2.options?.length ?? 0,
-                        defaultIndex: cq2.defaultIndex,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                    logUIInteraction(agent.getSessionId() ?? undefined, {
-                      subtype: "askcard_open",
-                      data: {
-                        questionId: cq2.questionId,
-                        question: cq2.question,
-                        phase: cq2.phase ?? "clarify",
-                        optionCount: cq2.options?.length ?? 0,
-                        defaultIndex: cq2.defaultIndex,
-                        optionLabels: cq2.options?.map((o: { label: string }) => o.label),
-                        recommendedLabel: cq2.options?.[cq2.defaultIndex ?? 0]?.label,
-                      },
-                    });
-                  }
-                  if (chunk.type === "council_question_withdrawn" && chunk.councilQuestionWithdrawn) {
-                    loopAppender.finish();
-                    const cqw2 = chunk.councilQuestionWithdrawn;
-                    if (pendingCouncilQuestionRef.current?.questionId === cqw2.questionId) {
-                      setPendingCouncilQuestionSync(null);
-                      setCouncilCardStateSync(null);
-                      clearInterCardHeartbeat();
-                    }
-                    setMessages((prev) => {
-                      const last = prev[prev.length - 1];
-                      if (last?.type === "assistant") {
-                        return [
-                          ...prev.slice(0, -1),
-                          { ...last, content: `${last.content ?? ""}\n  ⚠ ${cqw2.notice}\n` },
-                        ];
-                      }
-                      return [...prev, buildAssistantEntry(`\n  ⚠ ${cqw2.notice}\n`)];
-                    });
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "askcard-withdrawn",
-                        questionId: cqw2.questionId,
-                        reason: cqw2.reason,
-                        notice: cqw2.notice,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                    logUIInteraction(agent.getSessionId() ?? undefined, {
-                      subtype: "askcard_withdrawn",
-                      data: { questionId: cqw2.questionId, reason: cqw2.reason, notice: cqw2.notice },
-                    });
-                  }
-                  if (chunk.type === "council_preflight" && chunk.councilPreflight) {
-                    setPendingCouncilPreflight(chunk.councilPreflight);
-                    setPreflightCardStateSync(initialCardState(buildPreflightQuestion(chunk.councilPreflight)));
-                  }
-                  if (chunk.type === "council_meta" && chunk.councilMeta) {
-                    applyCouncilMetaPatch(chunk.councilMeta);
-                  }
-                  if (chunk.type === "council_round" && chunk.councilRound) {
-                    applyCouncilRound(chunk.councilRound);
-                  }
-                  if (chunk.type === "council_message" && chunk.councilMessage) {
-                    const cm = chunk.councilMessage;
-                    setCouncilMessages((prev) => [...prev, cm]);
-                    if (cm.kind === "debate" && cm.partner) {
-                      const pairKey = makePairKey(cm.speaker.role, cm.partner.role);
-                      storeQuote(pairKey, cm.speaker.role, cm.text);
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        for (const [id, p] of next) {
-                          if (p.role === cm.speaker.role) next.delete(id);
-                        }
-                        return next;
-                      });
-                    }
-                  }
-                  if (chunk.type === "council_status" && chunk.councilStatus) {
-                    const cs = chunk.councilStatus;
-                    // Placeholder "composing…" only for debate speaker turns
-                    // (opening/exchange) — see the council_status handler above.
-                    if (cs.state === "start" && cs.label && (cs.phase === "opening" || cs.phase === "exchange")) {
-                      const placeholderRole = cs.label;
-                      const isLeader = /^leader\b/i.test(placeholderRole);
-                      const styleForRole = isLeader ? null : resolveStyle(placeholderRole);
-                      const side: "left" | "right" = isLeader
-                        ? "left"
-                        : getSide(`placeholder::${placeholderRole}`, placeholderRole);
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        next.set(cs.statusId, {
-                          role: placeholderRole,
-                          side,
-                          color: styleForRole?.color ?? t.councilLeaderBorder,
-                          variant: isLeader ? "leader" : "participant",
-                          detail: cs.detail,
-                        });
-                        return next;
-                      });
-                    }
-                    if (cs.state === "done" || cs.state === "error") {
-                      councilDoneAtRef.current.set(cs.statusId, Date.now());
-                      setCouncilPlaceholders((prev) => {
-                        const next = new Map(prev);
-                        next.delete(cs.statusId);
-                        return next;
-                      });
-                    }
-                    setCouncilStatuses((prev) => upsertStatus(prev, cs));
-                    // Task 2.2b — emit council-speaker in branch 2 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent(mapCouncilStatusToSpeakerEvent(cs));
-                    } catch {
-                      /* best-effort */
-                    }
-                  }
-                  if (chunk.type === "council_collapse") {
-                    // Debate handed off to a continuation running INSIDE this
-                    // turn — collapse the live block now so what follows is not
-                    // rendered underneath it. See collapseCouncilUi.
-                    collapseCouncilUi();
-                  }
-                  if (chunk.type === "council_phase" && chunk.councilPhase) {
-                    const cp2 = chunk.councilPhase;
-                    setCouncilPhases((prev) => upsertPhase(prev, cp2));
-                    // Task 2.2 — emit council-step in branch 2 (agent-mode only).
-                    try {
-                      agentRuntime?.emitEvent({
-                        t: "event",
-                        kind: "council-step",
-                        phaseId: cp2.phaseId,
-                        phaseKind: cp2.kind,
-                        state: cp2.state,
-                        label: cp2.label,
-                        elapsedMs: cp2.elapsedMs,
-                      });
-                    } catch {
-                      /* best-effort */
-                    }
-                  }
-                  if (chunk.type === "product_status_card" && chunk.productStatusCard) {
-                    const d = chunk.productStatusCard;
-                    // A — remember the live sprint number so a subsequent break
-                    // can title the recovery card with the sprint that failed.
-                    if (typeof d.sprintN === "number") lastProductSprintNRef.current = d.sprintN;
-                    setProductStatus((prev) => {
-                      // Accumulate per-sprint history client-side so loop-driver
-                      // doesn't have to ship the full history every chunk.
-                      const total = d.criteriaMet + d.criteriaPartial + d.criteriaUnmet;
-                      const prevHistory = prev?.criteriaHistory ?? [];
-                      const lastHist = prevHistory[prevHistory.length - 1];
-                      const criteriaHistory =
-                        lastHist && lastHist.sprintN === d.sprintN
-                          ? [...prevHistory.slice(0, -1), { sprintN: d.sprintN, met: d.criteriaMet, total }]
-                          : [...prevHistory, { sprintN: d.sprintN, met: d.criteriaMet, total }];
-                      const prevCost = prev?.costHistory ?? [];
-                      const lastCost = prevCost[prevCost.length - 1];
-                      const costHistory =
-                        lastCost && lastCost.sprintN === d.sprintN
-                          ? [...prevCost.slice(0, -1), { sprintN: d.sprintN, cumulativeUsd: d.costSpent }]
-                          : [...prevCost, { sprintN: d.sprintN, cumulativeUsd: d.costSpent }];
-                      return { ...d, criteriaHistory, costHistory };
-                    });
-                  }
-                  if (chunk.type === "experience_warning" || chunk.type === "experience_injected") {
-                    recordInternalExperience(chunk);
-                  }
-                  if (chunk.type === "halt" && chunk.haltChunk) {
-                    // Surface the structured recovery card. The /ideal product-loop
-                    // emits halt when CB-1 / CB-3 trip (e.g. no verify recipe in
-                    // the target directory). Without this branch the chunk was
-                    // silently dropped and the TUI looked frozen.
-                    openHaltCard(chunk.haltChunk);
-                    logUIInteraction(agent.getSessionId() ?? undefined, {
-                      subtype: "halt_card_open",
-                      data: {
-                        reason: chunk.haltChunk.reason,
-                        optionCount: chunk.haltChunk.recovery_options.length,
-                        optionIds: chunk.haltChunk.recovery_options.map((o: { id: string }) => o.id),
-                        recommended: deriveHaltRecommendation(chunk.haltChunk).optionId,
-                      },
-                    });
-                  }
-                  // Not rendered here (it never was); only remembered so the /ideal autopilot stops on it.
-                  if (chunk.type === "error") slashErrorText ||= (chunk.content || "Unknown error").slice(0, 300);
-                  if (chunk.type === "done") break;
-                  if (process.env.MUONROI_DEBUG_LEADER === "1") {
-                    process.stderr.write(`[ideal-chunk-done] type=${_chunkType}\n`);
-                  }
-                }
-                loopAppender.finish();
-                if (process.env.MUONROI_DEBUG_LEADER === "1") {
-                  process.stderr.write(`[ideal-loop-exit] for-await ended cleanly\n`);
-                }
-              } catch (e: unknown) {
-                loopAppender.finish();
-                clearHeartbeat();
-                if (process.env.MUONROI_DEBUG_LEADER === "1") {
-                  process.stderr.write(`[ideal-loop-error] ${String(e)}\n`);
-                }
-                // A — a break mid-run (thrown implement/verify error, cap breach,
-                // provider outage) used to surface only an opaque one-line
-                // "Product loop error" with no way forward. Instead render the
-                // actionable recovery card: Resume / Retry / Skip verify / Abort.
-                // Resume/Retry/Abort auto-detect the newest incomplete run (A/B)
-                // so the user never has to know the runId.
-                const errMsg = e instanceof Error ? e.message : String(e);
-                slashErrorText = errMsg.slice(0, 300);
-                const brokenSprintN =
-                  payload.subcommand === "resume" ? undefined : (lastProductSprintNRef.current ?? undefined);
-                setMessages((prev) => [...prev, buildAssistantEntry(`Product loop error: ${errMsg}`)]);
-                openHaltCard({
-                  type: "halt",
-                  reason: "sprint_failed",
-                  sprintN: brokenSprintN,
-                  runId: typeof payload.runId === "string" ? payload.runId : undefined,
-                  detail: `The run broke: ${errMsg}`,
-                  recovery_options: SPRINT_FAILED_RECOVERY_OPTIONS,
-                });
-                // The screen already shows `errMsg` (above); persist it too — a
-                // halt_card_open row used to carry only {reason, trigger,
-                // sprintN}, so a post-mortem on a run that broke this way had no
-                // error text in the DB at all (session 1f9f57415170 / run
-                // mu3ks8zwe8d5 needed exactly this and could not get it).
-                logUIInteraction(agent.getSessionId() ?? undefined, {
-                  subtype: "halt_card_open",
-                  data: buildSprintFailedHaltData(e, { trigger: "loop_throw", sprintN: brokenSprintN ?? null }),
-                });
-              } finally {
-                loopAppender.dispose();
-                if (!firstChunkSeen) clearHeartbeat();
-                // Tear down ALL council ephemeral UI (debate turns, rounds, info
-                // cards, meta, phases, topic) — not just phases/statuses. The
-                // debate arrays are append-only and render as a block BELOW the
-                // messages list in the sticky-bottom log; leaving them populated
-                // pins the stale debate to the viewport bottom, so a message sent
-                // after /ideal renders above it and scrolls off screen (looks
-                // "swallowed"). clearLiveTurnUi is the canonical teardown the
-                // normal turn path already uses.
-                clearLiveTurnUi();
-                setCouncilStatuses([]);
-                councilDoneAtRef.current.clear();
-                setProductStatus(null);
-                // Release the processing flag re-armed before the run so the
-                // composer returns to idle and a subsequent turn isn't blocked.
-                // Mirrors the /council finally below. finishTurnProcessing, not a bare
-                // reset: a message typed while this run was busy sits in the queue and
-                // was stranded there until some later turn happened to end.
-                finishTurnProcessing();
-              }
-              // `/ideal start|resume` ran one turn of the run: the host decides about the next.
-              if (startsLoop) idealAutopilotStepRef.current({ error: slashErrorText });
+              await runIdealFlow(result, ctx);
               return;
             }
 

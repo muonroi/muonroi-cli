@@ -34,6 +34,10 @@ import type { Theme } from "../theme.js";
 
 const THEME = {} as Theme;
 const HOOK_PATH = fileURLToPath(new URL("../use-app-logic.tsx", import.meta.url));
+const IDEAL_FLOW_SOURCE = readFileSync(
+  fileURLToPath(new URL("../app-logic/flows/ideal-run.ts", import.meta.url)),
+  "utf8",
+);
 
 const ALL_OPTION_IDS: readonly RecoveryOption["id"][] = [
   "init_new",
@@ -212,10 +216,12 @@ describe("use-app-logic.tsx opens the halt card through the derivation", () => {
 
   it("opens every card through openHaltCard", () => {
     // 3 real sites + 2 test seams were 5 `setActiveHaltCard(chunk)` calls with a
-    // hard-coded `setHaltSelectedIndex(0)` beside each.
-    const opens = [...source.matchAll(/openHaltCard\(/g)];
+    // hard-coded `setHaltSelectedIndex(0)` beside each. Two of the sites now live in
+    // the /ideal flow (app-logic/flows/ideal-run.ts), which receives openHaltCard via ctx.
+    const opens = [...`${source}\n${IDEAL_FLOW_SOURCE}`.matchAll(/openHaltCard\(/g)];
     expect(opens.length).toBeGreaterThanOrEqual(5);
     expect(source).not.toMatch(/setActiveHaltCard\(chunk\.haltChunk\)/);
+    expect(IDEAL_FLOW_SOURCE).not.toMatch(/setActiveHaltCard/);
   });
 });
 
