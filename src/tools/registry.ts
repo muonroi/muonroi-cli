@@ -8,10 +8,6 @@
 
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
-import { type AskUserOption, askUserVisibleText, resolveAskUserJobReferences } from "../orchestrator/ask-user.js";
-import { requestProactiveCompact } from "../orchestrator/compact-request.js";
-import { requestCouncilConvene } from "../orchestrator/council-request.js";
-import { findInternalId } from "../orchestrator/internal-ids.js";
 import { isUnattendedTurn } from "../orchestrator/unattended-turn.js";
 import {
   analyzeImageFromSource,
@@ -40,8 +36,9 @@ import {
   buildWorkerMessageTool,
 } from "./builtin-delegation-control.js";
 import { buildEeQueryTool, isToolArtifactQuery } from "./builtin-ee-query.js";
+import { buildAskUserTool, buildBackgroundCouncilTool, buildQueuedCouncilTool } from "./builtin-escalation.js";
 import { buildGitCommitTool } from "./builtin-git-commit.js";
-import { formatResult, MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
+import { MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
 import {
   buildBashOutputGetTool,
   buildProcessListTool,
@@ -51,6 +48,12 @@ import {
 import { buildSearchSessionHistoryTool } from "./builtin-session-history.js";
 import { buildBashTool } from "./builtin-shell-tool.js";
 import { buildRetrieveToolResultTool } from "./builtin-tool-evidence.js";
+import {
+  buildCompactTool,
+  buildEnterIdealTool,
+  buildReadPilContextTool,
+  buildTodoWriteTool,
+} from "./builtin-turn-control.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
 import { buildDelegateTool, buildTaskTool } from "./builtin-worker-dispatch.js";
 import { buildWorkerCapabilitiesTool, buildWorkerModelsTool } from "./builtin-worker-inventory.js";
@@ -140,7 +143,7 @@ export function setLiveToolSet(next: ToolSet | null): void {
 
 export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolRegistryOpts): ToolSet {
   const ctx = createBuiltinToolContext(bash, mode, opts);
-  const { tools, boundWriteScope, taskContext, fileTracker, gitSafetyKey } = ctx;
+  const { tools, boundWriteScope, taskContext, gitSafetyKey } = ctx;
   if (opts?.workerMessage) {
     tools.worker_message = buildWorkerMessageTool(opts);
   }
@@ -160,36 +163,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
   tools.grep = buildGrepTool(ctx);
 
-  // compact — agent-initiated proactive context compaction. The model calls
-  // this to shed accumulated tool/conversation history mid-task (freeing
-  // context + resetting tool-call bloat) BEFORE it hits a tool-round limit,
-  // so a long task never gets interrupted. The request is queued here and
-  // consumed by the tool-engine's prepareStep boundary, which forces a
-  // compaction pass before the next LLM step, then the turn continues. A
-  // decisions/facts snapshot is preserved and high-value tool results stay
-  // rehydratable via ee_query "tool-artifact id=…". This is the proactive
-  // counterpart to the reactive tool-limit auto-recover.
-  tools.compact = dynamicTool({
-    description:
-      "Compress this turn's older history, keeping decisions, and continue the task. Elided tool evidence stays retrievable via retrieve_tool_result.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        focus: {
-          type: "string",
-          description: "What to preserve, e.g. the current sub-task.",
-        },
-      },
-    }),
-    execute: async (input: any) => {
-      requestProactiveCompact(typeof input?.focus === "string" ? input.focus : null);
-      return formatResult({
-        success: true,
-        output:
-          'Context compaction scheduled. Continue the task; retrieve elided evidence with retrieve_tool_result and the complete original tool_call_id (never shorten it). If the ID is unknown, call retrieve_tool_result({view:"index",query:"relevant path, tool name or ID fragment"}) to discover local references. An exact-ID miss is not proof of cache loss. EE is not required. Report evidence still unavailable after local discovery explicitly.',
-      });
-    },
-  });
+  tools.compact = buildCompactTool();
 
   // convene_council — agent-initiated multi-model council. The model calls this
   // when THIS request genuinely warrants a cross-provider debate (conflicting
@@ -201,56 +175,12 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // result and continues. Registered only when the council is usable so the
   // model never calls a council that cannot convene.
   if (opts?.readPilContext) {
-    tools.read_pil_context = dynamicTool({
-      description:
-        "Read optional PIL information prepared in the background for this turn; returns immediately with available, pending or unavailable status.",
-      inputSchema: jsonSchema({ type: "object", properties: {} }),
-      execute: async () => formatResult(opts.readPilContext!()),
-    });
+    tools.read_pil_context = buildReadPilContextTool(opts);
   }
   if (opts?.councilConfigured && opts.startCouncil) {
-    tools.convene_council = dynamicTool({
-      description:
-        "Launch a durable background council. Supply topic, reason, bounded context and outputContract. Returns a job receipt immediately; read the result with delegation_read.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          topic: { type: "string" },
-          reason: { type: "string" },
-          context: { type: "string" },
-          outputContract: { type: "string" },
-        },
-        required: ["topic", "reason", "context", "outputContract"],
-        additionalProperties: false,
-      }),
-      execute: async (input: any) => formatResult(await opts.startCouncil!(input)),
-    });
+    tools.convene_council = buildBackgroundCouncilTool(opts);
   } else if (opts?.councilConfigured && opts.executionRole !== "orchestrator") {
-    tools.convene_council = dynamicTool({
-      description:
-        "Convene the multi-model council to debate THIS request. Use ONLY when the task has genuinely conflicting design tradeoffs, needs a cross-provider/second-opinion review, or is a high-stakes architecture/analysis decision where a single model's view is insufficient. It runs a real multi-role debate across several models and returns a synthesized conclusion AS THIS TOOL'S RESULT. Do NOT use it for routine or low-ambiguity work — it is expensive. After calling, read the returned conclusion and continue; nothing is auto-decided for you.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          reason: {
-            type: "string",
-            description: "Why this task needs a multi-model debate (the specific tradeoff or decision at stake).",
-          },
-        },
-      }),
-      execute: async (input: unknown, execOpts?: { toolCallId?: string }) => {
-        const reason =
-          input && typeof input === "object" && typeof (input as { reason?: unknown }).reason === "string"
-            ? (input as { reason: string }).reason
-            : null;
-        requestCouncilConvene(reason, execOpts?.toolCallId ?? null);
-        return formatResult({
-          success: true,
-          output:
-            "Council convening — the multi-model debate runs now and its conclusion replaces this result before your next step. Read the conclusion, then continue.",
-        });
-      },
-    });
+    tools.convene_council = buildQueuedCouncilTool();
   }
 
   // ask_user — agent-initiated question to the human. The model calls this from
@@ -269,78 +199,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // discarded three verified phases).
   if (opts?.askUser && !isUnattendedTurn()) {
     const askUser = opts.askUser;
-    tools.ask_user = dynamicTool({
-      description:
-        "Ask the human user a question; their answer is this tool's result. Use for a decision, confirmation or missing detail only the user can give, or when exploration has no clear next step. Supply `question` and optional `options` (omit for free text). Blocks until the user responds.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          question: {
-            type: "string",
-            description: "The exact question to put to the user.",
-          },
-          context: {
-            type: "string",
-            description: "Short context shown under the question.",
-          },
-          options: {
-            type: "array",
-            description: "Choices to pick from; omit for free text.",
-            items: {
-              type: "object",
-              properties: {
-                label: { type: "string" },
-                description: { type: "string" },
-                value: { type: "string", description: "Returned when picked (default: label)." },
-              },
-              required: ["label"],
-            },
-          },
-          defaultIndex: {
-            type: "number",
-            description: "Pre-selected option index (default 0).",
-          },
-        },
-        required: ["question"],
-      }),
-      execute: async (input: unknown) => {
-        const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-        const question = typeof obj.question === "string" ? obj.question : "";
-        if (question.trim().length === 0) {
-          return formatResult({
-            success: false,
-            output: "ask_user requires a non-empty `question`.",
-          });
-        }
-        const rawOptions = Array.isArray(obj.options) ? obj.options : [];
-        const options: AskUserOption[] = rawOptions
-          .filter((o): o is Record<string, unknown> => !!o && typeof o === "object")
-          .map((o) => ({
-            label: typeof o.label === "string" ? o.label : String(o.label ?? ""),
-            description: typeof o.description === "string" ? o.description : undefined,
-            value: typeof o.value === "string" ? o.value : undefined,
-          }))
-          .filter((o) => o.label.length > 0);
-        const info = await resolveAskUserJobReferences(
-          {
-            question,
-            context: typeof obj.context === "string" ? obj.context : undefined,
-            options: options.length > 0 ? options : undefined,
-            defaultIndex: typeof obj.defaultIndex === "number" ? obj.defaultIndex : undefined,
-          },
-          opts?.resolveAskUserJobTitle,
-        );
-        // Unknown IDs, hashes and other internal fields still cannot reach the card.
-        const internalId = findInternalId(askUserVisibleText(info));
-        if (internalId)
-          return formatResult({
-            success: false,
-            output: `ask_user_refused: the question contains the internal identifier "${internalId}". The user cannot act on jobIds, resultVersions, toolCallIds or messageIds: describe the work in user terms (its title or outcome), and look IDs up yourself with delegation_list or retrieve_tool_result({view:"index"}). No question was shown.`,
-          });
-        const answer = await askUser(info);
-        return formatResult({ success: true, output: answer });
-      },
-    });
+    tools.ask_user = buildAskUserTool(ctx, askUser);
   }
 
   tools.bash = buildBashTool(ctx);
@@ -445,30 +304,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // current turn's tool phase completes (a tool cannot stream the loop itself).
   const enterIdeal = opts?.enterIdeal;
   if (enterIdeal && isIdealToolEntryEnabled()) {
-    tools.enter_ideal = dynamicTool({
-      description:
-        "Enter /ideal product-loop mode to plan+build the given idea; inherits the current conversation as context. " +
-        "Use when the user has agreed to start building what was discussed. Records the request and hands off to the " +
-        "product loop after this turn — do not call other tools expecting to continue the current turn afterward.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          idea: {
-            type: "string",
-            description: "The consolidated goal to build, phrased as a concrete product/feature request.",
-          },
-        },
-        required: ["idea"],
-      }),
-      execute: async (input: any) => {
-        const idea = typeof input?.idea === "string" ? input.idea.trim() : "";
-        if (!idea) {
-          return "ERROR: enter_ideal requires a non-empty `idea` describing what to build.";
-        }
-        enterIdeal(idea);
-        return `Entering /ideal to build: ${idea}`;
-      },
-    });
+    tools.enter_ideal = buildEnterIdealTool(enterIdeal);
   }
 
   // Vision proxy tools — only for text-only models (DeepSeek, etc.)
@@ -585,52 +421,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     });
   }
 
-  // todo_write — Claude-Code-style task list. Each call REPLACES the agent's
-  // current todo snapshot; the orchestrator post-processes this tool's args
-  // into a task_list_update StreamChunk that the UI renders as a sticky
-  // checklist panel. Status flow: pending → in_progress → completed; only
-  // ONE item should be in_progress at a time. Use this when the user asks
-  // for a multi-step task (≥3 distinct steps) so progress is visible.
-  tools.todo_write = dynamicTool({
-    description:
-      "Write the full todo list (replaces the previous list) for requests with 3+ steps; one item in_progress at a time.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        todos: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              id: { type: "string" },
-              subject: { type: "string" },
-              activeForm: { type: "string", description: "Present-continuous form, e.g. 'Reading files'." },
-              status: {
-                type: "string",
-                enum: ["pending", "in_progress", "completed"],
-              },
-            },
-            required: ["id", "subject", "status"],
-          },
-        },
-      },
-      required: ["todos"],
-    }),
-    execute: async (input: any) => {
-      const todos: Array<{ id?: unknown; subject?: unknown; activeForm?: unknown; status?: unknown }> = Array.isArray(
-        input?.todos,
-      )
-        ? input.todos
-        : [];
-      const counts = { completed: 0, inProgress: 0, pending: 0, total: todos.length };
-      for (const t of todos) {
-        if (t.status === "completed") counts.completed++;
-        else if (t.status === "in_progress") counts.inProgress++;
-        else counts.pending++;
-      }
-      return `Tracking ${counts.total} todo${counts.total !== 1 ? "s" : ""}: ${counts.completed} done · ${counts.inProgress} in progress · ${counts.pending} queued.`;
-    },
-  });
+  tools.todo_write = buildTodoWriteTool();
 
   // Vision-tool gate: drop the 3 vision-proxy tools on turns with no plausible
   // image involvement. Built then deleted (closures are cheap) to avoid
