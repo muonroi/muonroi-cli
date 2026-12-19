@@ -61,8 +61,8 @@ export function armAbortVeto(deps: MessageProcessorDeps, signal: AbortSignal): (
   // P0 native observation: AbortSignal → fire user-veto for any in-flight
   // batch tools that had warnings. Listener self-removes after fire so it
   // can't double-fire on later aborts in the same turn. A1: `aborter` is
-  // declared at function scope (not block-scoped) and explicitly removed in
-  // the `finally` below — needed because `signal` may now be the OWNER's
+  // declared at function scope (not block-scoped) and explicitly removed by
+  // releaseTurnAbortScope (run from the driver's finally) — needed because `signal` may now be the OWNER's
   // long-lived controller (nested-call reuse, see above), and without this
   // cleanup every nested `processMessage` call would leak one more listener
   // onto that shared, long-lived signal instead of onto its own short-lived,
