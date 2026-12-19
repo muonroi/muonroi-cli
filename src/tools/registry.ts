@@ -7,14 +7,11 @@
  */
 
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
-import { displayedRecallEntries } from "../ee/native-context.js";
 import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
 import { type AskUserOption, askUserVisibleText, resolveAskUserJobReferences } from "../orchestrator/ask-user.js";
 import { requestProactiveCompact } from "../orchestrator/compact-request.js";
 import { requestCouncilConvene } from "../orchestrator/council-request.js";
-import { findInternalId, nonToolCallIdKind, wrongIdKindPointer } from "../orchestrator/internal-ids.js";
-import { carriesElidedArgsMarker } from "../orchestrator/subagent-compactor.js";
-import type { TaskContext } from "../orchestrator/task-context.js";
+import { findInternalId } from "../orchestrator/internal-ids.js";
 import { isUnattendedTurn } from "../orchestrator/unattended-turn.js";
 import {
   analyzeImageFromSource,
@@ -25,7 +22,6 @@ import {
 } from "../providers/mcp-vision-bridge.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { mostRecentVisionSessionId } from "../providers/vision-session.js";
-import { listToolEvidence } from "../storage/tool-evidence-index.js";
 import type { AgentMode } from "../types/index.js";
 import { logger } from "../utils/logger.js";
 import { loadMcpServers } from "../utils/settings.js";
@@ -43,6 +39,7 @@ import {
   buildDelegationSendTool,
   buildWorkerMessageTool,
 } from "./builtin-delegation-control.js";
+import { buildEeQueryTool, isToolArtifactQuery } from "./builtin-ee-query.js";
 import { buildGitCommitTool } from "./builtin-git-commit.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
 import {
@@ -51,7 +48,9 @@ import {
   buildProcessLogsTool,
   buildProcessStopTool,
 } from "./builtin-process-tools.js";
+import { buildSearchSessionHistoryTool } from "./builtin-session-history.js";
 import { buildBashTool } from "./builtin-shell-tool.js";
+import { buildRetrieveToolResultTool } from "./builtin-tool-evidence.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
 import { buildDelegateTool, buildTaskTool } from "./builtin-worker-dispatch.js";
 import { buildWorkerCapabilitiesTool, buildWorkerModelsTool } from "./builtin-worker-inventory.js";
@@ -66,7 +65,7 @@ import { registerSkillTools } from "./skill-tools.js";
 import { VISION_TOOL_NAMES } from "./vision-gate.js";
 import { filterScopedWorkerTools } from "./worker-write-scope.js";
 
-export { MAX_TOOL_OUTPUT_CHARS, truncateOutput };
+export { isToolArtifactQuery, MAX_TOOL_OUTPUT_CHARS, truncateOutput };
 
 /**
  * Feed `run_gate` and `verification_run` outcomes to the push gate's ledger
@@ -112,17 +111,6 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
       return out;
     };
   }
-}
-
-// ee_query routing: tool-artifact rehydration ("tool-artifact id=<id>" / "full
-// tool result id=<id>") is an exact-lookup of a persisted elided output and
-// must stay on /api/search (raw single-collection vector lookup). Every other
-// query is general recall → /api/recall (recallMode: 3 collections, raw cosine,
-// integrity gates, records a surface for exp-feedback). Splitting on intent
-// keeps the rehydration contract intact while upgrading recall to the fixed,
-// feedback-closing pipeline.
-export function isToolArtifactQuery(query: string): boolean {
-  return /\b(?:tool-artifact|full tool result)\b/i.test(query) && /\bid\s*=/i.test(query);
 }
 
 /**
@@ -419,480 +407,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     }
   }
 
-  // Read-only modes also need recall and retrieval for their own compacted evidence.
-  // ee_query — semantic recall over the Experience Engine brain. This is the
-  // in-CLI counterpart of the MCP `ee.query` tool (src/mcp/ee-tools.ts):
-  // without it, the Agent Operating Contract + checkpoint reminders instruct
-  // the agent to "Use ee_query tool with 'tool-artifact id=XXX'" to rehydrate
-  // compaction-elided tool outputs, but the in-CLI agent had no such tool in
-  // its loop (session d95113d3be09: the anti-mù rehydrate path was a dead
-  // reference). Exact artifact recovery is local only; semantic remote recall
-  // cannot prove that a lesson is the requested tool result.
-  // Routing (tool-artifact lookup vs /api/recall) and scope (task/shell cwd,
-  // strict proof) are host-resolved, so the description names inputs only.
-  tools.ee_query = dynamicTool({
-    description:
-      "Recall lessons and task checkpoints from the Experience Engine; hits carry `[id col]` handles for ee_feedback. " +
-      "Scope defaults to this repo; pass cwd or project for another. action: recall, projects, scope, reset, health.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["recall", "scope", "projects", "reset", "health"] },
-        query: { type: "string" },
-        project: { type: "string" },
-        cwd: { type: "string" },
-        offset: { type: "integer", minimum: 0 },
-        maxChars: { type: "number" },
-      },
-    }),
-    execute: async (input: any) => {
-      taskContext.alignCwd(bash.getCwd());
-      const action = input?.action ?? "recall";
-      if (action === "health") {
-        // Former standalone ee_health (25 calls lifetime, none after 2026-10-19):
-        // on demand here instead of a tool schema sent on every step.
-        try {
-          const { healthEE } = await import("../ee/search.js");
-          return JSON.stringify({
-            ...(await healthEE()),
-            scope: taskContext.ee.scope(),
-            lastRecall: taskContext.ee.lastRecall,
-            note: "Health 200 proves reachability only, not recall readiness.",
-          });
-        } catch (e) {
-          logger.file("warn", "ee", "Native EE health failed", { error: e instanceof Error ? e.message : String(e) });
-          return `ERROR ee_unavailable: ${e instanceof Error ? e.message : String(e)}`;
-        }
-      }
-      if (action === "scope")
-        return JSON.stringify({ scope: taskContext.ee.scope(), lastRecall: taskContext.ee.lastRecall });
-      if (action === "reset") {
-        taskContext.ee.reset();
-        return taskContext.ee.receipt();
-      }
-      if (action === "projects") {
-        const { listEEProjects } = await import("../ee/search.js");
-        return JSON.stringify(await listEEProjects(input?.offset));
-      }
-      if (action !== "recall") return "ERROR: action must be recall, scope, projects, reset or health";
-      const query = typeof input?.query === "string" ? input.query.trim() : "";
-      if (!query) {
-        return 'ERROR: ee_query requires a non-empty "query" string (e.g. {"query":"tool-artifact id=abc123"}).';
-      }
-      try {
-        if (isToolArtifactQuery(query)) {
-          // Local-first (anti-mù durability): the compactor records each elided
-          // output in-process by toolCallId. For an exact "tool-artifact id=X"
-          // lookup this is the authoritative full content for THIS session and
-          // works even when EE is down — the failure window long sessions hit.
-          const { findArtifactByQuery, findArtifactByHint, findArtifactOnDisk } = await import(
-            "../ee/artifact-cache.js"
-          );
-          // Lived-experience telemetry: record where the rehydrate came from so
-          // a "cảm nhận trong CLI" question (and the measure-first instrumentation)
-          // sees cache vs disk vs ee vs needed-but-unavailable.
-          const { recordRehydration } = await import("../orchestrator/session-experience.js");
-          const mem = findArtifactByQuery(query);
-          const local = mem ?? (await findArtifactOnDisk(query));
-          if (local) {
-            const src = mem ? "in-session cache" : "local disk cache";
-            recordRehydration(mem ? "cache" : "disk");
-            return truncateOutput(
-              `[tool-artifact id=${local.toolCallId} tool=${local.toolName} — rehydrated from ${src}]\n${local.content}`,
-            );
-          }
-          // B (cheap-model anti-mù) — the exact id missed locally. Cheap models
-          // often pass FILE PATHS instead of the opaque toolCallId, which
-          // extractArtifactId can't parse. Try a path match against the local
-          // cache before the EE round-trip so a botched id still recovers.
-          const fuzzy = findArtifactByHint(query);
-          if (fuzzy) {
-            recordRehydration("cache");
-            return truncateOutput(
-              `[tool-artifact id=${fuzzy.toolCallId} tool=${fuzzy.toolName} — rehydrated by path match; your id was malformed (pass the exact id from the "[… elided id=X …]" stub next time)]\n${fuzzy.content}`,
-            );
-          }
-          // Semantic lesson search cannot establish an exact artifact identity.
-          recordRehydration("unavailable");
-          return "[tool-artifact — not found in local evidence] For a worker result use delegation_read({id: jobId, toolCallId, resultVersion}). A resultVersion or digest is not a toolCallId. Semantic EE lessons are not substitutes for tool results.";
-        }
-        // General recall → /api/recall (recallMode, [id col] index + surface).
-        const { recallEE, formatRecallForAgent } = await import("../ee/search.js");
-        let request: ReturnType<TaskContext["ee"]["request"]>;
-        try {
-          request = taskContext.ee.request(input ?? {});
-        } catch (error) {
-          logger.file("warn", "ee", "Invalid native recall scope", {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return `ERROR invalid_scope: ${error instanceof Error ? error.message : String(error)}`;
-        }
-        const resp = await recallEE(query, {
-          cwd: request.cwd,
-          strictProject: true,
-          sourceSession: opts?.sessionId,
-          project: request.project,
-        });
-        if (resp === null) {
-          taskContext.ee.complete(request, null, []);
-          return "[ee_unavailable] The configured EE recall request returned no usable response. See file diagnostics for transport/timeout/configuration details. Continue using repository evidence; local tool artifacts remain available.";
-        }
-        const formatted = truncateOutput(
-          formatRecallForAgent(resp, {
-            query,
-            ...(typeof input?.maxChars === "number" ? { maxChars: input.maxChars } : {}),
-          }),
-        );
-        const visibleEntries = displayedRecallEntries(resp.entries, formatted);
-        const receipt = taskContext.ee.complete(request, resp, visibleEntries);
-        // Record recalled entries as pending feedback debt in the same in-process
-        // ledger the native ee_feedback builtin clears, so an in-CLI active recall
-        // accrues a verdict obligation exactly like the external MCP ee.query does
-        // (mcp/ee-tools.ts). Layer 3 surfaces this debt as a reminder on the next
-        // enriched turn; without it the in-CLI recall arm was write-only and
-        // ee_feedback.clear() was a no-op.
-        try {
-          const { sessionRecallLedger, isRecallLedgerEnabled } = await import("../ee/recall-ledger.js");
-          if (isRecallLedgerEnabled()) sessionRecallLedger.record(visibleEntries, query);
-        } catch (err) {
-          console.error(`[tools:ee_query] recall-ledger record failed: ${(err as Error)?.message}`);
-        }
-        // Compact ranked `[id col]` index, not a JSON dump — the recallMode text
-        // is ~30k (wide net), so JSON.stringify wasted the budget on escaping.
-        return receipt ? `${receipt}\n${formatted}` : formatted;
-      } catch (err) {
-        console.error(`[tools:ee_query] EE recall failed: ${(err as Error)?.message}`, {
-          query: query.slice(0, 120),
-          stack: (err as Error)?.stack?.split("\n").slice(0, 3),
-        });
-        return `[ee_unavailable] EE recall threw: ${(err as Error)?.message ?? String(err)}. Proceed without EE recall.`;
-      }
-    },
-  });
+  tools.ee_query = buildEeQueryTool(ctx);
 
-  tools.retrieve_tool_result = dynamicTool({
-    description:
-      "Retrieve the full output of a previous tool call by tool_call_id (local cache, disk, session history). " +
-      "view=index (no ID) lists local refs matching `query` (tool name, ID or input path). view=arguments reads the original arguments. Page with max_chars/chunk_index.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        tool_call_id: {
-          type: "string",
-          description: "Complete tool call ID; not needed for view=index.",
-        },
-        view: {
-          type: "string",
-          enum: ["result", "arguments", "index"],
-          description: "Default result.",
-        },
-        query: {
-          type: "string",
-          maxLength: 256,
-          description: "Filter for view=index.",
-        },
-        max_chars: {
-          type: "number",
-          description: "Chunk size limit.",
-        },
-        chunk_index: {
-          type: "number",
-          description: "0-based chunk (default 0).",
-        },
-      },
-      // execute checks the ID requirement after handling view=index.
-    }),
-    execute: async (input: any) => {
-      if (input.view === "index") {
-        if (input.chunk_index !== undefined && (!Number.isSafeInteger(input.chunk_index) || input.chunk_index < 0))
-          return "ERROR: chunk_index must be a non-negative integer.";
-        try {
-          return JSON.stringify(
-            await listToolEvidence(opts?.sessionId, { query: input.query, chunkIndex: input.chunk_index }),
-          );
-        } catch (err) {
-          logger.file("warn", "storage", "Local evidence index unavailable", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return `ERROR: Local evidence index unavailable: ${err instanceof Error ? err.message : String(err)}. This does not establish that evidence was deleted.`;
-        }
-      }
-      const toolCallId = typeof input.tool_call_id === "string" ? input.tool_call_id.trim() : "";
-      if (!toolCallId) {
-        return "ERROR: tool_call_id is required.";
-      }
-      // A jobId or resultVersion/digest is never a tool_call_id: route it to the
-      // tool that owns it instead of a guaranteed miss across three tiers.
-      const wrongKind = nonToolCallIdKind(toolCallId);
-      if (wrongKind) return wrongIdKindPointer(toolCallId, wrongKind);
-      const view = input.view ?? "result";
-      if (view !== "result" && view !== "arguments") return "ERROR: view must be result or arguments.";
-      const requestedMax = typeof input.max_chars === "number" ? input.max_chars : undefined;
-      if (
-        view === "arguments" &&
-        requestedMax !== undefined &&
-        (!Number.isSafeInteger(requestedMax) || requestedMax <= 0)
-      )
-        return "ERROR: max_chars must be a positive integer.";
-      const maxChars = view === "arguments" ? Math.min(requestedMax ?? 4000, MAX_TOOL_OUTPUT_CHARS) : requestedMax;
-      const chunkIndex = typeof input.chunk_index === "number" ? input.chunk_index : 0;
-      if (view === "arguments" && (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0))
-        return "ERROR: chunk_index must be a non-negative integer.";
+  tools.retrieve_tool_result = buildRetrieveToolResultTool(ctx);
 
-      let content: string | null = null;
-      let source = "";
-
-      // Tier 1: LRU cache
-      if (view === "result") {
-        try {
-          const { getArtifact } = await import("../ee/artifact-cache.js");
-          const tier1 = getArtifact(toolCallId);
-          if (tier1) {
-            content = tier1.content;
-            source = "Tier 1 LRU cache";
-          }
-        } catch (err) {
-          console.error(`[tools:retrieve_tool_result] Tier 1 LRU check failed: ${(err as Error).message}`);
-        }
-      }
-
-      // Tier 2: Disk cache
-      if (view === "result" && !content) {
-        try {
-          const { findArtifactOnDisk } = await import("../ee/artifact-cache.js");
-          const tier2 = await findArtifactOnDisk(`id=${toolCallId}`);
-          if (tier2) {
-            content = tier2.content;
-            source = "Tier 2 disk cache";
-          }
-        } catch (err) {
-          console.error(`[tools:retrieve_tool_result] Tier 2 disk check failed: ${(err as Error).message}`);
-        }
-      }
-
-      // Tier 3: SQLite database
-      if (!content && opts?.sessionId) {
-        try {
-          const { getSessionChain } = await import("../storage/index.js");
-          const { getDatabase } = await import("../storage/db.js");
-          const chain = getSessionChain(opts.sessionId);
-          const db = getDatabase();
-          for (let i = chain.length - 1; i >= 0; i--) {
-            const row = db
-              .prepare(
-                view === "arguments"
-                  ? `
-                SELECT args_json AS output_json FROM tool_calls
-                WHERE tool_call_id = ? AND session_id = ? LIMIT 1
-              `
-                  : `
-                SELECT tr.output_json
-                FROM tool_results tr
-                JOIN tool_calls tc ON tc.id = tr.tool_call_row_id
-                WHERE tc.tool_call_id = ? AND tc.session_id = ?
-                LIMIT 1
-              `,
-              )
-              .get(toolCallId, chain[i]) as { output_json: string } | undefined;
-
-            if (row?.output_json) {
-              const parsed = JSON.parse(row.output_json);
-              if (parsed && typeof parsed === "object") {
-                if (view === "arguments") {
-                  if (carriesElidedArgsMarker(parsed))
-                    return "ERROR: original arguments were not retained; the stored evidence contains only an elision marker. Do not replay it.";
-                  content = JSON.stringify(parsed);
-                } else if ("output" in parsed && typeof parsed.output === "string") {
-                  content = parsed.output;
-                } else if ("error" in parsed && typeof parsed.error === "string") {
-                  content = `ERROR: ${parsed.error}`;
-                } else {
-                  content = JSON.stringify(parsed);
-                }
-              } else {
-                content = String(parsed);
-              }
-              source = `Tier 3 SQLite database (session ${chain[i]})`;
-              break;
-            }
-          }
-        } catch (err) {
-          logger.file("warn", "storage", "Tool evidence lookup failed", { toolCallId, view, error: err });
-        }
-      }
-
-      if (content === null) {
-        if (opts?.sessionId) {
-          try {
-            const candidates = await listToolEvidence(opts.sessionId, { prefix: toolCallId });
-            const matches = candidates.entries.filter(
-              (e) =>
-                e.tool_call_id !== toolCallId && (view === "arguments" ? e.arguments_available : e.result_available),
-            );
-            if (matches.length)
-              return `ERROR: Exact tool result/arguments not found for tool_call_id: ${toolCallId}. Matching local references still exist; do not infer cache loss. Copy a complete ID and retry the exact read; no candidate content was retrieved.\n${JSON.stringify({ ...candidates, entries: matches.map((e) => ({ ...e, retrieve: { ...e.retrieve, ...(view === "arguments" ? { view } : {}) } })) })}`;
-          } catch (err) {
-            logger.file("warn", "storage", "Missing tool evidence reference discovery failed", {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }
-        if (view === "arguments")
-          return `ERROR: Original arguments not found for tool_call_id: ${toolCallId} in the current session family. No cache or remote fallback was used.`;
-        return `ERROR: Tool result not found for tool_call_id: ${toolCallId} in local evidence. Discover complete local IDs with retrieve_tool_result({view:"index",query:"relevant path or tool name"}) before inferring lost evidence. For worker artifacts use delegation_read({id: jobId, toolCallId, resultVersion}) with the exact host manifest IDs. A resultVersion/digest is not a toolCallId. No semantic EE fallback was used.`;
-      }
-
-      const totalLength = content.length;
-      if (maxChars !== undefined && maxChars > 0) {
-        const totalChunks = Math.ceil(totalLength / maxChars);
-        const start = chunkIndex * maxChars;
-        const end = Math.min(start + maxChars, totalLength);
-        if (start >= totalLength) {
-          return `ERROR: chunk_index ${chunkIndex} is out of bounds. Total chunks available: ${totalChunks} (max_chars: ${maxChars}, total length: ${totalLength}).`;
-        }
-        const chunk = content.slice(start, end);
-        return JSON.stringify(
-          {
-            tool_call_id: toolCallId,
-            ...(view === "arguments" ? { view } : {}),
-            source,
-            chunk_index: chunkIndex,
-            total_chunks: totalChunks,
-            chunk_length: chunk.length,
-            total_length: totalLength,
-            content: chunk,
-          },
-          null,
-          2,
-        );
-      }
-
-      return JSON.stringify(
-        {
-          tool_call_id: toolCallId,
-          source,
-          total_length: totalLength,
-          content,
-        },
-        null,
-        2,
-      );
-    },
-  });
-
-  tools.search_session_history = dynamicTool({
-    description:
-      'Search the full message history across all sessions. Default query_mode=fts accepts SQLite FTS5 MATCH grammar: term* is a prefix search; bare * is invalid and never means browse all. Use query_mode=literal for a quoted phrase containing punctuation such as auto-edit; literal punctuation is not a match-all. In FTS expressions quote punctuated terms, e.g. "auto-edit" OR approval. ' +
-      "Returns bounded excerpts with session/sequence references, not full transcripts. " +
-      "Narrow the query for omitted field content; use next_offset to page through remaining matches.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description: "FTS5 MATCH expression query (e.g. 'compaction AND error' or 'content:Vitest').",
-        },
-        offset: {
-          type: "integer",
-          minimum: 0,
-          description: "Match offset, starting at 0. Use next_offset for the next page.",
-        },
-        query_mode: {
-          type: "string",
-          enum: ["fts", "literal"],
-          description:
-            "fts (default) preserves MATCH operators; literal treats the entire query as a quoted phrase, not an operator expression.",
-        },
-      },
-      required: ["query"],
-    }),
-    execute: async (input: any) => {
-      const query = typeof input.query === "string" ? input.query.trim() : "";
-      if (!query) {
-        return "ERROR: query MATCH expression is required.";
-      }
-      const offset = input.offset ?? 0;
-      if (!Number.isSafeInteger(offset) || offset < 0) return "ERROR: offset must be a non-negative integer.";
-      const queryMode = input.query_mode ?? "fts";
-      if (queryMode !== "fts" && queryMode !== "literal") return "ERROR: query_mode must be fts or literal.";
-      if (queryMode === "fts" && /^\*+$/.test(query))
-        return "ERROR unsupported_fts_wildcard: bare * is not a valid SQLite FTS5 query and does not mean browse all sessions. Supply a word or term* prefix; use query_mode=literal for text containing punctuation. No search was executed.";
-      const matchQuery = queryMode === "literal" ? `"${query.replace(/"/g, '""')}"` : query;
-      try {
-        const { getDatabase } = await import("../storage/db.js");
-        const db = getDatabase();
-        // Wrap FTS search query execution in try-catch to prevent malformed FTS syntax crashes (fixing GAP-03)
-        const rows = db
-          .prepare(`
-            SELECT session_id, seq, role, tool_name, content, tool_args, tool_output
-            FROM session_history_fts
-            WHERE session_history_fts MATCH ?
-            ORDER BY rank
-            LIMIT 50 OFFSET ?
-          `)
-          .all(matchQuery, offset) as Array<{
-          session_id: string;
-          seq: number;
-          role: string;
-          tool_name: string | null;
-          content: string | null;
-          tool_args: string | null;
-          tool_output: string | null;
-        }>;
-
-        if (rows.length === 0) {
-          return `No session history matched the query: "${query.slice(0, 512)}${query.length > 512 ? "… [query truncated]" : ""}"`;
-        }
-
-        const results = rows.map((row) => {
-          const truncatedFields: Record<string, number> = {};
-          const excerpt = (field: string, value: string | null) => {
-            if (value == null) return undefined;
-            const fieldLimit = Math.min(512, Math.floor(MAX_TOOL_OUTPUT_CHARS / 64));
-            if (value.length <= fieldLimit) return value;
-            truncatedFields[field] = value.length;
-            const head = Math.floor(fieldLimit * 0.75);
-            return `${value.slice(0, head)}\n[excerpt; ${value.length} total characters]\n${value.slice(-(fieldLimit - head))}`;
-          };
-          return {
-            session_id: row.session_id,
-            seq: row.seq,
-            role: row.role,
-            tool_name: excerpt("tool_name", row.tool_name),
-            content: excerpt("content", row.content),
-            tool_args: excerpt("tool_args", row.tool_args),
-            tool_output: excerpt("tool_output", row.tool_output),
-            truncated_fields: truncatedFields,
-          };
-        });
-        const serialize = () =>
-          JSON.stringify(
-            {
-              query: query.slice(0, 512),
-              query_truncated: query.length > 512,
-              query_mode: queryMode,
-              match_count: rows.length,
-              returned_count: results.length,
-              truncated:
-                results.length < rows.length || results.some((r) => Object.keys(r.truncated_fields).length > 0),
-              next_offset: results.length < rows.length || rows.length === 50 ? offset + results.length : null,
-              results,
-            },
-            null,
-            2,
-          );
-        let output = serialize();
-        while (output.length > MAX_TOOL_OUTPUT_CHARS && results.length > 0) {
-          results.pop();
-          output = serialize();
-        }
-        return output;
-      } catch (err) {
-        logger.file("warn", "storage", "Session history search failed", { error: err });
-        return `ERROR: FTS MATCH query failed: ${(err as Error).message}. Quote punctuated terms (e.g. "auto-edit") in FTS expressions, or use query_mode="literal" for a literal phrase.`;
-      }
-    },
-  });
+  tools.search_session_history = buildSearchSessionHistoryTool();
 
   if (mode === "agent" || opts?.executionRole === "orchestrator") {
     // Native muonroi-tools builtins — ee_health, ee_feedback, usage_forensics,
