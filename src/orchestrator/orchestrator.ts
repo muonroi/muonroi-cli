@@ -31,7 +31,6 @@ import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
-import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { apiBaseFor } from "../providers/endpoints.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
@@ -45,7 +44,7 @@ import {
   resolveTemperatureParam,
 } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
-import { addRunSpend, statusBarStore } from "../state/status-bar-store.js";
+import { statusBarStore } from "../state/status-bar-store.js";
 import {
   appendCompaction,
   appendMessages,
@@ -86,8 +85,7 @@ import type {
 import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-break.js";
 import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
-import { projectCostUSD, sanitizeInputTokens } from "../usage/estimator.js";
-import { noticeFirstUnpricedSpend } from "../usage/unpriced-notice.js";
+import { projectCostUSD } from "../usage/estimator.js";
 import {
   type BackgroundJobSnapshot,
   delegationNoticeIdentity,
@@ -247,6 +245,7 @@ import { combineAbortSignals } from "./tool-utils";
 import { isTransientError } from "./transient-error.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
+import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
 import { authFanoutRefusal } from "./worker-failure-recovery.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
@@ -1505,84 +1504,15 @@ export class Agent {
       });
     }
     if (source === "message") this.observeCacheBreak(usage, model);
-    // Update status bar token counters + provider/model + cache metrics + cost
-    const prev = statusBarStore.getState();
-    const info = getModelInfo(model);
-    const totalInput = usage.inputTokens ?? 0;
-    const cacheRead = usage.cacheReadTokens ?? 0;
-    const cacheCreate = usage.cacheCreationTokens ?? 0;
-    const output = usage.outputTokens ?? 0;
-    const priceIn = info?.inputPrice ?? 0;
-    const priceCached = info?.cachedInputPrice ?? priceIn * 0.1;
-    const priceOut = info?.outputPrice ?? 0;
-    // API inputTokens includes cacheRead — subtract to get non-cached portion
-    const nonCachedInput = Math.max(0, totalInput - cacheRead - cacheCreate);
-    const turnCostMicros =
-      nonCachedInput * priceIn + cacheRead * priceCached + cacheCreate * priceIn + output * priceOut;
-    // F5 — ctx_tokens reflects the CURRENT call's input size (≈ context
-    // window usage), not cumulative. Lets the user see "how full is my
-    // window" instead of "how much have I billed in total this session".
-    // Pair with context-fill % derived from model contextWindow.
-    const ctxWindow = info?.contextWindow ?? 0;
-    const ctxPct = ctxWindow > 0 ? Math.min(100, Math.round((totalInput / ctxWindow) * 100)) : undefined;
-    const unpriced = hasUnknownPrice(info);
-    noticeFirstUnpricedSpend(prev.spend_unknown, unpriced, model);
-    statusBarStore.setState({
-      in_tokens: prev.in_tokens + totalInput,
-      out_tokens: prev.out_tokens + output,
-      cache_read_tokens: (prev.cache_read_tokens ?? 0) + cacheRead,
-      cache_creation_tokens: (prev.cache_creation_tokens ?? 0) + cacheCreate,
-      ...addRunSpend(prev, turnCostMicros / 1_000_000, this.ownsSessionCost, unpriced),
-      provider: this.providerId,
-      // Auxiliary usage is billed to its actual model, but does not replace
-      // the owning orchestrator shown in the TUI.
-      model: this.executionRole === "orchestrator" ? this.modelId : model,
-      ctx_tokens: totalInput,
-      ctx_pct: ctxPct,
-    });
-
-    // Compaction owns its cost-log row: compactForContext appends exactly one
-    // per billed summary call (callsite orchestrator.compaction, or
-    // orchestrator.compaction.rejected for a rejected-but-billed summary) with
-    // the summarizing model's own provider, iteration and duration. Writing a
-    // second row here double-counted every compaction in `usage report --by
-    // callsite` (186 rows for 93 compactions, 2026-11-02..04) and stamped it
-    // with the session's provider rather than the summarizer's.
-    if (source === "compaction") return;
-
-    // Append to cost-log JSONL so `usage report --by callsite` can surface
-    // where orchestrator/task/title traffic is actually spending.
-    // Best-effort: failures inside appendCostLog are swallowed (see cost-log.ts).
-    const breakdown = source === "message" ? (this._lastPromptBreakdown ?? undefined) : undefined;
-    // Sanitize actualInputTokens for providers that return
-    // implausibly low prompt_tokens (e.g. 10) regardless of prompt size.
-    const estIn = breakdown
-      ? Math.ceil(((breakdown.systemChars ?? 0) + (breakdown.messagesChars ?? 0) + (breakdown.toolsChars ?? 0)) / 4)
-      : 0;
-    const actualInput = sanitizeInputTokens(totalInput, estIn);
-    appendCostLog({
-      ts: Date.now(),
-      provider: this.providerId,
+    applyUsageAccounting({
+      usage,
+      source,
       model,
-      estimatedUsd: turnCostMicros / 1_000_000,
-      callsite: `orchestrator.${source}`,
-      phase: source,
-      actualInputTokens: actualInput,
-      actualOutputTokens: output,
-      cachedInputTokens: cacheRead,
-      systemChars: breakdown?.systemChars,
-      promptChars: breakdown?.messagesChars,
-      breakdown,
-    }).catch((err: unknown) => {
-      logger.warn("orchestrator", "recordUsage: cost-log append failed", {
-        source,
-        model,
-        error: (err as Error)?.message,
-      });
+      providerId: this.providerId,
+      displayModel: this.executionRole === "orchestrator" ? this.modelId : model,
+      ownsSessionCost: this.ownsSessionCost,
+      breakdown: source === "message" ? (this._lastPromptBreakdown ?? undefined) : undefined,
     });
-    // Don't clear breakdown — onStepFinish fires recordUsage per step within
-    // the same streamText call, and they all share the same prompt structure.
-    // It is overwritten on the next streamText setup, which is the right scope.
   }
 
   /** Scope of the cache-break tracker: the active session, or the session-less worker loop. */
