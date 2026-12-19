@@ -79,6 +79,11 @@ fail; MP statements 81.44% (395/485), branches 74.02% (322/435).
 | V plan carry-over + W/X engine | 1672-1749 | 14/18 | 1677-1679 (continuation plan rehydrate) |
 | Y release + dedup report | 1750-1789 | 6/7 | 1768 (dedup re-serve report) |
 
+After commit 2, `message-processor-characterization.test.ts` alone covers 81.03% (393/485); the
+union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, deleted in commit
+4), 768, 978-992 (readState / workflow sync failures), 1329-1343 (OAuth refresh failures), 1414
+(string-content strip arm), 1570 (recall-ledger import failure) — all log-and-continue arms.
+
 ## New modules (one job each)
 
 | Module | Charter |
@@ -99,8 +104,8 @@ fail; MP statements 81.44% (395/485), branches 74.02% (322/435).
 
 ## Tasks
 
-- [ ] 1. This plan + confirmed coverage.
-- [ ] 2. Characterization: fake deps + `vi.mock("../tool-engine.js")` capturing the bag; snapshot chunks, bag (functions masked), deps call log.
+- [x] 1. This plan + confirmed coverage.
+- [x] 2. Characterization: fake deps + `vi.mock("../tool-engine.js")` capturing the bag; snapshot chunks, bag (functions masked), deps call log.
 - [ ] 3. Pre-stream goldens through a real Agent turn (engine-transcript.ts).
 - [ ] 4. Delete dead copies (`computeEnvelopeChars`, `RESPONSE_TOOL_SPAM_CAP`) and unused imports; stale header. Full suites.
 - [ ] 5. session-start-notice.ts + pre-stream-phase.ts leaves, re-exported from MP.
