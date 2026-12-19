@@ -71,7 +71,6 @@ import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-b
 import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
 import { type BackgroundJobSnapshot, delegationNoticeIdentity } from "../utils/background-jobs.js";
-import { updateLogContext } from "../utils/log-context.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
 import {
@@ -132,7 +131,6 @@ import * as delegationGuards from "./delegation-guards.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
-import { buildHelperReceipt } from "./helper-receipt.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
@@ -162,7 +160,6 @@ import { getReadPathBudgetCap, ReadPathBudget } from "./read-path-budget.js";
 import { RequestHistory } from "./request-history.js";
 import { withStreamRetry } from "./retry-stream.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
-import { salvageSubSessionOutput } from "./salvage-sub-session-output.js";
 import {
   deferSessionCost,
   refreshDetachedSpend,
@@ -174,6 +171,7 @@ import { rotateSessionIfNeeded } from "./session-rotation.js";
 import { genTitle } from "./session-title.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
+import { absorbSubSession, releaseHelperOwnership } from "./sub-session-absorb.js";
 import { captureParentState, enterSubSession } from "./sub-session-fork.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
@@ -2863,8 +2861,7 @@ export class Agent {
 
     const parent = captureParentState(host);
     const fork = yield* enterSubSession(host, userMessage, routeAction, parent, isMockMode, forceClassify);
-    const { isSubSessionForked, parentSessionId, subSessionId, parentCarriedDelegationLedger } = fork;
-    const { parentCwdAtFork, previousHelperOwner, previousLogParent, previousHelperCwd } = parent;
+    const { isSubSessionForked, parentSessionId, subSessionId } = fork;
 
     let processor = new MessageProcessor(host._buildMessageProcessorDeps());
     // Persisted boundary for THIS helper turn. Sequence numbers survive the
@@ -3088,81 +3085,15 @@ export class Agent {
       }
     } finally {
       try {
-        if (isSubSessionForked && parentSessionId && host.sessionStore) {
-          try {
-            const { loadTranscriptState } = await import("../storage/transcript.js");
-
-            // Restore parent session
-            host.session = host.sessionStore.getRequiredSession(parentSessionId);
-            // Round 9 (HR8): `this.modelId` may have been switched to
-            // `subAgentModel` for the child's own turn (see the fork branch
-            // above) — restore it to the PARENT's own model so the main
-            // session's NEXT turn keeps running on `model`, never leaking the
-            // sub-agent override past the sub-session's lifetime.
-            host.modelId = host.session.model;
-            updateLogContext({ sessionId: parentSessionId, parentSessionId: previousLogParent, model: host.modelId });
-            // Round 9 (G13): restore the cwd the PARENT actually had before
-            // the fork — undoes whatever `cd` the child ran, so the child's
-            // tool-cwd changes never leak into the parent's next turn (see
-            // `parentCwdAtFork`'s doc comment above). Best-effort: a path that
-            // no longer exists (rare — the child deleted its own cwd) must not
-            // block absorbing the child's output, so this never throws past
-            // the finally's own try/catch either way.
-            try {
-              host.bash.setCwd(parentCwdAtFork);
-            } catch (cwdErr) {
-              logger.warn("orchestrator", "Failed to restore parent cwd after sub-session absorb", {
-                parentCwdAtFork,
-                error: cwdErr instanceof Error ? cwdErr.message : String(cwdErr),
-              });
-            }
-
-            const parentState = loadTranscriptState(parentSessionId);
-            host.conversation.restore(parentState.messages, parentState.seqs);
-            // Re-arm only when main carried one: a ledger appearing where none
-            // was would shift main's whole cached message prefix.
-            if (parentCarriedDelegationLedger) host._delegationLedgerRestorePending = true;
-
-            host._helperParentSessionId = previousHelperOwner;
-            host._helperParentCwd = previousHelperCwd;
-            // Restore ownership before attempting a child transcript read:
-            // a failed read must not strand the UI on the helper context.
-            const childState = loadTranscriptState(subSessionId!);
-            const finalMessages = salvageSubSessionOutput(childState.messages, {
-              firstSeq: preTurnFirstSeq!,
-              messageSeqs: childState.seqs,
-            });
-            if (helperTurnSettled && !helperController?.signal.aborted) {
-              helperReceipt = buildHelperReceipt(subSessionId!, finalMessages, helperFailure);
-              const receiptMessage: ModelMessage = { role: "system", content: helperReceipt };
-              const receiptSeqs = appendMessages(parentSessionId, [receiptMessage]);
-              host.conversation.appendMany([receiptMessage], receiptSeqs);
-              // Child reads become owner delivery only once their evidence has
-              // actually been persisted into main's receipt. An interrupted
-              // helper must not consume the owner's only completion notice.
-              for (const message of finalMessages) {
-                if (message.role !== "tool" || !Array.isArray(message.content)) continue;
-                for (const result of message.content) {
-                  if (
-                    result.type !== "tool-result" ||
-                    result.toolName !== "delegation_read" ||
-                    result.output.type !== "text"
-                  )
-                    continue;
-                  const jobId = result.output.value.match(/^jobId=([^\r\n]+)/)?.[1];
-                  if (jobId) await host.delegations.read(jobId, true, "notice");
-                }
-              }
-              logger.info("orchestrator", "Returned helper evidence to main for acceptance", {
-                parentSessionId,
-                subSessionId,
-                absorbedMessagesCount: finalMessages.length,
-              });
-            }
-          } catch (err) {
-            logger.error("orchestrator", "Failed to absorb sub-session final summary", { error: err });
-          }
-        }
+        helperReceipt = await absorbSubSession(
+          host,
+          fork,
+          parent,
+          preTurnFirstSeq,
+          helperController,
+          helperTurnSettled,
+          helperFailure,
+        );
         if (
           helperReceipt &&
           helperTurnSettled &&
@@ -3207,12 +3138,7 @@ export class Agent {
           }
         }
       } finally {
-        host._helperParentSessionId = previousHelperOwner;
-        host._helperParentCwd = previousHelperCwd;
-        if (ownsHelperController) {
-          host.externalAbortContext?.signal.removeEventListener("abort", forwardHelperAbort);
-          if (host.abortController === helperController) host.abortController = null;
-        }
+        releaseHelperOwnership(host, parent, ownsHelperController, helperController, forwardHelperAbort);
       }
     }
 
