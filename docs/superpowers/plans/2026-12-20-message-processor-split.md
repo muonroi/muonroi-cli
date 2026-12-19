@@ -116,7 +116,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 10. turn-model-routing.ts. Harness subset.
 - [x] 11. turn-provider.ts.
 - [x] 12. turn-user-message.ts.
-- [ ] 13. turn-vision-proxy.ts.
+- [x] 13. turn-vision-proxy.ts.
 - [ ] 14. turn-context-notes.ts.
 - [ ] 15. turn-system-prompt.ts.
 - [ ] 16. Driver + header rewrite. Full suites + harness subset.

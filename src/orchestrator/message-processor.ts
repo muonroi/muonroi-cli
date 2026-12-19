@@ -7,13 +7,11 @@
 // Also home of the SessionStart-hook notice helpers and the pre-stream phase
 // breadcrumb wrapper, exported for compaction-runner.ts and the tests.
 
-import type { ModelMessage } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { applyPilSuffix, getResponseToolSet } from "../pil/index.js";
 import { isContinuationPhrase } from "../pil/layer1-intent.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
 import { resolveModelRuntime } from "../providers/runtime.js";
-import { needsVisionProxy, proxyVision } from "../providers/vision-proxy.js";
 import { routerStore } from "../router/store.js";
 import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
 import { getLastApprovedPlan } from "../storage/index.js";
@@ -34,6 +32,7 @@ import { derivePilTurnValues, syncFlowWorkflow } from "./turn-pil-context.js";
 import type { PrepEnv, TurnEnv } from "./turn-prep-env.js";
 import { resolveTurnProvider } from "./turn-provider.js";
 import { buildUserMessagePair, commitUserMessage } from "./turn-user-message.js";
+import { proxyTurnVision } from "./turn-vision-proxy.js";
 
 // Re-exports, so every caller keeps importing from message-processor.js:
 // stripDsmlMarkup (dsml-markup.ts leaf, also used by the tool-engine phases), the
@@ -126,91 +125,13 @@ export class MessageProcessor {
       const { turnModelId, turnProvider } = await resolveTurnProvider(turnEnv, routing.turnModelId, orchestratorOnly);
 
       const userPair = buildUserMessagePair(deps, userMessage, enrichedMessage, pilCtx, images);
-      const { messageForDb, messageForModel } = userPair;
-      let { userModelMessage, userEnrichedMessage } = userPair;
-
-      // Vision proxy: convert images to text for models that don't support vision.
-      // Process BOTH the current user message and any historical messages that
-      // still carry image parts — otherwise sending the conversation back to a
-      // text-only provider (e.g. DeepSeek) fails with "unknown variant
-      // `image_url`" once history contains an image from a prior turn.
-      if (needsVisionProxy(turnModelId) && (turnHasImages || historyHasImages)) {
-        breadcrumb("pre-stream.visionProxy.start", { sessionId: _sessionIdForBreadcrumbs });
-        const stripImagesFromMessages = (msgs: ReadonlyArray<ModelMessage>): ModelMessage[] =>
-          msgs.map((m) => {
-            if (!Array.isArray(m.content)) return m;
-            const textParts = (m.content as Array<{ type: string; text?: string }>).filter((p) => p.type === "text");
-            const joined = textParts.map((p) => p.text ?? "").join("\n");
-            return { ...m, content: joined || "[image removed — vision unavailable]" } as typeof m;
-          });
-
-        if (visionUnavailableNotice) {
-          yield {
-            type: "content",
-            content: "[Vision: cannot analyze images — no vision API key or vision model available]\n",
-          };
-          if (historyHasImages) {
-            deps.setMessages(
-              stripImagesFromMessages(deps.messages).map((m) => {
-                if (m.role !== "user" || typeof m.content !== "string") return m;
-                return { ...m, content: `${m.content}\n\n${visionUnavailableNotice}` };
-              }),
-            );
-          }
-          if (turnHasImages) {
-            userModelMessage = {
-              role: "user",
-              content: `${messageForDb}\n\n${visionUnavailableNotice}`,
-            };
-            userEnrichedMessage = {
-              role: "user",
-              content: `${messageForModel}\n\n${visionUnavailableNotice}`,
-            };
-          }
-        } else {
-          try {
-            if (historyHasImages) {
-              const historyResult = await proxyVision([...deps.messages], turnModelId, signal, deps.session?.id);
-              if (historyResult.proxied) {
-                deps.setMessages(historyResult.messages);
-                yield {
-                  type: "content",
-                  content: `[Vision proxy: ${historyResult.imageCount} historical image(s) → text]\n`,
-                };
-              }
-            }
-            if (turnHasImages) {
-              const proxyResult = await proxyVision(
-                [userModelMessage, userEnrichedMessage],
-                turnModelId,
-                signal,
-                deps.session?.id,
-              );
-              if (proxyResult.proxied) {
-                userModelMessage = proxyResult.messages[0];
-                userEnrichedMessage = proxyResult.messages[1];
-                yield {
-                  type: "content",
-                  content: `[Vision proxy: ${proxyResult.imageCount} image(s) analyzed for ${turnModelId}]\n`,
-                };
-              }
-            }
-          } catch (err) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.warn(`[vision-proxy] message path failed: ${errMsg}`);
-            const notice = visionUnavailableNotice ?? `[vision unavailable: ${errMsg}]`;
-            yield { type: "content", content: "[Vision proxy: failed — images not sent to model]\n" };
-            if (historyHasImages) {
-              deps.setMessages(stripImagesFromMessages(deps.messages));
-            }
-            if (turnHasImages) {
-              userModelMessage = { role: "user", content: `${messageForDb}\n\n${notice}` };
-              userEnrichedMessage = { role: "user", content: `${messageForModel}\n\n${notice}` };
-            }
-          }
-        }
-        breadcrumb("pre-stream.visionProxy.end", { sessionId: _sessionIdForBreadcrumbs });
-      }
+      const { userModelMessage, userEnrichedMessage } = yield* proxyTurnVision(turnEnv, {
+        ...userPair,
+        turnModelId,
+        turnHasImages,
+        historyHasImages,
+        visionUnavailableNotice,
+      });
 
       const userWriteAheadSeq = commitUserMessage(deps, userModelMessage, userEnrichedMessage, options);
 
