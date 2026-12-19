@@ -159,6 +159,7 @@ import { isToolActivityLive, noteToolActivityProgress } from "./tool-activity.js
 import { combineAbortSignals, firstLine, formatSubagentActivity } from "./tool-utils";
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "./turn-progress.js";
 import { gateWorkerTools, requestWorkerApproval, WORKER_APPROVAL_LIMITS } from "./worker-approval.js";
+import { createWorkerCallState } from "./worker-call-state.js";
 import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
 import {
@@ -1137,11 +1138,7 @@ export class StreamRunner {
     // to resolve-time options when no provider/session was available.
     const childProviderOptions = prepared.childProviderOptions ?? childRuntime.providerOptions;
     const taskCaps = getProviderCapabilities(requireRuntimeProvider(childRuntime));
-    let assistantText = "";
-    let finalFinishReason: string | undefined;
-    let terminalStepText = "";
-    let terminalStepHadTools = false;
-    let lastActivity = prepared.lastActivity;
+    const st = createWorkerCallState(prepared.lastActivity);
     const isExplore = prepared.agentKey === "explore";
 
     // Task 2.6a — assign a fresh correlation ID for this streamText call.
@@ -1212,7 +1209,6 @@ export class StreamRunner {
     // (forced synthesis, length continuation) build on THIS view rather than the
     // raw uncompacted transcript, which in steady-blue-sparrow/lively-amber-falcon
     // was 424-440k chars and tripped the 100k-token subagent input ceiling.
-    let lastStepView: { messages: ModelMessage[]; responseCount: number } | undefined;
     const measureChildPrompt = await createPromptMeasurer(childSystem, toolsForCall);
     const checkChildContext = (messages: readonly ModelMessage[], stepNumber?: number) => {
       const measured = { ...measureChildPrompt(messages), ...taskContext.measurements(messages) };
@@ -1347,7 +1343,6 @@ export class StreamRunner {
     // feedback. The watchdog aborts after getProviderStallTimeoutMs of silence
     // and is re-armed by stall.pet() on every chunk. Cheap models (which run
     // mostly as sub-agents via SAMR) hit this most.
-    let stallTriggered = false;
     // Second timer (progressTimeoutMs) is the no-forward-progress guard: the
     // stall timer re-arms on EVERY chunk — including a reasoning model's
     // `reasoning-delta` chunks — so a sub-agent stuck in an endless
@@ -1362,12 +1357,12 @@ export class StreamRunner {
     const stall = createStallWatchdog(
       getProviderStallTimeoutMs(),
       () => {
-        stallTriggered = true;
+        st.stallTriggered = true;
       },
       {
         progressTimeoutMs: getProviderProgressTimeoutMs(),
         onProgressFire: () => {
-          stallTriggered = true;
+          st.stallTriggered = true;
           console.error(
             `[stream-runner] sub-agent aborted: no text/tool output for ${getProviderProgressTimeoutMs()}ms ` +
               `(runaway reasoning / no forward progress) model=${childRuntime.modelId}`,
@@ -1428,7 +1423,6 @@ export class StreamRunner {
     // cancelled, not merely un-awaited.
     const failureLoopDetector = createToolFailureLoopDetector();
     const failureLoopController = new AbortController();
-    let failureLoopMessage: string | null = null;
 
     // Per-step cache instrumentation: the aggregate `task` usage event only
     // reports one cache-hit % for the whole sub-agent run, so an 8% aggregate
@@ -1437,7 +1431,6 @@ export class StreamRunner {
     // cache curve across the tool loop is falsifiable — the measure-first rule
     // before any mid-loop-compaction / cache-key change. Opt out with
     // MUONROI_SUBAGENT_STEP_METER=0 (default on, fail-open, one tiny row/step).
-    let subStepIndex = 0;
     const stepMeterEnabled = isSubAgentStepMeterEnabled();
     const selfVerifyNotices: string[] = [];
     // Task 4b — per-step annotations (scope reminder, convergence mirror) are
@@ -1498,7 +1491,7 @@ export class StreamRunner {
           );
           checkChildContext(projected, stepNumber);
           refreshWorkerToolOutputBudget(prepared.subAgentCapState, projected);
-          lastStepView = { messages: projected, responseCount: responseCountAtStep };
+          st.lastStepView = { messages: projected, responseCount: responseCountAtStep };
           return { messages: projected };
         }
         // Internal multi-step loop: AI-SDK accumulates streamed reasoning
@@ -1602,14 +1595,14 @@ export class StreamRunner {
         const projected = fitToGateCeiling(projectTaskContext(preparedMessages, taskContext), stepNumber);
         checkChildContext(projected, stepNumber);
         refreshWorkerToolOutputBudget(prepared.subAgentCapState, projected);
-        lastStepView = { messages: projected, responseCount: responseCountAtStep };
+        st.lastStepView = { messages: projected, responseCount: responseCountAtStep };
         return { messages: projected };
       },
       ...resolveTemperatureParam(childRuntime, isExplore ? 0.2 : 0.5),
       ...childOutputBudget,
       ...(childProviderOptions ? { providerOptions: childProviderOptions } : {}),
       onStepFinish: ({ usage, toolCalls, toolResults }) => {
-        const idx = subStepIndex++;
+        const idx = st.subStepIndex++;
         if (!stepMeterEnabled) return;
         const sid = this.deps.getSessionId();
         if (!sid) return; // nowhere to attribute
@@ -1702,7 +1695,7 @@ export class StreamRunner {
             t: "event",
             kind: "llm-done",
             correlationId: subCallId,
-            totalChars: assistantText.length,
+            totalChars: st.assistantText.length,
             finishReason: finishReason ?? "stop",
           });
         } catch (err) {
@@ -1718,7 +1711,6 @@ export class StreamRunner {
 
     let subTokenIndex = 0;
     const partCounts: Record<string, number> = {};
-    let toolCallCount = 0;
     let textDeltaCount = 0;
     const wireProviderIdSub = childRuntime.modelInfo?.provider ?? "unknown";
     try {
@@ -1729,10 +1721,10 @@ export class StreamRunner {
         }
 
         if (part.type === "start-step") {
-          terminalStepText = "";
-          terminalStepHadTools = false;
+          st.terminalStepText = "";
+          st.terminalStepHadTools = false;
         }
-        if (part.type === "finish") finalFinishReason = part.finishReason;
+        if (part.type === "finish") st.finalFinishReason = part.finishReason;
         if (debugSubagent) {
           partCounts[part.type] = (partCounts[part.type] ?? 0) + 1;
         }
@@ -1764,8 +1756,8 @@ export class StreamRunner {
           stall.petProgress(); // real forward progress — reset the no-progress guard
           if (part.text.length > 0) noteToolActivityProgress();
           textDeltaCount++;
-          assistantText += part.text;
-          terminalStepText += part.text;
+          st.assistantText += part.text;
+          st.terminalStepText += part.text;
           if (progress) progress.text += part.text;
           // Task 2.6b — emit llm-token (agent-mode only; high-volume, default-off per Phase 4).
           try {
@@ -1792,11 +1784,11 @@ export class StreamRunner {
         if (part.type === "tool-call") {
           stall.petProgress(); // real forward progress — reset the no-progress guard
           noteToolActivityProgress();
-          toolCallCount++;
-          terminalStepHadTools = true;
+          st.toolCallCount++;
+          st.terminalStepHadTools = true;
           if (progress) progress.toolCalls++;
-          lastActivity = formatSubagentActivity(part.toolName, part.input);
-          onActivity?.(lastActivity);
+          st.lastActivity = formatSubagentActivity(part.toolName, part.input);
+          onActivity?.(st.lastActivity);
           continue;
         }
 
@@ -1817,7 +1809,7 @@ export class StreamRunner {
                 ? payload
                 : JSON.stringify(payload);
           if (isErrorPart && errorText?.includes("permission_required:")) {
-            failureLoopMessage = `Worker stopped after permission refusal: ${errorText}. No automatic tool retry. The user can select /permissions auto|yolo or relaunch after repairing the approval channel; expired/denied requests are not renewed.`;
+            st.failureLoopMessage = `Worker stopped after permission refusal: ${errorText}. No automatic tool retry. The user can select /permissions auto|yolo or relaunch after repairing the approval channel; expired/denied requests are not renewed.`;
             logger.file("warn", "orchestrator", "Worker permission failure is terminal for this attempt", {
               tool: toolName,
               error: errorText,
@@ -1829,7 +1821,7 @@ export class StreamRunner {
             continue;
           const outcome = failureLoopDetector.record(toolName, payload, isErrorPart);
           if (outcome.tripped) {
-            failureLoopMessage = buildToolFailureLoopMessage(
+            st.failureLoopMessage = buildToolFailureLoopMessage(
               toolName,
               outcome.runLength,
               failureLoopDetector.lastFailureText(),
@@ -1868,25 +1860,30 @@ export class StreamRunner {
 
       // N3 — the guard broke out of the drain loop; return BEFORE awaiting
       // `result.response`, which would reject on the abort we just issued.
-      if (failureLoopMessage) {
+      if (st.failureLoopMessage) {
         return {
-          output: failureLoopMessage,
-          lastActivity,
+          output: st.failureLoopMessage,
+          lastActivity: st.lastActivity,
           cancelled: false,
-          assistantText,
-          failureLoop: failureLoopMessage,
+          assistantText: st.assistantText,
+          failureLoop: st.failureLoopMessage,
         };
       }
 
       if (signal?.aborted) {
-        return { output: "[Cancelled]", lastActivity, cancelled: true, assistantText };
+        return {
+          output: "[Cancelled]",
+          lastActivity: st.lastActivity,
+          cancelled: true,
+          assistantText: st.assistantText,
+        };
       }
 
       if (debugSubagent) {
         debugLog("Sub-agent stream ended", {
           textDeltaCount,
-          toolCallCount,
-          assistantTextLen: assistantText.length,
+          toolCallCount: st.toolCallCount,
+          assistantTextLen: st.assistantText.length,
           partCounts,
         });
       }
@@ -1895,7 +1892,7 @@ export class StreamRunner {
       // throwing, so it used to fall through to "worker_incomplete: no final
       // answer was produced" with synthesis skipped — the stall was never named
       // (5 of 6 such TCIS jobs). Handle it explicitly below.
-      if (!stallTriggered) await result.response;
+      if (!st.stallTriggered) await result.response;
     } catch (err) {
       // Provider stalled (no chunk within the stall timeout): surface a clear
       // error toast + a failed ToolResult instead of an opaque hang/throw.
@@ -1904,20 +1901,20 @@ export class StreamRunner {
       // (retry-classifier also marks provider-stall non-transient as defence.)
       // N3 — our own cancellation surfaced as a throw (the SDK rejected the
       // stream on the abort). Report the guard's reason, not the abort error.
-      if (failureLoopMessage) {
+      if (st.failureLoopMessage) {
         logger.error("orchestrator", "[stream-runner] failing-tool-loop abort surfaced as a stream rejection", {
           error: err instanceof Error ? err.message : String(err),
           model: childRuntime.modelId,
         });
         return {
-          output: failureLoopMessage,
-          lastActivity,
+          output: st.failureLoopMessage,
+          lastActivity: st.lastActivity,
           cancelled: false,
-          assistantText,
-          failureLoop: failureLoopMessage,
+          assistantText: st.assistantText,
+          failureLoop: st.failureLoopMessage,
         };
       }
-      if (!stallTriggered) throw err;
+      if (!st.stallTriggered) throw err;
       logger.file("warn", "orchestrator", "Worker stream rejected after a provider-stall abort", {
         model: childRuntime.modelId,
         artifactJobPath: prepared.request.artifactJobPath,
@@ -1929,8 +1926,14 @@ export class StreamRunner {
 
     if (workerToolBudgetExhausted(prepared.subAgentCapState)) {
       const output = "budget_exhausted: Worker stopped after repeated tool-output budget refusals.";
-      logger.file("warn", "orchestrator", output, { callId: subCallId, toolCallCount });
-      return { output, lastActivity, cancelled: false, assistantText, budgetExhausted: true };
+      logger.file("warn", "orchestrator", output, { callId: subCallId, toolCallCount: st.toolCallCount });
+      return {
+        output,
+        lastActivity: st.lastActivity,
+        cancelled: false,
+        assistantText: st.assistantText,
+        budgetExhausted: true,
+      };
     }
 
     const stalledResult = () => {
@@ -1945,30 +1948,36 @@ export class StreamRunner {
         });
       }
       onActivity?.(STALL_ERROR_MESSAGE);
-      return { output: STALL_ERROR_MESSAGE, lastActivity, cancelled: false, assistantText, stalled: true };
+      return {
+        output: STALL_ERROR_MESSAGE,
+        lastActivity: st.lastActivity,
+        cancelled: false,
+        assistantText: st.assistantText,
+        stalled: true,
+      };
     };
-    if (stallTriggered) {
+    if (st.stallTriggered) {
       logger.file("warn", "orchestrator", "Worker provider stall", {
         model: childRuntime.modelId,
         callId: subCallId,
         artifactJobPath: prepared.request.artifactJobPath,
-        toolCallCount,
-        lastActivity,
+        toolCallCount: st.toolCallCount,
+        lastActivity: st.lastActivity,
       });
       // Nothing done yet: the plain stall failure is the whole truth.
-      if (toolCallCount === 0 || signal?.aborted) return stalledResult();
+      if (st.toolCallCount === 0 || signal?.aborted) return stalledResult();
     }
 
     // Follow-up turns (synthesis, continuation) are tool-free and run on the
     // compacted view the model last saw plus whatever the final step added.
     const followUpBase = async (): Promise<ModelMessage[]> => {
       const priorMessages = ((await result.response).messages ?? []) as ModelMessage[];
-      const base = lastStepView
-        ? [...lastStepView.messages, ...priorMessages.slice(lastStepView.responseCount)]
+      const base = st.lastStepView
+        ? [...st.lastStepView.messages, ...priorMessages.slice(st.lastStepView.responseCount)]
         : [...childMessages, ...priorMessages];
       // The final step's response is appended un-compacted; fit the whole view
       // so a long run's synthesis request does not trip the gate either.
-      return fitToGateCeiling(taskCaps.sanitizeHistory(base) as ModelMessage[], subStepIndex);
+      return fitToGateCeiling(taskCaps.sanitizeHistory(base) as ModelMessage[], st.subStepIndex);
     };
     const runFollowUp = async (
       messages: ModelMessage[],
@@ -2021,7 +2030,6 @@ export class StreamRunner {
     // text-deltas across the 10-step ceiling). Give the sub exactly ONE
     // tool-free turn to synthesize what it already gathered. Tools are removed
     // so finishReason cannot be "tool-calls" again — the model MUST emit text.
-    let synthesizedText = "";
     // Only the final SDK step can supply a terminal report. Earlier narration
     // ("I will apply the edits") is progress, even if the provider then stops
     // with an empty text step.
@@ -2034,24 +2042,24 @@ export class StreamRunner {
     //   reasoning; re-ask for the report with reasoning minimized.
     // A provider stall after real tool work asks for a report of the completed
     // work; the result stays labelled incomplete (it is not the finished task).
-    const lengthCut = finalFinishReason === "length";
-    const reasoningOverflow = lengthCut && !terminalStepText.trim() && !terminalStepHadTools;
-    const continuationRequired = lengthCut && !reasoningOverflow && terminalStepText.trim().length > 0;
-    const stallReport = stallTriggered;
+    const lengthCut = st.finalFinishReason === "length";
+    const reasoningOverflow = lengthCut && !st.terminalStepText.trim() && !st.terminalStepHadTools;
+    const continuationRequired = lengthCut && !reasoningOverflow && st.terminalStepText.trim().length > 0;
+    const stallReport = st.stallTriggered;
     const synthesisRequired =
       stallReport ||
       reasoningOverflow ||
-      (!lengthCut && (!terminalStepText.trim() || terminalStepHadTools || finalFinishReason === "tool-calls"));
+      (!lengthCut && (!st.terminalStepText.trim() || st.terminalStepHadTools || st.finalFinishReason === "tool-calls"));
     logger.file("info", "orchestrator", "Worker terminal reply boundary", {
       agent: prepared.agentKey,
       model: childRuntime.modelId,
       callId: subCallId,
       artifactJobPath: prepared.request.artifactJobPath,
-      finishReason: finalFinishReason ?? "unknown",
-      terminalStepTextChars: terminalStepText.length,
-      terminalStepHadTools,
-      totalTextChars: assistantText.length,
-      toolCallCount,
+      finishReason: st.finalFinishReason ?? "unknown",
+      terminalStepTextChars: st.terminalStepText.length,
+      terminalStepHadTools: st.terminalStepHadTools,
+      totalTextChars: st.assistantText.length,
+      toolCallCount: st.toolCallCount,
       synthesisRequired,
       followUp: stallReport
         ? "stall-report"
@@ -2062,7 +2070,7 @@ export class StreamRunner {
             : synthesisRequired
               ? "synthesis"
               : "none",
-      stalled: stallTriggered,
+      stalled: st.stallTriggered,
       configuredOutputTokens,
       effectiveMaxOutputTokens: childOutputBudget.maxOutputTokens ?? null,
       reservedOutputTokens,
@@ -2073,7 +2081,7 @@ export class StreamRunner {
       let messages: ModelMessage[] | undefined;
       try {
         messages = await followUpBase();
-        for (let turn = 1; turn <= MAX_LENGTH_CONTINUATIONS && finalFinishReason === "length"; turn++) {
+        for (let turn = 1; turn <= MAX_LENGTH_CONTINUATIONS && st.finalFinishReason === "length"; turn++) {
           messages = [...messages, { role: "user", content: LENGTH_CONTINUATION_PROMPT }];
           const next = await runFollowUp(messages, childProviderOptions, "length-continuation");
           logger.file("info", "orchestrator", "Worker length continuation", {
@@ -2082,14 +2090,14 @@ export class StreamRunner {
             textChars: next.text.length,
             finishReason: next.finishReason ?? "unknown",
           });
-          finalFinishReason = next.finishReason;
+          st.finalFinishReason = next.finishReason;
           if (!next.text) break;
-          terminalStepText += next.text;
+          st.terminalStepText += next.text;
           messages = [...messages, { role: "assistant", content: next.text }];
         }
       } catch (err) {
         // Keep the truncated answer; it is still reported as output-limited.
-        finalFinishReason = "length";
+        st.finalFinishReason = "length";
         logger.file("error", "orchestrator", "[stream-runner] length continuation failed", {
           model: childRuntime.modelId,
           artifactJobPath: prepared.request.artifactJobPath,
@@ -2122,13 +2130,13 @@ export class StreamRunner {
         for (let schemaAttempt = 0; schemaAttempt < 2; schemaAttempt++) {
           try {
             const synth = await runFollowUp(synthesisMessages, synthesisProviderOptions, "synthesis");
-            synthesizedText += synth.text;
-            finalFinishReason = synth.finishReason;
+            st.synthesizedText += synth.text;
+            st.finalFinishReason = synth.finishReason;
             break;
           } catch (err) {
             if (
               schemaAttempt !== 0 ||
-              synthesizedText ||
+              st.synthesizedText ||
               !InvalidPromptError.isInstance(err) ||
               !err.message.includes("ModelMessage[] schema")
             )
@@ -2155,7 +2163,7 @@ export class StreamRunner {
             checkChildContext(synthesisMessages);
           }
         }
-        debugLog("Sub-agent forced synthesis", { textLen: synthesizedText.length });
+        debugLog("Sub-agent forced synthesis", { textLen: st.synthesizedText.length });
       } catch (err) {
         logger.file("error", "orchestrator", "[stream-runner] final synthesis failed", {
           model: childRuntime.modelId,
@@ -2170,20 +2178,26 @@ export class StreamRunner {
       }
     }
 
-    const recovered = synthesisRequired ? synthesizedText.trim() : terminalStepText.trim();
+    const recovered = synthesisRequired ? st.synthesizedText.trim() : st.terminalStepText.trim();
     const incomplete = stallReport
-      ? `worker_incomplete: provider stalled after ${toolCallCount} tool calls; the worker's own report of completed work follows (unverified, task not finished)`
-      : finalFinishReason === "length"
-        ? `worker_incomplete: final answer reached the output limit; configuredOutputTokens=${configuredOutputTokens}, effectiveMaxOutputTokens=${childOutputBudget.maxOutputTokens ?? "provider-default"}, terminalTextChars=${recovered.length}, observedToolCalls=${toolCallCount}`
+      ? `worker_incomplete: provider stalled after ${st.toolCallCount} tool calls; the worker's own report of completed work follows (unverified, task not finished)`
+      : st.finalFinishReason === "length"
+        ? `worker_incomplete: final answer reached the output limit; configuredOutputTokens=${configuredOutputTokens}, effectiveMaxOutputTokens=${childOutputBudget.maxOutputTokens ?? "provider-default"}, terminalTextChars=${recovered.length}, observedToolCalls=${st.toolCallCount}`
         : !recovered
           ? "worker_incomplete: no final answer was produced"
           : /^\/compact(?:\s|$)/.test(recovered)
             ? "worker_incomplete: worker requested context continuation; no continuation was executed"
             : undefined;
     const output = incomplete
-      ? `${incomplete}\n${recovered || assistantText.trim() || `Last action: ${lastActivity}`}`
+      ? `${incomplete}\n${recovered || st.assistantText.trim() || `Last action: ${st.lastActivity}`}`
       : recovered;
-    return { output, lastActivity, cancelled: false, assistantText: recovered, ...(incomplete ? { incomplete } : {}) };
+    return {
+      output,
+      lastActivity: st.lastActivity,
+      cancelled: false,
+      assistantText: recovered,
+      ...(incomplete ? { incomplete } : {}),
+    };
   }
 
   /**
