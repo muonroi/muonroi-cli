@@ -70,6 +70,13 @@ export interface DebateRoundPlan {
   effectivePlannedRounds: number;
 }
 
+/** The env the round loop and the finalize step read: panel env + round plan + loop collections. */
+export interface DebateLoopEnv extends DebatePanelEnv, DebateRoundPlan {
+  consecutivePairFailures: Map<string, number>;
+  droppedPairKeys: Set<string>;
+  debateStartedAt: number;
+}
+
 export interface DebateRunState {
   runningSummary: string;
   researchFindings: string | undefined;
