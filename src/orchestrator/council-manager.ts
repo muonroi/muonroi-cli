@@ -2,7 +2,7 @@
 //
 // Owns council state (resolvers + buffers + stats + synthesis/continuation
 // flags) and helper logic (_councilGenerate, _councilResearch, prompt builders,
-// outcome parser/executor, candidate resolution). The public council generators
+// outcome parser, candidate resolution). The public council generators
 // (runCouncilV2, runProductLoopV1) remain on Agent because
 // they invoke Agent-private methods (processMessage, appendCompletedTurn,
 // runTask) heavily — those methods delegate INTO this manager for sub-pieces.
@@ -27,10 +27,9 @@ import {
 import { generateTextStreamed } from "../providers/streamed-generate.js";
 import { ALL_PROVIDER_IDS, type ProviderId } from "../providers/types.js";
 import { getRoutedModelByTier } from "../router/peak-hour.js";
-import { appendSystemMessage } from "../storage/index.js";
 import type { BashTool } from "../tools/bash";
 import { createBuiltinTools } from "../tools/registry.js";
-import type { AgentMode, StreamChunk } from "../types/index";
+import type { AgentMode } from "../types/index";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { logger } from "../utils/logger.js";
 import { isProviderDisabled, type ModelRole } from "../utils/settings";
@@ -501,95 +500,6 @@ export class CouncilManager {
     }
   }
 
-  buildDiscussPrompt(
-    phase: "open" | "respond" | "followup" | "convergence-check",
-    ctx: {
-      speakerRole: string;
-      partnerRole: string;
-      topic: string;
-      speakerPosition?: string;
-      partnerPosition?: string;
-      exchangeHistory?: string;
-      round?: number;
-      conversationContext?: string;
-      runningSummary?: string;
-    },
-  ): { system: string; prompt: string } {
-    switch (phase) {
-      case "open":
-        return {
-          system:
-            `You are a ${ctx.speakerRole} specialist. You are entering a discussion with a ${ctx.partnerRole} specialist about a technical topic.\n\n` +
-            (ctx.conversationContext
-              ? `## Conversation Context (before this discussion)\n${ctx.conversationContext}\n\n---\n\n`
-              : "") +
-            `Share your analysis naturally — explain your reasoning, the trade-offs you see, and what concerns you.\n` +
-            `End by asking the ${ctx.partnerRole} for their perspective on your analysis. What do they see differently?`,
-          prompt: `Topic for discussion:\n${ctx.topic}`,
-        };
-
-      case "respond":
-        return {
-          system:
-            `You are a ${ctx.speakerRole} specialist in a discussion with a ${ctx.partnerRole} specialist.\n\n` +
-            `A colleague shared their analysis below. Give your honest take:\n` +
-            `- Where you agree, say so briefly and build on it\n` +
-            `- Where you disagree, explain why with your own reasoning — not to attack, but to offer a different lens\n` +
-            `- Share what you think they might be missing from your ${ctx.speakerRole} perspective\n\n` +
-            `End with a question back to them: based on your analysis, what's their view? Do they agree, or do they see it differently?`,
-          prompt:
-            `Their analysis (${ctx.partnerRole}):\n${ctx.partnerPosition}\n\n` +
-            `Your own analysis for context:\n${ctx.speakerPosition}`,
-        };
-
-      case "followup":
-        return {
-          system:
-            `You are a ${ctx.speakerRole} specialist continuing a discussion (round ${ctx.round}) with a ${ctx.partnerRole} specialist.\n\n` +
-            (ctx.runningSummary
-              ? `## Discussion State So Far\n${ctx.runningSummary}\n\n` +
-                `Focus on UNRESOLVED points only. Do not repeat agreed positions.\n\n`
-              : "") +
-            `Read their latest response and the exchange so far. Then:\n` +
-            `- If they raised valid points, acknowledge them and update your thinking\n` +
-            `- If you still disagree on something, explain why — bring new evidence or a different angle, not the same argument again\n` +
-            `- If you've changed your mind on something, say so explicitly\n\n` +
-            `Be concise. End with: do you agree with where we've landed? Or is there something we're still seeing differently?`,
-          prompt:
-            `Discussion so far:\n${ctx.exchangeHistory}\n\n` +
-            `Their latest response (${ctx.partnerRole}):\n${ctx.partnerPosition}`,
-        };
-
-      case "convergence-check":
-        return {
-          system:
-            `Analyze this discussion between a ${ctx.speakerRole} and a ${ctx.partnerRole}. ` +
-            `Respond with ONLY a JSON object, no other text:\n` +
-            `{"converged": true/false, "reason": "one sentence explaining why"}`,
-          prompt: `Discussion:\n${ctx.exchangeHistory}`,
-        };
-    }
-  }
-
-  async generateRoundSummary(
-    exchangeLogs: Map<string, string[]>,
-    topic: string,
-    round: number,
-    modelId: string,
-  ): Promise<string> {
-    const allExchanges = [...exchangeLogs.values()].flat().slice(-6).join("\n\n");
-    return this.generate(
-      modelId,
-      "Summarize this discussion in 3-5 bullet points. Focus on:\n" +
-        "1. Points where participants AGREE\n" +
-        "2. Points still in DISPUTE (with each side's core argument)\n" +
-        "3. New EVIDENCE or perspectives raised this round\n" +
-        "Be concise — one line per bullet. No preamble.",
-      `Round ${round} discussion on: ${topic}\n\n${allExchanges}`,
-      512,
-    );
-  }
-
   /**
    * Build conversation context for council discussion from current session messages.
    * Extracts: compaction summary, recent conversation (user + analytical assistant),
@@ -681,85 +591,6 @@ export class CouncilManager {
       };
     } catch {
       return null;
-    }
-  }
-
-  async *executeOutcome(outcome: CouncilOutcome, topic: string): AsyncGenerator<StreamChunk, void, unknown> {
-    const sessionId = this.deps.getSessionId();
-    switch (outcome.type) {
-      case "decision":
-        if (sessionId) {
-          try {
-            appendSystemMessage(
-              sessionId,
-              `[Council Decision]\nTopic: ${topic}\n${outcome.summary}\nAgreed: ${outcome.agreed.join("; ")}\nRecommendation: ${outcome.recommendation}`,
-            );
-          } catch {
-            /* non-critical */
-          }
-        }
-        yield { type: "content", content: `\n> Decision recorded.\n` };
-        break;
-
-      case "action_items":
-        if (outcome.actionItems?.length) {
-          const itemsText = outcome.actionItems.map((item, i) => `${i + 1}. ${item}`).join("\n");
-          yield { type: "content", content: `\n### Action Items\n${itemsText}\n` };
-          if (sessionId) {
-            try {
-              appendSystemMessage(sessionId, `[Council Action Items]\nTopic: ${topic}\n${itemsText}`);
-            } catch {
-              /* non-critical */
-            }
-          }
-        }
-        break;
-
-      case "plan_update":
-        if (outcome.planUpdate) {
-          try {
-            const { ensureFlowDir } = await import("../flow/scaffold.js");
-            const { getActiveRunId, updateRunFile } = await import("../flow/run-manager.js");
-            const { readArtifact } = await import("../flow/artifact-io.js");
-            const nodePath = await import("node:path");
-            const flowDir = await ensureFlowDir(this.deps.getBash().getCwd());
-            const runId = await getActiveRunId(flowDir);
-            if (runId) {
-              const currentPlan = await readArtifact(nodePath.join(flowDir, "runs", runId), "roadmap.md");
-              if (currentPlan) {
-                currentPlan.sections.set("Council Update", outcome.planUpdate);
-                await updateRunFile(flowDir, runId, "roadmap.md", currentPlan);
-                yield { type: "content", content: `\n> Plan updated with council recommendations.\n` };
-              }
-            }
-          } catch {
-            /* flow dir may not exist — non-critical */
-          }
-          if (sessionId) {
-            try {
-              appendSystemMessage(sessionId, `[Council Plan Update]\nTopic: ${topic}\n${outcome.planUpdate}`);
-            } catch {
-              /* non-critical */
-            }
-          }
-        }
-        break;
-
-      case "resolve_question":
-        if (outcome.resolvedQuestion) {
-          yield { type: "content", content: `\n> Question resolved: ${outcome.resolvedQuestion.question}\n` };
-          if (sessionId) {
-            try {
-              appendSystemMessage(
-                sessionId,
-                `[Council Resolution]\nQ: ${outcome.resolvedQuestion.question}\nA: ${outcome.resolvedQuestion.answer}`,
-              );
-            } catch {
-              /* non-critical */
-            }
-          }
-        }
-        break;
     }
   }
 

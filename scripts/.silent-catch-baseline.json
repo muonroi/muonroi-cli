@@ -1,7 +1,6 @@
 {
   "src/chat/channel-manager.ts": 3,
   "src/chat/verdict-resolver.ts": 3,
-  "src/cli/config/index.ts": 1,
   "src/cli/keys.ts": 1,
   "src/cli/reporter-cmd.ts": 1,
   "src/cli/share-cmd.ts": 5,
@@ -61,7 +60,7 @@
   "src/ops/doctor.ts": 4,
   "src/orchestrator/batch-turn-runner.ts": 2,
   "src/orchestrator/convergence-mirror.ts": 2,
-  "src/orchestrator/council-manager.ts": 7,
+  "src/orchestrator/council-manager.ts": 2,
   "src/orchestrator/error-utils.ts": 1,
   "src/orchestrator/flow-resume.ts": 1,
   "src/orchestrator/message-processor.ts": 12,
