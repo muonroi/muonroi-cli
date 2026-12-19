@@ -103,7 +103,6 @@ import type {
 } from "./agent-options";
 import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
 import type { AskUserAskInfo } from "./ask-user.js";
-import { ASK_USER_DISMISSED } from "./ask-user.js";
 import {
   AUTO_COMMIT_ATTRIBUTION,
   type AutoCommitResult,
@@ -143,7 +142,14 @@ import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
 import { IdealCoordinator } from "./ideal-coordinator.js";
-import { beginInteractivePause, endInteractivePause, isInteractivePaused } from "./interactive-pause.js";
+import {
+  askSafetyOverride,
+  askToolApproval,
+  askToolLoopContinue,
+  askUser,
+  type InteractiveHandlerHost,
+} from "./interactive-handlers.js";
+import { isInteractivePaused } from "./interactive-pause.js";
 import { MessageProcessor, type MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
 import {
@@ -3898,75 +3904,11 @@ export class Agent {
       discardAbortedTurn: (user) => self.discardAbortedTurn(user),
       recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
       noteDeliberateCompaction: () => self.noteCacheCompaction(),
-      askToolApproval: async (info, signal) => {
-        const h = self._toolApprovalHandler;
-        if (!h || signal?.aborted) {
-          logger.warn("orchestrator", "askToolApproval: no approval decision possible — not running the tool", {
-            toolName: info.toolName,
-            toolCallId: info.toolCallId,
-            reason: h ? "turn aborted" : "no approval handler registered",
-          });
-          return "no-approver";
-        }
-        // Hold both watchdogs open while the human decides (see interactive-pause.ts).
-        beginInteractivePause();
-        try {
-          return await h(info, signal);
-        } catch (err) {
-          logger.error("orchestrator", "askToolApproval handler crashed — not running the tool", {
-            toolName: info.toolName,
-            toolCallId: info.toolCallId,
-            error: err,
-          });
-          return "no-approver";
-        } finally {
-          endInteractivePause();
-        }
-      },
-      askToolLoopContinue: async (info) => {
-        const h = self._toolLoopCapHandler;
-        if (!h) return "stop";
-        try {
-          return await h(info);
-        } catch (err) {
-          logger.error("orchestrator", "askToolLoopContinue crashed", { error: err });
-          return "stop";
-        }
-      },
-      askSafetyOverride: async (info) => {
-        const h = self._safetyOverrideHandler;
-        if (!h) {
-          logger.warn(
-            "orchestrator",
-            `askSafetyOverride called but no handler registered — blocking ${info.kind}: ${info.reason}`,
-          );
-          return { action: "block" };
-        }
-        try {
-          return await h(info);
-        } catch (err) {
-          logger.error("orchestrator", "askSafetyOverride crashed", { error: err });
-          return { action: "block" };
-        }
-      },
+      askToolApproval: (info, signal) => askToolApproval(self.interactiveHandlerHost(), info, signal),
+      askToolLoopContinue: (info) => askToolLoopContinue(self.interactiveHandlerHost(), info),
+      askSafetyOverride: (info) => askSafetyOverride(self.interactiveHandlerHost(), info),
       resolveAskUserJobTitle: (id) => self.delegations.ownedJobTitle(id),
-      askUser: async (info) => {
-        const h = self._askUserHandler;
-        if (!h) {
-          logger.warn("orchestrator", "askUser called but no handler registered — returning dismissed sentinel");
-          return ASK_USER_DISMISSED;
-        }
-        // Hold both watchdogs open while the human answers (see interactive-pause.ts).
-        beginInteractivePause();
-        try {
-          return await h(info);
-        } catch (err) {
-          logger.error("orchestrator", "askUser crashed", { error: err });
-          return ASK_USER_DISMISSED;
-        } finally {
-          endInteractivePause();
-        }
-      },
+      askUser: (info) => askUser(self.interactiveHandlerHost(), info),
       enterIdeal: (idea: string) => {
         // Feature B2 — record a pending product-loop request. processMessage
         // dispatches runProductLoopV1 after the current turn's tool phase ends.
@@ -3975,6 +3917,25 @@ export class Agent {
       runCouncilV2: (msg, opts) => self.runCouncilV2(msg, opts),
       processMessage: (msg, obs, imgs) => self.processMessage(msg, obs, imgs),
       processMessageBatchTurn: (args) => self.processMessageBatchTurn(args),
+    };
+  }
+
+  /** Late-bound view of the UI-registered human handlers for interactive-handlers.ts. */
+  private interactiveHandlerHost(): InteractiveHandlerHost {
+    const self = this;
+    return {
+      get _toolApprovalHandler() {
+        return self._toolApprovalHandler;
+      },
+      get _toolLoopCapHandler() {
+        return self._toolLoopCapHandler;
+      },
+      get _safetyOverrideHandler() {
+        return self._safetyOverrideHandler;
+      },
+      get _askUserHandler() {
+        return self._askUserHandler;
+      },
     };
   }
 
