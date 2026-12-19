@@ -1,9 +1,9 @@
 // Stream-part handlers of one executeToolEngine stream attempt (phase-2 split,
 // docs/superpowers/plans/2026-12-19-tool-engine-phase2.md): one async generator
 // per fullStream part kind. Each yields the chunks the inline `case` yielded and
-// returns a PartOutcome; the for-await loop in tool-engine.ts acts on it, so
-// `continue streamAttempt` / `return` stay lexically inside that loop and the
-// stream iterator is still closed by the loop itself. Case bodies moved verbatim:
+// returns a PartOutcome; the for-await loop in tool-engine-attempt.ts acts on it
+// (restart / end leave that loop with a `return`, so the loop itself still closes
+// the stream iterator). Case bodies moved verbatim:
 // `break` -> `return { kind: "next" }`, `return` -> `return { kind: "end" }`,
 // `continue streamAttempt` -> `return { kind: "restart" }`.
 // Must not import tool-engine.ts or message-processor.ts.
@@ -766,8 +766,8 @@ export async function* handleToolApprovalRequest(
 
 /**
  * Handles one fullStream part. Lifecycle parts notify the observer here; every other
- * kind goes to its handler. The caller turns `restart` into `continue streamAttempt`
- * and `end` into `return`, inside its for-await loop.
+ * kind goes to its handler. The caller (runStreamAttempt) returns from inside its
+ * for-await loop on `restart` and `end`.
  */
 export async function* handleStreamPart(
   part: TextStreamPart<ToolSet>,

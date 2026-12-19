@@ -3,8 +3,8 @@
 // stream parts (transient retry, completed-step continuation, stall re-prompt,
 // stall rescue). Case bodies moved verbatim: `break` -> `return { kind: "next" }`,
 // `return` -> `return { kind: "end" }`, `continue streamAttempt` ->
-// `return { kind: "restart" }`; the for-await loop in tool-engine.ts still owns the
-// `continue streamAttempt`. The thrown-error path of an attempt (handleAttemptError)
+// `return { kind: "restart" }`; the for-await loop in tool-engine-attempt.ts acts on
+// the outcome from inside the loop. The thrown-error path of an attempt (handleAttemptError)
 // lives here too: its `continue` -> restart, `return` -> end.
 // Must not import tool-engine.ts or message-processor.ts.
 

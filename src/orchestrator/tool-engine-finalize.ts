@@ -1,9 +1,9 @@
 // Post-drain phases of one executeToolEngine stream attempt (phase-2 split,
 // docs/superpowers/plans/2026-12-19-tool-engine-phase2.md): what runs after the
 // fullStream drained, up to persisting the turn. Each phase returns a DrainOutcome;
-// tool-engine.ts turns `restart` into the attempt loop's `continue` and `end` into
-// `return`. Bodies moved verbatim: `continue` -> `return { kind: "restart" }`,
-// `return` -> `return { kind: "end" }`.
+// runStreamAttempt (tool-engine-attempt.ts) maps `restart` to its own `restart`
+// (the old attempt-loop `continue`) and `end` to `done`. Bodies moved verbatim:
+// `continue` -> `return { kind: "restart" }`, `return` -> `return { kind: "end" }`.
 // Must not import tool-engine.ts or message-processor.ts.
 
 import type { ModelMessage } from "ai";
