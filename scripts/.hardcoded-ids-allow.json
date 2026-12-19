@@ -23,7 +23,7 @@
   "src/orchestrator/provider-auth.ts": {
     "anthropic": 1
   },
-  "src/orchestrator/tool-engine.ts": {
+  "src/orchestrator/tool-engine-request.ts": {
     "anthropic": 1
   },
   "src/product-loop/index.ts": {
