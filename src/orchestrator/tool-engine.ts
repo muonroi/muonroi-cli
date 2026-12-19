@@ -301,6 +301,7 @@ import { buildToolApprovalInfo, type ToolApprovalVerdict, toolApprovalDeniedResu
 import { runConveneCouncil, runWorkflowReviewCouncil, spliceConveneToolResult } from "./tool-engine-council.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
 import { coalesceReadOnlyMessages, rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
+import type { TurnState } from "./tool-engine-state.js";
 import {
   hasPendingPlanReview,
   hookFailed,
@@ -425,17 +426,14 @@ export function buildTurnToolPipeline(
 import { stripDsmlMarkup } from "./message-processor.js";
 
 export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<StreamChunk, void, unknown> {
-  let {
+  const {
     deps,
     // A1: threaded from message-processor.ts's `run()` — true only when THIS
     // call created/owns `deps`'s AbortController. A nested call (e.g. sprint-
     // runner Step 4b's completeness re-check) reuses the owner's controller
     // and must never null it out here — see the batchApi branch below.
     ownsController,
-    stepRouterPhase,
     phase2Runtime,
-    runtime,
-    modelInfo,
     _debugSteps,
     _ceilingHit,
     userMessage,
@@ -451,10 +449,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
     provider,
     system,
     routerStore,
-    attemptedOverflowRecovery,
-    patternLoopForceHalt,
     userWriteAheadSeq,
-    streamRetryCount,
     MAX_STREAM_RETRIES,
     subagents,
     systemParts,
@@ -462,13 +457,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
     playwrightGuidance,
     _hasResponseTools,
     _pilResponseTools,
-    patternLoopInjectCount,
-    agentLoopDecisionCount,
     MAX_AGENT_LOOP_DECISIONS,
     _naturalCeiling,
     _ceilingTaskType,
     _ceilingSize,
-    textToolReSteerCount,
     MAX_TEXT_TOOL_RESTEER,
     turnStartMs,
     _debugOn,
@@ -504,83 +496,92 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
   );
   taskContext.contextProtection = deps.getContextProtection;
   await taskContext.refreshProtection();
-  let toolLimitAutoRecoverCount = 0;
+  const turn: TurnState = {
+    stepRouterPhase: args.stepRouterPhase,
+    runtime: args.runtime,
+    modelInfo: args.modelInfo,
+    attemptedOverflowRecovery: args.attemptedOverflowRecovery,
+    patternLoopForceHalt: args.patternLoopForceHalt,
+    streamRetryCount: args.streamRetryCount,
+    patternLoopInjectCount: args.patternLoopInjectCount,
+    agentLoopDecisionCount: args.agentLoopDecisionCount,
+    textToolReSteerCount: args.textToolReSteerCount,
+    toolLimitAutoRecoverCount: 0,
+    // Convene-council loop guard. The agent may convene the council at most once
+    // per turn — a second convene_council call in the SAME turn does NOT re-run a
+    // full (5-10min) council; instead its tool-result is a non-binding suggestion
+    // to USE the synthesis already above (respond, or ask_user). Turn-scoped (not
+    // per-stream-attempt) so a `continue` restart cannot reset it. Live-caught:
+    // the model looped convene→synthesis→convene, burning a second council.
+    conveneRunsThisTurn: 0,
+    // Unlike the interactive soft cap, an explicit headless limit survives
+    // new stream attempts and includes tool-free answer synthesis.
+    remainingMainSteps: deps.explicitStepLimit ?? Infinity,
+    stallTriggered: false,
+    // Time-to-first-byte stall RE-PROMPT: some providers (observed:
+    // xai/grok-build-0.1) accept the request then never send the first byte —
+    // a single wedged socket, not a down backend, so a fresh request usually
+    // goes through. When the watchdog fires with ZERO chunks received this
+    // attempt, we re-issue the SAME request up to `maxStallRetries` times
+    // (loop-persistent counter). Gated on zero-chunks so it can NEVER restart a
+    // turn that already ran tools or emitted text — those go to the partial-
+    // answer rescue path instead. maxStallRetries = 0 restores legacy behaviour.
+    stallRetryCount: 0,
+    // Mid-loop dead-socket CONTINUATION counter (loop-persistent). Distinct from
+    // the TTFB re-prompt above: when the watchdog fires AFTER earlier tool steps
+    // ran (chunksThisAttempt > 0) but the in-flight step produced zero bytes
+    // (chunksThisStep === 0 — observed live: xai/grok-build-0.1 wedges the socket
+    // on an inter-step request mid-investigation, session 247a0cea2eac), we
+    // append the completed steps' messages to history and re-issue streamText to
+    // RESUME from the stalled step. Because completed tool-calls + tool-results
+    // are in history, no tool is re-run and no text is duplicated — safe even
+    // for write tools (the TTFB re-prompt is NOT, hence its zero-chunks gate).
+    // Bounded by the same maxStallRetries cap so a persistently-dead provider
+    // still falls through to the partial-answer rescue.
+    midLoopStallRetryCount: 0,
+    // Output-limit continuation counter (turn-scoped, so a `continue
+    // streamAttempt` cannot reset it). A stream attempt that ends with
+    // finishReason "length" re-runs with a "continue from where you stopped"
+    // message at most this many times; past the cap the reply gets a visible
+    // cut-off notice instead. See output-limit-continuation.ts.
+    outputLimitContinuations: 0,
+    // Session81: a failed text-only synthesis must not silently finish the task.
+    // One tool-enabled continuation may repair a typed markup failure; never
+    // execute the suppressed command or reset the remaining step budget.
+    emptyFinalRecoveries: 0,
+    emptyFinalSpentSteps: 0,
+    // F3c — per-turn LLM call cap: counts every streamText() invocation
+    // (tool round-trip, stall re-prompt, stream retry) and hard-aborts
+    // the turn when exceeded.  Prevents the session 526a83cf22df pattern
+    // where 3 user messages burnt 82% of 2.44M tokens in 36 LLM calls.
+    llmCallsThisTurn: 0,
+    // Reactive delegation signal: reference to the top-level cap's live state so
+    // this turn's cumulative tool-output load can be reported to the Agent at
+    // turn end (drives next-turn sub-session escalation). See reactive-delegation.ts.
+    // Typed as the full cap state (not just `{cumulative}`) because the B4
+    // compactor also has to invalidate the cap's dedup ledger for results it
+    // elides — a pointer at an elided payload is the dead-pointer loop.
+    _topLevelCapState: null,
+    // Live-queue steering: messages the user typed mid-turn are drained at a
+    // prepareStep boundary and accumulated here, then re-appended (deduped) to
+    // the messages returned for each subsequent step. Loop-persistent so they
+    // survive a stall-reprompt restart of streamText. NOT pushed into
+    // deps.messages in v1 — model-context only; the assistant response captures
+    // the steering effect and is persisted via appendCompletedTurn.
+    pendingSteers: [],
+  };
   const TOOL_LIMIT_AUTO_RECOVER_CAP = getToolLimitAutoRecoverCap();
-  // Convene-council loop guard. The agent may convene the council at most once
-  // per turn — a second convene_council call in the SAME turn does NOT re-run a
-  // full (5-10min) council; instead its tool-result is a non-binding suggestion
-  // to USE the synthesis already above (respond, or ask_user). Turn-scoped (not
-  // per-stream-attempt) so a `continue` restart cannot reset it. Live-caught:
-  // the model looped convene→synthesis→convene, burning a second council.
-  let conveneRunsThisTurn = 0;
   // A new provider attempt rebuilds tools; keep expensive review allowance
   // outside that loop just like the convene-council request counter.
   const planReviewBudget = deps.planReviewBudget ?? createPlanReviewBudget();
-  // Unlike the interactive soft cap, an explicit headless limit survives
-  // new stream attempts and includes tool-free answer synthesis.
-  let remainingMainSteps = deps.explicitStepLimit ?? Infinity;
   const explicitLimitNotice = `\n\n[Stopped at --max-tool-rounds ${deps.explicitStepLimit}. Completed tool results are retained.]\n`;
   const COUNCIL_MAX_CONVENES_PER_TURN = (() => {
     const raw = Number.parseInt(process.env.MUONROI_MAX_CONVENES_PER_TURN ?? "", 10);
     return Number.isFinite(raw) && raw >= 1 ? raw : 1;
   })();
-  let stallTriggered = false;
-  // Time-to-first-byte stall RE-PROMPT: some providers (observed:
-  // xai/grok-build-0.1) accept the request then never send the first byte —
-  // a single wedged socket, not a down backend, so a fresh request usually
-  // goes through. When the watchdog fires with ZERO chunks received this
-  // attempt, we re-issue the SAME request up to `maxStallRetries` times
-  // (loop-persistent counter). Gated on zero-chunks so it can NEVER restart a
-  // turn that already ran tools or emitted text — those go to the partial-
-  // answer rescue path instead. maxStallRetries = 0 restores legacy behaviour.
-  let stallRetryCount = 0;
   const maxStallRetries = getProviderStallRetries();
-  // Mid-loop dead-socket CONTINUATION counter (loop-persistent). Distinct from
-  // the TTFB re-prompt above: when the watchdog fires AFTER earlier tool steps
-  // ran (chunksThisAttempt > 0) but the in-flight step produced zero bytes
-  // (chunksThisStep === 0 — observed live: xai/grok-build-0.1 wedges the socket
-  // on an inter-step request mid-investigation, session 247a0cea2eac), we
-  // append the completed steps' messages to history and re-issue streamText to
-  // RESUME from the stalled step. Because completed tool-calls + tool-results
-  // are in history, no tool is re-run and no text is duplicated — safe even
-  // for write tools (the TTFB re-prompt is NOT, hence its zero-chunks gate).
-  // Bounded by the same maxStallRetries cap so a persistently-dead provider
-  // still falls through to the partial-answer rescue.
-  let midLoopStallRetryCount = 0;
-  // Output-limit continuation counter (turn-scoped, so a `continue
-  // streamAttempt` cannot reset it). A stream attempt that ends with
-  // finishReason "length" re-runs with a "continue from where you stopped"
-  // message at most this many times; past the cap the reply gets a visible
-  // cut-off notice instead. See output-limit-continuation.ts.
-  let outputLimitContinuations = 0;
-  // Session81: a failed text-only synthesis must not silently finish the task.
-  // One tool-enabled continuation may repair a typed markup failure; never
-  // execute the suppressed command or reset the remaining step budget.
-  let emptyFinalRecoveries = 0;
-  let emptyFinalSpentSteps = 0;
   const outputLimitContinuationCap = getOutputLimitContinuationCap();
 
-  // F3c — per-turn LLM call cap: counts every streamText() invocation
-  // (tool round-trip, stall re-prompt, stream retry) and hard-aborts
-  // the turn when exceeded.  Prevents the session 526a83cf22df pattern
-  // where 3 user messages burnt 82% of 2.44M tokens in 36 LLM calls.
-  let llmCallsThisTurn = 0;
-
-  // Reactive delegation signal: reference to the top-level cap's live state so
-  // this turn's cumulative tool-output load can be reported to the Agent at
-  // turn end (drives next-turn sub-session escalation). See reactive-delegation.ts.
-  // Typed as the full cap state (not just `{cumulative}`) because the B4
-  // compactor also has to invalidate the cap's dedup ledger for results it
-  // elides — a pointer at an elided payload is the dead-pointer loop.
-  let _topLevelCapState: SubAgentCapState | null = null;
-
-  // Live-queue steering: messages the user typed mid-turn are drained at a
-  // prepareStep boundary and accumulated here, then re-appended (deduped) to
-  // the messages returned for each subsequent step. Loop-persistent so they
-  // survive a stall-reprompt restart of streamText. NOT pushed into
-  // deps.messages in v1 — model-context only; the assistant response captures
-  // the steering effect and is persisted via appendCompletedTurn.
-  const pendingSteers: ModelMessage[] = [];
   const steerEnabled = getSteerInjectionEnabled();
 
   // Council entry belongs to the leader's tool call, never PIL labels.
@@ -607,8 +608,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         provider,
         subagents,
         system,
-        runtime,
-        modelInfo,
+        runtime: turn.runtime,
+        modelInfo: turn.modelInfo,
         signal,
       });
     } finally {
@@ -626,15 +627,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
   try {
     streamAttempt: while (true) {
-      if (remainingMainSteps === 0) {
+      if (turn.remainingMainSteps === 0) {
         yield { type: "content", content: explicitLimitNotice };
         yield { type: "done" };
         return;
       }
       // SAMR Phase 2: switch to fast model for tool-execution steps
-      if (stepRouterPhase === "phase2" && phase2Runtime) {
-        runtime = phase2Runtime;
-        modelInfo = runtime.modelInfo;
+      if (turn.stepRouterPhase === "phase2" && phase2Runtime) {
+        turn.runtime = phase2Runtime;
+        turn.modelInfo = turn.runtime.modelInfo;
       }
 
       deps.setCompactedThisTurn(false);
@@ -664,8 +665,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
       const planStallReprompt = (): number | null => {
         if (
           !shouldRepromptStall({
-            stallTriggered,
-            stallRetryCount,
+            stallTriggered: turn.stallTriggered,
+            stallRetryCount: turn.stallRetryCount,
             maxStallRetries,
             chunksThisAttempt,
             assistantTextEmpty: assistantText.trim() === "",
@@ -674,8 +675,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         ) {
           return null;
         }
-        stallRetryCount++;
-        const backoffMs = stallRepromptBackoffMs(stallRetryCount);
+        turn.stallRetryCount++;
+        const backoffMs = stallRepromptBackoffMs(turn.stallRetryCount);
         try {
           const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
             | { emitEvent: (e: unknown) => void }
@@ -683,7 +684,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           _ar?.emitEvent({
             t: "event",
             kind: "stream-retry",
-            attempt: stallRetryCount,
+            attempt: turn.stallRetryCount,
             maxAttempts: maxStallRetries + 1,
             errorName: "TimeoutError",
             errorMessage: "provider-stall (no first byte) — re-prompting",
@@ -693,7 +694,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             t: "event",
             kind: "toast",
             level: "warning",
-            text: `Model stalled — re-prompting (attempt ${stallRetryCount}/${maxStallRetries})…`,
+            text: `Model stalled — re-prompting (attempt ${turn.stallRetryCount}/${maxStallRetries})…`,
           });
         } catch (emitErr) {
           logger.error("orchestrator", "stall-reprompt telemetry failed", { error: emitErr });
@@ -702,7 +703,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           if (deps.session) {
             logInteraction(deps.session.id, "stream_retry", {
               data: {
-                attempt: stallRetryCount,
+                attempt: turn.stallRetryCount,
                 maxAttempts: maxStallRetries + 1,
                 errorName: "provider-stall",
                 errorMessage: "no first byte within stall timeout — re-prompted",
@@ -755,13 +756,20 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // A sub-session compacts against a 45K-token window regardless of the real
         // one — a budget, not a window guard. Inside `/ideal` the real window is
         // used (see effectiveCompactionWindowTokens); normal chat is unchanged.
-        const contextWindow = effectiveCompactionWindowTokens(modelInfo?.contextWindow || 0, isSubSession);
+        const contextWindow = effectiveCompactionWindowTokens(turn.modelInfo?.contextWindow || 0, isSubSession);
 
-        const settings = attemptedOverflowRecovery
+        const settings = turn.attemptedOverflowRecovery
           ? relaxCompactionSettings(deps.getCompactionSettings(contextWindow))
           : deps.getCompactionSettings(contextWindow);
         if (contextWindow) {
-          await deps.compactForContext(provider, system, contextWindow, signal, settings, attemptedOverflowRecovery);
+          await deps.compactForContext(
+            provider,
+            system,
+            contextWindow,
+            signal,
+            settings,
+            turn.attemptedOverflowRecovery,
+          );
           // Round 4 (G8 HIGH): `compactForContext`'s proposer call is bounded
           // and pings the turn watchdog now (compaction.ts), but a genuine
           // stall/timeout still falls back "gracefully" (no compaction this
@@ -776,7 +784,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         } else {
           // A custom model without a declared window is never compacted: say so once, or a long
           // session ends in the endpoint's context-overflow error with no hint why.
-          const noWindowNotice = takeNoAutoCompactionNotice(modelInfo);
+          const noWindowNotice = takeNoAutoCompactionNotice(turn.modelInfo);
           if (noWindowNotice) yield { type: "toast", toastLevel: "warn", content: noWindowNotice };
         }
 
@@ -868,7 +876,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // Detect prior-tool-context and keep the base tool set in that
         // case. The 1.5K token saving for true greetings (no prior tool
         // history) is preserved.
-        const turnCaps = getProviderCapabilities(requireRuntimeProvider(runtime));
+        const turnCaps = getProviderCapabilities(requireRuntimeProvider(turn.runtime));
         const _priorTurnHadTools = (deps.messages as ReadonlyArray<{ role?: string }>).some((m) => m?.role === "tool");
         // Direct-answer mode: purely informational Q&A (no code changes).
         // Strip write tools (bash, edit_file, write_file) AND skip MCP;
@@ -911,7 +919,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             ? { ...baseToolsRaw }
             : selectRawToolSet({
                 baseTools: baseToolsRaw,
-                supportsClientTools: turnCaps.supportsClientTools(runtime.modelInfo),
+                supportsClientTools: turnCaps.supportsClientTools(turn.runtime.modelInfo),
                 firstTurnToolsEnabled: _firstTurnToolsEnabled,
                 isChitchat,
                 isDirectAnswer,
@@ -925,7 +933,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           deps.mode === "agent" &&
           (!isChitchat || _priorTurnHadTools) &&
           !isDirectAnswer &&
-          turnCaps.supportsClientTools(runtime.modelInfo)
+          turnCaps.supportsClientTools(turn.runtime.modelInfo)
         ) {
           // Smart MCP filter: drop OPTIONAL MCP servers whose category the
           // current message gives no signal for. Browser/vision servers
@@ -1035,7 +1043,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
 
         // PIL response tools: inject structured output tool when taskType detected
-        if (_hasResponseTools && turnCaps.supportsClientTools(runtime.modelInfo)) {
+        if (_hasResponseTools && turnCaps.supportsClientTools(turn.runtime.modelInfo)) {
           rawToolSet = { ...rawToolSet, ..._pilResponseTools };
           captureToolSchemas(_pilResponseTools);
         }
@@ -1059,7 +1067,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         });
         // Expose the cap state so the reactive-delegation signal can read this
         // turn's cumulative tool load at turn end (see report at success exit).
-        _topLevelCapState = pipeline.capState;
+        turn._topLevelCapState = pipeline.capState;
         const tools: ToolSet = pipeline.tools;
 
         // Wrap non-read-only tools in a turn-scoped mutex to prevent race conditions during parallel execution.
@@ -1218,11 +1226,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // The task-type-driven anthropic.thinking budget override stays
         // here because it depends on PIL task context, not provider quirks.
         // biome-ignore lint/suspicious/noExplicitAny: matches RuntimeResult.providerOptions shape (any) used downstream
-        const baseProviderOpts: any = buildTurnProviderOptions(runtime, { sessionId: deps.session?.id }) ?? {};
+        const baseProviderOpts: any = buildTurnProviderOptions(turn.runtime, { sessionId: deps.session?.id }) ?? {};
         const providerOpts =
           deps.executionRole !== "orchestrator" &&
-          runtime.modelInfo?.reasoning &&
-          runtime.modelInfo?.provider === "anthropic"
+          turn.runtime.modelInfo?.reasoning &&
+          turn.runtime.modelInfo?.provider === "anthropic"
             ? {
                 ...baseProviderOpts,
                 anthropic: {
@@ -1242,7 +1250,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // Use catalog's thinkingType field instead of regex matching.
         // providerOpts is loosely typed (Record<string, unknown>) after the
         // g1 capability refactor — narrow with a local typed view.
-        const thinkingModelInfo = getModelInfo(runtime.modelId);
+        const thinkingModelInfo = getModelInfo(turn.runtime.modelId);
         const providerOptsAnyView = providerOpts as {
           anthropic?: { thinking?: { type?: string } };
         };
@@ -1274,14 +1282,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // they stay inside the cached prefix.
         // F3c — tool-turn: use reduced system prompt (skip
         // native-capabilities + skills already shown in first call).
-        const activeSystem = llmCallsThisTurn > 0 && toolTurnSystem ? toolTurnSystem : system;
-        const activeParts = llmCallsThisTurn > 0 && toolTurnSystem ? (args.toolTurnParts ?? systemParts) : systemParts;
+        const activeSystem = turn.llmCallsThisTurn > 0 && toolTurnSystem ? toolTurnSystem : system;
+        const activeParts =
+          turn.llmCallsThisTurn > 0 && toolTurnSystem ? (args.toolTurnParts ?? systemParts) : systemParts;
         const systemWithWorkbook =
-          deps.executionRole !== "orchestrator" && shouldInjectCheapModelWorkbook(runtime.modelInfo)
+          deps.executionRole !== "orchestrator" && shouldInjectCheapModelWorkbook(turn.runtime.modelInfo)
             ? injectCheapModelWorkbook(activeSystem, pilCtx.taskType)
             : activeSystem;
         const systemWithPlaybook =
-          deps.executionRole !== "orchestrator" && shouldInjectCheapModelPlaybook(runtime.modelInfo)
+          deps.executionRole !== "orchestrator" && shouldInjectCheapModelPlaybook(turn.runtime.modelInfo)
             ? injectCheapModelPlaybook(systemWithWorkbook)
             : systemWithWorkbook;
         // A2: front-load a one-line shell/env directive for fast-tier models.
@@ -1292,7 +1301,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // is always accurate to the actual shell the bash tool will spawn.
         // Gated to fast tier, so the claude branch below still sees `system`.
         const systemWithShell =
-          deps.executionRole !== "orchestrator" && shouldInjectCheapModelPlaybook(runtime.modelInfo)
+          deps.executionRole !== "orchestrator" && shouldInjectCheapModelPlaybook(turn.runtime.modelInfo)
             ? injectCheapModelShellDirective(
                 systemWithPlaybook,
                 cheapModelShellLine(resolveShell({}).kind, process.platform),
@@ -1322,11 +1331,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // tail into the trailing user message (variant b) — NOT a mid-conversation
         // system-role message, which OpenAI-compatible providers (DeepSeek/GLM)
         // do not reliably accept. Claude keeps its untouched two-block split.
-        const _isClaudeModel = runtime.modelId.startsWith("claude");
+        const _isClaudeModel = turn.runtime.modelId.startsWith("claude");
         const { front: _nonClaudeFront, dynamicTail: _nonClaudeDynamicTail } = _isClaudeModel
           ? { front: systemWithCaps, dynamicTail: "" }
           : splitFrontAndDynamicTail({
-              modelId: runtime.modelId,
+              modelId: turn.runtime.modelId,
               systemWithCaps,
               staticPrefix: activeParts.staticPrefix,
             });
@@ -1341,7 +1350,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         if (process.env.MUONROI_DEBUG_CACHE_PREFIX === "1") {
           try {
             console.error(
-              `[cache-prefix] model=${runtime.modelId} staticPrefixLen=${activeParts.staticPrefix.length} ` +
+              `[cache-prefix] model=${turn.runtime.modelId} staticPrefixLen=${activeParts.staticPrefix.length} ` +
                 `frontLen=${_nonClaudeFront.length} dynTailLen=${_nonClaudeDynamicTail.length} ` +
                 `fold=${_willFoldDynamicTail} msgCount=${(deps.messages as unknown[]).length}`,
             );
@@ -1367,7 +1376,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             : systemWithCaps;
 
         const measurePrompt = await createPromptMeasurer(systemForModel, tools);
-        const turnMaxOutputTokensParam = resolveMaxOutputTokensParam(runtime, resolveTurnMaxOutputTokens(pilCtx));
+        const turnMaxOutputTokensParam = resolveMaxOutputTokensParam(turn.runtime, resolveTurnMaxOutputTokens(pilCtx));
         const capturePromptBreakdown = (messages: readonly ModelMessage[], stepNumber?: number) => {
           const measured = {
             ...measurePrompt(messages),
@@ -1381,7 +1390,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             dynamicSuffixChars: activeParts.dynamicSuffix.length,
             playwrightGuidanceChars: playwrightGuidance.length,
           });
-          const contextWindow = runtime.modelInfo?.contextWindow ?? 0;
+          const contextWindow = turn.runtime.modelInfo?.contextWindow ?? 0;
           const blocked =
             contextWindow > 0 &&
             Number.isFinite(contextWindow) &&
@@ -1390,11 +1399,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             recordPreparedRequest(
               {
                 sessionId: deps.session?.id,
-                modelId: runtime.modelId,
+                modelId: turn.runtime.modelId,
                 callId: _topCallId,
                 stepNumber: stepNumber ?? 0,
                 requestPhase: stepNumber === undefined ? "preflight" : "step",
-                contextWindowTokens: runtime.modelInfo?.contextWindow ?? 0,
+                contextWindowTokens: turn.runtime.modelInfo?.contextWindow ?? 0,
                 reservedOutputTokens: turnMaxOutputTokensParam.maxOutputTokens,
                 contextStage: taskContext.enabled ? taskContext.snapshot().stage : undefined,
                 contextStageSource: taskContext.enabled ? taskContext.selectionSource : undefined,
@@ -1404,7 +1413,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             );
           assertRequestFitsContext(
             measured.estimatedInputTokens,
-            runtime.modelInfo?.contextWindow ?? 0,
+            turn.runtime.modelInfo?.contextWindow ?? 0,
             turnMaxOutputTokensParam.maxOutputTokens,
           );
         };
@@ -1472,7 +1481,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         const historyScope = JSON.stringify([
           deps.session?.id,
           deps.bash.getCwd(),
-          runtime.modelId,
+          turn.runtime.modelId,
           systemForModel,
           deps.permissionMode,
           deps.bash.getSandboxMode(),
@@ -1487,8 +1496,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         const _messagesForCall = historyReplay?.messages ?? _canonicalMessagesForCall;
         if (wireDebug.enabled) {
           wireDebug.logRequest({
-            providerId: runtime.modelInfo?.provider ?? "unknown",
-            modelId: runtime.modelId,
+            providerId: turn.runtime.modelInfo?.provider ?? "unknown",
+            modelId: turn.runtime.modelId,
             messages: _messagesForCall as readonly unknown[],
             systemChars: (systemForModel as unknown as { length?: number })?.length ?? 0,
             toolNames: tools ? Object.keys(tools as Record<string, unknown>) : undefined,
@@ -1509,7 +1518,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               taskContext.enabled ? taskContext.working.project(_messagesForCall) : _messagesForCall,
             ) as typeof deps.messages,
           ) as typeof deps.messages,
-          runtime.modelId,
+          turn.runtime.modelId,
         );
         capturePromptBreakdown(
           isChitchat && !taskContext.working.active()
@@ -1524,8 +1533,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // the turn instead stops when N consecutive steps only repeat calls this
         // loop already made with the same result (no-progress-guard.ts).
         const _stepLimits = resolveTurnStepLimits({
-          maxToolRounds: Math.max(1, deps.maxToolRounds - emptyFinalSpentSteps),
-          hardMaxToolRounds: Math.max(1, deps.hardMaxToolRounds - emptyFinalSpentSteps),
+          maxToolRounds: Math.max(1, deps.maxToolRounds - turn.emptyFinalSpentSteps),
+          hardMaxToolRounds: Math.max(1, deps.hardMaxToolRounds - turn.emptyFinalSpentSteps),
         });
         const _noProgress = _stepLimits.stopOnNoProgress ? createNoProgressGuard() : null;
         let _noProgressHit = false;
@@ -1551,10 +1560,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // going, instead of stopping and telling the user to /compact
             // (prompts.ts). Capped so a runaway turn still terminates;
             // pattern-loop halts are excluded (agent is stuck).
-            if (shouldAutoRecoverToolLimit(info, toolLimitAutoRecoverCount, TOOL_LIMIT_AUTO_RECOVER_CAP)) {
-              toolLimitAutoRecoverCount++;
+            if (shouldAutoRecoverToolLimit(info, turn.toolLimitAutoRecoverCount, TOOL_LIMIT_AUTO_RECOVER_CAP)) {
+              turn.toolLimitAutoRecoverCount++;
               try {
-                const _cw = runtime.modelInfo?.contextWindow ?? 0;
+                const _cw = turn.runtime.modelInfo?.contextWindow ?? 0;
                 if (_cw > 0) {
                   await deps.compactForContext(provider, system, _cw, signal, deps.getCompactionSettings(_cw), false);
                   // A compacted round resets context to O(N) input (cheap), so the
@@ -1575,15 +1584,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 t: "event",
                 kind: "toast",
                 level: "info",
-                text: `đạt giới hạn bước — đã tự nén ngữ cảnh và tiếp tục (lần ${toolLimitAutoRecoverCount}/${TOOL_LIMIT_AUTO_RECOVER_CAP})`,
+                text: `đạt giới hạn bước — đã tự nén ngữ cảnh và tiếp tục (lần ${turn.toolLimitAutoRecoverCount}/${TOOL_LIMIT_AUTO_RECOVER_CAP})`,
               });
               return "continue";
             }
 
             if (info.kind === "pattern") {
-              if (patternLoopInjectCount < 1) {
-                patternLoopInjectCount++;
-                patternLoopForceHalt = true;
+              if (turn.patternLoopInjectCount < 1) {
+                turn.patternLoopInjectCount++;
+                turn.patternLoopForceHalt = true;
                 // Host-built, not persisted: seq null keeps the later seqs on their own messages.
                 deps.conversation.append(
                   {
@@ -1598,7 +1607,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
             // Query the agent itself to make the decision instead of showing a raw user askcard
             // Active only in headless (batchApi) mode — TUI users expect the CLI to stop and wait.
-            if (deps.batchApi && agentLoopDecisionCount < MAX_AGENT_LOOP_DECISIONS) {
+            if (deps.batchApi && turn.agentLoopDecisionCount < MAX_AGENT_LOOP_DECISIONS) {
               try {
                 const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
                   | { emitEvent: (e: unknown) => void }
@@ -1637,7 +1646,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
                 // Stream + collect (NOT generateText): codex/oauth 400s non-stream requests.
                 const { text: decisionText } = await generateTextStreamed({
-                  model: runtime.model,
+                  model: turn.runtime.model,
                   system: systemPrompt,
                   messages: modelMessages,
                   abortSignal: signal,
@@ -1658,7 +1667,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   text: `Agent quyết định: ${decision === "continue" ? "TIẾP TỤC" : "DỪNG LẠI"} (${reason || "không có lý do"})`,
                 });
 
-                agentLoopDecisionCount++;
+                turn.agentLoopDecisionCount++;
                 if (decision === "continue") {
                   return "continue";
                 } else {
@@ -1712,7 +1721,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // _ceilingHit and _ceilingHitAtStep are kept for telemetry: a
         // crossing event is logged for forensics, but no action is taken.
         const dynamicStopWhen = (async (state: { steps: ReadonlyArray<unknown> }) => {
-          if (remainingMainSteps === 0) return true;
+          if (turn.remainingMainSteps === 0) return true;
           // A native plan-review allowance is a host resource limit, not a
           // model-overridable pattern hint. End tool execution and let the
           // existing tool-free finalization report the unresolved review.
@@ -1813,7 +1822,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         const _toolsAreEmpty = Object.keys(tools as Record<string, unknown>).length === 0;
         const _finalToolChoice: "auto" | "none" | undefined = _toolsAreEmpty
           ? "none"
-          : _hasResponseTools && turnCaps.supportsClientTools(runtime.modelInfo)
+          : _hasResponseTools && turnCaps.supportsClientTools(turn.runtime.modelInfo)
             ? "auto"
             : undefined;
         // BUG-C telemetry — record tool availability + toolChoice at the
@@ -1837,7 +1846,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // backoff), which is exactly the number the turn watchdog races.
               msSinceTurnStart: Date.now() - turnStartMs,
               hasResponseTools: _hasResponseTools,
-              supportsClientTools: turnCaps.supportsClientTools(runtime.modelInfo),
+              supportsClientTools: turnCaps.supportsClientTools(turn.runtime.modelInfo),
               priorTurnHadTools: (_topMessagesForCall as Array<{ role?: string }>).some((m) => m?.role === "tool"),
             },
           });
@@ -1866,7 +1875,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // catch below) if the provider sends no chunk for too long. Re-armed
         // on every chunk via stall.pet(), so it never kills an actively
         // streaming call. Disposed when the stream ends or errors.
-        stallTriggered = false;
+        turn.stallTriggered = false;
         // Second timer (progressTimeoutMs) is the no-forward-progress guard.
         // stall.pet() re-arms the any-activity timer on EVERY chunk — including
         // a reasoning model's reasoning-delta — so an endless chain-of-thought
@@ -1877,7 +1886,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // (text-delta / tool-call), aborting a runaway-reasoning loop while a
         // legitimately long reasoning burst that DOES emit output survives.
         const recordProviderStall = (kind: "idle" | "progress") => {
-          stallTriggered = true;
+          turn.stallTriggered = true;
           toolActivityExpired = ownedToolActivities.size > 0;
           if (toolActivityExpired) {
             stallErrorMessage =
@@ -1886,7 +1895,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           const data = {
             kind,
             callId: _topCallId,
-            model: runtime.modelId,
+            model: turn.runtime.modelId,
             phase: toolActivityExpired ? "tool-execution" : "provider-stream",
             chunksThisAttempt,
             chunksThisStep,
@@ -1919,7 +1928,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               recordProviderStall("progress");
               console.error(
                 `[tool-engine] stream aborted: no text/tool output for ${getProviderProgressTimeoutMs()}ms ` +
-                  `(runaway reasoning / no forward progress) model=${runtime.modelId}`,
+                  `(runaway reasoning / no forward progress) model=${turn.runtime.modelId}`,
               );
             },
           },
@@ -1969,7 +1978,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         };
         const providerSignal = combineAbortSignals(signal, stall.signal) ?? signal;
         // F3c — hard-cap LLM calls per turn before this streamText()
-        if (++llmCallsThisTurn > MAX_LLM_CALLS_PER_TURN) {
+        if (++turn.llmCallsThisTurn > MAX_LLM_CALLS_PER_TURN) {
           stall.dispose();
           yield {
             type: "error",
@@ -1982,7 +1991,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         breadcrumb("mainStream.provider.start", {
           sessionId: deps.session?.id,
           callId: _topCallId,
-          model: runtime.modelId,
+          model: turn.runtime.modelId,
         });
         // The per-turn budget is a VISIBLE-output number. On a reasoning model
         // the thinking block shares `max_tokens` and is emitted first, so the
@@ -1993,12 +2002,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // reasoning model to its catalog-declared ceiling and also owns the
         // OAuth/capability drop rule — same helper every council call uses.
         const result = streamText({
-          model: runtime.model,
+          model: turn.runtime.model,
           system: systemForModel,
           messages: _topMessagesForCall,
           tools,
           toolChoice: _finalToolChoice,
-          stopWhen: stepRouterPhase === "phase1" ? stepCountIs(1) : dynamicStopWhen,
+          stopWhen: turn.stepRouterPhase === "phase1" ? stepCountIs(1) : dynamicStopWhen,
           maxRetries: 0,
           abortSignal: providerSignal,
           // Repair malformed tool-call JSON args before they bubble up as
@@ -2052,7 +2061,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 enabled: steerEnabled,
               });
               if (_newSteers.length > 0) {
-                pendingSteers.push(..._newSteers);
+                turn.pendingSteers.push(..._newSteers);
                 deps.appendMidTurnMessages?.(_newSteers);
                 try {
                   const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
@@ -2070,14 +2079,14 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 }
               }
               const baseRes = (() => {
-                if (pendingSteers.length === 0) return r;
+                if (turn.pendingSteers.length === 0) return r;
                 const _base = r.messages ?? stepMessages;
                 const _existingContents = new Set(
                   _base
                     .filter((m) => m.role === "user")
                     .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))),
                 );
-                const steersToAdd = pendingSteers.filter((s) => {
+                const steersToAdd = turn.pendingSteers.filter((s) => {
                   const sContent = typeof s.content === "string" ? s.content : JSON.stringify(s.content);
                   return !_existingContents.has(sContent);
                 });
@@ -2130,7 +2139,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // provider rejects. Also covers the `r.messages === undefined` path.
               const prepared = applyAnthropicPromptCaching(
                 foldMidConversationSystemMessages(scoped),
-                runtime.modelId,
+                turn.runtime.modelId,
               ) as typeof stepMessages;
               return { ...baseRes, messages: prepared };
             };
@@ -2184,7 +2193,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // G1 + G2 — feed the model's context window so the compactor
             // can pick a token-aware threshold and shrink keepLastTurns
             // when the window is approaching its ceiling.
-            const contextWindowTokens = runtime.modelInfo?.contextWindow ?? 0;
+            const contextWindowTokens = turn.runtime.modelInfo?.contextWindow ?? 0;
             // Idea 4: fire-and-forget persist of elided tool outputs to EE (source=tool-artifact)
             // so retrieve_tool_result can rehydrate the full result from its ID.
             // Use process-level fallbacks (prepareStep closure does not directly expose outer cwd/session in this scope).
@@ -2239,7 +2248,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             // Small-context reasoning models (< 100K) use ratio 0.2 (fire at
             // 20% fill) because their per-step overhead (system + tools + CoT)
             // already consumes ~30-40% of the window, leaving little headroom.
-            const isReasoningModel = runtime.modelInfo?.reasoning === true;
+            const isReasoningModel = turn.runtime.modelInfo?.reasoning === true;
             const reasoningFillRatio = isReasoningModel
               ? contextWindowTokens > 0 && contextWindowTokens < 100_000
                 ? 0.2
@@ -2298,7 +2307,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // `compact` tool forces, and the one that preceded the measured
                 // nine-call dead-pointer loop.
                 onElide: (ids) => {
-                  if (_topLevelCapState) noteElidedForCap(_topLevelCapState, ids);
+                  if (turn._topLevelCapState) noteElidedForCap(turn._topLevelCapState, ids);
                   deps.crossTurnDedup?.noteElided(ids);
                 },
               });
@@ -2306,7 +2315,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 compacted !== stripped &&
                 !taskContext.working.active() &&
                 keepToolIds.length === 0 &&
-                pendingSteers.length === 0
+                turn.pendingSteers.length === 0
               ) {
                 requestHistory?.remember(deps.messages, compacted, historyScope);
               }
@@ -2594,11 +2603,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             }
             return withSteers({ messages: coalesced });
           },
-          ...resolveTemperatureParam(runtime, 0.7),
+          ...resolveTemperatureParam(turn.runtime, 0.7),
           ...turnMaxOutputTokensParam,
           ...(Object.keys(providerOpts).length > 0 ? { providerOptions: providerOpts } : {}),
           experimental_onStepStart: (event: unknown) => {
-            remainingMainSteps--;
+            turn.remainingMainSteps--;
             stepNumber = getStepNumber(event, stepNumber + 1);
           },
           onStepFinish: (event) => {
@@ -2632,7 +2641,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               deps.recordUsage(
                 stepUsage,
                 "message",
-                runtime.modelId,
+                turn.runtime.modelId,
                 Object.keys(providerOpts).length > 0 ? extractProviderOptionsShape(providerOpts) : null,
               );
             }
@@ -2679,7 +2688,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
         let _topTokenIndex = 0;
         let observedStepNumber = -1;
-        const _wireProviderIdTop = runtime.modelInfo?.provider ?? "unknown";
+        const _wireProviderIdTop = turn.runtime.modelInfo?.provider ?? "unknown";
         for await (const part of abortableStream(result.fullStream, providerSignal, `provider stream ${_topCallId}`, {
           type: "abort",
         })) {
@@ -2797,7 +2806,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               const tc = toToolCall(part);
               activeToolCalls.push(tc);
               // SAMR: track that Phase 1 produced tool calls → transition to Phase 2
-              if (stepRouterPhase === "phase1") phase1HadToolCalls = true;
+              if (turn.stepRouterPhase === "phase1") phase1HadToolCalls = true;
 
               // Response tool = the terminal final answer (identity execute;
               // the payload lives in the call args). Buffer it (longest-wins)
@@ -3440,15 +3449,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 if (
                   _partTransient &&
                   !assistantText.trim() &&
-                  streamRetryCount < MAX_STREAM_RETRIES &&
+                  turn.streamRetryCount < MAX_STREAM_RETRIES &&
                   !signal.aborted &&
-                  !stallTriggered
+                  !turn.stallTriggered
                 ) {
-                  streamRetryCount++;
+                  turn.streamRetryCount++;
                   // Exponential backoff: 500 → 8000 ms with ±25% jitter (mirrors the
                   // thrown-error path).
                   const baseMs = 500;
-                  const expMs = Math.min(baseMs * 4 ** (streamRetryCount - 1), 8_000);
+                  const expMs = Math.min(baseMs * 4 ** (turn.streamRetryCount - 1), 8_000);
                   const spread = expMs * 0.25;
                   let nextDelayMs = Math.round(expMs + (Math.random() * 2 - 1) * spread);
                   // A rate limit delivered as an error PART (the request was
@@ -3460,10 +3469,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   const _rateLimited = isRateLimitError(part.error) && !isRateLimitRetryExhausted(part.error);
                   if (_rateLimited) {
                     const _proposal = {
-                      proposedMs: rateLimitBackoffMs(streamRetryCount),
+                      proposedMs: rateLimitBackoffMs(turn.streamRetryCount),
                       hintMs: retryAfterMsFromError(part.error),
                     };
-                    const _provider = runtime.modelInfo?.provider;
+                    const _provider = turn.runtime.modelInfo?.provider;
                     nextDelayMs = _provider
                       ? await noteProviderRateLimited(_provider, _proposal)
                       : (_proposal.hintMs ?? _proposal.proposedMs);
@@ -3477,7 +3486,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     _ar?.emitEvent({
                       t: "event",
                       kind: "stream-retry",
-                      attempt: streamRetryCount,
+                      attempt: turn.streamRetryCount,
                       maxAttempts: MAX_STREAM_RETRIES + 1,
                       errorName: errName,
                       errorMessage: errMsg,
@@ -3491,7 +3500,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     if (deps.session) {
                       logInteraction(deps.session.id, "stream_retry", {
                         data: {
-                          attempt: streamRetryCount,
+                          attempt: turn.streamRetryCount,
                           maxAttempts: MAX_STREAM_RETRIES + 1,
                           errorName: errName,
                           errorMessage: errMsg.slice(0, 200),
@@ -3528,7 +3537,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // mid-loop recovery budget (midLoopStallRetryCount / maxStallRetries).
               {
                 const { transient: _contTransient } = classifyStreamError(part.error);
-                if (_contTransient && midLoopStallRetryCount < maxStallRetries && !signal.aborted && !stallTriggered) {
+                if (
+                  _contTransient &&
+                  turn.midLoopStallRetryCount < maxStallRetries &&
+                  !signal.aborted &&
+                  !turn.stallTriggered
+                ) {
                   let _appended = 0;
                   try {
                     const _resp = (
@@ -3551,8 +3565,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     );
                   }
                   if (_appended > 0) {
-                    midLoopStallRetryCount++;
-                    const _contBackoff = stallRepromptBackoffMs(midLoopStallRetryCount);
+                    turn.midLoopStallRetryCount++;
+                    const _contBackoff = stallRepromptBackoffMs(turn.midLoopStallRetryCount);
                     const _errName = part.error instanceof Error ? part.error.name : "Error";
                     const _errMsg = part.error instanceof Error ? part.error.message : String(part.error);
                     try {
@@ -3562,7 +3576,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       _ar?.emitEvent({
                         t: "event",
                         kind: "stream-retry",
-                        attempt: midLoopStallRetryCount,
+                        attempt: turn.midLoopStallRetryCount,
                         maxAttempts: maxStallRetries + 1,
                         errorName: _errName,
                         errorMessage: "transient error-part after tool step — resuming from completed steps",
@@ -3572,7 +3586,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         t: "event",
                         kind: "toast",
                         level: "warning",
-                        text: `Transient error mid-task — resuming (attempt ${midLoopStallRetryCount}/${maxStallRetries})…`,
+                        text: `Transient error mid-task — resuming (attempt ${turn.midLoopStallRetryCount}/${maxStallRetries})…`,
                       });
                     } catch (err) {
                       // Intentional ignore: telemetry must never break the turn; logged at debug.
@@ -3582,7 +3596,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       if (deps.session) {
                         logInteraction(deps.session.id, "stream_retry", {
                           data: {
-                            attempt: midLoopStallRetryCount,
+                            attempt: turn.midLoopStallRetryCount,
                             maxAttempts: maxStallRetries + 1,
                             errorName: _errName,
                             errorMessage: `${_errMsg.slice(0, 160)} — resumed from completed steps`,
@@ -3606,8 +3620,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               }
               const authError = isAuthenticationError(part.error);
               const friendly = humanizeApiError(part.error, {
-                modelId: runtime.modelId,
-                providerId: runtime.modelInfo?.provider,
+                modelId: turn.runtime.modelId,
+                providerId: turn.runtime.modelInfo?.provider,
               });
               const forensics = summarizeApiErrorForLog(part.error);
               notifyObserver(observer?.onError, {
@@ -3660,7 +3674,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // loop via `signal.aborted` — and surface it as a visible error
               // instead of a benign "[Cancelled]" so a hung provider no longer
               // looks like a silent freeze.
-              if (stallTriggered) {
+              if (turn.stallTriggered) {
                 // Time-to-first-byte stall (no real chunk this attempt): the
                 // socket wedged before any output — re-issue the SAME request
                 // rather than giving up. Bounded by maxStallRetries; never
@@ -3670,7 +3684,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   stall.dispose();
                   await new Promise<void>((r) => setTimeout(r, _stallBackoff));
                   if (!signal.aborted) {
-                    stallTriggered = false;
+                    turn.stallTriggered = false;
                     continue streamAttempt;
                   }
                 }
@@ -3690,10 +3704,10 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // completed steps can't be recovered.
                 if (
                   shouldContinueAfterMidLoopStall({
-                    stallTriggered,
+                    stallTriggered: turn.stallTriggered,
                     chunksThisAttempt,
                     chunksThisStep,
-                    retryCount: midLoopStallRetryCount,
+                    retryCount: turn.midLoopStallRetryCount,
                     maxRetries: maxStallRetries,
                     aborted: signal.aborted,
                   })
@@ -3726,8 +3740,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                   // original prompt and re-run every tool — only continue when
                   // the completed steps were actually grafted onto history.
                   if (_appended > 0) {
-                    midLoopStallRetryCount++;
-                    const _midBackoff = stallRepromptBackoffMs(midLoopStallRetryCount);
+                    turn.midLoopStallRetryCount++;
+                    const _midBackoff = stallRepromptBackoffMs(turn.midLoopStallRetryCount);
                     try {
                       const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
                         | { emitEvent: (e: unknown) => void }
@@ -3735,7 +3749,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       _ar?.emitEvent({
                         t: "event",
                         kind: "stream-retry",
-                        attempt: midLoopStallRetryCount,
+                        attempt: turn.midLoopStallRetryCount,
                         maxAttempts: maxStallRetries + 1,
                         errorName: "TimeoutError",
                         errorMessage: "provider-stall (mid-loop) — resuming from completed steps",
@@ -3745,7 +3759,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                         t: "event",
                         kind: "toast",
                         level: "warning",
-                        text: `Model stalled mid-task — resuming (attempt ${midLoopStallRetryCount}/${maxStallRetries})…`,
+                        text: `Model stalled mid-task — resuming (attempt ${turn.midLoopStallRetryCount}/${maxStallRetries})…`,
                       });
                     } catch (emitErr) {
                       console.error(
@@ -3756,7 +3770,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       if (deps.session) {
                         logInteraction(deps.session.id, "stream_retry", {
                           data: {
-                            attempt: midLoopStallRetryCount,
+                            attempt: turn.midLoopStallRetryCount,
                             maxAttempts: maxStallRetries + 1,
                             errorName: "provider-stall-midloop",
                             errorMessage: "no byte on inter-step request — resumed from completed steps",
@@ -3773,7 +3787,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     stall.dispose();
                     await new Promise<void>((r) => setTimeout(r, _midBackoff));
                     if (!signal.aborted) {
-                      stallTriggered = false;
+                      turn.stallTriggered = false;
                       continue streamAttempt;
                     }
                   }
@@ -3819,7 +3833,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 // over the gathered tool outputs. forcedFinalize has its own
                 // stall timeout, so a still-dead provider just falls through.
                 let _rescued: string | null = null;
-                if (turnToolResults.length > 0 && !toolActivityExpired && remainingMainSteps > 0) {
+                if (turnToolResults.length > 0 && !toolActivityExpired && turn.remainingMainSteps > 0) {
                   try {
                     const _userText =
                       typeof userModelMessage?.content === "string"
@@ -3831,9 +3845,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                       toolResults: turnToolResults,
                       system: typeof systemForModel === "string" ? systemForModel : undefined,
                       finalize: (a) => {
-                        remainingMainSteps--;
+                        turn.remainingMainSteps--;
                         return forcedFinalize({
-                          model: runtime.model,
+                          model: turn.runtime.model,
                           messages: a.messages,
                           system: a.system,
                           providerOptions: providerOpts,
@@ -3953,9 +3967,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               // do NOT pay for another council. Splice a non-binding suggestion
               // pointing the model at the synthesis already in the transcript so
               // it responds (or asks the user) instead of re-convening forever.
-              if (conveneRunsThisTurn >= COUNCIL_MAX_CONVENES_PER_TURN) {
+              if (turn.conveneRunsThisTurn >= COUNCIL_MAX_CONVENES_PER_TURN) {
                 logger.warn("orchestrator", "convene: loop guard hit — suppressing re-convene", {
-                  conveneRunsThisTurn,
+                  conveneRunsThisTurn: turn.conveneRunsThisTurn,
                   cap: COUNCIL_MAX_CONVENES_PER_TURN,
                 });
                 const suggestion =
@@ -3976,7 +3990,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 for (const msg of guardNewMsgs) deps.conversation.append(msg as ModelMessage, null);
                 continue; // re-enter with the suggestion as the tool result
               }
-              conveneRunsThisTurn++;
+              turn.conveneRunsThisTurn++;
               yield { type: "content", content: "\n[Convening the council…]\n" };
               // Filter the terminal `done` runCouncilV2 emits on its
               // non-continuation path (orchestrator.ts ~2274): letting it through
@@ -4030,7 +4044,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // dangling assistant tool-call WITHOUT its tool-result (only assistant
         // msgs are pushed), corrupting Phase 2's history. Fall through instead
         // so the buffered answer is yielded + persisted on this turn.
-        if (stepRouterPhase === "phase1" && phase1HadToolCalls && !responseToolCalled && remainingMainSteps > 0) {
+        if (
+          turn.stepRouterPhase === "phase1" &&
+          phase1HadToolCalls &&
+          !responseToolCalled &&
+          turn.remainingMainSteps > 0
+        ) {
           try {
             const phase1Response = await result.response;
             // Append only new messages (assistant message with tool calls)
@@ -4043,7 +4062,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           } catch {
             // If response extraction fails, fall through to normal completion
           }
-          stepRouterPhase = "phase2";
+          turn.stepRouterPhase = "phase2";
           continue; // Re-enter while loop with Phase 2 (fast) model
         }
 
@@ -4215,7 +4234,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 const content = assistantText.length ? `\n\n${pending}` : pending;
                 assistantText += content;
                 yield { type: "content", content };
-              } else if (remainingMainSteps === 0) {
+              } else if (turn.remainingMainSteps === 0) {
                 _f6Outcome = "skip_explicit_limit";
                 _f6SynthesisText = explicitLimitNotice;
                 assistantText += explicitLimitNotice;
@@ -4223,9 +4242,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               } else {
                 const _f6Start = Date.now();
                 try {
-                  remainingMainSteps--;
+                  turn.remainingMainSteps--;
                   const _ff = await forcedFinalize({
-                    model: runtime.model,
+                    model: turn.runtime.model,
                     messages: [..._topMessagesForCall, ...scrubbed] as unknown[],
                     system: typeof systemForModel === "string" ? systemForModel : undefined,
                     providerOptions: providerOpts,
@@ -4257,11 +4276,11 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             }
             if ((_f6Outcome === "error" || _f6Outcome === "fired_empty") && !signal.aborted) {
               retryEmptyFinal =
-                remainingMainSteps > 0 &&
+                turn.remainingMainSteps > 0 &&
                 _f6MarkupFailure &&
                 !_toolsAreEmpty &&
-                emptyFinalRecoveries < 1 &&
-                textToolReSteerCount < MAX_TEXT_TOOL_RESTEER &&
+                turn.emptyFinalRecoveries < 1 &&
+                turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER &&
                 !_hardCapHit &&
                 !_noProgressHit &&
                 !_ceilingHit &&
@@ -4282,7 +4301,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     data: {
                       outcome: _f6Outcome,
                       markupFailure: _f6MarkupFailure,
-                      recoveries: emptyFinalRecoveries,
+                      recoveries: turn.emptyFinalRecoveries,
                       completedToolCalls: activeToolCalls.length,
                     },
                   });
@@ -4322,8 +4341,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             _outputLimitAction = decideOutputLimitAction({
               finishReason: _lastFinishReason,
               answeredElsewhere: responseToolCalled || _f6SynthesisText !== null,
-              continuations: outputLimitContinuations,
-              cap: remainingMainSteps > 0 ? outputLimitContinuationCap : 0,
+              continuations: turn.outputLimitContinuations,
+              cap: turn.remainingMainSteps > 0 ? outputLimitContinuationCap : 0,
             });
 
             // Summary-phase grounding check (Agent Operating Contract, runtime
@@ -4493,7 +4512,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             if (_outputLimitAction === "notice") {
               const _notice = buildOutputLimitNotice({
                 maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens,
-                continuations: outputLimitContinuations,
+                continuations: turn.outputLimitContinuations,
               });
               assistantText += _notice;
               yield { type: "content", content: _notice };
@@ -4504,7 +4523,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                     model: turnModelId,
                     data: {
                       action: "notice",
-                      continuations: outputLimitContinuations,
+                      continuations: turn.outputLimitContinuations,
                       maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens ?? null,
                     },
                   });
@@ -4525,12 +4544,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           // already streamed, so it must recover regardless of assistantText.
           const isCeilingError = responseError instanceof InputCeilingExceededError;
           if (
-            !attemptedOverflowRecovery &&
-            modelInfo &&
+            !turn.attemptedOverflowRecovery &&
+            turn.modelInfo &&
             isContextLimitError(responseError) &&
             (isCeilingError || !assistantText.trim())
           ) {
-            attemptedOverflowRecovery = true;
+            turn.attemptedOverflowRecovery = true;
             continue;
           }
         }
@@ -4541,8 +4560,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           return;
         }
 
-        if (patternLoopForceHalt) {
-          patternLoopForceHalt = false;
+        if (turn.patternLoopForceHalt) {
+          turn.patternLoopForceHalt = false;
           try {
             const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
               | { emitEvent: (e: unknown) => void }
@@ -4574,9 +4593,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         }
 
         if (retryEmptyFinal && streamOk && !signal.aborted) {
-          emptyFinalRecoveries++;
-          textToolReSteerCount++;
-          emptyFinalSpentSteps += stepNumber + 1;
+          turn.emptyFinalRecoveries++;
+          turn.textToolReSteerCount++;
+          turn.emptyFinalSpentSteps += stepNumber + 1;
           deps.conversation.append(
             {
               role: "user",
@@ -4593,7 +4612,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           if (deps.session)
             logInteraction(deps.session.id, "final_answer_recovery", {
               model: turnModelId,
-              data: { attempt: emptyFinalRecoveries, spentSteps: emptyFinalSpentSteps },
+              data: { attempt: turn.emptyFinalRecoveries, spentSteps: turn.emptyFinalSpentSteps },
             });
           stall.dispose();
           await closeMcp?.();
@@ -4644,7 +4663,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             void routeFeedback(
               taskHash,
               tier,
-              runtime.modelId,
+              turn.runtime.modelId,
               finalAnswerFailed ? "fail" : "success",
               0, // retryCount: 0 for first attempt
               turnDuration,
@@ -4754,7 +4773,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // bounded per turn by outputLimitContinuationCap, after which the
         // finalize path appends a visible cut-off notice instead.
         if (_outputLimitAction === "continue" && streamOk && !signal.aborted) {
-          outputLimitContinuations++;
+          turn.outputLimitContinuations++;
           deps.conversation.append({ role: "user", content: buildOutputLimitContinuationPrompt(assistantText) }, null);
           if (deps.session) {
             try {
@@ -4762,7 +4781,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
                 model: turnModelId,
                 data: {
                   action: "continue",
-                  attempt: outputLimitContinuations,
+                  attempt: turn.outputLimitContinuations,
                   cap: outputLimitContinuationCap,
                   maxOutputTokens: turnMaxOutputTokensParam.maxOutputTokens ?? null,
                 },
@@ -4780,7 +4799,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               t: "event",
               kind: "toast",
               level: "info",
-              text: `reply hit the output-token limit — continuing (${outputLimitContinuations}/${outputLimitContinuationCap})`,
+              text: `reply hit the output-token limit — continuing (${turn.outputLimitContinuations}/${outputLimitContinuationCap})`,
             });
           } catch {
             /* best-effort */
@@ -4797,8 +4816,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // mistake plus the correction. Mirrors the proven phase-switch re-entry
         // (it also pushes to deps.messages then `continue`s); bounded by
         // MAX_TEXT_TOOL_RESTEER so a persistently-degrading model can't loop.
-        if (_textToolCall.detected && streamOk && textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
-          textToolReSteerCount++;
+        if (_textToolCall.detected && streamOk && turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
+          turn.textToolReSteerCount++;
           // Recover the model's INTENT from the leaked markup (DeepSeek-native
           // DSML carries the tool + args) so the corrective restates the exact
           // call — far more effective than a generic "use the tool" nudge.
@@ -4814,7 +4833,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             try {
               logInteraction(deps.session.id, "text_tool_resteer", {
                 model: turnModelId,
-                data: { tool: _textToolCall.tool, attempt: textToolReSteerCount },
+                data: { tool: _textToolCall.tool, attempt: turn.textToolReSteerCount },
               });
             } catch (err) {
               // Intentional ignore: telemetry must never break the turn; logged at debug.
@@ -4840,8 +4859,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // model re-issues the same calls via the real tool interface.
         if (_textToolCall.detected) {
           const _parsedDsml = assistantText ? parseLeakedToolCalls(assistantText) : [];
-          if (_parsedDsml.length > 0 && textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
-            textToolReSteerCount++;
+          if (_parsedDsml.length > 0 && turn.textToolReSteerCount < MAX_TEXT_TOOL_RESTEER) {
+            turn.textToolReSteerCount++;
             const _intentStr = _parsedDsml
               .map(
                 (c) =>
@@ -4955,15 +4974,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // use-app-logic.tsx does NOT exit until the generator returns.
         // An awaited postTurnCompact blocks the generator's return, which
         // blocks the for-await loop, which blocks finalizeActiveTurn.
-        if (modelInfo?.contextWindow) {
+        if (turn.modelInfo?.contextWindow) {
           void deps
-            .postTurnCompact(provider, system, modelInfo.contextWindow, signal)
+            .postTurnCompact(provider, system, turn.modelInfo.contextWindow, signal)
             .catch(postTurnCompactFailed(deps.session?.id));
         }
         // Reactive delegation: report this turn's observed tool-output load so
         // the next turn can escalate to an isolated sub-session when it proves
         // heavy — independent of the fragile upfront router. See reactive-delegation.ts.
-        deps.reportTurnToolLoad?.(_topLevelCapState?.cumulative ?? 0);
+        deps.reportTurnToolLoad?.(turn._topLevelCapState?.cumulative ?? 0);
         yield { type: "done" };
         return;
       } catch (err: unknown) {
@@ -4975,7 +4994,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             const turnDuration = Date.now() - turnStartMs;
             if (taskHash) {
               const tier = routerStore.getState().eeTier ?? taskTypeToTier(pilCtx.taskType);
-              void routeFeedback(taskHash, tier, runtime.modelId, "cancelled", 0, turnDuration);
+              void routeFeedback(taskHash, tier, turn.runtime.modelId, "cancelled", 0, turnDuration);
             }
             const storeHash = routerStore.getState().taskHash;
             if (storeHash) {
@@ -4987,8 +5006,8 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           return;
         }
 
-        if (!attemptedOverflowRecovery && !assistantText.trim() && modelInfo && isContextLimitError(err)) {
-          attemptedOverflowRecovery = true;
+        if (!turn.attemptedOverflowRecovery && !assistantText.trim() && turn.modelInfo && isContextLimitError(err)) {
+          turn.attemptedOverflowRecovery = true;
           continue;
         }
 
@@ -4996,12 +5015,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // apply the SAME time-to-first-byte re-prompt as the abort-part path.
         // The watchdog already fired (stallTriggered) so its timer is spent —
         // no dispose needed; the next attempt arms a fresh watchdog.
-        if (stallTriggered) {
+        if (turn.stallTriggered) {
           const _stallBackoff = planStallReprompt();
           if (_stallBackoff != null) {
             await new Promise<void>((r) => setTimeout(r, _stallBackoff));
             if (!signal.aborted) {
-              stallTriggered = false;
+              turn.stallTriggered = false;
               continue;
             }
           }
@@ -5012,13 +5031,18 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         // partial-output corruption. Honour the abort signal between retries.
         // Skip retry on a stall abort: the provider is unresponsive, so a retry
         // just burns another full stall timeout of silence — surface it instead.
-        if (!assistantText.trim() && streamRetryCount < MAX_STREAM_RETRIES && !signal.aborted && !stallTriggered) {
+        if (
+          !assistantText.trim() &&
+          turn.streamRetryCount < MAX_STREAM_RETRIES &&
+          !signal.aborted &&
+          !turn.stallTriggered
+        ) {
           const { transient } = classifyStreamError(err);
           if (transient) {
-            streamRetryCount++;
+            turn.streamRetryCount++;
             // Exponential backoff: 500 → 2000 ms with ±25% jitter
             const baseMs = 500;
-            const expMs = Math.min(baseMs * 4 ** (streamRetryCount - 1), 8_000);
+            const expMs = Math.min(baseMs * 4 ** (turn.streamRetryCount - 1), 8_000);
             const spread = expMs * 0.25;
             const nextDelayMs = Math.round(expMs + (Math.random() * 2 - 1) * spread);
             const errorName = err instanceof Error ? err.name : "Error";
@@ -5031,7 +5055,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               _ar?.emitEvent({
                 t: "event",
                 kind: "stream-retry",
-                attempt: streamRetryCount,
+                attempt: turn.streamRetryCount,
                 maxAttempts: MAX_STREAM_RETRIES + 1,
                 errorName,
                 errorMessage,
@@ -5044,7 +5068,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
               if (deps.session) {
                 logInteraction(deps.session.id, "stream_retry", {
                   data: {
-                    attempt: streamRetryCount,
+                    attempt: turn.streamRetryCount,
                     maxAttempts: MAX_STREAM_RETRIES + 1,
                     errorName,
                     errorMessage: errorMessage.slice(0, 200),
@@ -5065,9 +5089,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
         const authError = isAuthenticationError(err);
         // Stall aborts carry an opaque DOMException; show the clear stall
         // message instead of the raw abort reason.
-        const friendly = stallTriggered
+        const friendly = turn.stallTriggered
           ? stallErrorMessage
-          : humanizeApiError(err, { modelId: runtime.modelId, providerId: runtime.modelInfo?.provider });
+          : humanizeApiError(err, { modelId: turn.runtime.modelId, providerId: turn.runtime.modelInfo?.provider });
         notifyObserver(observer?.onError, {
           message: friendly,
           timestamp: Date.now(),
@@ -5082,12 +5106,12 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             const rawMessage = err instanceof Error ? err.message : String(err);
             logInteraction(deps.session.id, "error", {
               eventSubtype: isContextLimitError(err) ? "context_overflow" : authError ? "auth" : "turn_error",
-              model: runtime.modelId,
+              model: turn.runtime.modelId,
               data: {
                 message: friendly.slice(0, 1000),
                 rawMessage: rawMessage.slice(0, 1000),
-                attemptedOverflowRecovery,
-                stallTriggered,
+                attemptedOverflowRecovery: turn.attemptedOverflowRecovery,
+                stallTriggered: turn.stallTriggered,
               },
             });
           }
@@ -5117,7 +5141,7 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
           const turnDuration = Date.now() - turnStartMs;
           if (taskHash) {
             const tier = routerStore.getState().eeTier ?? taskTypeToTier(pilCtx.taskType);
-            void routeFeedback(taskHash, tier, runtime.modelId, "fail", 0, turnDuration);
+            void routeFeedback(taskHash, tier, turn.runtime.modelId, "fail", 0, turnDuration);
           }
           const storeHash = routerStore.getState().taskHash;
           if (storeHash) {
@@ -5135,15 +5159,15 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
 
         // Yield done FIRST — same rationale as the success path above.
         // postTurnCompact fire-and-forget so generator returns immediately.
-        if (modelInfo?.contextWindow) {
+        if (turn.modelInfo?.contextWindow) {
           void deps
-            .postTurnCompact(provider, system, modelInfo.contextWindow, signal)
+            .postTurnCompact(provider, system, turn.modelInfo.contextWindow, signal)
             .catch(postTurnCompactFailed(deps.session?.id));
         }
         // Reactive delegation: report this turn's observed tool-output load so
         // the next turn can escalate to an isolated sub-session when it proves
         // heavy — independent of the fragile upfront router. See reactive-delegation.ts.
-        deps.reportTurnToolLoad?.(_topLevelCapState?.cumulative ?? 0);
+        deps.reportTurnToolLoad?.(turn._topLevelCapState?.cumulative ?? 0);
         yield { type: "done" };
         return;
       } finally {
