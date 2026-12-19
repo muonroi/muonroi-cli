@@ -114,28 +114,92 @@ and the early returns. `setup` (SR:430-1111, ~680 lines) stays and is the next t
 
 ## Tasks
 
-- [ ] 1 docs: this plan + confirmed coverage.
-- [ ] 2 test: worker-transcript.ts helper + drain/exit goldens (tool+text, [Cancelled], failure loop,
+- [x] 1 docs: this plan + confirmed coverage.
+- [x] 2 test: worker-transcript.ts helper + drain/exit goldens (tool+text, [Cancelled], failure loop,
   permission refusal, budget refusals, error part, stall before/after tool work, stall report fails,
   MUONROI_DEBUG_SUBAGENT trail, wire debug). Mutation: disable the permission branch → golden red.
-- [ ] 3 test: follow-up/prompt/telemetry goldens (length continuation ok/exhausted/failed, reasoning
+- [x] 3 test: follow-up/prompt/telemetry goldens (length continuation ok/exhausted/failed, reasoning
   overflow, forced synthesis, /compact, empty, synthesis throw, schema recovery, host notices + owner
   messages, KEEP_TOOL_IDS, scope reminder + soft warn, meter off, fail-open logging, billed usage
   across calls). Mutation: drop KEEP_TOOL_IDS from the compactor call → golden red.
-- [ ] 4 WorkerCallState in place (worker-call-state.ts; no moves). Full suites.
-- [ ] 5 worker-context-fit.ts (+ WorkerCallEnv).
-- [ ] 6 worker-stop-when.ts.
-- [ ] 7 worker-watchdog.ts.
-- [ ] 8 worker-prepare-step.ts.
-- [ ] 9 worker-step-telemetry.ts (billing accessor).
-- [ ] 10 worker-stream-drain.ts (DrainEnd, part handlers). Harness subset.
-- [ ] 11 worker-terminal-reply.ts.
-- [ ] 12 worker-follow-up.ts.
-- [ ] 13 runStream driver + stream-runner.ts header rewrite. Full suites + harness subset.
-- [ ] 14 docs: outcome, sizes, baselines, findings; setup as the next target.
+- [x] 4 WorkerCallState in place (worker-call-state.ts; no moves). Full suites.
+- [x] 5 worker-context-fit.ts (+ WorkerCallEnv).
+- [x] 6 worker-stop-when.ts.
+- [x] 7 worker-watchdog.ts.
+- [x] 8 worker-prepare-step.ts.
+- [x] 9 worker-step-telemetry.ts (billing accessor).
+- [x] 10 worker-stream-drain.ts (DrainEnd, part handlers). Harness subset.
+- [x] 11 worker-terminal-reply.ts.
+- [x] 12 worker-follow-up.ts.
+- [x] 13 runStream driver + stream-runner.ts header rewrite. Full suites + harness subset.
+- [x] 14 docs: outcome, sizes, baselines, findings; setup as the next target.
 
 Line numbers are SR at 191dc340 and shift after each move: re-locate by symbol name.
 
-## Status
+## Status (2026-12-20: tasks 1-14 done on `refactor/stream-runner-split`)
 
-Not started.
+Commits (moved / non-moved lines from `git diff --cached --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, non-blank +/- lines):
+
+| # | Commit | Moved +/- | Non-moved +/- |
+|---|---|---|---|
+| 1 | e6353539 docs(plan) | — | plan |
+| 2 | dafc610f goldens: helper + drain/exits (mutation: permission branch off → red) | — | tests |
+| 3 | 3bc60266 goldens: follow-ups/prompts/telemetry (mutation: drop KEEP ids → red) | — | tests |
+| 4 | 059372ee WorkerCallState in place (x → st.x only) | 0/0 | 140/78 (diff stat) |
+| 5 | 6cdaf6ad worker-context-fit + WorkerCallEnv + stream-runner-types | 234/227 | 108/12 |
+| 6 | e8863e1f worker-stop-when | 31/31 | 17/0 |
+| 7 | 5342dd3b worker-watchdog | 88/88 | 23/5 |
+| 8 | 9ea42b09 worker-prepare-step (+ prepareSubAgentPromptMessages, re-exported) | 167/167 | 35/11 |
+| 9 | 85fb2730 worker-step-telemetry (billing accessor) | 108/108 | 57/11 |
+| 10 | 08fb83c9 worker-stream-drain (DrainEnd, part handlers) | 192/192 | 95/30 |
+| 11 | 0a20bee6 worker-terminal-reply | 113/113 | 41/5 |
+| 12 | 5138c61d worker-follow-up (+ worker-prompt-issues leaf) | 190/189 | 80/9 |
+| 13 | e15b2c15 header + runStream doc | 0/0 | 26/21 |
+
+Sizes: stream-runner.ts 2400 → 1302 lines; runStream 1070 → 183 lines (call setup, request
+wiring, the 26-line env literal, the streamText call, phase calls). Modules: worker-stream-drain
+282 (drainWorkerStream 149), worker-follow-up 229, worker-prepare-step 197, worker-terminal-reply
+155, worker-context-fit 144, worker-step-telemetry 139, stream-runner-types 131,
+worker-call-state 115, worker-watchdog 111, worker-stop-when 49, worker-prompt-issues 32. Every
+new function ≤ 153 lines. `setup` (~690 lines, SR:218-905) is the next target.
+
+Coverage after the goldens (subset: goldens + stream-runner* + worker-* + subagent-* +
+ideal-no-limits, 24 files): runStream statements 350/365 (was 314/365 over all of
+src/orchestrator), branches 269/334 (was 236/334). Still uncovered: EE extract failure paths,
+the /ideal no-progress stop, the progress/first-token timers, the unreachable debug error
+branch (below), a failure loop surfaced as a stream rejection, a stall surfaced as a rejection,
+the stall-toast emit failure, an empty length continuation.
+
+Deviations from the design, with reasons:
+- Commit 5 also moves `StreamRunnerDeps` / `PreparedSubAgentCall` to stream-runner-types.ts
+  (re-exported from stream-runner.ts): the worker-* modules need the types and may not import SR.
+  `GATE_FIT_RATIO` (no importer outside SR) became module-local in worker-context-fit.ts.
+- Commit 12 moves `workerPromptSchemaIssues` to the leaf worker-prompt-issues.ts (only SR used it).
+- `runStream`'s inline return type became the named `WorkerRunResult` (same shape, commit 10).
+- WorkerCallState holds only the locals read across phases or by callbacks; drain-only counters
+  (`subTokenIndex`, `textDeltaCount`, `partCounts`) and prepareStep-only state
+  (`selfVerifyNotices`, `StickyAnnotations`) live in their module, created once per call.
+- The streamText call, its `onError` and the stopWhen array stay in runStream (call wiring).
+- runStream is 183 lines, not ~130: the env literal (26 lines) and the call setup/wiring stay.
+
+Findings (flagged, not fixed in move commits):
+- Dead branch: the MUONROI_DEBUG_SUBAGENT "Sub-agent stream error" debug (now in
+  worker-stream-drain.ts) never runs: every error part is thrown first (SR:1761 at 191dc340).
+  Golden "logs the request and every chunk to the wire debug sink" shows the throw.
+- Worker usage is not recorded when the stream call is aborted: goldens "stops on the failing-tool
+  loop guard" (3 provider calls), "stops on a permission refusal", "returns [Cancelled]" and
+  "returns the stall failure ..." all show `recordUsage` never called and billed usage undefined
+  (onFinish does not fire on abort). After a stall with completed tool work, onFinish fires but
+  `totalUsage.inputTokens/outputTokens` arrive undefined although step 1 reported 100/10 (golden
+  "asks for a stall report after completed tool work"). Candidate cost under-count; not root-caused.
+
+Baselines: silent-catch total 485 = develop (no worker-* module has a silent catch);
+`lint:reachability --rev HEAD` green after every commit; biome lint: stream-runner.ts 7 → 6
+noExplicitAny warnings (one moved to worker-prepare-step.ts), no new diagnostics.
+
+Suites (MUONROI_TEST_WORKERS=2, MUONROI_HARNESS_WORKERS=1): commit 4 and commit 13 each
+`bunx vitest run` 1281 files passed / 7 skipped, 12466 tests passed (1 expected fail, 19 skipped,
+2 todo); `bun run test:bun` 15 pass / 0 fail. Harness subset (MUONROI_HARNESS_RETRY=0:
+cost-leak-b3, cost-leak-b3-tui, subagent-step-meter, worker-recovery-tui, worker-rail,
+native-delegation-guards) at commits 10 and 13: 6 files / 10 tests passed.
