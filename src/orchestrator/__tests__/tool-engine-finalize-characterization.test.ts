@@ -262,6 +262,12 @@ const toolResultMsg = (id: string, name = "read_file") => ({
 });
 const textMsg = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
 
+/** The trace with timings and stacks masked: they vary run to run. */
+const stable = () =>
+  h.trace.map((l) =>
+    l.replace(/"(elapsedMs|durationMs)":\d+/g, '"$1":"<ms>"').replace(/"stack":\[[^\]]*\]/, '"stack":"<stack>"'),
+  );
+
 let restoreRuntime: () => void = () => {};
 
 beforeEach(() => {
@@ -311,7 +317,7 @@ describe("runPostDrainTransitions characterization", () => {
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       pending: hasPendingCouncilConvene(),
       sr: f.attempt._pendingStructuredResponse,
     }).toMatchInlineSnapshot(`
@@ -342,7 +348,7 @@ describe("runPostDrainTransitions characterization", () => {
     requestCouncilConvene("fixture reason", "cv1");
     const f = fixture({ response: new Error("fixture response failure") });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, pending: hasPendingCouncilConvene() }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), pending: hasPendingCouncilConvene() }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
@@ -366,7 +372,7 @@ describe("runPostDrainTransitions characterization", () => {
       cx: { pilCtx: { taskType: undefined, scopeKind: "external" } },
     });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, runs: f.turn.conveneRunsThisTurn }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), runs: f.turn.conveneRunsThisTurn }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "content:"\\n[Convening the council…]\\n"",
@@ -396,7 +402,7 @@ describe("runPostDrainTransitions characterization", () => {
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       runs: f.turn.conveneRunsThisTurn,
       pending: hasPendingCouncilConvene(),
     }).toMatchInlineSnapshot(`
@@ -424,7 +430,7 @@ describe("runPostDrainTransitions characterization", () => {
       response: { messages: [toolCallMsg("s1"), toolResultMsg("s1")] },
     });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, phase: f.turn.stepRouterPhase }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), phase: f.turn.stepRouterPhase }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
@@ -445,7 +451,7 @@ describe("runPostDrainTransitions characterization", () => {
       response: new Error("fixture response failure"),
     });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, phase: f.turn.stepRouterPhase }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), phase: f.turn.stepRouterPhase }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
@@ -467,7 +473,7 @@ describe("runPostDrainTransitions characterization", () => {
       },
     });
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "structured_response:{"taskType":"general","data":{"findings":["x"]}}",
@@ -486,7 +492,7 @@ describe("runPostDrainTransitions characterization", () => {
     const f = fixture({ attempt: { _pendingStructuredResponse: { taskType: "general", data: { response: "ANS" } } } });
     f.abort.abort();
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "structured_response:{"taskType":"general","data":{"response":"ANS"}}",
@@ -516,7 +522,7 @@ describe("runPostDrainTransitions characterization", () => {
     });
     f.abort.abort();
     const run = await drain(runPostDrainTransitions(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "structured_response:{"taskType":"general","data":{"response":"ANS"}}",
@@ -541,7 +547,7 @@ describe("finalizeResponse characterization", () => {
       response: { messages: [toolCallMsg("r1", "respond_general"), toolResultMsg("r1", "respond_general")] },
     });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, streamOk: f.attempt.streamOk }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), streamOk: f.attempt.streamOk }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
@@ -549,7 +555,7 @@ describe("finalizeResponse characterization", () => {
         },
         "streamOk": true,
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_response_tool","lastMsgRole":"tool","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_response_tool","lastMsgRole":"tool","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false}}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"r1","toolName":"respond_general","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"r1","toolName":"respond_general","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]}]",
         ],
       }
@@ -562,7 +568,7 @@ describe("finalizeResponse characterization", () => {
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       text: f.attempt.assistantText,
       steps: f.turn.remainingMainSteps,
     }).toMatchInlineSnapshot(`
@@ -576,7 +582,7 @@ describe("finalizeResponse characterization", () => {
         "steps": 9,
         "text": "SYNTH_TEXT",
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"fired_text","lastMsgRole":"assistant","elapsedMs":0,"chars":10,"error":null,"ceilingHit":false,"scrubbedLen":1,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"fired_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":10,"error":null,"ceilingHit":false,"scrubbedLen":1,"recoveryScheduled":false}}",
           "persist:[{"role":"assistant","content":"SYNTH_TEXT"}]",
         ],
       }
@@ -586,14 +592,14 @@ describe("finalizeResponse characterization", () => {
   it("treats non-string, non-array assistant content as already answered", async () => {
     const f = fixture({ response: { messages: [{ role: "assistant", content: { fixture: true } }] } });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
           "kind": "next",
         },
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":1,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":1,"recoveryScheduled":false}}",
           "persist:[{"role":"assistant","content":{"fixture":true}}]",
         ],
       }
@@ -607,7 +613,7 @@ describe("finalizeResponse characterization", () => {
       response: { messages: [toolCallMsg("d1", "task"), toolResultMsg("d1", "task")] },
     });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, text: f.attempt.assistantText }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), text: f.attempt.assistantText }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "content:"\\n\\nStarted in the background: \`job-1\`. Each result resumes the task when it finishes; you can keep talking meanwhile."",
@@ -619,7 +625,7 @@ describe("finalizeResponse characterization", () => {
 
       Started in the background: \`job-1\`. Each result resumes the task when it finishes; you can keep talking meanwhile.",
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"dispatch_end_turn","lastMsgRole":"tool","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false,"dispatchedJobs":["job-1"],"hostStatusLine":true}}",
+          "log:f6_synthesis:{"data":{"outcome":"dispatch_end_turn","lastMsgRole":"tool","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false,"dispatchedJobs":["job-1"],"hostStatusLine":true}}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"d1","toolName":"task","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"d1","toolName":"task","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":"Started in the background: \`job-1\`. Each result resumes the task when it finishes; you can keep talking meanwhile."}]",
         ],
       }
@@ -637,7 +643,7 @@ describe("finalizeResponse characterization", () => {
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       retry: f.attempt.retryEmptyFinal,
       failed: f.attempt.finalAnswerFailed,
       intent: f.attempt.suppressedMarkupIntent,
@@ -652,7 +658,7 @@ describe("finalizeResponse characterization", () => {
         "retry": true,
         "trace": [
           "logger.file:warn:Final synthesis failed:{"error":"Provider returned native tool-call markup as its entire answer on a turn with no tools (model=fixture-model); 64 chars suppressed","sessionId":"fin-session"}",
-          "log:f6_synthesis:{"data":{"outcome":"error","lastMsgRole":"tool","elapsedMs":0,"chars":0,"error":"Provider returned native tool-call markup as its entire answer on a turn with no tools (model=fixture-model); 64 chars suppressed","ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":true}}",
+          "log:f6_synthesis:{"data":{"outcome":"error","lastMsgRole":"tool","elapsedMs":"<ms>","chars":0,"error":"Provider returned native tool-call markup as its entire answer on a turn with no tools (model=fixture-model); 64 chars suppressed","ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":true}}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"m1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"m1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]}]",
         ],
       }
@@ -667,7 +673,7 @@ describe("finalizeResponse characterization", () => {
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       retry: f.attempt.retryEmptyFinal,
       failed: f.attempt.finalAnswerFailed,
     }).toMatchInlineSnapshot(`
@@ -683,7 +689,7 @@ describe("finalizeResponse characterization", () => {
         "trace": [
           "logger.file:warn:Final synthesis failed:{"error":"fixture synthesis failure","sessionId":"fin-session"}",
           "log:final_answer_failure:{"model":"fixture-turn-model","data":{"outcome":"error","markupFailure":false,"recoveries":0,"completedToolCalls":0}}",
-          "log:f6_synthesis:{"data":{"outcome":"error","lastMsgRole":"tool","elapsedMs":0,"chars":0,"error":"fixture synthesis failure","ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"error","lastMsgRole":"tool","elapsedMs":"<ms>","chars":0,"error":"fixture synthesis failure","ceilingHit":false,"scrubbedLen":2,"recoveryScheduled":false}}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"m1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"m1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":"\\n\\n[Task incomplete: the model did not produce a usable final answer. Completed tool results have been retained. Retry the request or switch model.]"}]",
         ],
       }
@@ -696,7 +702,7 @@ describe("finalizeResponse characterization", () => {
       response: { messages: [toolCallMsg("g1"), toolResultMsg("g1"), textMsg("GCLAIM")] },
     });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, text: f.attempt.assistantText }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), text: f.attempt.assistantText }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "content:"\\n[grounding-footnote 1]"",
@@ -707,7 +713,7 @@ describe("finalizeResponse characterization", () => {
         "text": "GCLAIM
       [grounding-footnote 1]",
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
           "event:grounding-flag:1",
           "event:toast:warn:grounding: 1 unverified claim(s) — GCLAIM 42 files",
           "log:grounding_flag:{"data":{"claims":["GCLAIM 42 files"],"count":1}}",
@@ -723,7 +729,7 @@ describe("finalizeResponse characterization", () => {
       response: { messages: [toolCallMsg("v1"), toolResultMsg("v1"), textMsg("VCLAIM CDONE")] },
     });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, text: f.attempt.assistantText }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), text: f.attempt.assistantText }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "content:"\\n[verification-footer 1]"",
@@ -736,7 +742,7 @@ describe("finalizeResponse characterization", () => {
       [verification-footer 1]
       [completion-footer]",
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
           "event:grounding-flag:1",
           "event:toast:warn:grounding: 1 test/build claim(s) without a recorded run — "tests pass" (no recorded run)",
           "log:verification_claim_flag:{"data":{"claims":[{"text":"tests pass","reason":"no recorded run"}],"recordedRuns":0}}",
@@ -756,7 +762,7 @@ describe("finalizeResponse characterization", () => {
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace.map((l) => l.replace(/"stack":\[[^\]]*\]/, '"stack":"<stack>"')),
+      trace: stable(),
     }).toMatchInlineSnapshot(`
       {
         "chunks": [],
@@ -764,7 +770,7 @@ describe("finalizeResponse characterization", () => {
           "kind": "next",
         },
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
           "logger.warn:Final-answer host checks failed; answer delivered unchecked:{"error":"fixture host-check failure","stack":"<stack>"}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"x1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"x1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":[{"type":"text","text":"HTHROW"}]}]",
         ],
@@ -778,14 +784,14 @@ describe("finalizeResponse characterization", () => {
       response: { messages: [toolCallMsg("y1"), toolResultMsg("y1"), textMsg("GTHROW")] },
     });
     const run = await drain(finalizeResponse(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "outcome": {
           "kind": "next",
         },
         "trace": [
-          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":0,"chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
+          "log:f6_synthesis:{"data":{"outcome":"skip_has_text","lastMsgRole":"assistant","elapsedMs":"<ms>","chars":0,"error":null,"ceilingHit":false,"scrubbedLen":3,"recoveryScheduled":false}}",
           "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"y1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"y1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":[{"type":"text","text":"GTHROW"}]}]",
         ],
       }
@@ -798,7 +804,7 @@ describe("runAttemptEpilogue characterization", () => {
     const f = fixture();
     f.abort.abort();
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable() }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "done",
@@ -816,7 +822,7 @@ describe("runAttemptEpilogue characterization", () => {
   it("re-enters after a pattern-loop halt", async () => {
     const f = fixture({ turn: { patternLoopForceHalt: true } });
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace, halt: f.turn.patternLoopForceHalt }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable(), halt: f.turn.patternLoopForceHalt }).toMatchInlineSnapshot(`
       {
         "chunks": [],
         "halt": false,
@@ -839,7 +845,7 @@ describe("runAttemptEpilogue characterization", () => {
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace,
+      trace: stable(),
       recoveries: f.turn.emptyFinalRecoveries,
       resteers: f.turn.textToolReSteerCount,
       spent: f.turn.emptyFinalSpentSteps,
@@ -876,7 +882,7 @@ describe("runAttemptEpilogue characterization", () => {
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace.map((l) => l.replace(/"durationMs":\d+/, '"durationMs":"<ms>"')),
+      trace: stable(),
     }).toMatchInlineSnapshot(`
       {
         "chunks": [
@@ -907,7 +913,7 @@ describe("runAttemptEpilogue characterization", () => {
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace.filter((l) => !l.startsWith("log:agent_response")),
+      trace: stable().filter((l) => !l.startsWith("log:agent_response")),
       called: f.stream.responseToolCalled,
     }).toMatchInlineSnapshot(`
       {
@@ -934,7 +940,7 @@ describe("runAttemptEpilogue characterization", () => {
       cx: { _hasResponseTools: true, pilCtx: { taskType: "analyze", scopeKind: "repo" } },
     });
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace.filter((l) => !l.startsWith("log:agent_response")) }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable().filter((l) => !l.startsWith("log:agent_response")) }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "done",
@@ -957,7 +963,7 @@ describe("runAttemptEpilogue characterization", () => {
       stream: { _noProgressHit: true, _hardCapHit: true, _lastFinishReason: "tool-calls" },
     });
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
-    expect({ ...run, trace: h.trace.filter((l) => !l.startsWith("log:agent_response")) }).toMatchInlineSnapshot(`
+    expect({ ...run, trace: stable().filter((l) => !l.startsWith("log:agent_response")) }).toMatchInlineSnapshot(`
       {
         "chunks": [
           "content:"\\n\\n[Stopped: the last steps only repeated tool calls that had already run with identical results — no progress. This turn has no step limit; it ends when it stops moving.]\\n"",
@@ -987,7 +993,7 @@ describe("runAttemptEpilogue characterization", () => {
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace.filter((l) => !l.startsWith("log:agent_response")),
+      trace: stable().filter((l) => !l.startsWith("log:agent_response")),
       continuations: f.turn.outputLimitContinuations,
     }).toMatchInlineSnapshot(`
       {
@@ -1015,7 +1021,7 @@ describe("runAttemptEpilogue characterization", () => {
     const run = await drain(runAttemptEpilogue(f.turn, f.attempt, f.stream, f.cx));
     expect({
       ...run,
-      trace: h.trace.filter((l) => !l.startsWith("log:agent_response")),
+      trace: stable().filter((l) => !l.startsWith("log:agent_response")),
       resteers: f.turn.textToolReSteerCount,
     }).toMatchInlineSnapshot(`
       {
