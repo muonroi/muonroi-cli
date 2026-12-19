@@ -20,6 +20,7 @@ import {
   parseCustomSubagentSlashCommand,
   REVIEW_PROMPT,
 } from "../slash-builtins.js";
+import { getFileMentionToken, getPasteBlockToken } from "../utils/composer-tokens.js";
 import { sanitizeSecretInput, stripControlBytes } from "../utils/secret-input.js";
 
 const source = readFileSync(new URL("../use-app-logic.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -34,11 +35,6 @@ function load<T>(from: string, to: string, names: string[], text = source): T {
   }).outputText;
   return new Function(`${js}\nreturn { ${names.join(", ")} };`)() as T;
 }
-
-const { getPasteBlockToken, getFileMentionToken } = load<{
-  getPasteBlockToken: (block: { id: number; lines: number; isImage?: boolean }) => string;
-  getFileMentionToken: (block: { id: number; path: string }) => string;
-}>("function getPasteBlockToken(", "// HERO_ROWS extracted", ["getPasteBlockToken", "getFileMentionToken"]);
 
 type Subagent = { name: string };
 // The reserved set stays module-private in slash-builtins.ts, so it is still sliced from source.

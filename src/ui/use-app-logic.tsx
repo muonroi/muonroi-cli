@@ -198,6 +198,7 @@ import { handlePermissionsSlash } from "./slash/permissions.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
 import { relaunchWithSession } from "./utils/relaunch.js";
+import { getFileMentionToken, getPasteBlockToken } from "./utils/composer-tokens.js";
 import { sanitizeSecretInput, stripControlBytes } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
@@ -353,18 +354,6 @@ function replaceTurnEntries(_prev: any[], _remoteKey: string, _delta: any[]): an
 
 // STAR_PALETTE, LOADING_SPINNER_FRAMES, PROMPT_LOADING_FRAMES, Star, Row extracted to ./constants.ts
 // ContextStats, PasteBlock, FileMentionBlock, QueuedMessage extracted to ./types.ts
-
-function getPasteBlockToken(block: Pick<PasteBlock, "id" | "lines" | "isImage">): string {
-  if (block.isImage) {
-    return `[Image #${block.id}]`;
-  }
-  return `[Pasted text #${block.id} +${block.lines} lines]`;
-}
-
-function getFileMentionToken(block: FileMentionBlock): string {
-  const name = block.path.split("/").pop() || block.path;
-  return `[File: ${name}]`;
-}
 
 // HERO_ROWS extracted to ./constants.ts
 
