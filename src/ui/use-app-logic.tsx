@@ -42,8 +42,6 @@ import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
 import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js";
 import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
-import { getProviderCapabilities } from "../providers/capabilities.js";
-import { saveProviderCredentials, workspaceIdError } from "../providers/credential-setup.js";
 import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
 import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
@@ -55,7 +53,6 @@ import type {
   ChatEntry,
   Plan,
   PlanQuestion,
-  ReasoningEffort,
   SubagentStatus,
   TaskListSnapshot,
   ToolCall,
@@ -80,7 +77,6 @@ import {
   getCurrentModel,
   getSteerInjectionEnabled,
   getTelegramBotToken,
-  isModelDisabled,
   isReservedSubagentName,
   loadMcpServers,
   loadUserSettings,
@@ -91,11 +87,7 @@ import {
   type SandboxSettings,
   saveApprovedTelegramUserId,
   saveMcpServers,
-  saveProjectSettings,
   saveUserSettings,
-  setDefaultProvider,
-  setModelDisabled,
-  setProviderDisabled,
 } from "../utils/settings";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
 import { buildSubagentBrowseRows } from "./agents-modal";
@@ -106,6 +98,7 @@ import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaf
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
 import { useCouncilRoundsState, useCouncilViewState } from "./app-logic/hooks/use-council-view-state.js";
+import { useProviderActions, useReasoningEffortActions } from "./app-logic/hooks/use-provider-actions.js";
 import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scroll-lock.js";
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
@@ -185,22 +178,18 @@ import type {
 
 export type { AppStartupConfig } from "./types.js";
 
-import { isCouncilSurfaceEnabled, isScrollLockEnabled } from "../workflow/flags.js";
+import { isCouncilSurfaceEnabled } from "../workflow/flags.js";
 import { stripCouncilNoise } from "./council-preamble.js";
 import {
   getCatalogProviderIds,
-  getEffectiveReasoningEffort,
-  getModelByTier,
   getModelIds,
   getModelInfo,
   getModelsForProvider,
-  getSupportedReasoningEfforts,
   isLoading,
   MODELS,
   normalizeModelId,
 } from "../models/registry.js";
-import { getCustomProvider, getCustomProviders } from "../providers/custom/config.js";
-import { addCustomProvider, setCustomProviderKey } from "../providers/custom/manage.js";
+import { getCustomProviders } from "../providers/custom/config.js";
 import {
   buildAssistantEntry,
   buildToolGroupEntry,
@@ -1522,248 +1511,38 @@ export function useAppLogic(props: AppLogicProps) {
     setWalletDisplayInfo({ address: null, ethBalance: null, usdcBalance: null });
   }, [setWalletFocusIndex]);
 
-  const toggleProviderEnabled = useCallback(
-    (provider: ProviderId) => {
-      setDisabledProvidersState((prev) => {
-        const isDisabled = prev.includes(provider);
-        const next = setProviderDisabled(provider, !isDisabled);
-        return next;
-      });
-      setModelPickerIndex(0);
-    },
-    [setModelPickerIndex, setDisabledProvidersState],
-  );
-
-  const setAsDefaultProvider = useCallback(
-    (provider: ProviderId) => {
-      const pickModel = (id: ProviderId): string | null => {
-        for (const tier of ["balanced", "fast", "premium"] as const) {
-          const m = getModelByTier(tier, id);
-          if (m && m.provider === id) return m.id;
-        }
-        const fallback = getModelsForProvider(id);
-        return fallback[0]?.id ?? null;
-      };
-      const modelId = pickModel(provider);
-      if (!modelId) return;
-      // Enter/D explicitly selects this provider. Re-enable it before switching
-      // models so the router and picker honor the selection after OAuth login.
-      setDisabledProvidersState(setProviderDisabled(provider, false));
-      setDefaultProvider(provider);
-      setDefaultProviderState(provider);
-      agent.setModel(modelId);
-      setModel(agent.getModel());
-      statusBarStore.setState({ model: agent.getModel(), provider });
-      saveProjectSettings({ model: modelId });
-      saveUserSettings({ defaultModel: modelId, defaultProvider: provider });
-    },
-    [agent, setDisabledProvidersState, setDefaultProviderState, setModel],
-  );
-
-  const submitProviderKey = useCallback(async () => {
-    if (!apiKeyPrompt) return;
-    if (apiKeyPrompt.saving) return;
-    // A custom provider (new via /provider add, or K on its chip): probe with the typed key, then store
-    // it under the provider's own variable. No 20-char minimum and no workspace step: the endpoint is
-    // user-defined. Errors from manage.ts never contain the key (it is enrolled and redacted).
-    if (apiKeyPrompt.customAdd || getCustomProvider(apiKeyPrompt.provider)) {
-      const key = apiKeyPrompt.value.trim();
-      if (!key) {
-        setApiKeyPrompt({ ...apiKeyPrompt, error: "Enter an API key to continue." });
-        return;
-      }
-      setApiKeyPrompt({ ...apiKeyPrompt, saving: true, error: null });
-      try {
-        if (apiKeyPrompt.customAdd) {
-          const cfg = await addCustomProvider({ ...apiKeyPrompt.customAdd, apiKey: key });
-          pushToast("info", `Added custom provider ${cfg.name}; key stored as ${cfg.apiKeyEnv}.`);
-        } else {
-          await setCustomProviderKey(apiKeyPrompt.provider, key);
-          pushToast("info", `Updated the key of custom provider ${apiKeyPrompt.provider}.`);
-        }
-        await refreshProvidersWithKey();
-        if (apiKeyPrompt.activateAfterSave) setAsDefaultProvider(apiKeyPrompt.provider);
-        setApiKeyPrompt(null);
-      } catch (e) {
-        console.error(`[providers] custom provider ${apiKeyPrompt.provider} setup failed: ${(e as Error).message}`);
-        setApiKeyPrompt({ ...apiKeyPrompt, saving: false, error: (e as Error).message });
-      }
-      return;
-    }
-    const step = apiKeyPrompt.step ?? "key";
-    const setup = getProviderCapabilities(apiKeyPrompt.provider).workspaceSetup();
-    const key = step === "key" ? apiKeyPrompt.value.trim() : apiKeyPrompt.apiKey!;
-    if (!key || key.length < 20) {
-      setApiKeyPrompt({ ...apiKeyPrompt, error: "API key must contain at least 20 characters" });
-      return;
-    }
-    if (step === "key" && setup) {
-      setApiKeyPrompt({
-        ...apiKeyPrompt,
-        apiKey: key,
-        value: "",
-        step: "scope",
-        workspaceScoped: false,
-        reveal: false,
-        error: null,
-      });
-      return;
-    }
-    if (step === "scope" && !apiKeyPrompt.workspaceScoped) {
-      setApiKeyPrompt({ ...apiKeyPrompt, step: "workspace", value: "", error: null });
-      return;
-    }
-    if (step === "workspace") {
-      const error = workspaceIdError(apiKeyPrompt.provider, apiKeyPrompt.value);
-      if (error) {
-        setApiKeyPrompt({ ...apiKeyPrompt, error });
-        return;
-      }
-    }
-    setApiKeyPrompt({ ...apiKeyPrompt, saving: true, error: null });
-    try {
-      const ok = await saveProviderCredentials(
-        apiKeyPrompt.provider,
-        {
-          apiKey: key,
-          ...(step === "workspace" ? { workspaceId: apiKeyPrompt.value.trim() } : {}),
-        },
-        agent,
-      );
-      if (!ok) {
-        setApiKeyPrompt({ ...apiKeyPrompt, saving: false, error: "Could not store credentials. Please retry setup." });
-        return;
-      }
-      // Same reason as the OAuth path: boot skips a provider with no
-      // credentials, so without this the key is stored but the provider stays
-      // unusable until the next start.
-      const { rewarmProviderFactory } = await import("../providers/warm.js");
-      if (!(await rewarmProviderFactory(apiKeyPrompt.provider))) {
-        throw new Error("Credentials saved, but the provider connection could not be rebuilt. Press Enter to retry.");
-      }
-      await refreshProvidersWithKey();
-      if (apiKeyPrompt.activateAfterSave) setAsDefaultProvider(apiKeyPrompt.provider);
-      setApiKeyPrompt(null);
-    } catch (e) {
-      console.error(`[providers] ${apiKeyPrompt.provider} credential setup failed: ${(e as Error).message}`);
-      setApiKeyPrompt({ ...apiKeyPrompt, saving: false, error: (e as Error).message });
-    }
-  }, [apiKeyPrompt, refreshProvidersWithKey, setAsDefaultProvider, agent, pushToast]);
-
-  const startProviderOAuth = useCallback(
-    async (provider: ProviderId, activateAfterLogin = false) => {
-      oauthCancelRef.current = false;
-      // Abort the PREVIOUS attempt's server before starting another: the
-      // browser flow binds a loopback callback on a two-port set, so a
-      // still-running one would make this attempt fail to bind.
-      oauthAbortRef.current?.abort();
-      const attempt = new AbortController();
-      oauthAbortRef.current = attempt;
-      setOAuthLogin({ provider, error: null });
-      try {
-        const { getOAuthProviderConfig } = await import("../providers/auth/registry.js");
-        const cfg = await getOAuthProviderConfig(provider);
-        if (!cfg) {
-          setOAuthLogin({ provider, error: "OAuth is not available for this provider." });
-          return;
-        }
-        // No allowManualCodePaste here: OpenTUI owns stdin. A flow that reads
-        // it takes every keystroke from the TUI and its readline close() leaves
-        // stdin paused — the "TUI is dead after signing in" bug.
-        const tokens = await cfg.provider.login({ signal: attempt.signal });
-        if (attempt.signal.aborted || oauthCancelRef.current) return;
-        const { saveTokens } = await import("../providers/auth/token-store.js");
-        await saveTokens(provider, tokens);
-        // Keep the configured API key as a subscription fallback.
-        // The factory bakes in the auth it saw when it was built, so the tokens
-        // we just saved reach nothing until it is rebuilt — that is why signing
-        // in only took effect after restarting the session.
-        try {
-          const { rewarmProviderFactory } = await import("../providers/warm.js");
-          await rewarmProviderFactory(provider);
-          if (agent.getProviderId() === provider) await agent.refreshAuthentication();
-        } catch (err) {
-          console.error(
-            `[providers] ${provider} signed in but its factory could not be rebuilt; a restart may be needed: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          );
-        }
-        await refreshProvidersWithKey();
-        if (attempt.signal.aborted || oauthCancelRef.current) return;
-        if (activateAfterLogin) setAsDefaultProvider(provider);
-        setOAuthLogin(null);
-        pushToast(
-          "info",
-          activateAfterLogin
-            ? `Signed in to ${cfg.displayName}. Active model: ${agent.getModel()}.`
-            : `Signed in to ${cfg.displayName}. Select a model to use this provider.`,
-        );
-      } catch (e) {
-        if (attempt.signal.aborted || oauthCancelRef.current) return;
-        logger.warn("ui", "Provider OAuth sign-in failed", { providerId: provider, error: (e as Error).message });
-        setOAuthLogin({ provider, error: (e as Error).message });
-      }
-    },
-    [refreshProvidersWithKey, setAsDefaultProvider, pushToast, agent],
-  );
-
-  const toggleModelDisabled = useCallback(
-    (modelId: string) => {
-      const disabled = isModelDisabled(modelId);
-      const next = setModelDisabled(modelId, !disabled);
-      setDisabledModelsState(next);
-    },
-    [setDisabledModelsState],
-  );
-
-  const setReasoningEfforts = useCallback(
-    (next: Record<string, ReasoningEffort>) => {
-      setReasoningEffortByModel(next);
-      saveUserSettings({ reasoningEffortByModel: next });
-    },
-    [setReasoningEffortByModel],
-  );
+  // Provider/model actions (app-logic/hooks/use-provider-actions.ts): the same contiguous run of hooks, same spot.
+  const {
+    setReasoningEfforts,
+    setAsDefaultProvider,
+    startProviderOAuth,
+    submitProviderKey,
+    toggleProviderEnabled,
+    toggleModelDisabled,
+  } = useProviderActions({
+    agent,
+    apiKeyPrompt,
+    oauthAbortRef,
+    oauthCancelRef,
+    pushToast,
+    refreshProvidersWithKey,
+    setApiKeyPrompt,
+    setDefaultProviderState,
+    setDisabledModelsState,
+    setDisabledProvidersState,
+    setModel,
+    setModelPickerIndex,
+    setOAuthLogin,
+    setReasoningEffortByModel,
+  });
 
   const replacePasteBlocks = useCallback((next: PasteBlock[]) => {
     pasteBlocksRef.current = next;
     setPasteBlocks(next);
   }, []);
 
-  const getModelReasoningEffort = useCallback(
-    (modelId: string): ReasoningEffort | undefined => {
-      const normalizedModelId = normalizeModelId(modelId);
-      return getEffectiveReasoningEffort(normalizedModelId, reasoningEffortByModel[normalizedModelId]);
-    },
-    [reasoningEffortByModel],
-  );
-
-  const adjustModelReasoningEffort = useCallback(
-    (modelId: string, direction: -1 | 1) => {
-      const normalizedModelId = normalizeModelId(modelId);
-      const supported = getSupportedReasoningEfforts(normalizedModelId);
-      if (supported.length === 0) return;
-
-      const current = getModelReasoningEffort(normalizedModelId);
-
-      if (!current) {
-        if (direction > 0) {
-          setReasoningEfforts({ ...reasoningEffortByModel, [normalizedModelId]: supported[0] });
-        }
-        return;
-      }
-
-      const currentIndex = supported.indexOf(current);
-      if (direction < 0 && currentIndex <= 0) {
-        const { [normalizedModelId]: _, ...rest } = reasoningEffortByModel;
-        setReasoningEfforts(rest);
-      } else {
-        const nextIndex = direction < 0 ? currentIndex - 1 : Math.min(supported.length - 1, currentIndex + 1);
-        setReasoningEfforts({ ...reasoningEffortByModel, [normalizedModelId]: supported[nextIndex] });
-      }
-    },
-    [getModelReasoningEffort, reasoningEffortByModel, setReasoningEfforts],
-  );
+  // Reasoning-effort actions (app-logic/hooks/use-provider-actions.ts): the same contiguous run, same spot.
+  const { adjustModelReasoningEffort } = useReasoningEffortActions({ reasoningEffortByModel, setReasoningEfforts });
 
   const snapshotMcpEditorDraft = useCallback((): McpEditorDraft => {
     return {
