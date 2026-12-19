@@ -35,13 +35,14 @@ import type { BashTool } from "../tools/bash";
 import type { AgentMode, StreamChunk, TaskRequest, ToolCall, ToolResult } from "../types/index";
 import { openUrl } from "../utils/open-url";
 import { loadMcpServers } from "../utils/settings";
-import type {
-  BatchClientOptions,
-  BatchFunctionTool,
-  LegacyProvider,
-  ProcessMessageObserver,
-  ProcessMessageUsage,
-} from "./agent-options";
+import type { BatchClientOptions, LegacyProvider, ProcessMessageObserver, ProcessMessageUsage } from "./agent-options";
+import {
+  addBatchRequests,
+  createBatch,
+  getBatchChatCompletion,
+  pollBatchRequestResult,
+  toolSetToBatchTools,
+} from "./batch-api-stubs.js";
 import {
   accumulateUsage,
   buildAssistantBatchMessage,
@@ -61,35 +62,6 @@ import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import { classifyStreamError } from "./retry-classifier.js";
 import { combineAbortSignals, notifyObserver } from "./tool-utils";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
-
-// ---------------------------------------------------------------------------
-// Batch-API stubs (Phase 0 — these throw; real impl lands in Phase 1).
-// Kept here next to the runner since the runner is the sole call site.
-// ---------------------------------------------------------------------------
-
-async function toolSetToBatchTools(_tools: ToolSet): Promise<BatchFunctionTool[]> {
-  throw new Error("Batch API not available in Phase 0. Use standard streaming mode.");
-}
-
-async function createBatch(_opts: BatchClientOptions & { name?: string }): Promise<{ batch_id: string }> {
-  throw new Error("Batch API not available in Phase 0. Use standard streaming mode.");
-}
-
-async function addBatchRequests(
-  _opts: BatchClientOptions & { batchId: string; batchRequests: unknown[] },
-): Promise<void> {
-  throw new Error("Batch API not available in Phase 0. Use standard streaming mode.");
-}
-
-async function pollBatchRequestResult(
-  _opts: BatchClientOptions & { batchId: string; batchRequestId: string },
-): Promise<unknown> {
-  throw new Error("Batch API not available in Phase 0. Use standard streaming mode.");
-}
-
-function getBatchChatCompletion(_result: unknown): import("./agent-options").BatchChatCompletionResponse {
-  throw new Error("Batch API not available in Phase 0. Use standard streaming mode.");
-}
 
 /**
  * Dependency surface BatchTurnRunner needs to reach back into Agent state
