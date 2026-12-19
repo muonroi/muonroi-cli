@@ -3,16 +3,18 @@
  *
  * Inner sprint loop body: plan -> implement -> verify -> judge -> done-gate.
  *
- * Wires together (no behavioural changes to any of them):
- *   - council.runCouncil       (planner, skipClarification = true)
- *   - processMessageFn         (implementer, host orchestrator's tool loop)
- *   - verify.runVerifyOrchestration (engineering floor)
- *   - product-loop.done-gate   (5-condition Definition-of-Done)
- *   - product-loop.circuit-breakers (CB-1 cost / CB-2 oscillation / CB-3 verify-blank)
- *   - product-loop.feedback-routing (failed cond -> next sprint focus)
- *   - product-loop.cost-scoper (per-product reservation + commit)
- *   - product-loop.phase-tracker-bridge (EE phase-outcome on sprint boundary)
- *   - product-loop.role-memory (per-role 2KB rolling memory)
+ * runSprint is the driver: it builds the sprint's read-only SprintEnv and its
+ * multi-writer SprintState (sprint-state.ts), then runs one step module per stage:
+ *   - Step 2   verify recipe + CB-3 halt   sprint-step-preflight.ts
+ *   - Step 3   planning council + artifact  sprint-step-plan.ts
+ *   - Step 4/4b implement + completeness    sprint-step-implement.ts
+ *   - Step 4c  plan-adherence review        sprint-step-adherence.ts
+ *   - Step 5   verify pass + verify-fix     sprint-step-verify.ts (+ sprint-verify-pass.ts)
+ *   - 5b-5c    self-verify, goal gate       sprint-step-gates.ts
+ *   - Step 6-7 judgment + CB-2              sprint-step-judge.ts
+ *   - Step 8-9 persistence + carry-over     sprint-step-record.ts
+ *   - C5       per-item debate              sprint-step-item-debate.ts
+ * Step modules never import this file (tests replace it wholesale with vi.mock).
  *
  * Critical ordering:
  *   - CB-3 (verify-blank) is checked BEFORE the planner runs on sprint 1, since
@@ -25,26 +27,24 @@
 import * as path from "node:path";
 import type { StreamChunk } from "../types/index.js";
 import { logger } from "../utils/logger.js";
+import { readRunSpendUsd } from "./run-spend.js";
+import { createSprintState, type RunSprintArgs, type SprintEnv } from "./sprint-state.js";
 import { runAdherenceStage } from "./sprint-step-adherence.js";
 import { runSprintGates } from "./sprint-step-gates.js";
 import { runCompletenessRecheck, runImplementStage } from "./sprint-step-implement.js";
 import { runItemDebateStage } from "./sprint-step-item-debate.js";
 import { runJudgeStage } from "./sprint-step-judge.js";
+import { runPlanStage } from "./sprint-step-plan.js";
+import { runVerifyRecipePreflight } from "./sprint-step-preflight.js";
 import { runRecordStage } from "./sprint-step-record.js";
 import { runVerifyStage } from "./sprint-step-verify.js";
+import type { DriverContext, IterationState } from "./types.js";
 
 // Re-exported so existing callers that import extractPlanTargetPaths from this
 // file (its pre-S3a home) keep working unchanged — the implementation moved to
 // plan-target-paths.ts (a leaf module) to share it with sprint-plan-artifact.ts
 // without a circular import; behaviour is byte-identical.
 export { extractPlanTargetPaths } from "./plan-target-paths.js";
-
-import { readRunSpendUsd } from "./run-spend.js";
-import type { SprintEnv } from "./sprint-state.js";
-import { createSprintState, type RunSprintArgs } from "./sprint-state.js";
-import { runPlanStage } from "./sprint-step-plan.js";
-import { runVerifyRecipePreflight } from "./sprint-step-preflight.js";
-import type { DriverContext, IterationState } from "./types.js";
 
 export {
   buildIsolatedImplTimeoutMessage,

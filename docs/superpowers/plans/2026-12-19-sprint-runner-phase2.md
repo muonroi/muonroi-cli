@@ -49,29 +49,29 @@ Corrections to the design's "likely uncovered" list, from the measurement: `onRo
 ## Tasks
 
 ### Task 1 — characterization (commit 1)
-- [ ] `sprint-runner-plan-impl-characterization.test.ts` (Steps 2-4c) and `sprint-runner-verify-record-characterization.test.ts` (Steps 5-9 + C5) covering the ranges above; mutation-check each area (16 mutations M1-M16, one per area, each must turn its test red).
+- [x] `sprint-runner-plan-impl-characterization.test.ts` (Steps 2-4c) and `sprint-runner-verify-record-characterization.test.ts` (Steps 5-9 + C5) covering the ranges above; mutation-check each area (16 mutations M1-M16, one per area, each must turn its test red).
 
 ### Task 2 — source-pin helper (commit 2)
-- [ ] `__tests__/helpers/sprint-runner-source.ts`: the concatenation of SR + an explicit list of `sprint-step-*.ts` / `sprint-verify-pass.ts` (never `sprint-impl-stage.ts`, which defines `withIsolatedImplDeadline`); every listed file must exist (the list grows in the commit that creates a file). `isolated-impl-cancellation.test.ts:187`, `isolated-impl-idle-deadline.test.ts:326`, `n4-budget-criteria-exit.test.ts:121,167` read it; assertions unchanged.
+- [x] `__tests__/helpers/sprint-runner-source.ts`: the concatenation of SR + an explicit list of `sprint-step-*.ts` / `sprint-verify-pass.ts` (never `sprint-impl-stage.ts`, which defines `withIsolatedImplDeadline`); every listed file must exist (the list grows in the commit that creates a file). `isolated-impl-cancellation.test.ts:187`, `isolated-impl-idle-deadline.test.ts:326`, `n4-budget-criteria-exit.test.ts:121,167` read it; assertions unchanged.
 
 ### Task 3 — moves
-- [ ] 3: `measureTestRunnerEvidence` + `PYTHON_DECLARATION_MANIFESTS` → `test-runner-evidence.ts`.
-- [ ] 4: `emitAgentRuntimeEvent` helper in `sprint-state.ts` (the six blocks; the helper's catch logs) — silent-catch 15 → 9 for SR.
-- [ ] 5: `SprintState`/`createSprintState` in `sprint-state.ts` (+ `RunSprintArgs`); route the multi-writer locals through `state` in SR. `SprintEnv` lands with its first reader (commit 6), and the `env` object with its first consumer (commit 8), so no commit adds an unused export or local.
-- [ ] 6: closures → module-level functions inside SR (`runDeterministicFloorOnly(env)`, `foldDerivedTestCommandsIntoRecipe(env, recipe, resolved)`, `runVerifyAndFloorPass(passEnv, state, roundLabel)`).
-- [ ] 7: pure move → `sprint-verify-pass.ts`.
-- [ ] 8: Step 2 → `runVerifyRecipePreflight` (`sprint-step-preflight.ts`). Harness suite.
-- [ ] 9: Step 3 topic (SR:460-567) → `buildCouncilTopic` (`sprint-step-plan.ts`).
-- [ ] 10: rest of Step 3 → `runPlanStage`.
-- [ ] 11: Step 4 → `runImplementStage` (`sprint-step-implement.ts`). Harness suite.
-- [ ] 12: Step 4b → `runCompletenessRecheck` (same module).
-- [ ] 13: Step 4c → `runAdherenceStage` (`sprint-step-adherence.ts`).
-- [ ] 14: Step 5 driver (SR:1816-2000) → `runVerifyStage` (`sprint-step-verify.ts`).
-- [ ] 15: self-verify, goal gate, failure tracking (SR:2002-2242) → `runSprintGates` (`sprint-step-gates.ts`).
-- [ ] 16: Steps 6-7 + `_cb2RetryUsed` → `runJudgeStage` (`sprint-step-judge.ts`); SR re-exports the reset.
-- [ ] 17: Steps 8-9 → `runRecordStage` (`sprint-step-record.ts`).
-- [ ] 18: C5 → `runItemDebateStage` (`sprint-step-item-debate.ts`).
-- [ ] 19: cleanup (SR imports, header comment, this plan's checkboxes, final baseline). Harness suite.
+- [x] 3: `measureTestRunnerEvidence` + `PYTHON_DECLARATION_MANIFESTS` → `test-runner-evidence.ts`.
+- [x] 4: `emitAgentRuntimeEvent` helper in `sprint-state.ts` (the six blocks; the helper's catch logs) — silent-catch 15 → 9 for SR.
+- [x] 5: `SprintState`/`createSprintState` in `sprint-state.ts` (+ `RunSprintArgs`); route the multi-writer locals through `state` in SR. `SprintEnv` lands with its first reader (commit 6), and the `env` object with its first consumer (commit 8), so no commit adds an unused export or local.
+- [x] 6: closures → module-level functions inside SR (`runDeterministicFloorOnly(env)`, `foldDerivedTestCommandsIntoRecipe(env, recipe, resolved)`, `runVerifyAndFloorPass(passEnv, state, roundLabel)`).
+- [x] 7: pure move → `sprint-verify-pass.ts`.
+- [x] 8: Step 2 → `runVerifyRecipePreflight` (`sprint-step-preflight.ts`). Harness suite.
+- [x] 9: Step 3 topic (SR:460-567) → `buildCouncilTopic` (`sprint-step-plan.ts`).
+- [x] 10: rest of Step 3 → `runPlanStage`.
+- [x] 11: Step 4 → `runImplementStage` (`sprint-step-implement.ts`). Harness suite.
+- [x] 12: Step 4b → `runCompletenessRecheck` (same module).
+- [x] 13: Step 4c → `runAdherenceStage` (`sprint-step-adherence.ts`).
+- [x] 14: Step 5 driver (SR:1816-2000) → `runVerifyStage` (`sprint-step-verify.ts`).
+- [x] 15: self-verify, goal gate, failure tracking (SR:2002-2242) → `runSprintGates` (`sprint-step-gates.ts`).
+- [x] 16: Steps 6-7 + `_cb2RetryUsed` → `runJudgeStage` (`sprint-step-judge.ts`); SR re-exports the reset.
+- [x] 17: Steps 8-9 → `runRecordStage` (`sprint-step-record.ts`).
+- [x] 18: C5 → `runItemDebateStage` (`sprint-step-item-debate.ts`).
+- [x] 19: cleanup (SR imports, header comment, this plan's checkboxes, final baseline). Harness suite.
 
 ## Review Focus
 
@@ -81,3 +81,43 @@ Corrections to the design's "likely uncovered" list, from the measurement: `onRo
 4. The `state.verify*` initial values are never observed (Step 5 writes them unconditionally first).
 
 Line numbers are SR at b0d48e76 and shift after each move: re-locate by symbol name.
+
+## Result (executed 2026-12-19)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/product-loop production files). Non-moved lines are
+the declared substitutions: module headers/imports, `export`, function signatures, the env
+destructure, call sites, the Step 2 return shape and (commit 5) the `state.` routing.
+
+| # | commit | moved | non-moved |
+|---|---|---|---|
+| 3 | d18ab309 | +50 -50 | +14 -3 |
+| 4 | 3a340e56 | +12 -40 | +42 -52 (six emit blocks -> two helpers) |
+| 5 | 7d350794 | +67 -67 | +164 -117 (state routing) |
+| 6 | cd2be20e | +449 -449 | +50 -8 |
+| 7 | 171c8ef5 | +474 -474 | +26 -15 |
+| 8 | 9c41f4c8 | +125 -125 | +51 -7 |
+| 9 | 3700ccf1 | +112 -112 | +11 -0 |
+| 10 | 63d1ddbe | +313 -313 | +37 -14 |
+| 11 | e89e0148 | +242 -242 | +33 -1 |
+| 12 | 7a462809 | +78 -78 | +15 -7 |
+| 13 | 7725ed8e | +113 -113 | +30 -3 |
+| 14 | ea4c67d8 | +173 -173 | +21 -1 |
+| 15 | 205f70f5 | +245 -245 | +29 -1 |
+| 16 | b1b9b5f5 | +147 -147 | +38 -2 |
+| 17 | 611a6aef | +278 -278 | +34 -8 |
+| 18 | 7de1ba15 | +115 -115 | +31 -0 |
+
+Deviations from the design, each for a measured reason:
+- `SprintEnv` landed in commit 6 and the `env` object in commit 8 (their first readers), so no
+  commit added an unused export or local (reachability gate).
+- The emit helper's catch logs at debug level instead of swallowing (No Silent Catch), so the
+  silent-catch total went 508 -> 501 (sprint-runner.ts 15 -> 9; `--update-baseline` also
+  tightened src/cli/config/index.ts 1 -> 0, already improved at base), not 15 -> 10.
+- The remaining nine bare catches moved verbatim with their steps (plan 3, gates 1, judge 2,
+  record 3); sprint-runner.ts ends at 0. Total 501 throughout commits 4-19.
+
+Final sizes: sprint-runner.ts 2763 -> 179 (runSprint ~70 lines); sprint-state 174,
+test-runner-evidence 62, sprint-verify-pass 495, sprint-step-preflight 151, -plan 465,
+-implement 361, -adherence 140, -verify 192, -gates 271, -judge 180, -record 309,
+-item-debate 143.
