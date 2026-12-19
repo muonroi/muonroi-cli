@@ -78,9 +78,20 @@ export async function* runUserTurn(
   } catch (err) {
     // The fork already moved the Agent onto the child, and the try/finally below that
     // absorbs it has not started: restore the parent here, or the child's session,
-    // model and conversation would stay on the Agent for every later turn.
-    logger.error("orchestrator", "Turn setup failed before the watched run; restoring the parent", { error: err });
-    await absorbSubSession(host, fork, parent, undefined, null, false, undefined);
+    // model and conversation would stay on the Agent for every later turn. Without a
+    // fork there is nothing to restore and the error just propagates.
+    if (isSubSessionForked) {
+      logger.error("orchestrator", "Turn setup failed after the sub-session fork; restoring the parent", {
+        error: err,
+      });
+      try {
+        await absorbSubSession(host, fork, parent, undefined, null, false, undefined);
+      } finally {
+        // absorbSubSession hands helper ownership back only after the parent restore
+        // succeeds; this backstop mirrors the main path's finally (releaseHelperOwnership).
+        releaseHelperOwnership(host, parent, false, null, () => {});
+      }
+    }
     throw err;
   }
   const { processor, preTurnFirstSeq, autoCommitOn, cwd, dirtyBefore, watchdog } = setup;

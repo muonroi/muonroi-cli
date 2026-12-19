@@ -153,3 +153,5 @@ expected fail; `bun run test:bun` 15 pass; harness (`MUONROI_HARNESS_WORKERS=1`)
 ## Status
 
 Done.
+
+> Review note (M2): the setup-throw restore reuses absorbSubSession, so the parent is reloaded from storage (loadTranscriptState / session.model), not rolled back from the in-memory pre-fork snapshot the fork catch uses. In-memory state that was never persisted follows the absorb rules.

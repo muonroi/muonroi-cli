@@ -832,5 +832,40 @@ describe("user turn characterization", () => {
       expect((agent as any)._helperParentCwd).toBeNull();
       expect(h.runs).toEqual([]);
     });
+
+    it("still hands helper ownership back when restoring the parent also fails", async () => {
+      route("SPAWN_SUB_SESSION");
+      h.dbPrepare.mockImplementation((sql: string) => ({
+        get: () =>
+          sql.includes("status = 'active'")
+            ? { id: "session-active-child", title: "previous goal", updated_at: new Date().toISOString() }
+            : undefined,
+        run: () => ({ changes: 1 }),
+        all: () => [],
+      }));
+      h.sessionModels.set("session-active-child", "child-only-model");
+      h.loadSessionChainTranscriptState.mockImplementation((id: string) =>
+        id === "session-active-child"
+          ? { messages: [{ role: "user", content: "child history" }], seqs: [7] }
+          : { messages: [], seqs: [] },
+      );
+      // absorbSubSession restores the parent with loadTranscriptState(parent): make that throw.
+      h.loadTranscriptState.mockImplementation((id: string) => {
+        if (id === PARENT) throw new Error("parent transcript read failed");
+        return { messages: [], seqs: [] };
+      });
+      (h.getNextMessageSequence as any).mockImplementation((id: string) => {
+        if (id === "session-active-child") throw new Error("seq read failed");
+        return 1;
+      });
+      const agent = newAgent();
+
+      await expect(drain(agent.processMessage("previous goal"))).rejects.toThrow("seq read failed");
+
+      // absorbSubSession hands ownership back only after the parent restore; when that restore
+      // throws, the backstop must still clear the child's helper owner/cwd.
+      expect((agent as any)._helperParentSessionId).toBeNull();
+      expect((agent as any)._helperParentCwd).toBeNull();
+    });
   });
 });
