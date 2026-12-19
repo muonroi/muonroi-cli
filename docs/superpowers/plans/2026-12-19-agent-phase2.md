@@ -60,3 +60,25 @@
 ### Task 17: docs — record the outcome in this plan.
 
 Line numbers are OT at b0d48e76; re-locate by name after each commit. processMessageCore (~820 lines) is phase 3.
+
+## Outcome (2026-12-19)
+
+All 16 tasks landed (Task 17 is this section). One extra test commit was added before Task 16: the design listed no characterization step for cluster H, and the rule is characterization first.
+
+| Module | Lines | Moved from OT (dimmed-zebra moved / non-moved +/-) |
+|---|---|---|
+| verify-recipe-detect.ts | 75 | 44 / +41 -5 |
+| task-request-batch.ts | 328 | 285 / +60 -22 |
+| ideal-coordinator.ts | 301 | 225 / +105 -19 |
+| provider-auth.ts | 232 | 140 / +143 -62 (62 = `this.` -> `host.` lines, 1:1) |
+| usage-accounting.ts | 122 | 72 / +60 -8 |
+| compaction-runner.ts | 1006 | 802 / +246 -31, then stats +8 -8 / +12 -19 |
+| council-flows.ts | 822 | 249 / +183 -48 and 350 / +113 -47 (the `this.` lines, 1:1) |
+| delegation-guards.ts | 70 | 37 / +41 -14 |
+
+orchestrator.ts: 6399 -> 4171 lines. Every function-style move was checked by reverse-substituting the module body (`host.` -> `this.`) and diffing it against the parent's lines; the only differences are biome reflowing a call chain (compaction-runner `this.host.compactForContext`, council-flows `host.runTaskRequest(...).finally`). Class-style moves (IdealCoordinator, CompactionRunner) keep the bodies verbatim behind private late-bound accessors over the host.
+
+Notes for later phases:
+- `RunCouncilV2FlowOptions` / `ProductLoopFlowPayload` (council-flows.ts) mirror the inline parameter types of `Agent.runCouncilV2` / `Agent.runProductLoopV1`, which stay unchanged; tsc enforces assignability at the delegator, so a new option read by a flow must be added to both.
+- Tests that set private compaction state go through one helper line each (`agent.compaction._lastCompactionTokensAfter`).
+- processMessageCore (~820 lines) and the two dependency builders remain on Agent (phase 3).
