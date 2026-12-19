@@ -1,4 +1,6 @@
 import type { Agent } from "../orchestrator/orchestrator.js";
+import type { ToolApprovalAskInfo } from "../orchestrator/tool-approval.js";
+import type { WorkerApprovalView } from "../orchestrator/worker-approval.js";
 import type { SandboxMode, SandboxSettings } from "../utils/settings.js";
 
 export type ContextStats = {
@@ -95,3 +97,19 @@ export interface ActiveTurnState {
   latestAssistantText: string;
   flushedAssistantChars: number;
 }
+
+/** The payment / tool-approval card's state (moved from use-app-logic.tsx, type only). */
+export type PaymentApprovalCard = {
+  url: string;
+  description: string;
+  security: string;
+  securityLabel: string;
+  securityUrl: string;
+  amount: string;
+  network: string;
+  asset: string;
+  /** Main agent's own must-confirm tool call (safe mode); resolved via toolApprovalQueueRef. */
+  toolApproval?: ToolApprovalAskInfo;
+  workerApproval?: WorkerApprovalView;
+  selected: number;
+};

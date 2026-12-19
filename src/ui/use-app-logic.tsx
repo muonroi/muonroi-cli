@@ -27,7 +27,7 @@ import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui
 import { decodePasteBytes, type PasteEvent, parseKeypress } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { approvalOpenEvent } from "./approval-card-events.js";
-import { isApprovalAllowed, toggleApprovalSelection, useLiveState } from "./live-state.js";
+import { useLiveState } from "./live-state.js";
 import { recordInternalExperience } from "./utils/internal-activity.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COUNCIL_ANSWER_DISMISSED } from "../council/types.js";
@@ -135,9 +135,16 @@ import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/upda
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
 import { buildSubagentBrowseRows, SUBAGENT_EDITOR_FIELDS } from "./agents-modal";
+import { handleApprovalKey } from "./app-logic/keys/approval.js";
 import { handleHaltCardKey } from "./app-logic/keys/halt-card.js";
 import { handleInitNewFormKey } from "./app-logic/keys/init-new.js";
 import { PASS } from "./app-logic/keys/pass.js";
+import {
+  handleModelPickerKey,
+  handleSandboxPickerKey,
+  handleSessionPickerKey,
+  handleWalletPickerKey,
+} from "./app-logic/keys/pickers.js";
 import { handlePointToExistingKey } from "./app-logic/keys/point-to-existing.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
@@ -188,10 +195,8 @@ import {
   VISIBLE_SLASH_MENU_ITEMS,
 } from "./slash/menu-items.js";
 import { dispatchSlash, listSlashCommands } from "./slash/registry.js";
-import { handlePermissionsSlash } from "./slash/permissions.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
-import { relaunchWithSession } from "./utils/relaunch.js";
 import { getFileMentionToken, getPasteBlockToken } from "./utils/composer-tokens.js";
 import { sanitizeSecretInput } from "./utils/secret-input.js";
 import "./slash/route.js";
@@ -212,14 +217,15 @@ import "./slash/export.js";
 import "./slash/status.js";
 import "./slash/ponytail.js";
 import "./slash/skills.js";
-import {
-  CONNECT_CHANNELS,
-  getSandboxVisibleRows,
-  MCP_REMOTE_FIELDS,
-  MCP_STDIO_FIELDS,
-  WALLET_ROWS,
-} from "./constants.js";
-import type { ActiveTurnState, FileMentionBlock, PasteBlock, QueuedMessage, WalletDisplayInfo } from "./types.js";
+import { CONNECT_CHANNELS, MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS } from "./constants.js";
+import type {
+  ActiveTurnState,
+  FileMentionBlock,
+  PasteBlock,
+  PaymentApprovalCard,
+  QueuedMessage,
+  WalletDisplayInfo,
+} from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
@@ -774,20 +780,6 @@ export function useAppLogic(props: AppLogicProps) {
     ethBalance: null,
     usdcBalance: null,
   });
-  type PaymentApprovalCard = {
-    url: string;
-    description: string;
-    security: string;
-    securityLabel: string;
-    securityUrl: string;
-    amount: string;
-    network: string;
-    asset: string;
-    /** Main agent's own must-confirm tool call (safe mode); resolved via toolApprovalQueueRef. */
-    toolApproval?: ToolApprovalAskInfo;
-    workerApproval?: import("../orchestrator/worker-approval.js").WorkerApprovalView;
-    selected: number;
-  };
   // Live mirror read by handleKey: the approve/deny decision must follow the
   // row the user moved to, never the last render (Down+Enter in one stdin
   // chunk approved before this — see live-state.ts). Every writer goes through
@@ -6483,20 +6475,69 @@ export function useAppLogic(props: AppLogicProps) {
       const ctx = {
         activeHaltCard,
         agent,
+        apiKeyPrompt,
+        applySandboxMode,
+        applySandboxSettings,
+        cancelProviderOAuth,
+        closeApprovalEvent,
+        configuredProviders,
         haltSelectedIndexRef,
         handleCommand,
         interruptActiveRun,
         lastIdealIdeaRef,
+        model,
+        oauthLogin,
+        oauthProviders,
+        onRelaunch,
         originalIdealPromptRef,
         pointToExistingForm,
         processMessageRef,
+        providerChipIndexRef,
+        providersWithKey,
+        pushToast,
+        refreshBackgroundSnapshot,
         runScaffoldAttempt,
+        sandboxMode,
+        sandboxSettings,
+        sandboxSettingsEditBuffer,
+        sandboxSettingsEditing,
+        sandboxSettingsFocusIndexRef,
         sessionId,
+        sessionPickerIndexRef,
+        sessionPickerList,
         setActiveHaltCard,
+        setApiKeyPrompt,
+        setAsDefaultProvider,
         setCouncilProgress,
         setHaltSelectedIndex,
         setInitNewForm,
+        setModelPickerFocus,
+        setModelSearchQuery,
+        setPendingPaymentApproval,
         setPointToExistingForm,
+        setProviderChipIndex,
+        setSandboxSettingsEditBuffer,
+        setSandboxSettingsEditing,
+        setSandboxSettingsFocusIndex,
+        setSessionPickerIndex,
+        setShowModelPicker,
+        setShowSandboxPicker,
+        setShowSessionPicker,
+        setShowWalletPicker,
+        settleToolApproval,
+        setWalletFocusIndex,
+        setWalletSettings,
+        showModelPicker,
+        showSandboxPicker,
+        showSessionPicker,
+        showWalletPicker,
+        startProviderOAuth,
+        submitProviderKey,
+        toggleProviderEnabled,
+        walletDisplayInfo,
+        walletFocusIndexRef,
+        walletSettings,
+        workerApprovalDecisionsRef,
       };
       // The approval card is read from its live ref, never the closure: an
       // approve/deny must follow the row the user is on (see live-state.ts).
@@ -7783,230 +7824,9 @@ export function useAppLogic(props: AppLogicProps) {
         }
         return;
       }
-      if (showSessionPicker && modalOwnsKeyboard(modalOwnerNow, "session-picker")) {
-        if (isEscapeKey(key)) {
-          setShowSessionPicker(false);
-          return;
-        }
-        if (key.name === "up") {
-          setSessionPickerIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setSessionPickerIndex((i) => Math.min(Math.max(0, sessionPickerList.length - 1), i + 1));
-          return;
-        }
-        if (key.name === "return") {
-          const picked = sessionPickerList[sessionPickerIndexRef.current];
-          if (!picked) {
-            setShowSessionPicker(false);
-            return;
-          }
-          // Close the modal first so the toast renders before the spawn.
-          setShowSessionPicker(false);
-          pushToast("info", `Resuming session ${picked.id}… restarting CLI`);
-          // Defer to the next tick so OpenTUI flushes the toast frame, then hand
-          // off to onRelaunch — which tears down the renderer + restores the
-          // terminal (raw mode / mouse tracking / alt-screen) and supervises the
-          // child. Doing the spawn here directly (the old relaunchWithSession
-          // call) skipped that teardown and dropped the user to a corrupted
-          // shell prompt. Fall back to the legacy path only if no handler wired.
-          setTimeout(() => {
-            try {
-              if (onRelaunch) {
-                onRelaunch(picked.resumeId);
-              } else {
-                relaunchWithSession(picked.resumeId);
-              }
-            } catch (err) {
-              console.error(`[session-picker] relaunch failed: ${(err as Error)?.message ?? err}`);
-              pushToast("error", `Resume failed: ${(err as Error)?.message ?? err}`);
-            }
-          }, 50);
-          return;
-        }
-        return;
-      }
-      if (showModelPicker && modalOwnsKeyboard(modalOwnerNow, "model-picker")) {
-        // Sub-modal: OAuth login in progress (browser-based). Only Esc (cancel)
-        // is actionable — the flow completes via the browser/loopback callback.
-        if (oauthLogin) {
-          if (isEscapeKey(key)) {
-            cancelProviderOAuth();
-            return;
-          }
-          return;
-        }
-        // Sub-modal: API key prompt for the focused provider.
-        if (apiKeyPrompt) {
-          if (apiKeyPrompt.saving) return;
-          if (isEscapeKey(key)) {
-            setApiKeyPrompt(null);
-            return;
-          }
-          if (key.name === "return") {
-            void submitProviderKey();
-            return;
-          }
-          if (apiKeyPrompt.step === "scope") {
-            if (key.name === "up" || key.name === "1") {
-              setApiKeyPrompt((s) => (s ? { ...s, workspaceScoped: true } : s));
-            } else if (key.name === "down" || key.name === "2") {
-              setApiKeyPrompt((s) => (s ? { ...s, workspaceScoped: false } : s));
-            }
-            return;
-          }
-          if (key.name === "backspace") {
-            // Functional updater: a burst of keystrokes (paste, or the harness
-            // delivering type() synchronously) batches before React re-renders,
-            // so reading apiKeyPrompt.value from the closure would be stale.
-            setApiKeyPrompt((s) => (s ? { ...s, value: s.value.slice(0, -1), error: null } : s));
-            return;
-          }
-          // Ctrl+R toggles plaintext reveal so the user can verify a pasted key.
-          if (key.name === "r" && key.ctrl && !key.meta && (!apiKeyPrompt.step || apiKeyPrompt.step === "key")) {
-            setApiKeyPrompt((s) => (s ? { ...s, reveal: !s.reveal } : s));
-            return;
-          }
-          if (key.sequence && !key.ctrl && !key.meta) {
-            // Terminal paste sometimes arrives as one chunk (40-100 chars for
-            // an API key) through the keydown path rather than the bracketed-
-            // paste handler. sanitizeSecretInput strips guards/control/whitespace.
-            const cleaned = sanitizeSecretInput(key.sequence);
-            if (cleaned.length === 0) return;
-            setApiKeyPrompt((s) => (s ? { ...s, value: s.value + cleaned, error: null } : s));
-            return;
-          }
-          return;
-        }
-        if (isEscapeKey(key)) {
-          setShowModelPicker(false);
-          setModelSearchQuery("");
-          setModelPickerFocus("providers");
-          return;
-        }
-        if (configuredProviders.length === 0) return;
-        if (key.name === "up") {
-          setProviderChipIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setProviderChipIndex((i) => Math.min(configuredProviders.length - 1, i + 1));
-          return;
-        }
-        if (key.name === "k") {
-          const p = configuredProviders[providerChipIndexRef.current];
-          if (p) setApiKeyPrompt({ provider: p, value: "", error: null });
-          return;
-        }
-        if (key.name === "o") {
-          const p = configuredProviders[providerChipIndexRef.current];
-          if (p && oauthProviders.has(p)) void startProviderOAuth(p);
-          return;
-        }
-        if (key.name === "space" || key.sequence === " ") {
-          const p = configuredProviders[providerChipIndexRef.current];
-          if (p && providersWithKey.has(p)) toggleProviderEnabled(p);
-          return;
-        }
-        if (key.name === "d" || key.name === "return") {
-          const p = configuredProviders[providerChipIndexRef.current];
-          if (!p) return;
-          // Enter means "use this provider". With credentials that means making
-          // it the default; with none it means signing in, which is the only
-          // useful thing left to do on the row (Enter was a dead key there).
-          // /login is gone, so this picker is the single auth surface: K adds a
-          // key, Enter signs in via OAuth where the provider supports it.
-          if (providersWithKey.has(p)) setAsDefaultProvider(p);
-          else if (oauthProviders.has(p)) void startProviderOAuth(p, true);
-          else setApiKeyPrompt({ provider: p, value: "", error: null, activateAfterSave: true });
-          return;
-        }
-        return;
-      }
-      if (approvalCardNow && modalOwnsKeyboard(modalOwnerNow, "payment-approval")) {
-        if (approvalCardNow.workerApproval && !key.ctrl && !key.meta && ["a", "y"].includes(key.name.toLowerCase())) {
-          const mode = key.name.toLowerCase() === "a" ? "auto" : "yolo";
-          void Promise.resolve(
-            handlePermissionsSlash([mode], {
-              cwd: agent.getCwd(),
-              tenantId: "local",
-              defaultProvider: agent.getProviderId(),
-              defaultModel: model,
-              getPermissionMode: () => agent.effectivePermissionMode,
-              setPermissionMode: (next) => agent.setPermissionModeFromUser(next),
-            }),
-          )
-            .then((message) => {
-              pushToast("info", message);
-              refreshBackgroundSnapshot();
-            })
-            .catch((error) => {
-              logger.file("warn", "ui", "User permission change failed", { error: String(error) });
-              pushToast("error", String(error));
-            });
-          return;
-        }
-        if (isEscapeKey(key)) {
-          const request = approvalCardNow.workerApproval;
-          closeApprovalEvent({ kind: "cancel" });
-          setPendingPaymentApproval(null);
-          if (approvalCardNow.toolApproval) {
-            settleToolApproval(approvalCardNow.toolApproval, "deny");
-          } else if (request) {
-            workerApprovalDecisionsRef.current.add(request.id);
-            void agent
-              .respondToWorkerApproval(request, false)
-              .catch((err: unknown) => {
-                logger.file("warn", "ui", "Worker approval denial failed", {
-                  requestId: request.id,
-                  error: String(err),
-                });
-                pushToast("warn", err instanceof Error ? err.message : String(err));
-              })
-              .finally(() => {
-                workerApprovalDecisionsRef.current.delete(request.id);
-                refreshBackgroundSnapshot();
-              });
-          }
-          return;
-        }
-        if (key.name === "up" || key.name === "down") {
-          setPendingPaymentApproval((p) => (p ? { ...p, selected: toggleApprovalSelection(p.selected) } : p));
-          return;
-        }
-        if (key.name === "return") {
-          // Live ref, not the closure: a Down in the same stdin chunk has
-          // already moved the ref to Deny even though React has not re-rendered.
-          const approved = isApprovalAllowed(approvalCardNow.selected);
-          const toolApproval = approvalCardNow.toolApproval;
-          const request = approvalCardNow.workerApproval;
-          closeApprovalEvent({ kind: "answered", allowed: approved });
-          setPendingPaymentApproval(null);
-          if (request) {
-            workerApprovalDecisionsRef.current.add(request.id);
-            void agent
-              .respondToWorkerApproval(request, approved)
-              .catch((err: unknown) => {
-                logger.file("warn", "ui", "Worker approval decision failed", {
-                  requestId: request.id,
-                  error: String(err),
-                });
-                pushToast("warn", err instanceof Error ? err.message : String(err));
-              })
-              .finally(() => {
-                workerApprovalDecisionsRef.current.delete(request.id);
-                refreshBackgroundSnapshot();
-              });
-          } else if (toolApproval) {
-            // Resolves the awaiting execute in the SAME turn: the tool runs (or
-            // returns a denial result) and the model continues — no new turn.
-            settleToolApproval(toolApproval, approved ? "allow" : "deny");
-          }
-          return;
-        }
-        return;
-      }
+      if (handleSessionPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleModelPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleApprovalKey(key, ctx, modalOwnerNow, approvalCardNow) !== PASS) return;
       if (
         pendingCouncilPreflight &&
         preflightCardStateRef.current &&
@@ -8060,130 +7880,8 @@ export function useAppLogic(props: AppLogicProps) {
         }
         return;
       }
-      if (showWalletPicker && modalOwnsKeyboard(modalOwnerNow, "wallet-picker")) {
-        if (isEscapeKey(key)) {
-          setShowWalletPicker(false);
-          return;
-        }
-        if (key.name === "up") {
-          setWalletFocusIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setWalletFocusIndex((i) => Math.min(WALLET_ROWS.length - 1, i + 1));
-          return;
-        }
-
-        const focusedWalletRow = WALLET_ROWS[walletFocusIndexRef.current];
-        if (!focusedWalletRow || focusedWalletRow.type === "readonly") return;
-
-        if (key.name === "left" || key.name === "right") {
-          const options = focusedWalletRow.getOptions!();
-          const current = focusedWalletRow.getDisplay(walletSettings, walletDisplayInfo);
-          const idx = options.indexOf(current);
-          const next =
-            key.name === "right" ? options[Math.min(options.length - 1, idx + 1)] : options[Math.max(0, idx - 1)];
-          if (next && next !== current && focusedWalletRow.apply) {
-            const patch = focusedWalletRow.apply(walletSettings, next);
-            setWalletSettings({ ...walletSettings, ...patch });
-          }
-          return;
-        }
-
-        if (key.name === "return") {
-          const options = focusedWalletRow.getOptions!();
-          const current = focusedWalletRow.getDisplay(walletSettings, walletDisplayInfo);
-          const idx = options.indexOf(current);
-          const next = options[(idx + 1) % options.length];
-          if (next && focusedWalletRow.apply) {
-            const patch = focusedWalletRow.apply(walletSettings, next);
-            setWalletSettings({ ...walletSettings, ...patch });
-          }
-          return;
-        }
-        return;
-      }
-      if (showSandboxPicker && modalOwnsKeyboard(modalOwnerNow, "sandbox-picker")) {
-        const visibleRows = getSandboxVisibleRows(sandboxMode);
-
-        if (sandboxSettingsEditing) {
-          if (isEscapeKey(key)) {
-            setSandboxSettingsEditing(null);
-            setSandboxSettingsEditBuffer("");
-            return;
-          }
-          if (key.name === "return") {
-            const row = visibleRows.find((r) => r.key === sandboxSettingsEditing);
-            if (row) {
-              const result = row.apply(sandboxMode, sandboxSettings, sandboxSettingsEditBuffer.trim());
-              if (result.mode !== undefined) applySandboxMode(result.mode);
-              if (result.settings) applySandboxSettings({ ...sandboxSettings, ...result.settings });
-            }
-            setSandboxSettingsEditing(null);
-            setSandboxSettingsEditBuffer("");
-            return;
-          }
-          if (key.name === "backspace") {
-            setSandboxSettingsEditBuffer((b) => b.slice(0, -1));
-            return;
-          }
-          if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
-            setSandboxSettingsEditBuffer((b) => b + key.sequence);
-            return;
-          }
-          return;
-        }
-
-        if (isEscapeKey(key)) {
-          setShowSandboxPicker(false);
-          return;
-        }
-        if (key.name === "up") {
-          setSandboxSettingsFocusIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (key.name === "down") {
-          setSandboxSettingsFocusIndex((i) => Math.min(visibleRows.length - 1, i + 1));
-          return;
-        }
-
-        const focusedRow = visibleRows[sandboxSettingsFocusIndexRef.current];
-        if (!focusedRow) return;
-
-        if (focusedRow.type === "toggle" && (key.name === "left" || key.name === "right")) {
-          const options = focusedRow.getOptions!();
-          const current = focusedRow.getDisplay(sandboxMode, sandboxSettings);
-          const idx = options.indexOf(current);
-          const next =
-            key.name === "right" ? options[Math.min(options.length - 1, idx + 1)] : options[Math.max(0, idx - 1)];
-          if (next && next !== current) {
-            const result = focusedRow.apply(sandboxMode, sandboxSettings, next);
-            if (result.mode !== undefined) applySandboxMode(result.mode);
-            if (result.settings) applySandboxSettings({ ...sandboxSettings, ...result.settings });
-          }
-          return;
-        }
-
-        if (key.name === "return") {
-          if (focusedRow.type === "toggle") {
-            const options = focusedRow.getOptions!();
-            const current = focusedRow.getDisplay(sandboxMode, sandboxSettings);
-            const idx = options.indexOf(current);
-            const next = options[(idx + 1) % options.length];
-            const result = focusedRow.apply(sandboxMode, sandboxSettings, next);
-            if (result.mode !== undefined) applySandboxMode(result.mode);
-            if (result.settings) applySandboxSettings({ ...sandboxSettings, ...result.settings });
-          } else {
-            setSandboxSettingsEditing(focusedRow.key);
-            const current = sandboxSettings[focusedRow.key as keyof SandboxSettings];
-            setSandboxSettingsEditBuffer(
-              Array.isArray(current) ? current.join(", ") : current != null ? String(current) : "",
-            );
-          }
-          return;
-        }
-        return;
-      }
+      if (handleWalletPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
+      if (handleSandboxPickerKey(key, ctx, modalOwnerNow) !== PASS) return;
 
       if (isEscapeKey(key) && interruptActiveRun(key)) {
         return;
