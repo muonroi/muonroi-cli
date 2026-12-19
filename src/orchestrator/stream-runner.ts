@@ -1,30 +1,34 @@
-// StreamRunner — extracted from orchestrator.ts as part of Phase 12.3.
+// StreamRunner — one job: run one delegated sub-agent (worker) for `Agent.runTaskRequest`.
 //
-// Owns the sub-agent `streamText` lifecycle that lives in `Agent.runTaskRequest`:
 //   1. setup()      — resolve agent kind, prepare verify sandbox, spawn child
 //                     BashTool, wire cumulative-cap + read-budget + cross-turn
 //                     dedup tool wrappers, resolve child model runtime, build
 //                     childSystem + childMessages, merge MCP tools (agent mode).
-//   2. runStream()  — call `streamText({...})` with prepareStep (siliconflow
-//                     reasoning-strip + B3 sub-agent compaction) + onFinish
-//                     (C1 cache split + llm-done event), drain `fullStream`,
-//                     dispatch text-delta / tool-call / debug-only finish+error.
+//                     (~680 lines; the next split target.)
+//   2. runStream()  — the driver of ONE worker stream call: call setup + request
+//                     wiring here, then the phases, each in its own module:
+//                       worker-call-state.ts     per-call state, env, billing types
+//                       worker-context-fit.ts    window + gate-line fit
+//                       worker-stop-when.ts      when the tool loop stops
+//                       worker-watchdog.ts       stall / progress / failure-loop guards
+//                       worker-prepare-step.ts   per-step prompt
+//                       worker-step-telemetry.ts step meter, forensic rows, usage
+//                       worker-stream-drain.ts   consume the parts (DrainEnd)
+//                       worker-terminal-reply.ts exits, follow-up plan, result
+//                       worker-follow-up.ts      continuation + forced synthesis
 //   3. run()        — orchestrate setup + runStream with catch (transient
 //                     re-throw via classifyStreamError) and finally (MCP teardown).
 //
-// Zero behavioral changes — every method body mirrors the original
-// `runTaskRequest` (see commit history). The DI surface (`StreamRunnerDeps`) is
-// the minimum callback set needed to reach back into `Agent` state without
-// holding a circular reference. Public `Agent.runTaskRequest` signature is
-// unchanged and continues to be the entrypoint; internally it constructs a
-// `StreamRunner` per call.
+// The DI surface (`StreamRunnerDeps`, stream-runner-types.ts) is the minimum
+// callback set needed to reach back into `Agent` state without holding a
+// circular reference. The worker-* modules never import this file.
 //
-// Cost-leak code paths preserved here:
-//   - G1 (OAuth `maxOutputTokens` drop)  — via shouldDropParam(runtime, ...)
-//   - B3 (sub-agent prepareStep compaction) — compactSubAgentMessages
-//   - C1 (DeepSeek cache split read)        — onFinish normalization
-//   - C3 (cross-turn dedup wrap)            — wrapToolSetWithDedup
-//   - F1 (sub-agent cumulative cap)         — wrapToolSetWithCap
+// Cost-leak code paths:
+//   - G1 (OAuth `maxOutputTokens` drop)  — resolveMaxOutputTokensParam (runStream)
+//   - B3 (sub-agent prepareStep compaction) — compactSubAgentMessages (worker-prepare-step.ts)
+//   - C1 (DeepSeek cache split read)        — onFinish (worker-step-telemetry.ts)
+//   - C3 (cross-turn dedup wrap)            — wrapToolSetWithDedup (setup)
+//   - F1 (sub-agent cumulative cap)         — wrapToolSetWithCap (setup)
 //   - reasoning-strip (provider quirk)       — taskCaps.sanitizeHistory
 
 import { createHash } from "node:crypto";
@@ -895,9 +899,10 @@ export class StreamRunner {
   }
 
   /**
-   * Phase 2 — invoke streamText with the prepared call config and drain the
-   * full stream. Returns the assembled assistant output. Throws on transient
-   * stream errors when no content has flowed (caller decides retry).
+   * Phase 2 — ONE worker stream call: invoke streamText with the prepared call
+   * config, drain the full stream, then run the exits and tool-free follow-ups.
+   * One WorkerCallState per call. Returns the assembled assistant output. Throws on
+   * transient stream errors when no content has flowed (caller decides retry).
    */
   async runStream(
     prepared: PreparedSubAgentCall,
