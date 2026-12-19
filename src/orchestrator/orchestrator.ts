@@ -1,7 +1,7 @@
 // Multi-provider wired — runtime dispatch via providers/runtime.ts.
 
 import { randomUUID } from "node:crypto";
-import type { ModelMessage, ToolSet } from "ai";
+import type { ModelMessage } from "ai";
 import { breadcrumb, getLastOpenPhase } from "../council/crash-breadcrumb.js";
 import { recordArtifact } from "../ee/artifact-cache.js";
 import { extractSession } from "../ee/extract-session.js";
@@ -32,7 +32,6 @@ import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { IDEAL_LOOP_DEFAULTS } from "../product-loop/loop-defaults.js";
 import { isOAuthCapableProvider } from "../providers/auth/oauth-capable.js";
-import { getProviderCapabilities } from "../providers/capabilities.js";
 import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { getCustomProvider } from "../providers/custom/config.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
@@ -44,10 +43,8 @@ import {
   detectProviderForModel,
   effectiveRateLimits,
   hasProviderFactory,
-  requireRuntimeProvider,
   resolveModelRuntime,
   resolveTemperatureParam,
-  shouldDropParam,
 } from "../providers/runtime.js";
 import { ALL_PROVIDER_IDS, type ProviderId } from "../providers/types.js";
 import { addRunSpend, statusBarStore } from "../state/status-bar-store.js";
@@ -85,7 +82,6 @@ import type {
   SubagentStatus,
   TaskListSnapshot,
   TaskRequest,
-  ToolCall,
   ToolResult,
   UsageSource,
   VerifyRecipe,
@@ -118,8 +114,6 @@ import {
   getExplicitModelPreference,
   getModeSpecificModel,
   getProjectSubAgentModel,
-  getSubAgentCompactKeepLast,
-  getSubAgentCompactThresholdChars,
   isAutoCompactAfterTurnEnabled,
   isModelPinnedByProject,
   isRouterSubSessionsEnabled,
@@ -141,7 +135,6 @@ import type {
   BatchClientOptions,
   LegacyProvider,
   ProcessMessageObserver,
-  ProcessMessageUsage,
   ResolvedModelRuntime,
 } from "./agent-options";
 import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
@@ -154,27 +147,8 @@ import {
   maybeAutoCommitTurn,
   snapshotDirtyPaths,
 } from "./auto-commit.js";
-import {
-  addBatchRequests,
-  createBatch,
-  createTools,
-  getBatchChatCompletion,
-  pollBatchRequestResult,
-  toolSetToBatchTools,
-} from "./batch-api-stubs.js";
+import { createTools } from "./batch-api-stubs.js";
 import { BatchTurnRunner, type BatchTurnRunnerDeps } from "./batch-turn-runner.js";
-import {
-  accumulateUsage,
-  buildAssistantBatchMessage,
-  buildBatchChatCompletionRequest,
-  buildBatchName,
-  buildToolBatchMessage,
-  type ExecutedBatchTool,
-  getBatchUsage,
-  hasUsage,
-  parseToolArgumentsOrRaw,
-  toLocalToolCall,
-} from "./batch-utils";
 import { runCleanupSteps } from "./cleanup-steps.js";
 import { getCompactionFocus } from "./compact-request.js";
 import {
@@ -243,7 +217,6 @@ import {
   reinjectTaggedSessionStartAcrossCompaction,
 } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
-import { createNoProgressGuard } from "./no-progress-guard.js";
 import {
   type ExecutionRole,
   filterExecutionTools,
@@ -268,7 +241,6 @@ import {
 } from "./session-cost.js";
 import { genTitle } from "./session-title.js";
 import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
-import { noteElidedForCap, type SubAgentCapState } from "./sub-agent-cap.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
 import { shouldResumeSubSession } from "./sub-session-resume.js";
 import {
@@ -276,13 +248,13 @@ import {
   SUB_SESSION_COMPLETION_RULE,
   SUB_SESSION_TOOL_BOUNDARY,
 } from "./sub-session-tool-contract.js";
-import { compactSubAgentMessages } from "./subagent-compactor.js";
+import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
 import { isToolActivityLive } from "./tool-activity.js";
 import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
-import { combineAbortSignals, firstLine, formatSubagentActivity, toToolResult } from "./tool-utils";
+import { combineAbortSignals } from "./tool-utils";
 import { isTransientError } from "./transient-error.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
@@ -2086,280 +2058,17 @@ export class Agent {
     };
   }
 
-  private async executeBatchToolCall(
-    tools: ToolSet,
-    toolCall: ToolCall,
-    messages: ModelMessage[],
-    signal?: AbortSignal,
-  ): Promise<{ input: unknown; result: ToolResult }> {
-    const tool = tools[toolCall.function.name];
-    if (!tool || tool.type === "provider" || typeof tool.execute !== "function") {
-      return {
-        input: parseToolArgumentsOrRaw(toolCall.function.arguments),
-        result: {
-          success: false,
-          output: `Tool "${toolCall.function.name}" is unavailable in batch mode.`,
-        },
-      };
-    }
-
-    let parsedInput: unknown;
-    try {
-      parsedInput = toolCall.function.arguments.trim() ? JSON.parse(toolCall.function.arguments) : {};
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        input: toolCall.function.arguments,
-        result: {
-          success: false,
-          output: `Tool "${toolCall.function.name}" received invalid JSON arguments: ${message}`,
-        },
-      };
-    }
-
-    try {
-      const output = await tool.execute(parsedInput as never, {
-        toolCallId: toolCall.id,
-        messages,
-        abortSignal: signal,
-      });
-      return {
-        input: parsedInput,
-        result: toToolResult(output, toolCall.function.name),
-      };
-    } catch (error) {
-      if (signal?.aborted) {
-        throw error;
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        input: parsedInput,
-        result: {
-          success: false,
-          output: `Tool "${toolCall.function.name}" failed: ${message}`,
-        },
-      };
-    }
-  }
-
-  private async runTaskRequestBatch(args: {
-    request: TaskRequest;
-    childMessages: ModelMessage[];
-    childSystem: string;
-    childRuntime: ReturnType<typeof resolveModelRuntime>;
-    childTools: ToolSet;
-    maxSteps: number;
-    initialDetail: string;
-    subAgentCapState: SubAgentCapState;
-    onActivity?: (detail: string) => void;
-    signal?: AbortSignal;
-  }): Promise<ToolResult> {
-    const {
-      request,
-      childMessages,
-      childSystem,
-      childRuntime,
-      childTools,
-      maxSteps,
-      initialDetail,
-      subAgentCapState,
-      onActivity,
-      signal,
-    } = args;
-
-    const childCaps = getProviderCapabilities(requireRuntimeProvider(childRuntime));
-    if (childCaps.usesResponsesAPI(childRuntime.modelInfo)) {
-      throw new Error("Batch mode currently supports chat-completions models only.");
-    }
-
-    const batchTools = !childCaps.supportsClientTools(childRuntime.modelInfo)
-      ? []
-      : await toolSetToBatchTools(childTools);
-    const workerProvider = requireRuntimeProvider(childRuntime);
-    const workerClientOptions =
-      workerProvider === this.providerId
-        ? this.getBatchClientOptions(signal)
-        : {
-            apiKey: await loadKeyForProvider(workerProvider),
-            baseURL: loadUserSettings().providers?.[workerProvider]?.baseURL ?? apiBaseFor(workerProvider),
-            signal,
-          };
-    const batch = await createBatch({
-      ...workerClientOptions,
-      name: buildBatchName(`task-${request.agent}`, request.description),
-    });
-
-    const turnMessages: ModelMessage[] = [];
-    const totalUsage: ProcessMessageUsage = {};
-    let assistantText = "";
-    let lastActivity = initialDetail;
-
-    // Phase B3 parity: the streamText sub-agent path compacts older tool
-    // results in prepareStep, but this batch path historically concatenated
-    // `[...childMessages, ...turnMessages]` unbounded every round — on a long
-    // batch loop the re-sent history balloons exactly like the stream path did
-    // before B3. Apply the same compactor here (round >= 1, mirroring the
-    // stream path's `stepNumber >= 1` gate). High-value results stay verbatim.
-    const batchChildCtxWindow = childRuntime.modelInfo?.contextWindow ?? 0;
-    const batchCompactThreshold = getSubAgentCompactThresholdChars(batchChildCtxWindow);
-    const batchCompactKeepLast = getSubAgentCompactKeepLast();
-    const batchIsReasoningModel = childRuntime.modelInfo?.reasoning === true;
-    // `maxSteps` is Infinity only inside an `/ideal` run (no limits, user decision;
-    // see StreamRunner.setup). Such a loop ends when the model stops calling tools,
-    // or when consecutive rounds only repeat calls it already made with the same
-    // results (no-progress-guard.ts).
-    const batchNoProgress = Number.isFinite(maxSteps) ? null : createNoProgressGuard();
-    const batchRounds: unknown[] = [];
-    for (let round = 0; round < maxSteps; round++) {
-      const batchRequestId = `task-${Date.now()}-${round + 1}`;
-      const roundMessages =
-        round < 1
-          ? [...childMessages, ...turnMessages]
-          : compactSubAgentMessages([...childMessages, ...turnMessages], {
-              thresholdChars: batchCompactThreshold,
-              keepLastTurns: batchCompactKeepLast,
-              contextWindowTokens: batchChildCtxWindow,
-              contextFillRatio: batchIsReasoningModel ? 0.3 : undefined,
-              stripOldReasoning: batchIsReasoningModel,
-              // Keep both dedup ledgers honest: anything elided here left the
-              // model's view, so no pointer from either layer may name it any more.
-              onElide: (ids) => {
-                noteElidedForCap(subAgentCapState, ids);
-                this._crossTurnDedup?.noteElided(ids);
-              },
-            });
-      await addBatchRequests({
-        ...workerClientOptions,
-        batchId: batch.batch_id,
-        batchRequests: [
-          {
-            batch_request_id: batchRequestId,
-            batch_request: {
-              chat_get_completion: buildBatchChatCompletionRequest({
-                modelId: childRuntime.modelId,
-                system: childSystem,
-                messages: roundMessages,
-                temperature: childRuntime.modelInfo?.fixedTemperature ?? (request.agent === "explore" ? 0.2 : 0.5),
-                // shouldDropParam, not acceptsParam alone — the OAuth registry
-                // veto (`unsupportedParams`) is invisible to the catalog check
-                // and 400s on ChatGPT Codex. See compaction.ts.
-                maxOutputTokens: shouldDropParam(childRuntime, "maxOutputTokens")
-                  ? undefined
-                  : Math.min(this.maxTokens, 8_192),
-                reasoningEffort: childRuntime.reasoningEffort,
-                tools: batchTools,
-              }),
-            },
-          },
-        ],
-      });
-
-      const result = await pollBatchRequestResult({
-        ...workerClientOptions,
-        batchId: batch.batch_id,
-        batchRequestId,
-      });
-      const response = getBatchChatCompletion(result);
-      accumulateUsage(totalUsage, getBatchUsage(response));
-
-      const choice = response.choices[0];
-      if (!choice) {
-        throw new Error("Batch response did not contain any choices.");
-      }
-      const content = choice?.message.content ?? "";
-      if (content) {
-        assistantText += content;
-      }
-
-      const requestMessages = [...childMessages, ...turnMessages];
-      const toolCalls = (choice?.message.tool_calls ?? []).map(toLocalToolCall);
-      const assistantMessage = buildAssistantBatchMessage(content, toolCalls);
-      if (assistantMessage) {
-        turnMessages.push(assistantMessage);
-      }
-
-      if (toolCalls.length === 0) {
-        if (hasUsage(totalUsage)) {
-          this.recordUsage(totalUsage, "task", childRuntime.modelId);
-        }
-        const output = assistantText.trim() || `Task completed. Last action: ${lastActivity}`;
-        return {
-          success: true,
-          output,
-          task: {
-            agent: request.agent,
-            description: request.description,
-            summary: firstLine(output),
-            activity: lastActivity,
-          },
-        };
-      }
-
-      const toolParts: ExecutedBatchTool[] = [];
-      for (const toolCall of toolCalls) {
-        const nextActivity = formatSubagentActivity(
-          toolCall.function.name,
-          parseToolArgumentsOrRaw(toolCall.function.arguments),
-        );
-        lastActivity = nextActivity;
-        onActivity?.(nextActivity);
-
-        const executed = await this.executeBatchToolCall(childTools, toolCall, requestMessages, signal);
-        toolParts.push({
-          toolCall,
-          input: executed.input,
-          toolResult: executed.result,
-        });
-      }
-
-      const toolMessage = buildToolBatchMessage(toolParts);
-      if (toolMessage) {
-        turnMessages.push(toolMessage);
-      }
-
-      if (batchNoProgress) {
-        batchRounds.push({
-          toolCalls: toolParts.map((p) => ({
-            toolCallId: p.toolCall.id,
-            toolName: p.toolCall.function.name,
-            input: p.input,
-          })),
-          toolResults: toolParts.map((p) => ({ toolCallId: p.toolCall.id, output: p.toolResult })),
-        });
-        if (batchNoProgress(batchRounds)) {
-          console.error(
-            `[orchestrator] batch sub-agent stopped after ${round + 1} rounds: rounds only repeated earlier calls with identical results (no progress)`,
-            { agent: request.agent, model: childRuntime.modelId },
-          );
-          if (hasUsage(totalUsage)) {
-            this.recordUsage(totalUsage, "task", childRuntime.modelId);
-          }
-          const output =
-            assistantText.trim() ||
-            `Task stopped: no progress after ${round + 1} batch rounds. Last action: ${lastActivity}`;
-          return {
-            success: false,
-            output,
-            task: { agent: request.agent, description: request.description, summary: output, activity: lastActivity },
-          };
-        }
-      }
-    }
-
-    if (hasUsage(totalUsage)) {
-      this.recordUsage(totalUsage, "task", childRuntime.modelId);
-    }
-    const output = assistantText.trim() || `Task stopped after ${maxSteps} batch rounds. Last action: ${lastActivity}`;
-    return {
-      success: false,
-      output,
-      task: {
-        agent: request.agent,
-        description: request.description,
-        summary: output,
-        activity: lastActivity,
+  private async runTaskRequestBatch(args: Parameters<typeof runTaskRequestBatchWith>[1]): Promise<ToolResult> {
+    return runTaskRequestBatchWith(
+      {
+        getClientOptions: (signal) => this.getBatchClientOptions(signal),
+        recordTaskUsage: (usage, model) => this.recordUsage(usage, "task", model),
+        getCrossTurnDedup: () => this._crossTurnDedup,
+        getMaxTokens: () => this.maxTokens,
+        getProviderId: () => this.providerId,
       },
-    };
+      args,
+    );
   }
 
   /**
@@ -4712,7 +4421,7 @@ export class Agent {
       listDelegations: () => self.listDelegations(),
       killDelegation: (id) => self.killDelegation(id),
       executeBatchToolCall: (tools, toolCall, messages, signal) =>
-        self.executeBatchToolCall(tools, toolCall, messages, signal),
+        executeBatchToolCall(tools, toolCall, messages, signal),
       appendCompletedTurn: (user, asst) => {
         self.appendCompletedTurn(user, asst);
         self.acknowledgeProcessedResults(asst);

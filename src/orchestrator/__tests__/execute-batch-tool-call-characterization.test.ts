@@ -19,6 +19,7 @@ import { loadCatalog, MODELS } from "../../models/registry.js";
 import type { ToolCall } from "../../types/index.js";
 import * as settings from "../../utils/settings.js";
 import { Agent } from "../orchestrator.js";
+import { executeBatchToolCall } from "../task-request-batch.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: private Agent members are reached the same way other orchestrator tests do
 type AnyAgent = any;
@@ -30,7 +31,7 @@ let agent: AnyAgent;
 
 /** The executor under test; the only line that names where it lives. */
 const execute = (tools: ToolSet, call: ToolCall, messages: ModelMessage[], signal?: AbortSignal) =>
-  agent.executeBatchToolCall(tools, call, messages, signal);
+  executeBatchToolCall(tools, call, messages, signal);
 
 beforeAll(async () => {
   await loadCatalog();
