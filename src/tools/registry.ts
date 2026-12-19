@@ -40,6 +40,7 @@ import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
 import type { BashTool } from "./bash.js";
 import { createBuiltinToolContext } from "./builtin-context.js";
+import { buildGitCommitTool } from "./builtin-git-commit.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
 import {
   buildBashOutputGetTool,
@@ -49,11 +50,10 @@ import {
 } from "./builtin-process-tools.js";
 import { buildBashTool } from "./builtin-shell-tool.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
-import { countUncommittedChanges, emptyLedgerRefusalMessage } from "./commit-ledger-refusal.js";
+import { buildGrepTool, buildReadFileTool } from "./builtin-workspace-read.js";
+import { buildEditFileTool, buildWriteFileTool } from "./builtin-workspace-write.js";
 import { registerContextLoader } from "./context-load.js";
-import { editFile, readFiles, writeFile } from "./file.js";
-import { nextGitSafetySeq, noteFileWrites, recordGateRun, recordVerificationRun } from "./git-safety.js";
-import { executeGrep } from "./grep.js";
+import { nextGitSafetySeq, recordGateRun, recordVerificationRun } from "./git-safety.js";
 import { registerNativeMuonroiTools } from "./native-tools.js";
 import { registerNativeResearchTools } from "./research.js";
 import { registerRunGateTool, resolveGateCatalog } from "./run-gate.js";
@@ -203,92 +203,9 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // These are the in-process replacements for the old external MCP research servers.
   registerNativeResearchTools(tools);
 
-  // read_file
-  tools.read_file = dynamicTool({
-    description:
-      "Read file sections: file_path with start_line/end_line, or file_paths (strings or {file_path,start_line,end_line}) for several files in one call.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        file_path: { type: "string" },
-        file_paths: {
-          type: "array",
-          maxItems: 20,
-          items: {
-            anyOf: [
-              { type: "string" },
-              {
-                type: "object",
-                properties: {
-                  file_path: { type: "string" },
-                  start_line: { type: "integer", minimum: 1 },
-                  end_line: { type: "integer", minimum: 1 },
-                },
-                required: ["file_path"],
-                additionalProperties: false,
-              },
-            ],
-          },
-          description: "Several files in one call.",
-        },
-        start_line: { type: "number", description: "1-based; file_path only." },
-        end_line: { type: "number", description: "1-based; file_path only." },
-        max_chars: {
-          type: "integer",
-          minimum: 256,
-          maximum: MAX_TOOL_OUTPUT_CHARS,
-          description: "Total excerpt budget across paths.",
-        },
-      },
-    }),
-    execute: async (input: any) => {
-      const batch = Array.isArray(input.file_paths) && input.file_paths.length > 0 ? input.file_paths : [];
-      const outlineLargeReads = opts?.executionRole === "worker";
-      if (batch.length > 20) return "ERROR: At most 20 files per read; split this request into explicit batches.";
-      const budget = input.max_chars ?? MAX_TOOL_OUTPUT_CHARS;
-      if (!Number.isSafeInteger(budget) || budget < 256 || budget > MAX_TOOL_OUTPUT_CHARS)
-        return `ERROR: max_chars must be an integer from 256 to ${MAX_TOOL_OUTPUT_CHARS}.`;
-      if (batch.length > 1 || (batch.length === 1 && typeof batch[0] === "object")) {
-        // Per-file fair-share of the output cap so the concatenated result
-        // stays under MAX_TOOL_OUTPUT_CHARS and every file survives (no silent
-        // head/tail drop of whole files). Floor keeps each file legible.
-        if (budget < batch.length * 512)
-          return "ERROR: max_chars must allow at least 512 characters per batch file; narrow the batch or increase the budget.";
-        const perFileCap = Math.max(256, Math.floor(budget / batch.length) - 256);
-        return formatResult(readFiles(batch, bash.getCwd(), fileTracker, perFileCap, outlineLargeReads));
-      }
-      const single = batch.length === 1 ? batch[0] : input.file_path;
-      const result = readFiles(
-        [{ file_path: single, start_line: input.start_line, end_line: input.end_line }],
-        bash.getCwd(),
-        fileTracker,
-        Math.max(1, budget - 256),
-        outlineLargeReads,
-      );
-      return formatResult(result);
-    },
-  });
+  tools.read_file = buildReadFileTool(ctx);
 
-  // grep
-  tools.grep = dynamicTool({
-    description: "Regex content search (ripgrep); returns matching lines with file paths and line numbers.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        pattern: { type: "string", description: "Regex" },
-        path: { type: "string", description: "File or directory" },
-        include: { type: "string", description: "Glob filter, e.g. '*.ts'" },
-      },
-      required: ["pattern"],
-    }),
-    execute: async (input: any) => {
-      const result = await executeGrep(
-        { pattern: input.pattern, path: input.path, include: input.include },
-        bash.getCwd(),
-      );
-      return formatResult(result);
-    },
-  });
+  tools.grep = buildGrepTool(ctx);
 
   // compact — agent-initiated proactive context compaction. The model calls
   // this to shed accumulated tool/conversation history mid-task (freeing
@@ -488,174 +405,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     // Capture delegation functions for auto-routing logic below
     const runTaskFn = opts?.runTask;
     const runDelegationFn = opts?.runDelegation;
-    // write_file
-    tools.write_file = dynamicTool({
-      description:
-        "Create a new file or overwrite an existing file with full content. SAFETY: overwriting requires read_file on the current content in this tool run. Earlier-turn reads may not be retained after the tool run restarts; read again if requested. New-file creation does not require a prior read.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          file_path: { type: "string", description: "Path to the file to write" },
-          content: { type: "string", description: "Full file content to write" },
-        },
-        required: ["file_path", "content"],
-      }),
-      execute: async (input: any) => {
-        if (!input?.file_path?.trim() || input.content === undefined || input.content === null) {
-          return {
-            success: false,
-            output:
-              'BLOCKED (empty-write_file): write_file requires non-empty "file_path" and "content". ' +
-              'Example: {"file_path":"src/foo.ts","content":"export const x = 1;\\n"}',
-          };
-        }
-        const scope = boundWriteScope;
-        const apply = (current = scope) =>
-          writeFile(input.file_path, input.content, bash.getCwd(), fileTracker, current);
-        const result = opts?.runScopedWrite ? await opts.runScopedWrite(apply) : await apply();
-        if (result.success) noteFileWrites(gitSafetyKey, fileTracker.writtenPaths());
-        return {
-          success: result.success,
-          output: truncateOutput(result.output ?? ""),
-          diff: result.diff,
-          lspDiagnostics: result.lspDiagnostics,
-          ...(result.qualityWarnings?.length ? { qualityWarnings: result.qualityWarnings } : {}),
-          ...(result.writeScopeVersion !== undefined ? { writeScopeVersion: result.writeScopeVersion } : {}),
-        };
-      },
-    });
+    tools.write_file = buildWriteFileTool(ctx);
 
-    // edit_file
-    tools.edit_file = dynamicTool({
-      description:
-        "Replace a unique string in a file with new content. Set dry_run=true to preview the validated diff without writing or updating the commit ledger; applying revalidates the same guards. The old_string must appear exactly once. MANDATORY: read_file must load current content in this tool run. Earlier-turn reads may require refreshing. Batch reads when editing multiple files. Re-read if the file changed on disk.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          file_path: { type: "string", description: "Path to the file to edit" },
-          old_string: { type: "string", description: "The exact string to find (must be unique)" },
-          new_string: { type: "string", description: "The replacement string" },
-          dry_run: {
-            type: "boolean",
-            description: "Preview only; no file write, commit-ledger update or LSP synchronization.",
-          },
-        },
-        required: ["file_path", "old_string", "new_string"],
-      }),
-      execute: async (input: any) => {
-        if (
-          !input?.file_path?.trim() ||
-          input.old_string === undefined ||
-          input.old_string === null ||
-          input.new_string === undefined ||
-          input.new_string === null
-        ) {
-          return {
-            success: false,
-            output:
-              "BLOCKED (empty-edit_file): edit_file requires file_path, old_string, and new_string. " +
-              'Example: {"file_path":"src/foo.ts","old_string":"a","new_string":"b"}',
-          };
-        }
-        if (input.dry_run !== undefined && typeof input.dry_run !== "boolean")
-          return { success: false, output: "dry_run must be a boolean." };
-        const scope = boundWriteScope;
-        const apply = (current = scope) =>
-          editFile(
-            input.file_path,
-            input.old_string,
-            input.new_string,
-            bash.getCwd(),
-            fileTracker,
-            input.dry_run === true,
-            current,
-          );
-        const result = opts?.runScopedWrite ? await opts.runScopedWrite(apply) : await apply();
-        if (result.success && !result.preview) noteFileWrites(gitSafetyKey, fileTracker.writtenPaths());
-        return {
-          success: result.success,
-          output: truncateOutput(result.output ?? ""),
-          diff: result.diff,
-          lspDiagnostics: result.lspDiagnostics,
-          ...(result.qualityWarnings?.length ? { qualityWarnings: result.qualityWarnings } : {}),
-          ...(result.preview ? { preview: true } : {}),
-          ...(result.writeScopeVersion !== undefined ? { writeScopeVersion: result.writeScopeVersion } : {}),
-        };
-      },
-    });
+    tools.edit_file = buildEditFileTool(ctx);
 
-    // git_commit — the agent commits its OWN work with a message IT writes.
-    tools.git_commit = dynamicTool({
-      description:
-        "Commit the files you have created/edited so far, with a commit message YOU write. Use this to commit each " +
-        "cohesive, working chunk the moment it is finished — and after EACH step of a multi-step plan — instead of " +
-        "leaving everything for one commit at the end. message: a clear conventional subject describing WHAT changed " +
-        "(e.g. 'feat(auth): add token refresh'), optionally followed by a body — NOT a restatement of the request. " +
-        "Only files you wrote via write_file/edit_file in this tool run are staged (excluded sensitive paths and CLI artifacts are omitted, and the " +
-        "'Coding by - Muonroi-CLI' attribution line is appended automatically). No-op if none of your written files " +
-        "have uncommitted changes.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          message: {
-            type: "string",
-            description: "Conventional commit subject (optionally + body) describing what changed, authored by you.",
-          },
-        },
-        required: ["message"],
-      }),
-      execute: async (input: any) => {
-        const message = typeof input?.message === "string" ? input.message.trim() : "";
-        if (message.length < 3) {
-          return { success: false, output: "git_commit requires a non-empty commit message." };
-        }
-        const written = fileTracker.writtenPaths();
-        if (written.length === 0) {
-          // The ledger being empty says nothing about the repository — say so,
-          // report the repo's real state, and name the route that works.
-          return {
-            success: false,
-            output: emptyLedgerRefusalMessage(await countUncommittedChanges(bash.getCwd())),
-          };
-        }
-        try {
-          const { commitSpecificPaths } = await import("../orchestrator/auto-commit.js");
-          const result = await commitSpecificPaths(bash.getCwd(), written, message);
-          if (!result.committed) {
-            if (result.reason === "not-a-repo") {
-              return {
-                success: false,
-                committed: false,
-                skipped: true,
-                reason: result.reason,
-                output:
-                  "No commit was created: the current directory is not a Git worktree (not-a-repo). " +
-                  "Continue the task without a commit. Do not retry git_commit until the Git workspace changes; " +
-                  "do not initialize a repository unless the user asks.",
-              };
-            }
-            // G1: when the LSP quality gate blocked the commit, surface the
-            // per-file errors so the agent can fix them and call git_commit again.
-            // Tell the agent to FIX the errors — do NOT advertise the bypass
-            // env here (that is a USER escape hatch; surfacing it to the agent
-            // just invites it to circumvent the gate instead of fixing).
-            const detail =
-              result.reason === "lsp-errors"
-                ? `\nStaged files have errors — fix them and call git_commit again:\n${result.detail ?? ""}`
-                : result.reason === "outside-run-root"
-                  ? // Containment refusal — tell the agent WHY and what to do. Do NOT
-                    // advertise the MUONROI_COMMIT_SCOPE bypass (a user escape hatch).
-                    `\n${result.detail ?? ""}\nYour shell cwd left the directory this run was launched in. ` +
-                    `\`cd\` back into it before writing files or committing.`
-                  : "";
-            return { success: false, output: `No commit made (${result.reason}).${detail}` };
-          }
-          return { success: true, output: `Committed ${result.fileCount} file(s) → ${result.sha}` };
-        } catch (e) {
-          return { success: false, output: `git_commit failed: ${e instanceof Error ? e.message : String(e)}` };
-        }
-      },
-    });
+    tools.git_commit = buildGitCommitTool(ctx);
 
     // task
     if (opts?.runTask) {
