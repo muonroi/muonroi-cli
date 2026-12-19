@@ -50,7 +50,6 @@
 //   - O1 (providerOptions shape forensics)  — extractProviderOptionsShape
 //   - reasoning-strip (provider quirk)       — turnCaps.sanitizeHistory
 
-import { safeParseJSON } from "@ai-sdk/provider-utils";
 import { type ModelMessage, type StopCondition, stepCountIs, streamText, type ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getEffectiveCouncilRoleCount } from "../council/leader.js";
@@ -302,6 +301,13 @@ import { buildToolApprovalInfo, type ToolApprovalVerdict, toolApprovalDeniedResu
 import { runConveneCouncil, runWorkflowReviewCouncil, spliceConveneToolResult } from "./tool-engine-council.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
 import { coalesceReadOnlyMessages, rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
+import {
+  hasPendingPlanReview,
+  hookFailed,
+  logTelemetryFailure,
+  postTurnCompactFailed,
+  RESPONSE_TOOL_SPAM_CAP,
+} from "./tool-engine-support.js";
 import { resolveTurnMaxOutputTokens, SimpleMutex, selectRawToolSet } from "./tool-engine-turn-setup.js";
 import { getToolLimitAutoRecoverCap, shouldAutoRecoverToolLimit } from "./tool-limit-auto-recover.js";
 import { createToolLoopCapPredicate, resolveTurnStepLimits } from "./tool-loop-cap.js";
@@ -354,37 +360,6 @@ function computeEnvelopeChars(system: unknown, tools: unknown): number {
   return n;
 }
 
-/** `.catch` handler for a hook whose failure must not fail the turn — logged, never swallowed. */
-function hookFailed(event: string, sessionId: string | undefined): (err: unknown) => void {
-  return (err) => {
-    logger.warn("orchestrator", `${event} hook failed`, {
-      sessionId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  };
-}
-
-/** `.catch` handler for the fire-and-forget post-turn compaction. */
-function postTurnCompactFailed(sessionId: string | undefined): (err: unknown) => void {
-  return (err) => {
-    logger.warn("orchestrator", "postTurnCompact failed", {
-      sessionId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  };
-}
-
-/**
- * Telemetry writes (logInteraction / harness events) are best-effort and must
- * never break a turn, but a failing write must not vanish either: log it at
- * debug with the event name so a missing telemetry row is diagnosable.
- */
-function logTelemetryFailure(event: string, err: unknown): void {
-  logger.debug("orchestrator", `[tool-engine] telemetry write failed: ${event}`, {
-    error: err instanceof Error ? err.message : String(err),
-  });
-}
-
 import {
   combineAbortSignals,
   getFinishReason,
@@ -406,36 +381,6 @@ import { pingTurnProgress, startPeriodicTurnProgressPing } from "./turn-progress
  * Constructed per call (heap allocation is negligible against the streamText
  * cost), matching the StreamRunner / CouncilManager pattern.
  */
-
-/**
- * Max response-tool (`respond_*`) calls tolerated within a single turn before
- * the orchestrator finalizes early with the best answer buffered so far. A
- * well-behaved turn emits the response tool ONCE; a hedge-then-answer emits 2.
- * Beyond that is degenerate spam (session 8d8f498268ed: 80× identical
- * respond_general in one generation). Set to 3 so the legitimate ≤2 patterns
- * are never cut short.
- */
-const RESPONSE_TOOL_SPAM_CAP = 3;
-
-async function hasPendingPlanReview(message: ModelMessage | undefined): Promise<boolean> {
-  if (message?.role !== "tool") return false;
-  for (const part of message.content) {
-    if (part.type !== "tool-result" || part.toolName !== "flow_plan_review") continue;
-    const output = part.output;
-    const parsed = output.type === "text" ? await safeParseJSON({ text: output.value }) : undefined;
-    const receipt = parsed?.success ? parsed.value : output.type === "json" ? output.value : undefined;
-    if (
-      receipt &&
-      typeof receipt === "object" &&
-      !Array.isArray(receipt) &&
-      receipt.ok === true &&
-      receipt.pending === true &&
-      receipt.nextAction === "await_background_result"
-    )
-      return true;
-  }
-  return false;
-}
 
 export interface TurnToolPipelineOptions {
   /** Cumulative-cap configuration. State is per-turn: a fresh budget each call. */
