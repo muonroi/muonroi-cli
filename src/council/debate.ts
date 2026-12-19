@@ -70,7 +70,7 @@ import {
   evaluateDebate,
   evaluateResearchNeed,
 } from "./debate-eval.js";
-import { createDebateRunState } from "./debate-run-state.js";
+import { createDebateRunState, type DebateEnv, type DebateRunState } from "./debate-run-state.js";
 import { resolveDebateSummary } from "./debate-summary.js";
 import {
   buildLeaderEvidenceBundle,
@@ -222,105 +222,6 @@ export async function* runDebate(
   const archive: import("./types.js").DebateArchiveEntry[] = [];
   const state = createDebateRunState();
   const citationCwd = config.cwd ?? process.cwd();
-  /** `ranAtRound`: the round whose evaluation follows, or "post" after the round loop. */
-  const runGroundingVerifyPass = async function* (
-    ranAtRound: number | "post",
-  ): AsyncGenerator<StreamChunk, void, unknown> {
-    if (state.groundingVerifyRan) return;
-    const preText = [...exchangeLogs.values()].flat().join("\n\n");
-    if (
-      !isolatedTask ||
-      externalTopic ||
-      !groundingVerifyEnabled() ||
-      signal?.aborted ||
-      computeEvidenceDensity(preText) >= GROUNDING_VERIFY_THRESHOLD
-    ) {
-      return;
-    }
-    state.groundingVerifyRan = true;
-    if (budgetBlocks("grounding_verify")) return;
-    const runIsolatedTask = isolatedTask;
-    const gvStart = Date.now();
-    // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
-    const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
-    yield phaseStart({
-      phaseId: "phase:grounding-verify",
-      kind: "grounding_verify",
-      label: "Grounding verification",
-      detail: "verifying claims against evidence",
-    });
-    const gvTraces: string[] = [];
-    // T-obs (M6): "failed" unless the verifier reports otherwise.
-    const gvEnd: { outcome: "ok" | "empty" | "failed" } = { outcome: "failed" };
-    const gvOut = yield* tracedAsync(
-      () =>
-        runGroundingVerify(
-          runIsolatedTask,
-          gvModel,
-          spec.problemStatement,
-          preText,
-          (t) => gvTraces.push(t),
-          (o) => {
-            gvEnd.outcome = o;
-          },
-        ),
-      { phase: "research", label: "Verifying claims against evidence", role: "verify" },
-    );
-    for (const t of gvTraces) yield { type: "council_status" as const, content: t };
-    yield phaseDone({
-      phaseId: "phase:grounding-verify",
-      kind: "grounding_verify",
-      label: "Grounding verification",
-      startedAt: gvStart,
-    });
-    if (!gvOut) {
-      state.groundingVerifyTrace = summarizeGroundingVerify(
-        undefined,
-        ranAtRound,
-        gvModel,
-        gvEnd.outcome === "ok" ? "empty" : gvEnd.outcome,
-      );
-      return;
-    }
-    // R29 — validate citations before anything counts or is fed.
-    const validated = validateGroundingCitations(gvOut, citationCwd);
-    state.groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel, "ok");
-    if (validated.dropped.length > 0) {
-      logDroppedCitations(validated, gvModel, citationCwd);
-      yield {
-        type: "council_status" as const,
-        content:
-          `[grounding-verify] dropped ${validated.dropped.length} unresolvable citation(s): ` +
-          validated.dropped
-            .slice(0, 3)
-            .map((d) => `${d.citation} (${d.reason})`)
-            .join("; "),
-      };
-    }
-    // Only fold into the density input when it produced file-verified
-    // citations — appending pure [UNVERIFIED] output would LOWER density, and
-    // URL-only rows are unchecked so they never count (fix round 1, I3).
-    if (countCitations(validated.text) > 0) {
-      state.groundingVerifyText = validated.text;
-    }
-    // Fed to the evaluations + synthesis: file-verified rows, plus URL-only rows
-    // under an explicit "unchecked web evidence" label.
-    const fed = formatVerifiedEvidence(validated);
-    if (fed) {
-      state.verifiedEvidence = fed;
-      yield {
-        type: "council_message" as const,
-        councilMessage: {
-          kind: "research" as const,
-          speaker: { role: "verify", model: gvModel },
-          text:
-            validated.webRows.length > 0
-              ? `${validated.text}\n${UNCHECKED_WEB_LABEL}\n${validated.webRows.join("\n")}`
-              : validated.text,
-        },
-      };
-    }
-  };
   // Per-session circuit breaker for verification tools. Models that return
   // empty completions twice in a row while tools were enabled get bumped to
   // tool-free for the remainder of this council run.
@@ -328,6 +229,36 @@ export async function* runDebate(
   // Track which models we've already announced as tool-disabled so we don't
   // emit the same "circuit breaker tripped" message every round.
   const announcedDisabled = new Set<string>();
+  const env: DebateEnv = {
+    spec,
+    config,
+    llm,
+    leaderModelId,
+    participants,
+    conversationContext,
+    signal,
+    debatePlan,
+    resumeCp,
+    resumed,
+    fallbackPool,
+    turnCorrelationId,
+    researchSkipOverride,
+    leaderNeedsResearch,
+    repoIsEmpty,
+    externalTopic,
+    costAware,
+    budget,
+    budgetBlocks,
+    isolatedTask,
+    debateLanguage,
+    active,
+    openingFailures,
+    exchangeLogs,
+    archive,
+    citationCwd,
+    toolBudget,
+    announcedDisabled,
+  };
 
   // C — restore accumulated state before any phase runs when resuming.
   if (resumeCp) {
@@ -760,61 +691,6 @@ export async function* runDebate(
     state.bestCriteriaMetCount = resumeCp.bestCriteriaMetCount;
     state.roundsSinceProgress = resumeCp.roundsSinceProgress;
     state.nextTopic = resumeCp.nextTopic;
-  }
-
-  // Shared applier for the two stop-with-unmet boundaries (leader voluntarily
-  // stopped, or the budget exhausted while stuck/at ceiling). Reassigns the
-  // loop's round budget via closure; returns whether the debate should keep
-  // going. Caller must have already checked the gate (responder wired, flag on,
-  // not yet escalated, criteria unmet).
-  //
-  // Debt 3 reachability audit: `runEscalationPrompt`'s `respondToQuestion`
-  // await (below) has no deadline, but it is not reachable from an unattended
-  // run. Every call site is gated on `config.respondToQuestion &&` before this
-  // function is even entered (see the three call sites in this file); /ideal's
-  // sprint-internal `runCouncil` calls set `sprintPlanningMode: true`, which
-  // council/index.ts:1555 folds into `autoAcceptEscalation` — the `if` right
-  // below short-circuits before ever calling the responder. /ideal's own
-  // initial (CB-1) debate and the discovery-council-runner call `runDebate`
-  // directly and never set `config.respondToQuestion` at all, so the
-  // `config.respondToQuestion &&` gate at every call site is false and this
-  // function never runs. Agent-convened councils set `suppressPreDebateCards:
-  // true`, which also feeds `autoAcceptEscalation`. Only the interactive
-  // `/council` slash command and the CLI-heuristic auto-council leave this
-  // live, both with a human present — correct to wait.
-  async function* escalateStop(
-    stuck: boolean,
-    pinnedUnmet: number,
-    openList: string[],
-  ): AsyncGenerator<StreamChunk, "extend" | "stop", unknown> {
-    state.escalated = true;
-    // No interactive user is answering mid-tool-call (agent-convened run), so a
-    // blocking escalation card would hang the council. Auto-accept (= conclude
-    // with the best synthesis so far) without emitting the card. Mirrors the
-    // "empty/failed answer → accept" fallback runEscalationPrompt already uses.
-    if (config.autoAcceptEscalation) {
-      // D6 — `auto: true` records that NO card was shown, so a persisted
-      // artifact can say honestly "auto-accepted" instead of implying a
-      // human made this choice.
-      state.escalation = { action: "accept", auto: true };
-      return "stop";
-    }
-    const dec = yield* runEscalationPrompt({
-      respondToQuestion: config.respondToQuestion!,
-      openCriteria: openList,
-      pinnedUnmet,
-      stuck,
-      atAbsoluteMax: state.maxRounds >= absoluteMaxRounds(),
-      currentMax: state.maxRounds,
-    });
-    state.escalation = { action: dec.action, grantedRounds: dec.grantedRounds || undefined };
-    if (dec.action === "extend" && dec.grantedRounds > 0) {
-      state.maxRounds += dec.grantedRounds;
-      state.roundsSinceProgress = 0;
-      if (!state.nextTopic) state.nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
-      return "extend";
-    }
-    return "stop";
   }
 
   // C — on resume, `roundCount` was seeded to the last completed round so the
@@ -1330,7 +1206,7 @@ export async function* runDebate(
     // wired, flag on, in-repo topic), at most once per debate; that evaluation
     // and every later one get the rows. A debate whose density only turns weak
     // after its last evaluation still runs the pass after the loop (synthesis).
-    yield* runGroundingVerifyPass(round);
+    yield* runGroundingVerifyPass(env, state, round);
 
     // ── Leader evaluation (replaces self-evaluated convergence) ──────────────
     const evalPhaseId = `phase:evaluation-${round}`;
@@ -1797,7 +1673,7 @@ export async function* runDebate(
           const openList = spec.successCriteria
             .filter((_, i) => !aligned[i] && !alignedDeferred[i])
             .map((c) => shortCriterion(c, 56));
-          const outcome = yield* escalateStop(state.roundsSinceProgress >= 2, pinnedUnmet, openList);
+          const outcome = yield* escalateStop(env, state, state.roundsSinceProgress >= 2, pinnedUnmet, openList);
           if (outcome === "extend") {
             userExtendedThisRound = true;
             // Fall through — the loop runs the user-granted rounds. Skip the
@@ -1909,7 +1785,7 @@ export async function* runDebate(
         (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))
       ) {
         const openList = spec.successCriteria.filter((_, i) => !aligned[i]).map((c) => shortCriterion(c, 56));
-        yield* escalateStop(state.roundsSinceProgress >= 2, pinnedUnmet, openList);
+        yield* escalateStop(env, state, state.roundsSinceProgress >= 2, pinnedUnmet, openList);
       }
     } else {
       yield phaseDone({
@@ -1948,7 +1824,7 @@ export async function* runDebate(
           .filter((i) => state.lastCriteriaMet[i] !== true && state.lastCriteriaDeferred[i] !== true);
         if (unmetIdx.length > 0 && (config.autoAcceptEscalation === true || !budgetBlocks("escalation_extension"))) {
           const openList = unmetIdx.map((i) => shortCriterion(spec.successCriteria[i], 56));
-          yield* escalateStop(true, unmetIdx.length, openList);
+          yield* escalateStop(env, state, true, unmetIdx.length, openList);
         }
       }
     }
@@ -2089,7 +1965,7 @@ export async function* runDebate(
   // round evaluation inside the loop; this call covers a debate that ended
   // BEFORE its planned last round (leader stop, convergence, failed rounds),
   // so its rows still reach synthesis. No-op when the pass already ran.
-  yield* runGroundingVerifyPass("post");
+  yield* runGroundingVerifyPass(env, state, "post");
   const budgetStop = budget?.stop();
   if (budgetStop) {
     yield {
@@ -2201,4 +2077,176 @@ export async function* runDebate(
     elapsedMs: Date.now() - debateStartedAt,
     finalStanceRows: state.lastStanceRows.length > 0 ? state.lastStanceRows : undefined,
   };
+}
+
+/** `ranAtRound`: the round whose evaluation follows, or "post" after the round loop. */
+async function* runGroundingVerifyPass(
+  env: DebateEnv,
+  state: DebateRunState,
+  ranAtRound: number | "post",
+): AsyncGenerator<StreamChunk, void, unknown> {
+  const {
+    isolatedTask,
+    externalTopic,
+    signal,
+    exchangeLogs,
+    budgetBlocks,
+    leaderModelId,
+    fallbackPool,
+    llm,
+    spec,
+    citationCwd,
+  } = env;
+  if (state.groundingVerifyRan) return;
+  const preText = [...exchangeLogs.values()].flat().join("\n\n");
+  if (
+    !isolatedTask ||
+    externalTopic ||
+    !groundingVerifyEnabled() ||
+    signal?.aborted ||
+    computeEvidenceDensity(preText) >= GROUNDING_VERIFY_THRESHOLD
+  ) {
+    return;
+  }
+  state.groundingVerifyRan = true;
+  if (budgetBlocks("grounding_verify")) return;
+  const runIsolatedTask = isolatedTask;
+  const gvStart = Date.now();
+  // F5 — same cheaper-capable-model rule as research (was: leaderModelId).
+  const { model: gvModel } = await pickResearchWebModel(leaderModelId, fallbackPool, llm);
+  yield phaseStart({
+    phaseId: "phase:grounding-verify",
+    kind: "grounding_verify",
+    label: "Grounding verification",
+    detail: "verifying claims against evidence",
+  });
+  const gvTraces: string[] = [];
+  // T-obs (M6): "failed" unless the verifier reports otherwise.
+  const gvEnd: { outcome: "ok" | "empty" | "failed" } = { outcome: "failed" };
+  const gvOut = yield* tracedAsync(
+    () =>
+      runGroundingVerify(
+        runIsolatedTask,
+        gvModel,
+        spec.problemStatement,
+        preText,
+        (t) => gvTraces.push(t),
+        (o) => {
+          gvEnd.outcome = o;
+        },
+      ),
+    { phase: "research", label: "Verifying claims against evidence", role: "verify" },
+  );
+  for (const t of gvTraces) yield { type: "council_status" as const, content: t };
+  yield phaseDone({
+    phaseId: "phase:grounding-verify",
+    kind: "grounding_verify",
+    label: "Grounding verification",
+    startedAt: gvStart,
+  });
+  if (!gvOut) {
+    state.groundingVerifyTrace = summarizeGroundingVerify(
+      undefined,
+      ranAtRound,
+      gvModel,
+      gvEnd.outcome === "ok" ? "empty" : gvEnd.outcome,
+    );
+    return;
+  }
+  // R29 — validate citations before anything counts or is fed.
+  const validated = validateGroundingCitations(gvOut, citationCwd);
+  state.groundingVerifyTrace = summarizeGroundingVerify(validated, ranAtRound, gvModel, "ok");
+  if (validated.dropped.length > 0) {
+    logDroppedCitations(validated, gvModel, citationCwd);
+    yield {
+      type: "council_status" as const,
+      content:
+        `[grounding-verify] dropped ${validated.dropped.length} unresolvable citation(s): ` +
+        validated.dropped
+          .slice(0, 3)
+          .map((d) => `${d.citation} (${d.reason})`)
+          .join("; "),
+    };
+  }
+  // Only fold into the density input when it produced file-verified
+  // citations — appending pure [UNVERIFIED] output would LOWER density, and
+  // URL-only rows are unchecked so they never count (fix round 1, I3).
+  if (countCitations(validated.text) > 0) {
+    state.groundingVerifyText = validated.text;
+  }
+  // Fed to the evaluations + synthesis: file-verified rows, plus URL-only rows
+  // under an explicit "unchecked web evidence" label.
+  const fed = formatVerifiedEvidence(validated);
+  if (fed) {
+    state.verifiedEvidence = fed;
+    yield {
+      type: "council_message" as const,
+      councilMessage: {
+        kind: "research" as const,
+        speaker: { role: "verify", model: gvModel },
+        text:
+          validated.webRows.length > 0
+            ? `${validated.text}\n${UNCHECKED_WEB_LABEL}\n${validated.webRows.join("\n")}`
+            : validated.text,
+      },
+    };
+  }
+}
+
+// Shared applier for the two stop-with-unmet boundaries (leader voluntarily
+// stopped, or the budget exhausted while stuck/at ceiling). Reassigns the
+// loop's round budget via closure; returns whether the debate should keep
+// going. Caller must have already checked the gate (responder wired, flag on,
+// not yet escalated, criteria unmet).
+//
+// Debt 3 reachability audit: `runEscalationPrompt`'s `respondToQuestion`
+// await (below) has no deadline, but it is not reachable from an unattended
+// run. Every call site is gated on `config.respondToQuestion &&` before this
+// function is even entered (see the three call sites in this file); /ideal's
+// sprint-internal `runCouncil` calls set `sprintPlanningMode: true`, which
+// council/index.ts:1555 folds into `autoAcceptEscalation` — the `if` right
+// below short-circuits before ever calling the responder. /ideal's own
+// initial (CB-1) debate and the discovery-council-runner call `runDebate`
+// directly and never set `config.respondToQuestion` at all, so the
+// `config.respondToQuestion &&` gate at every call site is false and this
+// function never runs. Agent-convened councils set `suppressPreDebateCards:
+// true`, which also feeds `autoAcceptEscalation`. Only the interactive
+// `/council` slash command and the CLI-heuristic auto-council leave this
+// live, both with a human present — correct to wait.
+async function* escalateStop(
+  env: DebateEnv,
+  state: DebateRunState,
+  stuck: boolean,
+  pinnedUnmet: number,
+  openList: string[],
+): AsyncGenerator<StreamChunk, "extend" | "stop", unknown> {
+  const { config } = env;
+  state.escalated = true;
+  // No interactive user is answering mid-tool-call (agent-convened run), so a
+  // blocking escalation card would hang the council. Auto-accept (= conclude
+  // with the best synthesis so far) without emitting the card. Mirrors the
+  // "empty/failed answer → accept" fallback runEscalationPrompt already uses.
+  if (config.autoAcceptEscalation) {
+    // D6 — `auto: true` records that NO card was shown, so a persisted
+    // artifact can say honestly "auto-accepted" instead of implying a
+    // human made this choice.
+    state.escalation = { action: "accept", auto: true };
+    return "stop";
+  }
+  const dec = yield* runEscalationPrompt({
+    respondToQuestion: config.respondToQuestion!,
+    openCriteria: openList,
+    pinnedUnmet,
+    stuck,
+    atAbsoluteMax: state.maxRounds >= absoluteMaxRounds(),
+    currentMax: state.maxRounds,
+  });
+  state.escalation = { action: dec.action, grantedRounds: dec.grantedRounds || undefined };
+  if (dec.action === "extend" && dec.grantedRounds > 0) {
+    state.maxRounds += dec.grantedRounds;
+    state.roundsSinceProgress = 0;
+    if (!state.nextTopic) state.nextTopic = `Close the unmet criteria: ${openList.join("; ")}`;
+    return "extend";
+  }
+  return "stop";
 }

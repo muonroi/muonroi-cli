@@ -1,14 +1,59 @@
 /**
- * runDebate's shared state: the values more than one debate step writes.
+ * runDebate's shared types: the read-only environment and the mutable state.
  *
- * One job: own the debate's multi-writer values so the steps split out of
- * debate.ts (docs/superpowers/plans/2026-12-20-council-debate-split.md) share one
- * object by reference instead of closing over `let`s. Every step reads these as
- * `state.<name>`, never through a local copy, so a write by one step is what the
- * next read sees — the same live-binding semantics the `let`s had.
+ * One job: define what the steps split out of debate.ts
+ * (docs/superpowers/plans/2026-12-20-council-debate-split.md) share. `DebateEnv`
+ * holds the read-only inputs and the collections that are only changed in place;
+ * `DebateRunState` holds the values more than one step writes, shared by reference
+ * instead of closing over `let`s. Every step reads those as `state.<name>`, never
+ * through a local copy, so a write by one step is what the next read sees — the
+ * same live-binding semantics the `let`s had.
  */
 import type { CouncilStanceRow } from "../types/index.js";
-import type { CouncilGroundingVerifyTrace, DebateState } from "./types.js";
+import type { ToolBudget } from "./debate-budget.js";
+import type {
+  ClarifiedSpec,
+  CouncilBudgetGuard,
+  CouncilConfig,
+  CouncilGroundingVerifyTrace,
+  CouncilLLM,
+  CouncilParticipant,
+  DebateArchiveEntry,
+  DebateState,
+  IsolatedTaskRunner,
+} from "./types.js";
+
+/** runDebate's setup values: inputs, derived settings and in-place collections. */
+export interface DebateEnv {
+  spec: ClarifiedSpec;
+  config: CouncilConfig;
+  llm: CouncilLLM;
+  leaderModelId: CouncilConfig["leaderModelId"];
+  participants: CouncilConfig["participants"];
+  conversationContext: CouncilConfig["conversationContext"];
+  signal: CouncilConfig["signal"];
+  debatePlan: CouncilConfig["debatePlan"];
+  resumeCp: CouncilConfig["resumeCheckpoint"];
+  resumed: boolean;
+  fallbackPool: string[];
+  turnCorrelationId: string;
+  researchSkipOverride: boolean;
+  leaderNeedsResearch: CouncilConfig["leaderNeedsResearch"];
+  repoIsEmpty: boolean;
+  externalTopic: boolean;
+  costAware: boolean;
+  budget: CouncilBudgetGuard | undefined;
+  budgetBlocks: (what: string) => boolean;
+  isolatedTask: IsolatedTaskRunner | undefined;
+  debateLanguage: string;
+  active: CouncilParticipant[];
+  openingFailures: Array<{ model: string; role: string; error: string }>;
+  exchangeLogs: Map<string, string[]>;
+  archive: DebateArchiveEntry[];
+  citationCwd: string;
+  toolBudget: ToolBudget;
+  announcedDisabled: Set<string>;
+}
 
 export interface DebateRunState {
   runningSummary: string;
