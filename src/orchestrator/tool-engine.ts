@@ -180,19 +180,10 @@ import { runConveneCouncil, spliceConveneToolResult } from "./tool-engine-counci
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
 import { rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
-import { handleAbortPart, handleErrorPart } from "./tool-engine-recovery.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
 import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
-import {
-  handleReasoningDelta,
-  handleTextDelta,
-  handleToolApprovalRequest,
-  handleToolCall,
-  handleToolError,
-  handleToolResult,
-  type StreamPartContext,
-} from "./tool-engine-stream-parts.js";
+import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
 import { hasPendingPlanReview, hookFailed, logTelemetryFailure, postTurnCompactFailed } from "./tool-engine-support.js";
 import { assembleRawToolSet, wrapToolExecutions } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
@@ -211,7 +202,7 @@ export type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js
 export { coalesceReadOnlyMessages, rewriteSafetyApprovedToolResults } from "./tool-engine-history.js";
 export { resolveTurnMaxOutputTokens, SimpleMutex, selectRawToolSet } from "./tool-engine-turn-setup.js";
 
-import { getFinishReason, getStepNumber, getUsage, notifyObserver } from "./tool-utils";
+import { getStepNumber, getUsage, notifyObserver } from "./tool-utils";
 import { pingTurnProgress } from "./turn-progress.js";
 
 /**
@@ -1125,77 +1116,9 @@ export async function* executeToolEngine(args: ToolEngineArgs): AsyncGenerator<S
             break;
           }
 
-          switch (part.type) {
-            // SDK callbacks can run ahead of this consumer. Ordered lifecycle
-            // parts ensure JSON observers flush text after receiving it.
-            case "start-step":
-              stream.observedStepNumber++;
-              notifyObserver(observer?.onStepStart, { stepNumber: stream.observedStepNumber, timestamp: Date.now() });
-              break;
-            case "finish-step":
-              notifyObserver(observer?.onStepFinish, {
-                stepNumber: Math.max(stream.observedStepNumber, 0),
-                timestamp: Date.now(),
-                finishReason: getFinishReason(part),
-                usage: getUsage(part),
-              });
-              break;
-            case "text-delta": {
-              const outcome = yield* handleTextDelta(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "reasoning-delta": {
-              const outcome = yield* handleReasoningDelta(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "tool-call": {
-              const outcome = yield* handleToolCall(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "tool-result": {
-              const outcome = yield* handleToolResult(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "tool-error": {
-              const outcome = yield* handleToolError(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "tool-approval-request": {
-              const outcome = yield* handleToolApprovalRequest(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "error": {
-              const outcome = yield* handleErrorPart(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-
-            case "abort": {
-              const outcome = yield* handleAbortPart(part, turn, attempt, stream, partCx);
-              if (outcome.kind === "restart") continue streamAttempt;
-              if (outcome.kind === "end") return;
-              break;
-            }
-          }
+          const outcome = yield* handleStreamPart(part, turn, attempt, stream, partCx);
+          if (outcome.kind === "restart") continue streamAttempt;
+          if (outcome.kind === "end") return;
         }
         stall.dispose(); // stream drained normally — stop the stall watchdog
 

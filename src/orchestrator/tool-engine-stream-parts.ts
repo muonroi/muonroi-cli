@@ -28,6 +28,7 @@ import type { SafetyOverrideVerdict } from "./safety-askcard.js";
 import { parseSafetyBlock, shouldAutoAllowYolo } from "./safety-intercept.js";
 import { pushStallToolResult } from "./stall-rescue.js";
 import type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js";
+import { handleAbortPart, handleErrorPart } from "./tool-engine-recovery.js";
 import type {
   assembleRequestMessages,
   assembleRequestSystem,
@@ -41,7 +42,7 @@ import {
   recordToolError as recordToolRepetitionError,
   recordToolSuccess as recordToolRepetitionSuccess,
 } from "./tool-repetition-detector.js";
-import { notifyObserver, toToolCall, toToolResult } from "./tool-utils";
+import { getFinishReason, getUsage, notifyObserver, toToolCall, toToolResult } from "./tool-utils";
 
 /** What the stream loop does after a part: keep draining, restart the attempt, or end the turn. */
 export type PartOutcome = { kind: "next" } | { kind: "restart" } | { kind: "end" };
@@ -760,5 +761,60 @@ export async function* handleToolApprovalRequest(
     content: `Internal error: tool ${pausedTool} paused for an SDK approval this CLI cannot resume; the call did not run.`,
     isAuthError: false,
   };
+  return { kind: "next" };
+}
+
+/**
+ * Handles one fullStream part. Lifecycle parts notify the observer here; every other
+ * kind goes to its handler. The caller turns `restart` into `continue streamAttempt`
+ * and `end` into `return`, inside its for-await loop.
+ */
+export async function* handleStreamPart(
+  part: TextStreamPart<ToolSet>,
+  turn: TurnState,
+  attempt: AttemptState,
+  stream: StreamCallState,
+  cx: StreamPartContext,
+): AsyncGenerator<StreamChunk, PartOutcome, unknown> {
+  const { observer } = cx;
+  switch (part.type) {
+    // SDK callbacks can run ahead of this consumer. Ordered lifecycle
+    // parts ensure JSON observers flush text after receiving it.
+    case "start-step":
+      stream.observedStepNumber++;
+      notifyObserver(observer?.onStepStart, { stepNumber: stream.observedStepNumber, timestamp: Date.now() });
+      return { kind: "next" };
+    case "finish-step":
+      notifyObserver(observer?.onStepFinish, {
+        stepNumber: Math.max(stream.observedStepNumber, 0),
+        timestamp: Date.now(),
+        finishReason: getFinishReason(part),
+        usage: getUsage(part),
+      });
+      return { kind: "next" };
+    case "text-delta":
+      return yield* handleTextDelta(part, turn, attempt, stream, cx);
+
+    case "reasoning-delta":
+      return yield* handleReasoningDelta(part, turn, attempt, stream, cx);
+
+    case "tool-call":
+      return yield* handleToolCall(part, turn, attempt, stream, cx);
+
+    case "tool-result":
+      return yield* handleToolResult(part, turn, attempt, stream, cx);
+
+    case "tool-error":
+      return yield* handleToolError(part, turn, attempt, stream, cx);
+
+    case "tool-approval-request":
+      return yield* handleToolApprovalRequest(part, turn, attempt, stream, cx);
+
+    case "error":
+      return yield* handleErrorPart(part, turn, attempt, stream, cx);
+
+    case "abort":
+      return yield* handleAbortPart(part, turn, attempt, stream, cx);
+  }
   return { kind: "next" };
 }
