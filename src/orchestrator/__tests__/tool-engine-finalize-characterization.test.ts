@@ -699,7 +699,7 @@ describe("finalizeResponse characterization", () => {
     `);
   });
 
-  it("shows a grounding footnote that is not in the persisted messages", async () => {
+  it("shows a grounding footnote and persists it with the answer", async () => {
     const f = fixture({
       attempt: { assistantText: "GCLAIM" },
       response: { messages: [toolCallMsg("g1"), toolResultMsg("g1"), textMsg("GCLAIM")] },
@@ -720,7 +720,7 @@ describe("finalizeResponse characterization", () => {
           "event:grounding-flag:1",
           "event:toast:warn:grounding: 1 unverified claim(s) — GCLAIM 42 files",
           "log:grounding_flag:{"data":{"claims":["GCLAIM 42 files"],"count":1}}",
-          "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"g1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"g1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":[{"type":"text","text":"GCLAIM"}]}]",
+          "persist:[{"role":"assistant","content":[{"type":"tool-call","toolCallId":"g1","toolName":"read_file","input":{}}]},{"role":"tool","content":[{"type":"tool-result","toolCallId":"g1","toolName":"read_file","output":{"type":"text","value":"tool output"},"_sizeCapped":true}]},{"role":"assistant","content":[{"type":"text","text":"GCLAIM\\n[grounding-footnote 1]"}]}]",
         ],
       }
     `);

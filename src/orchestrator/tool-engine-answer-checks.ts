@@ -27,9 +27,9 @@ import {
 } from "./verification-claims.js";
 
 /**
- * Runs the grounding check and the host checks on the final answer, streaming each footer.
- * Returns the host footers finalizeResponse appends to the persisted messages (the grounding
- * footnote is streamed and added to assistantText only).
+ * Runs the grounding check and the host checks on the final answer, streaming each note.
+ * Returns every streamed note (grounding footnote, then host footers) for finalizeResponse
+ * to append to the persisted messages, which the TUI re-renders from when the turn ends.
  */
 export async function* runFinalAnswerChecks(
   attempt: AttemptState,
@@ -38,6 +38,7 @@ export async function* runFinalAnswerChecks(
   cx: FinalizeContext,
 ): AsyncGenerator<StreamChunk, string[], unknown> {
   const { deps, isChitchat, taskContext } = cx;
+  const _hostFooters: string[] = [];
   // Summary-phase grounding check (Agent Operating Contract, runtime
   // half). Soft-flag counts / file:line refs in the final synthesis
   // that don't appear in this turn's tool outputs — possible
@@ -64,6 +65,7 @@ export async function* runFinalAnswerChecks(
         const _claims = findUnverifiedClaims(attempt.assistantText, _gParts.join("\n"));
         if (_claims.length > 0) {
           const _footnote = buildGroundingFootnote(_claims);
+          _hostFooters.push(_footnote);
           attempt.assistantText += _footnote;
           yield { type: "content", content: _footnote };
           const _gar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
@@ -107,7 +109,6 @@ export async function* runFinalAnswerChecks(
   //  - orchestrator "the task is done" vs the pinned root goal's
   //    open_items, the latest todo list and FLOW implementation
   //    verification — without requiring a context_load call.
-  const _hostFooters: string[] = [];
   if (
     process.env.MUONROI_DISABLE_GROUNDING_CHECK !== "1" &&
     !isChitchat &&
