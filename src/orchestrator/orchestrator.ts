@@ -30,8 +30,7 @@ import {
   createProviderFactoryAsync,
   detectProviderForModel,
   hasProviderFactory,
-  resolveModelRuntime,
-  resolveTemperatureParam,
+  type resolveModelRuntime,
 } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import { statusBarStore } from "../state/status-bar-store.js";
@@ -123,6 +122,7 @@ import {
 } from "./compaction";
 import { HOST_COMPACTION_STUB_PREFIX } from "./compaction-budget.js";
 import { CompactionRunner } from "./compaction-runner.js";
+import { type ConsultParentHost, consultParentSession } from "./consult-parent.js";
 import { ConversationState } from "./conversation-state.js";
 import {
   type CouncilFlowHost,
@@ -162,7 +162,7 @@ import {
 import { estimateProjectSizeAt, type ProjectSize } from "./project-size.js";
 import { buildSystemPrompt, HARD_MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS } from "./prompts";
 import { initOAuthProvider, type ProviderAuthHost, requireAuthedProvider } from "./provider-auth.js";
-import { getReactiveDelegationThresholdChars, shouldReactivelyEscalate } from "./reactive-delegation.js";
+import { shouldReactivelyEscalate } from "./reactive-delegation.js";
 import { getReadPathBudgetCap, ReadPathBudget } from "./read-path-budget.js";
 import { RequestHistory } from "./request-history.js";
 import { withStreamRetry } from "./retry-stream.js";
@@ -190,10 +190,10 @@ import { isToolActivityLive } from "./tool-activity.js";
 import type { ToolApprovalAskInfo } from "./tool-approval.js";
 import { getToolLimitAutoRecoverCap } from "./tool-limit-auto-recover.js";
 import type { ToolLoopCapAsk } from "./tool-loop-cap.js";
-import { combineAbortSignals } from "./tool-utils";
 import { isTransientError } from "./transient-error.js";
 import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
+import { reportTurnToolLoad, type TurnToolLoadHost } from "./turn-tool-load.js";
 import { applyUsageAccounting } from "./usage-accounting.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
@@ -3755,40 +3755,7 @@ export class Agent {
       getCompactedThisTurn: () => self._compactedThisTurn,
       getCompactionStats: () => self.getCompactionStats(),
       getContextProtection: () => self.getContextProtection(),
-      reportTurnToolLoad: (chars) => {
-        self._lastTurnToolChars = Number.isFinite(chars) && chars > 0 ? chars : 0;
-        self._turnLoadOrdinal += 1;
-        // Cold-first-turn instrument: record every turn whose load crosses the
-        // reactive threshold, tagged with its ordinal. A later query counts what
-        // fraction of threshold-crossing turns are ordinal 1 (the un-isolatable
-        // cold turn) — the evidence that gates building an in-turn checkpoint.
-        try {
-          if (self.session && self._lastTurnToolChars >= getReactiveDelegationThresholdChars()) {
-            // isolated = the heavy turn ran in a forked child (router SPAWN,
-            // reactive escalation, or rotation), so the parent never held it.
-            // The cold-first-turn HOLE is specifically coldFirstTurn && !isolated
-            // — a turn-1 blow-up that landed in the parent because neither the
-            // router nor reactive escalation caught it. Recording `isolated`
-            // stops the metric from over-counting router-isolated heavy turns.
-            const kind = self.sessionStore?.getSessionKind(self.session.id) ?? "conversation";
-            const isolated = kind !== "conversation";
-            logInteraction(self.session.id, "turn_tool_load", {
-              data: {
-                chars: self._lastTurnToolChars,
-                ordinal: self._turnLoadOrdinal,
-                coldFirstTurn: self._turnLoadOrdinal === 1,
-                isolated,
-                kind,
-                threshold: getReactiveDelegationThresholdChars(),
-              },
-            });
-          }
-        } catch (err) {
-          logger.debug("orchestrator", "turn_tool_load telemetry failed (best-effort)", {
-            error: (err as Error)?.message,
-          });
-        }
-      },
+      reportTurnToolLoad: (chars) => reportTurnToolLoad(self.turnStateHost(), chars),
       setTurnUserGoalExcerpt: (v) => {
         self._turnUserGoalExcerpt = v;
       },
@@ -3819,50 +3786,7 @@ export class Agent {
       },
       requireProvider: () => self.requireProvider(),
       emitSubagentStatus: (s) => self.emitSubagentStatus(s),
-      consultParentSession: async (question: string) => {
-        if (!self.session) {
-          return "No active session found to consult.";
-        }
-        const { getDatabase } = await import("../storage/db.js");
-        const db = getDatabase();
-        const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(self.session.id) as
-          | { parent_session_id: string | null }
-          | undefined;
-        if (!row?.parent_session_id) {
-          return "No parent session found to consult.";
-        }
-        const parentSessionId = row.parent_session_id;
-
-        const { loadTranscriptState } = await import("../storage/transcript.js");
-        const parentState = loadTranscriptState(parentSessionId);
-
-        const { serializeConversation } = await import("./compaction.js");
-        const serializedParent = serializeConversation(parentState.messages);
-
-        const systemPrompt =
-          `You are the Main Session of an AI coding assistant.\n` +
-          `A child sub-session has been spawned to execute a sub-task and is requesting your advice/guidance.\n` +
-          `Below is your conversation history (Main Session Context):\n\n` +
-          `${serializedParent}\n\n` +
-          `Provide clear, actionable guidance to resolve the child's query.`;
-
-        const { generateTextStreamed } = await import("../providers/streamed-generate.js");
-        const modelId = self.sessionStore?.getRequiredSession(parentSessionId).model;
-        if (!modelId) throw new Error(`Parent session model is unavailable: ${parentSessionId}`);
-        const runtime = resolveModelRuntime(modelId);
-
-        // Stream + collect (NOT generateText): codex/oauth 400s non-stream requests.
-        const result = await generateTextStreamed({
-          model: runtime.model,
-          system: systemPrompt,
-          prompt: `Child Sub-session is stuck. Question:\n${question}`,
-          abortSignal: combineAbortSignals(self.abortController?.signal, AbortSignal.timeout(30_000)),
-          ...resolveTemperatureParam(runtime, 0.2),
-          ...(runtime.providerOptions ? { providerOptions: runtime.providerOptions } : {}),
-        });
-
-        return result.text;
-      },
+      consultParentSession: (question: string) => consultParentSession(self.turnStateHost(), question),
       fireHook: (input, signal) =>
         self.fireHook(input as Parameters<Agent["fireHook"]>[0], signal) as ReturnType<
           MessageProcessorDeps["fireHook"]
@@ -3935,6 +3859,34 @@ export class Agent {
       },
       get _askUserHandler() {
         return self._askUserHandler;
+      },
+    };
+  }
+
+  /** Late-bound view of the turn state consult-parent.ts and turn-tool-load.ts read and write. */
+  private turnStateHost(): ConsultParentHost & TurnToolLoadHost {
+    const self = this;
+    return {
+      get session() {
+        return self.session;
+      },
+      get sessionStore() {
+        return self.sessionStore;
+      },
+      get abortController() {
+        return self.abortController;
+      },
+      get _lastTurnToolChars() {
+        return self._lastTurnToolChars;
+      },
+      set _lastTurnToolChars(value) {
+        self._lastTurnToolChars = value;
+      },
+      get _turnLoadOrdinal() {
+        return self._turnLoadOrdinal;
+      },
+      set _turnLoadOrdinal(value) {
+        self._turnLoadOrdinal = value;
       },
     };
   }
