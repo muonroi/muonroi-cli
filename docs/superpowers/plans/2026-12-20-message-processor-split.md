@@ -110,7 +110,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 4. Delete dead copies (`computeEnvelopeChars`, `RESPONSE_TOOL_SPAM_CAP`) and unused imports; stale header. Full suites.
 - [x] 5. session-start-notice.ts + pre-stream-phase.ts leaves, re-exported from MP.
 - [x] 6. turn-abort-scope.ts.
-- [ ] 7. turn-boundary.ts.
+- [x] 7. turn-boundary.ts.
 - [ ] 8. pre-stream-hooks.ts.
 - [ ] 9. turn-pil-context.ts.
 - [ ] 10. turn-model-routing.ts. Harness subset.

@@ -10,10 +10,8 @@
 import type { ModelMessage } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { getCachedAuthToken, getCachedServerBaseUrl } from "../ee/auth.js";
-import { getMistakeDetector } from "../ee/mistake-detector.js";
 import { fireAndForgetPhaseOutcome } from "../ee/phase-outcome.js";
 import * as phaseTracker from "../ee/phase-tracker.js";
-import { fireTrajectoryEvent } from "../ee/session-trajectory.js";
 import type { SessionStartHookInput, UserPromptSubmitHookInput } from "../hooks/types";
 import { applyPilSuffix, getResponseToolSet } from "../pil/index.js";
 import { isContinuationPhrase } from "../pil/layer1-intent.js";
@@ -45,17 +43,16 @@ import { isFlowNativeEnabled } from "../workflow/flags.js";
 import { getFlowLoopHost } from "../workflow/loop-host.js";
 import { readState, syncWorkflowContext } from "../workflow/workflow-engine.js";
 import type { LegacyProvider, ProcessMessageObserver } from "./agent-options";
-import { beginCompactionTurn } from "./compact-request.js";
 import { preStreamPhase } from "./pre-stream-phase.js";
 import { prepareTurnContext } from "./preprocessor.js";
 import { applyModelConstraints, applyRateLimitRule, buildSystemPromptParts } from "./prompts";
-import { parseBudgetOverride, resetSessionStep } from "./scope-ceiling.js";
 import { refreshRecallNag, refreshSessionGuidance } from "./session-guidance.js";
 import { formatSessionStartHookNotice, SESSION_START_SYSTEM_TAG } from "./session-start-notice.js";
 import { shouldRunGate } from "./should-run-gate.js";
 import { executeToolEngine } from "./tool-engine.js";
 import type { MessageProcessorDeps } from "./tool-engine-deps.js";
 import { armAbortVeto, claimTurnAbortScope, releaseTurnAbortScope } from "./turn-abort-scope.js";
+import { applyTurnIntent, beginTurnBoundary, reportDedupReserves } from "./turn-boundary.js";
 
 // Re-exports, so every caller keeps importing from message-processor.js:
 // stripDsmlMarkup (dsml-markup.ts leaf, also used by the tool-engine phases), the
@@ -94,69 +91,13 @@ export class MessageProcessor {
   ): AsyncGenerator<StreamChunk, void, unknown> {
     const deps = this.deps;
     const { ownsController, signal } = claimTurnAbortScope(deps);
-    deps.emitSubagentStatus(null);
-
-    // Phase 5 Fix 1 — reset the per-session step counter at every user-turn
-    // boundary. The original Phase 4 design kept the counter per-SESSION so a
-    // wandering agent bursting 50 tools across pseudo-turns would still trip
-    // the ceiling. In practice that punishes legitimate multi-turn work: turn
-    // 1 fills the counter, turn 2 (even a deliberate continuation) is halted
-    // almost immediately because the ceiling row may resolve smaller for the
-    // continuation's classified task. A new user message is an explicit
-    // human-in-the-loop signal — the user has seen results and chose to
-    // continue. Reset the counter so each user turn gets the full budget the
-    // matrix specifies for its own (taskType, size). Within-turn wandering
-    // is still capped by the per-turn ceiling, which is the real concern.
-    if (deps.session?.id) {
-      resetSessionStep(deps.session.id);
-    }
-
-    // Phase C3: advance the cross-turn dedup turn counter so stubs can point
-    // back to the correct prior turn.
-    deps.crossTurnDedup?.beginTurn();
-
-    // Compaction-consult turn boundary: the preservation focus the agent stated
-    // via the `compact` tool is scoped to ONE user turn. Without this a focus
-    // from an early turn would keep steering compactions many turns later.
-    try {
-      beginCompactionTurn();
-    } catch (err) {
-      logger.warn("orchestrator", "[message-processor] beginCompactionTurn failed", {
-        error: (err as Error)?.message,
-      });
-    }
-
-    // P0 native observation: turn boundary. Capture the prior batch via
-    // resetBatch — file-revert detection (in the hook layer) reads it on
-    // the first edit of the new turn. No language-based veto matching.
-    try {
-      getMistakeDetector().resetBatch();
-      if (deps.session?.id) {
-        fireTrajectoryEvent({
-          ts: new Date().toISOString(),
-          sessionId: deps.session.id,
-          kind: "user_turn",
-          excerpt: userMessage.slice(0, 200),
-          vetoDetected: false,
-        });
-      }
-    } catch {
-      /* fail-open: detector state must never block the turn */
-    }
+    beginTurnBoundary(deps, userMessage);
 
     const aborter = armAbortVeto(deps, signal);
 
-    // Phase 4 Plan 04 (4B) — parse `--budget-rounds N` flag BEFORE PIL so the
-    // flag never reaches the model and never biases intent classification.
-    // The stashed override is consumed after PIL produces taskType + size.
-    const _budgetOverride = parseBudgetOverride(userMessage);
-    if (_budgetOverride.override !== undefined) {
-      userMessage = _budgetOverride.cleanedPrompt;
-    }
-
-    // P0 native observation: cache turn-level intent fields for PreToolUse.
-    deps.setTurnUserGoalExcerpt(userMessage.slice(0, 200));
-    deps.setTurnAssistantReasoning("");
+    const turnIntent = applyTurnIntent(deps, userMessage);
+    userMessage = turnIntent.userMessage;
+    const _budgetOverride = turnIntent._budgetOverride;
 
     const _sessionIdForBreadcrumbs = deps.session?.id;
 
@@ -1053,29 +994,7 @@ export class MessageProcessor {
         });
       } finally {
         releaseTurnAbortScope(deps, { ownsController, signal }, aborter);
-        // Meter the C3 same-turn re-serve cost — the dedup deliberately re-bills
-        // full content on same-turn re-reads (avoiding a worse single-read
-        // fallback), and that cost was invisible. Emit cumulative per session so
-        // cost-leak analysis can attribute it and a future policy fix is
-        // falsifiable. Only when there is something to report.
-        const dstats = deps.crossTurnDedup?.getStats();
-        if (deps.session?.id && dstats && (dstats.sameTurnReservedChars > 0 || dstats.staleReserves > 0)) {
-          logInteraction(deps.session.id, "dedup", {
-            data: {
-              hits: dstats.hits,
-              sameTurnReserves: dstats.sameTurnReserves,
-              sameTurnReservedChars: dstats.sameTurnReservedChars,
-              approxTokens: Math.round(dstats.sameTurnReservedChars / 4),
-              // Pointer-reachability repairs. Each staleReserve is a re-serve that
-              // replaced a pointer at a payload compaction had already removed —
-              // i.e. a nine-call dead-pointer loop that did not happen. Logged so
-              // the dedup↔compaction fix stays falsifiable from the DB alone.
-              staleReserves: dstats.staleReserves,
-              staleReservedChars: dstats.staleReservedChars,
-              invalidated: dstats.invalidated,
-            },
-          });
-        }
+        reportDedupReserves(deps);
       }
     } finally {
       pilSupplement.cancel();
