@@ -52,7 +52,7 @@ Corrections to the design's "likely uncovered" list, from the measurement: `onRo
 - [x] `sprint-runner-plan-impl-characterization.test.ts` (Steps 2-4c) and `sprint-runner-verify-record-characterization.test.ts` (Steps 5-9 + C5) covering the ranges above; mutation-check each area (16 mutations M1-M16, one per area, each must turn its test red).
 
 ### Task 2 — source-pin helper (commit 2)
-- [x] `__tests__/helpers/sprint-runner-source.ts`: the concatenation of SR + an explicit list of `sprint-step-*.ts` / `sprint-verify-pass.ts` (never `sprint-impl-stage.ts`, which defines `withIsolatedImplDeadline`); every listed file must exist (the list grows in the commit that creates a file). `isolated-impl-cancellation.test.ts:187`, `isolated-impl-idle-deadline.test.ts:326`, `n4-budget-criteria-exit.test.ts:121,167` read it; assertions unchanged.
+- [x] `__tests__/sprint-runner-source.ts`: the concatenation of SR + an explicit list of `sprint-step-*.ts` / `sprint-verify-pass.ts` (never `sprint-impl-stage.ts`, which defines `withIsolatedImplDeadline`); every listed file must exist (the list grows in the commit that creates a file). `isolated-impl-cancellation.test.ts:187`, `isolated-impl-idle-deadline.test.ts:326`, `n4-budget-criteria-exit.test.ts:121,167` read it; assertions unchanged.
 
 ### Task 3 — moves
 - [x] 3: `measureTestRunnerEvidence` + `PYTHON_DECLARATION_MANIFESTS` → `test-runner-evidence.ts`.
@@ -121,3 +121,5 @@ Final sizes: sprint-runner.ts 2763 -> 179 (runSprint ~70 lines); sprint-state 17
 test-runner-evidence 62, sprint-verify-pass 495, sprint-step-preflight 151, -plan 465,
 -implement 361, -adherence 140, -verify 192, -gates 271, -judge 180, -record 309,
 -item-debate 143.
+
+> Note: the branch was rebased onto develop d0821c9c before merge, so the commit hashes in the Result table are pre-rebase; match commits by subject.

@@ -10,6 +10,7 @@
 import { logUIInteraction } from "../storage/index.js";
 import type { StreamChunk, VerifyRecipe } from "../types/index.js";
 import { getIsolatedTaskDeadlineMs, withDeadlineRace } from "../utils/llm-deadline.js";
+import { logger } from "../utils/logger.js";
 import type { VerifyAgentLike } from "../verify/orchestrator.js";
 import { CB3_verifyBlank } from "./circuit-breakers.js";
 import { readProjectContext } from "./discovery-persistence.js";
@@ -71,7 +72,12 @@ export async function* runVerifyRecipePreflight(env: SprintEnv): AsyncGenerator<
     try {
       const pc = await readProjectContext(ctx.flowDir, ctx.runId);
       greenfieldBuildFirst = pc?.detection?.classification === "greenfield";
-    } catch {
+    } catch (err) {
+      // No project context means "not known greenfield": keep the recovery card.
+      logger.debug("orchestrator", "[sprint-runner] greenfield probe could not read project context", {
+        runId: ctx.runId,
+        error: err instanceof Error ? err.message : String(err),
+      });
       greenfieldBuildFirst = false;
     }
   }

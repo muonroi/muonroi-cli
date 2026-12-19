@@ -99,7 +99,7 @@ export interface SprintState {
    * call or a second file read: `verify-baseline.json`'s `gitCommit` is the only
    * SHA the run records anywhere (`SprintOutcome` in ../flow/run-artifacts.ts has
    * no such field, and a scan of run muc2joffe506's sprint artifacts for a 40-hex
-   * string found none). Declared at THIS scope, not inside that pass, because the
+   * string found none). Kept on SprintState, not inside that pass, because the
    * goal gate runs after the pass returns; re-assignment across verify-fix rounds
    * writes the same value.
    *

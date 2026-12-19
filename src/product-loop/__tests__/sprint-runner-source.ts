@@ -23,6 +23,8 @@ const SPRINT_RUNNER_SOURCE_FILES = [
   "sprint-step-judge.ts",
   "sprint-step-record.ts",
   "sprint-step-item-debate.ts",
+  "sprint-state.ts",
+  "test-runner-evidence.ts",
 ] as const;
 
 export function readSprintRunnerSource(): string {
