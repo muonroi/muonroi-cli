@@ -36,11 +36,10 @@ import { getProviderCapabilities, minimalReasoningProviderOptions } from "../pro
 import { hasUnknownPrice } from "../providers/custom/catalog.js";
 import { getCustomProvider } from "../providers/custom/config.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
-import { apiBaseFor, isProviderDefaultApiBase } from "../providers/endpoints.js";
+import { apiBaseFor } from "../providers/endpoints.js";
 import { loadKeyForProvider, providerHasSubscriptionLogin } from "../providers/keychain.js";
 import {
   authModeForModel,
-  createProviderFactory,
   createProviderFactoryAsync,
   detectProviderForModel,
   effectiveRateLimits,
@@ -163,6 +162,7 @@ import {
   type ProcessMessageUsage,
   type ResolvedModelRuntime,
 } from "./agent-options";
+import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
 import type { AskUserAskInfo } from "./ask-user.js";
 import { ASK_USER_DISMISSED } from "./ask-user.js";
 import {
@@ -297,33 +297,6 @@ import { withTurnLogging } from "./turn-logging.js";
 import { hasTurnProgressSince } from "./turn-progress.js";
 import { authFanoutRefusal } from "./worker-failure-recovery.js";
 import { surfaceWorkerGrounding } from "./worker-grounding.js";
-
-// ---------------------------------------------------------------------------
-// Provider implementations
-// ---------------------------------------------------------------------------
-
-/**
- * Create a provider factory for the given provider ID using the shared runtime module.
- */
-function createProvider(
-  providerId: ProviderId,
-  apiKey: string,
-  baseURL?: string,
-  authMode?: AgentOptions["authMode"],
-): LegacyProvider {
-  return createProviderFactory(providerId, { apiKey, baseURL, authMode }).factory;
-}
-
-/**
- * True iff `url` equals the default apiBase of ANY registered provider.
- * Used to detect stale carryover of one provider's default URL into another
- * provider's factory after a /model switch (see setModel + setApiKey).
- *
- * Delegates to the endpoints module so the rule has one definition — it also
- * gates the user-override precedence in `resolveFactoryBaseURL`, and the two
- * drifting apart would silently re-break custom gateways.
- */
-const isAnyProviderApiBase = isProviderDefaultApiBase;
 
 const TITLE_SYSTEM_PROMPT = `You are a session-naming assistant. Given the first message a user sent to an AI coding assistant, produce a short session title.
 
