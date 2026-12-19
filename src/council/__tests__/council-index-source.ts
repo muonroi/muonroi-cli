@@ -16,6 +16,7 @@ const RUN_COUNCIL_SOURCES = [
   "council-step-roster.ts",
   "council-step-brief.ts",
   "council-step-debate-plan.ts",
+  "council-step-launch.ts",
 ];
 
 /** File names relative to src/council, `index.ts` first. */
