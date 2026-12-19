@@ -34,8 +34,6 @@ import { setActiveEeYield } from "../index.js";
 import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { MissingKeyServer } from "../mcp/key-requirements";
 import { subscribeNeedsKey } from "../mcp/needs-key-bus";
-import { parseEnvLines, parseHeaderLines } from "../mcp/parse-headers";
-import { toMcpServerId, validateMcpServerConfig } from "../mcp/validate";
 import type { ToolApprovalAskInfo } from "../orchestrator/tool-approval.js";
 import { Agent } from "../orchestrator/orchestrator";
 import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
@@ -47,7 +45,6 @@ import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
 import { statusBarStore, wireStatusBar } from "../state/status-bar-store.js";
 import { logUIInteraction } from "../storage/index.js";
-import type { StoredSchedule } from "../tools/schedule";
 import type {
   AgentMode,
   ChatEntry,
@@ -62,10 +59,8 @@ import { MODES } from "../types/index";
 import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
 import {
-  type BackgroundJobSnapshot,
   backgroundWakeLabel,
   buildBackgroundWakePrompt,
-  EMPTY_BACKGROUND_SNAPSHOT,
   getProgressWakeDebounceMs,
   isBackgroundAutoWakeEnabled,
   parseWakeNotices,
@@ -73,15 +68,11 @@ import {
 } from "../utils/background-jobs.js";
 import { logger } from "../utils/logger.js";
 import {
-  type CustomSubagentConfig,
   getCurrentModel,
   getSteerInjectionEnabled,
   getTelegramBotToken,
-  isReservedSubagentName,
   loadMcpServers,
   loadUserSettings,
-  loadValidSubAgents,
-  type McpRemoteTransport,
   type McpServerConfig,
   type SandboxMode,
   type SandboxSettings,
@@ -97,7 +88,10 @@ import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
 import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaffold.js";
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
+import { useBackgroundJobs } from "./app-logic/hooks/use-background-jobs.js";
 import { useCouncilRoundsState, useCouncilViewState } from "./app-logic/hooks/use-council-view-state.js";
+import { useModalActions } from "./app-logic/hooks/use-modal-actions.js";
+import { useModalEditorActions } from "./app-logic/hooks/use-modal-editor-actions.js";
 import { useProviderActions, useReasoningEffortActions } from "./app-logic/hooks/use-provider-actions.js";
 import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scroll-lock.js";
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
@@ -120,7 +114,6 @@ import type { BtwState } from "./components/btw-overlay.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
 import { reapStatuses } from "./components/council-status-list.js";
 import type { InitNewFormState } from "./components/init-new-form-card.js";
-import { type AgentActivity, collectAgentActivities, orderForJobsView } from "./utils/agent-activities.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
 import { reconcileTranscript } from "./utils/local-entries.js";
 import type { PointToExistingFormState } from "./components/point-to-existing-form-card.js";
@@ -132,7 +125,6 @@ import { useModelPicker } from "./hooks/use-model-picker.js";
 import { useSessionPicker } from "./hooks/use-session-picker.js";
 import { useTypeahead } from "./hooks/useTypeahead.js";
 import { buildMcpBrowseRows } from "./mcp-modal";
-import { createEmptyMcpEditorDraft, type McpEditorDraft } from "./mcp-modal-types";
 import {
   collectOpenModalSurfaces,
   createModalOpenOrder,
@@ -180,23 +172,9 @@ export type { AppStartupConfig } from "./types.js";
 
 import { isCouncilSurfaceEnabled } from "../workflow/flags.js";
 import { stripCouncilNoise } from "./council-preamble.js";
-import {
-  getCatalogProviderIds,
-  getModelIds,
-  getModelInfo,
-  getModelsForProvider,
-  isLoading,
-  MODELS,
-  normalizeModelId,
-} from "../models/registry.js";
+import { getCatalogProviderIds, getModelInfo, getModelsForProvider, isLoading, MODELS } from "../models/registry.js";
 import { getCustomProviders } from "../providers/custom/config.js";
-import {
-  buildAssistantEntry,
-  buildToolGroupEntry,
-  buildToolResultEntry,
-  buildUserEntry,
-  formatScheduleDetails,
-} from "./utils/format.js";
+import { buildAssistantEntry, buildToolGroupEntry, buildToolResultEntry, buildUserEntry } from "./utils/format.js";
 import { isEscapeKey } from "./utils/modal.js";
 import type { NeedsKeyCardMode } from "./modals/mcp-needs-key-card.js";
 import {
@@ -1544,501 +1522,138 @@ export function useAppLogic(props: AppLogicProps) {
   // Reasoning-effort actions (app-logic/hooks/use-provider-actions.ts): the same contiguous run, same spot.
   const { adjustModelReasoningEffort } = useReasoningEffortActions({ reasoningEffortByModel, setReasoningEfforts });
 
-  const snapshotMcpEditorDraft = useCallback((): McpEditorDraft => {
-    return {
-      ...mcpEditorDraft,
-      label: mcpLabelRef.current?.plainText ?? mcpEditorDraft.label,
-      url: mcpUrlRef.current?.plainText ?? mcpEditorDraft.url,
-      headersText: mcpHeadersRef.current?.plainText ?? mcpEditorDraft.headersText,
-      command: mcpCommandRef.current?.plainText ?? mcpEditorDraft.command,
-      argsText: mcpArgsRef.current?.plainText ?? mcpEditorDraft.argsText,
-      cwd: mcpCwdRef.current?.plainText ?? mcpEditorDraft.cwd,
-      envText: mcpEnvRef.current?.plainText ?? mcpEditorDraft.envText,
-    };
-  }, [mcpEditorDraft]);
+  // Modal open/edit actions (app-logic/hooks/use-modal-actions.ts): the same contiguous run of hooks, same spot.
+  const {
+    snapshotMcpEditorDraft,
+    openAgentsModal,
+    openMcpModal,
+    openScheduleModal,
+    deleteSavedMcp,
+    editSavedMcp,
+    openCatalogMcp,
+    openMcpEditor,
+    toggleSavedMcp,
+  } = useModalActions({
+    agent,
+    mcpArgsRef,
+    mcpCommandRef,
+    mcpCwdRef,
+    mcpEditorDraft,
+    mcpEnvRef,
+    mcpHeadersRef,
+    mcpLabelRef,
+    mcpRows,
+    mcpServers,
+    mcpUrlRef,
+    setAgentsEditorError,
+    setAgentsModalIndex,
+    setAgentsSearchQuery,
+    setEditingMcpId,
+    setEditingSubagent,
+    setMcpEditorDraft,
+    setMcpEditorError,
+    setMcpEditorField,
+    setMcpEditorSyncKey,
+    setMcpModalIndex,
+    setMcpSearchQuery,
+    setMcpServers,
+    setMessages,
+    setScheduleModalIndex,
+    setSchedules,
+    setScheduleSearchQuery,
+    setShowAgentsEditor,
+    setShowAgentsModal,
+    setShowMcpEditor,
+    setShowMcpModal,
+    setShowScheduleModal,
+    setSubAgents,
+    syncStoredMcpServers,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useMcpEditor hook
-  const openMcpModal = useCallback(() => {
-    const latest = loadMcpServers();
-    setMcpServers(latest);
-    setMcpSearchQuery("");
-    setMcpModalIndex(0);
-    setShowMcpModal(true);
-    setShowMcpEditor(false);
-    setEditingMcpId(null);
-    setMcpEditorError(null);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useMcpEditor hook
-  const openMcpEditor = useCallback((draft: McpEditorDraft, editingId: string | null = null) => {
-    setMcpEditorDraft(draft);
-    setEditingMcpId(editingId);
-    setMcpEditorField("transport");
-    setMcpEditorError(null);
-    setMcpEditorSyncKey((n) => n + 1);
-    setShowMcpEditor(true);
-    setShowMcpModal(true);
-  }, []);
-
-  const openCatalogMcp = useCallback(
-    (entry: (typeof POPULAR_MCP_CATALOG)[number]) => {
-      const existing = mcpServers.find((server) => toMcpServerId(server.id) === toMcpServerId(entry.id));
-      if (existing) {
-        openMcpEditor(
-          {
-            label: existing.label,
-            transport: existing.transport,
-            url: existing.url ?? "",
-            headersText: Object.entries(existing.headers ?? {})
-              .map(([key, value]) => `${key}: ${value}`)
-              .join("\n"),
-            command: existing.command ?? "",
-            argsText: (existing.args ?? []).join("\n"),
-            cwd: existing.cwd ?? "",
-            envText: Object.entries(existing.env ?? {})
-              .map(([key, value]) => `${key}=${value}`)
-              .join("\n"),
-          },
-          existing.id,
-        );
-        return;
-      }
-      openMcpEditor({
-        ...createEmptyMcpEditorDraft(),
-        label: entry.name,
-        transport: entry.starterTransport ?? "stdio",
-      });
-    },
-    [mcpServers, openMcpEditor],
-  );
-
-  const editSavedMcp = useCallback(
-    (server: McpServerConfig) => {
-      openMcpEditor(
-        {
-          label: server.label,
-          transport: server.transport,
-          url: server.url ?? "",
-          headersText: Object.entries(server.headers ?? {})
-            .map(([key, value]) => `${key}: ${value}`)
-            .join("\n"),
-          command: server.command ?? "",
-          argsText: (server.args ?? []).join("\n"),
-          cwd: server.cwd ?? "",
-          envText: Object.entries(server.env ?? {})
-            .map(([key, value]) => `${key}=${value}`)
-            .join("\n"),
-        },
-        server.id,
-      );
-    },
-    [openMcpEditor],
-  );
-
-  const toggleSavedMcp = useCallback(
-    (server: McpServerConfig) => {
-      syncStoredMcpServers(
-        mcpServers.map((item) => (item.id === server.id ? { ...item, enabled: !item.enabled } : item)),
-      );
-    },
-    [mcpServers, syncStoredMcpServers],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMcpModalIndex is a stable useState setter from useMcpEditor hook
-  const deleteSavedMcp = useCallback(
-    (server: McpServerConfig) => {
-      syncStoredMcpServers(mcpServers.filter((item) => item.id !== server.id));
-      setMcpModalIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, mcpRows.length - 2))));
-    },
-    [mcpRows.length, mcpServers, syncStoredMcpServers],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useAgentEditor hook
-  const openAgentsModal = useCallback(() => {
-    setSubAgents(loadValidSubAgents());
-    setAgentsSearchQuery("");
-    setAgentsModalIndex(0);
-    setEditingSubagent(null);
-    setAgentsEditorError(null);
-    setShowAgentsEditor(false);
-    setShowAgentsModal(true);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useAgentEditor hook
-  const openScheduleModal = useCallback(() => {
-    void agent
-      .listSchedules()
-      .then((latest) => {
-        setSchedules(latest);
-        setScheduleSearchQuery("");
-        setScheduleModalIndex(0);
-        setShowScheduleModal(true);
-      })
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        setMessages((prev) => [...prev, buildAssistantEntry(`Failed to load schedules: ${message}`)]);
-      });
-  }, [agent]);
-
-  // ── Sub-agents & background jobs (Agents rail + /jobs) ────────────────────
-  // A background job's tool result only says it STARTED; its real state comes
-  // from the orchestrator's live snapshot, polled with the notification tick.
-  const [backgroundSnapshot, setBackgroundSnapshot] = useState<BackgroundJobSnapshot>(EMPTY_BACKGROUND_SNAPSHOT);
-  const backgroundSnapshotKeyRef = useRef("");
-  const refreshBackgroundSnapshot = useCallback(() => {
-    void agent
-      .getBackgroundJobSnapshot()
-      .then((snap) => {
-        // Human approvals must progress even while main is awaiting a worker.
-        // Snapshot polling is independent of model notification consumption.
-        setPendingPaymentApproval((current) => {
-          if (current && !current.workerApproval) return current;
-          const pending = snap.workerApprovals ?? [];
-          if (current?.workerApproval && pending.some((r) => r.id === current.workerApproval!.id)) return current;
-          const request = pending.find((r) => !workerApprovalDecisionsRef.current.has(r.id));
-          return request
-            ? {
-                url: `${request.jobId}: ${request.toolName}`,
-                description: `${request.preview}\ncall=${request.toolCallId}\nsha256=${request.inputDigest}\ndeadline=${request.deadlineAt}`,
-                security: "",
-                securityLabel: "",
-                securityUrl: "",
-                amount: "",
-                network: "",
-                asset: "",
-                selected: 0,
-                workerApproval: request,
-              }
-            : null;
-        });
-        // Polled every tick — only a real change may re-render the rail.
-        const key = JSON.stringify(snap);
-        if (key === backgroundSnapshotKeyRef.current) return;
-        backgroundSnapshotKeyRef.current = key;
-        setBackgroundSnapshot(snap);
-      })
-      .catch((err: unknown) => {
-        logger.warn("ui", "background job snapshot failed — rail may show stale job states", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-  }, [agent, setPendingPaymentApproval]);
-  const agentActivities = useMemo(
-    () => collectAgentActivities(messages, activeToolCalls, backgroundSnapshot),
-    [messages, activeToolCalls, backgroundSnapshot],
-  );
-  const jobRows = useMemo(() => orderForJobsView(agentActivities), [agentActivities]);
-  const [showJobsModal, setShowJobsModal] = useState(false);
-  const showJobsModalRef = useRef(false);
-  useEffect(() => {
-    showJobsModalRef.current = showJobsModal;
-  }, [showJobsModal]);
-  const [jobsModalIndex, setJobsModalIndex] = useState(0);
-  const [jobsExpandedId, setJobsExpandedId] = useState<string | null>(null);
-  useEffect(() => {
-    setJobsModalIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, jobRows.length - 1))));
-  }, [jobRows.length]);
-  const openJobsModal = useCallback(() => {
-    refreshBackgroundSnapshot();
-    setJobsModalIndex(0);
-    setJobsExpandedId(null);
-    setShowJobsModal(true);
-  }, [refreshBackgroundSnapshot]);
-  const stopBackgroundJob = useCallback(
-    (row: AgentActivity) => {
-      if (!row.job || row.status !== "running") return;
-      void agent
-        .stopBackgroundJob(row.job)
-        .then((result) => pushToast(result.success ? "info" : "warn", result.output || result.error || ""))
-        .catch((err: unknown) => pushToast("error", err instanceof Error ? err.message : String(err)))
-        .finally(refreshBackgroundSnapshot);
-    },
-    [agent, pushToast, refreshBackgroundSnapshot],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages is stable, setScheduleModalIndex is stable useState setter from useAgentEditor hook
-  const showScheduleDetails = useCallback(
-    (schedule: StoredSchedule) => {
-      void agent
-        .getScheduleDaemonStatus()
-        .then((status) => {
-          setMessages((prev) => [...prev, buildAssistantEntry(formatScheduleDetails(schedule, status))]);
-          setShowScheduleModal(false);
-          setScheduleSearchQuery("");
-          setTimeout(scrollToBottomForced, 10);
-        })
-        .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : String(err);
-          setMessages((prev) => [...prev, buildAssistantEntry(`Failed to load schedule details: ${message}`)]);
-        });
-    },
-    [agent, scrollToBottomForced],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setSchedules is stable useState setter from useAgentEditor hook
-  const removeSchedule = useCallback(
-    (schedule: StoredSchedule) => {
-      void agent
-        .removeSchedule(schedule.id)
-        .then(async (message) => {
-          const latest = await agent.listSchedules();
-          setSchedules(latest);
-          setScheduleModalIndex((index) => Math.max(0, Math.min(index, Math.max(0, latest.length - 1))));
-          setMessages((prev) => [...prev, buildAssistantEntry(message)]);
-          setTimeout(scrollToBottomForced, 10);
-        })
-        .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : String(err);
-          setMessages((prev) => [...prev, buildAssistantEntry(`Failed to remove schedule: ${message}`)]);
-        });
-    },
-    [agent, scrollToBottomForced],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useAgentEditor hook
-  const openSubagentEditor = useCallback((agent: CustomSubagentConfig | null) => {
-    setEditingSubagent(agent);
-    if (agent) {
-      setAgentsEditorDraft({ name: agent.name, instruction: agent.instruction });
-      setAgentsEditorModelIndex(
-        Math.max(
-          0,
-          MODELS.findIndex((model) => model.id === normalizeModelId(agent.model)),
-        ),
-      );
-    } else {
-      setAgentsEditorDraft({ name: "", instruction: "" });
-      setAgentsEditorModelIndex(
-        Math.max(
-          0,
-          MODELS.findIndex((model) => model.id === DEFAULT_MODEL),
-        ),
-      );
-    }
-    setAgentsEditorField("name");
-    setAgentsEditorError(null);
-    setAgentsEditorSyncKey((n) => n + 1);
-    setShowAgentsEditor(true);
-    setShowAgentsModal(true);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: all setters are stable useState setters from useAgentEditor hook
-  const submitSubagentEditor = useCallback(() => {
-    const name = (subagentNameRef.current?.plainText || "").trim();
-    const instruction = subagentInstructionRef.current?.plainText || "";
-    const model = MODELS[agentsEditorModelIndex]?.id;
-
-    if (!name) {
-      setAgentsEditorError("Name is required.");
-      return;
-    }
-    if (isReservedSubagentName(name)) {
-      setAgentsEditorError('Names "general" and "explore" are reserved.');
-      return;
-    }
-    if (!model || !getModelIds().includes(model)) {
-      setAgentsEditorError("Pick a valid model.");
-      return;
-    }
-
-    const next = [...subAgents];
-    if (editingSubagent) {
-      const index = next.findIndex((item) => item.name === editingSubagent.name);
-      if (index >= 0) next.splice(index, 1);
-    }
-
-    if (next.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
-      setAgentsEditorError("Another sub-agent already uses this name.");
-      return;
-    }
-
-    next.push({ name, model, instruction });
-    saveUserSettings({ subAgents: next });
-    setSubAgents(loadValidSubAgents());
-    setShowAgentsEditor(false);
-    setEditingSubagent(null);
-    setAgentsEditorError(null);
-  }, [agentsEditorModelIndex, editingSubagent, subAgents]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setters from useAgentEditor are stable useState setters
-  const removeEditingSubagent = useCallback(() => {
-    if (!editingSubagent) return;
-
-    const next = subAgents.filter((item) => item.name !== editingSubagent.name);
-    saveUserSettings({ subAgents: next });
-    setSubAgents(loadValidSubAgents());
-    setShowAgentsEditor(false);
-    setEditingSubagent(null);
-    setAgentsEditorError(null);
-    setAgentsModalIndex(0);
-  }, [editingSubagent, subAgents]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setters from useMcpEditor are stable useState setters
-  const submitMcpEditor = useCallback(() => {
-    const draft: McpEditorDraft = {
-      label: mcpLabelRef.current?.plainText || "",
-      transport: mcpEditorDraft.transport,
-      url: mcpUrlRef.current?.plainText || "",
-      headersText: mcpHeadersRef.current?.plainText || "",
-      command: mcpCommandRef.current?.plainText || "",
-      argsText: mcpArgsRef.current?.plainText || "",
-      cwd: mcpCwdRef.current?.plainText || "",
-      envText: mcpEnvRef.current?.plainText || "",
-    };
-
-    const baseId = toMcpServerId(draft.label);
-    const currentServers = loadMcpServers();
-
-    const conflictingServer = currentServers.find((s) => s.id === baseId && s.id !== editingMcpId);
-    if (conflictingServer) {
-      setMcpEditorError(`Only one protocol is supported per MCP. Edit "${conflictingServer.label}" instead.`);
-      return;
-    }
-
-    const id = editingMcpId ?? baseId;
-
-    const server: McpServerConfig = {
-      id,
-      label: draft.label.trim(),
-      enabled: true,
-      transport: draft.transport,
-      ...(draft.transport === "stdio"
-        ? {
-            command: draft.command.trim(),
-            args: draft.argsText
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean),
-            cwd: draft.cwd.trim() || undefined,
-            env: Object.keys(parseEnvLines(draft.envText)).length ? parseEnvLines(draft.envText) : undefined,
-          }
-        : {
-            url: draft.url.trim(),
-            headers: Object.keys(parseHeaderLines(draft.headersText)).length
-              ? parseHeaderLines(draft.headersText)
-              : undefined,
-            env: Object.keys(parseEnvLines(draft.envText)).length ? parseEnvLines(draft.envText) : undefined,
-          }),
-    };
-
-    const validation = validateMcpServerConfig(server);
-    if (!validation.ok) {
-      setMcpEditorError(validation.error);
-      return;
-    }
-
-    const nextServers = editingMcpId
-      ? currentServers.map((item) =>
-          item.id === editingMcpId ? { ...server, id: editingMcpId, enabled: item.enabled } : item,
-        )
-      : [...currentServers, server];
-    saveMcpServers(nextServers);
-    setMcpServers(nextServers);
-    setShowMcpEditor(false);
-    setEditingMcpId(null);
-    setMcpEditorError(null);
-    setMcpSearchQuery("");
-    setMcpModalIndex(
-      Math.max(
-        0,
-        nextServers.findIndex((item) => item.id === (editingMcpId ?? server.id)),
-      ),
-    );
-  }, [editingMcpId, mcpEditorDraft.transport]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setters from useMcpEditor are stable useState setters
-  const cycleMcpEditorTransport = useCallback(
-    (direction: 1 | -1 = 1) => {
-      const draft = snapshotMcpEditorDraft();
-      const order: Array<McpRemoteTransport | "stdio"> = ["stdio", "http", "sse"];
-      const currentIndex = order.indexOf(draft.transport);
-      const nextTransport = order[(currentIndex + direction + order.length) % order.length];
-      const nextDraft = { ...draft, transport: nextTransport };
-      setMcpEditorDraft(nextDraft);
-      setMcpEditorField("transport");
-      setMcpEditorSyncKey((n) => n + 1);
-
-      if (!editingMcpId) return;
-
-      const existing = mcpServers.find((server) => server.id === editingMcpId);
-      if (!existing) return;
-
-      const optimisticServer: McpServerConfig = {
-        id: existing.id,
-        label: nextDraft.label.trim() || existing.label,
-        enabled: existing.enabled,
-        transport: nextTransport,
-        ...(nextTransport === "stdio"
-          ? {
-              command: nextDraft.command.trim() || existing.command,
-              args: nextDraft.argsText
-                .split("\n")
-                .map((line) => line.trim())
-                .filter(Boolean),
-              cwd: nextDraft.cwd.trim() || undefined,
-              env: Object.keys(parseEnvLines(nextDraft.envText)).length ? parseEnvLines(nextDraft.envText) : undefined,
-            }
-          : {
-              url: nextDraft.url.trim() || existing.url,
-              headers: Object.keys(parseHeaderLines(nextDraft.headersText)).length
-                ? parseHeaderLines(nextDraft.headersText)
-                : undefined,
-              env: Object.keys(parseEnvLines(nextDraft.envText)).length ? parseEnvLines(nextDraft.envText) : undefined,
-            }),
-      };
-
-      syncStoredMcpServers(mcpServers.map((server) => (server.id === editingMcpId ? optimisticServer : server)));
-    },
-    [editingMcpId, mcpServers, snapshotMcpEditorDraft, syncStoredMcpServers],
-  );
-
-  useEffect(() => {
-    if (!showMcpEditor || !editingMcpId) return;
-
-    const existing = mcpServers.find((server) => server.id === editingMcpId);
-    if (!existing) return;
-    if (existing.transport === mcpEditorDraft.transport) return;
-
-    const syncedServer: McpServerConfig = {
-      id: existing.id,
-      label: mcpEditorDraft.label.trim() || existing.label,
-      enabled: existing.enabled,
-      transport: mcpEditorDraft.transport,
-      ...(mcpEditorDraft.transport === "stdio"
-        ? {
-            command: mcpEditorDraft.command.trim() || undefined,
-            args: mcpEditorDraft.argsText
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean),
-            cwd: mcpEditorDraft.cwd.trim() || undefined,
-            env: Object.keys(parseEnvLines(mcpEditorDraft.envText)).length
-              ? parseEnvLines(mcpEditorDraft.envText)
-              : undefined,
-          }
-        : {
-            url: mcpEditorDraft.url.trim() || undefined,
-            headers: Object.keys(parseHeaderLines(mcpEditorDraft.headersText)).length
-              ? parseHeaderLines(mcpEditorDraft.headersText)
-              : undefined,
-            env: Object.keys(parseEnvLines(mcpEditorDraft.envText)).length
-              ? parseEnvLines(mcpEditorDraft.envText)
-              : undefined,
-          }),
-    };
-
-    syncStoredMcpServers(mcpServers.map((server) => (server.id === editingMcpId ? syncedServer : server)));
-  }, [editingMcpId, mcpEditorDraft, mcpServers, showMcpEditor, syncStoredMcpServers]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMcpModalIndex is a stable useState setter from useMcpEditor hook
-  useEffect(() => {
-    setMcpModalIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, mcpRows.length - 1))));
-  }, [mcpRows.length]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setScheduleModalIndex is a stable useState setter from useAgentEditor hook
-  useEffect(() => {
-    setScheduleModalIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, scheduleRows.length - 1))));
-  }, [scheduleRows.length]);
+  // Background jobs + /jobs modal state (app-logic/hooks/use-background-jobs.ts): same contiguous run, same spot.
+  const {
+    refreshBackgroundSnapshot,
+    setJobsModalIndex,
+    setJobsExpandedId,
+    setShowJobsModal,
+    showJobsModal,
+    jobRows,
+    jobsModalIndex,
+    showJobsModalRef,
+    agentActivities,
+    jobsExpandedId,
+  } = useBackgroundJobs({
+    activeToolCalls,
+    agent,
+    messages,
+    setPendingPaymentApproval,
+    workerApprovalDecisionsRef,
+  });
+  // Modal editor/save actions (app-logic/hooks/use-modal-editor-actions.ts): the same contiguous run, same spot.
+  const {
+    openJobsModal,
+    cycleMcpEditorTransport,
+    openSubagentEditor,
+    removeEditingSubagent,
+    removeSchedule,
+    showScheduleDetails,
+    stopBackgroundJob,
+    submitMcpEditor,
+    submitSubagentEditor,
+  } = useModalEditorActions({
+    DEFAULT_MODEL,
+    agent,
+    agentsEditorModelIndex,
+    editingMcpId,
+    editingSubagent,
+    mcpArgsRef,
+    mcpCommandRef,
+    mcpCwdRef,
+    mcpEditorDraft,
+    mcpEnvRef,
+    mcpHeadersRef,
+    mcpLabelRef,
+    mcpRows,
+    mcpServers,
+    mcpUrlRef,
+    pushToast,
+    refreshBackgroundSnapshot,
+    scheduleRows,
+    scrollToBottomForced,
+    setAgentsEditorDraft,
+    setAgentsEditorError,
+    setAgentsEditorField,
+    setAgentsEditorModelIndex,
+    setAgentsEditorSyncKey,
+    setAgentsModalIndex,
+    setEditingMcpId,
+    setEditingSubagent,
+    setJobsExpandedId,
+    setJobsModalIndex,
+    setMcpEditorDraft,
+    setMcpEditorError,
+    setMcpEditorField,
+    setMcpEditorSyncKey,
+    setMcpModalIndex,
+    setMcpSearchQuery,
+    setMcpServers,
+    setMessages,
+    setScheduleModalIndex,
+    setSchedules,
+    setScheduleSearchQuery,
+    setShowAgentsEditor,
+    setShowAgentsModal,
+    setShowJobsModal,
+    setShowMcpEditor,
+    setShowScheduleModal,
+    setSubAgents,
+    showMcpEditor,
+    snapshotMcpEditorDraft,
+    subagentInstructionRef,
+    subagentNameRef,
+    subAgents,
+    syncStoredMcpServers,
+  });
 
   /**
    * Tear down the LIVE council block (ephemeral debate transcript, info cards,
