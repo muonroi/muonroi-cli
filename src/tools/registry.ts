@@ -18,7 +18,6 @@ import {
   workerModelIdSchema,
   workerModelInventory,
 } from "../orchestrator/orchestration-policy.js";
-import { parseSafetyBlock } from "../orchestrator/safety-intercept.js";
 import { carriesElidedArgsMarker } from "../orchestrator/subagent-compactor.js";
 import type { TaskContext } from "../orchestrator/task-context.js";
 import { canonicalizeBashCommand } from "../orchestrator/tool-args-hash.js";
@@ -34,7 +33,7 @@ import {
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { mostRecentVisionSessionId } from "../providers/vision-session.js";
 import { listToolEvidence } from "../storage/tool-evidence-index.js";
-import type { AgentMode, ToolResult } from "../types/index.js";
+import type { AgentMode } from "../types/index.js";
 import { longestSleepSeconds, SLEEP_POLL_THRESHOLD_SECONDS, sleepPollRefusal } from "../utils/background-jobs.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import { loadMcpServers } from "../utils/settings.js";
@@ -45,11 +44,12 @@ import type { BashTool } from "./bash.js";
 import { type BashSliceMode, bashOutputNotFoundMessage, getBashRun, sliceBashOutput } from "./bash-output-cache.js";
 import { createBuiltinToolContext } from "./builtin-context.js";
 import { formatResult, MAX_TOOL_OUTPUT_CHARS, toolResultText, truncateOutput } from "./builtin-output.js";
+import { bashSafetyBlock, runBashWithEffectGuard } from "./builtin-shell-exec.js";
+import { getBashRepeatState, getSafetyApprovedMap, resolveBashRepeatKey } from "./builtin-shell-state.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
 import { countUncommittedChanges, emptyLedgerRefusalMessage } from "./commit-ledger-refusal.js";
 import { registerContextLoader } from "./context-load.js";
 import { editFile, readFiles, writeFile } from "./file.js";
-import { beginGitEffectGuard, effectViolationMessage } from "./git-effect-guard.js";
 import {
   analyzeGitCommand,
   checkDestructiveOp,
@@ -77,54 +77,6 @@ import { registerSkillTools } from "./skill-tools.js";
 import { VISION_TOOL_NAMES } from "./vision-gate.js";
 import { workerProcessRefusal } from "./worker-process-boundary.js";
 import { filterScopedWorkerTools, WORKER_ISOLATION_CAPABILITIES } from "./worker-write-scope.js";
-
-/**
- * Phase 4R: session-scoped bash repeat detector state.
- *
- * Previously the `lastBashCanonical` / `lastBashRunId` lived in the closure
- * of `createBuiltinTools()`. Every askcard answer / sub-agent invocation
- * rebuilds the tool registry, wiping that state and letting cheap models
- * re-run identical `grep` calls across turns (baseline session
- * `77cd2e11c6a5` did this 9 times in a row).
- *
- * We now key the state by sessionId on a process-global Map so the detector
- * sees identical canonical commands no matter how many times the registry
- * is rebuilt within the same session. When no sessionId is provided we
- * synthesise a unique fallback key per registry instance, preserving the
- * legacy per-closure semantics for callers that haven't been wired yet.
- */
-interface BashRepeatEntry {
-  lastCanonical: string | null;
-  lastRunId: string | null;
-}
-
-declare global {
-  // eslint-disable-next-line no-var
-  var __muonroiBashRepeatState: Map<string, BashRepeatEntry> | undefined;
-  // eslint-disable-next-line no-var
-  var __muonroiSafetyApproved: Map<string, { kind: "once" | "session"; command: string }> | undefined;
-}
-
-function getSafetyApprovedMap(): Map<string, { kind: "once" | "session"; command: string }> {
-  if (!globalThis.__muonroiSafetyApproved) {
-    globalThis.__muonroiSafetyApproved = new Map();
-  }
-  return globalThis.__muonroiSafetyApproved;
-}
-
-function getBashRepeatState(): Map<string, BashRepeatEntry> {
-  if (!globalThis.__muonroiBashRepeatState) {
-    globalThis.__muonroiBashRepeatState = new Map<string, BashRepeatEntry>();
-  }
-  return globalThis.__muonroiBashRepeatState;
-}
-
-let __anonRepeatCounter = 0;
-function resolveBashRepeatKey(sessionId: string | undefined): string {
-  if (sessionId && sessionId.length > 0) return sessionId;
-  __anonRepeatCounter += 1;
-  return `__no_session__:${process.pid}:${Date.now()}:${__anonRepeatCounter}`;
-}
 
 export { MAX_TOOL_OUTPUT_CHARS, truncateOutput };
 
@@ -177,19 +129,6 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
 }
 
 /**
- * A BashTool safety refusal (`BLOCKED (<kind>): …` from prepareCommand) in the
- * shape the tool-engine intercept reads: a failure whose text starts with the
- * marker. Through toolResultText it became the string "ERROR: BLOCKED …", which
- * toToolResult reports as success and the anchored parseSafetyBlock never
- * matches — no approval askcard, and the model was told the call succeeded.
- */
-function bashSafetyBlock(result: ToolResult): { success: false; error: string } | undefined {
-  if (result.success) return undefined;
-  const text = result.error ?? result.output;
-  return typeof text === "string" && parseSafetyBlock(text) ? { success: false, error: text } : undefined;
-}
-
-/**
  * Orchestrator-only dispatch flag (S1b, ruling R30): the host ends the turn
  * after the step without another model call only when the model asks for it
  * here — it cannot infer "finished" from the step (tool-engine dynamicStopWhen,
@@ -200,40 +139,6 @@ const END_TURN_SCHEMA = {
   description:
     "Set true only when this background dispatch is your last action this turn and you have already written your user-facing update in this same step; the host then ends the turn without another call. Omit otherwise.",
 } as const;
-
-/**
- * Round 3 — EFFECT-BASED backstop for `autoCommit: false`. String-parsing a
- * shell command line for "does this write git history" is an arms race (see
- * git-safety.ts's `detectBlockedGitSubcommand` module comment); this wraps
- * EVERY `bash.execute()` call — including a pre-approved safety-override
- * retry, which skips every pre-execution gate — with a before/after ref
- * snapshot, regardless of how the command spelled "git". A violation
- * restores the ref(s) and turns the result into an error; the command's own
- * stdout/stderr is preserved so the model still sees what actually ran.
- *
- * Only pays the extra `git` subprocess calls when the project has disabled
- * auto-commit (lazy-imported — keeps the LSP-heavy auto-commit module off
- * the hot bash path when it is not needed, mirroring the G1 commit-gate
- * import below). `push` is NOT covered here — a push cannot be undone once a
- * remote has it, so it is still caught pre-execution by the string detector.
- */
-async function runBashWithEffectGuard(
-  bash: BashTool,
-  command: string,
-  timeout: number,
-  abortSignal: AbortSignal | undefined,
-): Promise<ToolResult> {
-  const { isAutoCommitDisabledByProject } = await import("../orchestrator/auto-commit.js");
-  const guard = isAutoCommitDisabledByProject() ? beginGitEffectGuard(bash.getCwd()) : null;
-  const result = await bash.execute(command, timeout, abortSignal);
-  if (guard) {
-    const violation = guard.finish();
-    if (violation) {
-      return { ...result, success: false, error: effectViolationMessage(violation) };
-    }
-  }
-  return result;
-}
 
 // ee_query routing: tool-artifact rehydration ("tool-artifact id=<id>" / "full
 // tool result id=<id>") is an exact-lookup of a persisted elided output and
