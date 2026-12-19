@@ -476,12 +476,14 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       let completed = false;
       const execution = Promise.resolve(
         setup.prepared.childTools[name]!.execute!(input as any, { toolCallId: call, messages: [] }),
-      ).then((value) => {
+      ).finally(() => {
         completed = true;
-        return value;
       });
+      // Wait for the asserted condition itself: the approval request appears, or the
+      // call settles without one (which the expectations below reject). A fixed
+      // 100 x 10 ms poll budget ran out under CPU saturation; the test timeout bounds this.
       let view: ReturnType<typeof pendingWorkerApprovals>[number] | undefined;
-      for (let i = 0; i < 100; i++) {
+      while (!completed) {
         view = pendingWorkerApprovals(await loadDelegation(jobPath))[0];
         if (view) break;
         await new Promise((resolve) => setTimeout(resolve, 10));
