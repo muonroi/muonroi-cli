@@ -86,3 +86,17 @@ export interface WorkerCallEnv {
   signal?: AbortSignal;
   progress?: { text: string; toolCalls: number };
 }
+
+/** Usage one StreamRunner instance recorded across its stream calls (FC3). */
+export interface BilledUsage {
+  modelId: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+}
+
+/** Accessor over `StreamRunner.billedUsage`: it accumulates per runner, not per call. */
+export interface WorkerBilling {
+  get(): BilledUsage | undefined;
+  set(usage: BilledUsage): void;
+}

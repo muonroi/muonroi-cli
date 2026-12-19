@@ -65,7 +65,6 @@ import {
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { statusBarStore } from "../state/status-bar-store.js";
-import { logInteraction } from "../storage/interaction-log.js";
 import { BashTool } from "../tools/bash";
 import { createBuiltinTools } from "../tools/registry.js";
 import { resolveGateCatalog } from "../tools/run-gate.js";
@@ -89,7 +88,6 @@ import { resolveShell } from "../utils/shell.js";
 import { prepareVerifySandbox } from "../verify/entrypoint";
 import { isFlowHardGateEnabled } from "../workflow/flags.js";
 import { evaluateMutationGate } from "../workflow/mutation-gate.js";
-import { asNumber } from "./batch-utils";
 import { serializeConversation } from "./compaction.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, waitForWorkerReply } from "./delegation-mailbox.js";
@@ -116,16 +114,21 @@ import {
 } from "./stall-watchdog.js";
 import type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
 import { workerToolBudgetExhausted, wrapToolSetWithCap, wrapWorkerToolBudget } from "./sub-agent-cap.js";
-import { buildSubAgentStepData, isSubAgentStepMeterEnabled } from "./subagent-step-meter.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
 import { noteToolActivityProgress } from "./tool-activity.js";
 import { combineAbortSignals, firstLine, formatSubagentActivity } from "./tool-utils";
 import { gateWorkerTools, requestWorkerApproval, WORKER_APPROVAL_LIMITS } from "./worker-approval.js";
-import { createWorkerCallState, type WorkerCallEnv } from "./worker-call-state.js";
+import {
+  type BilledUsage,
+  createWorkerCallState,
+  type WorkerBilling,
+  type WorkerCallEnv,
+} from "./worker-call-state.js";
 import { createWorkerContextFit } from "./worker-context-fit.js";
 import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
+import { createWorkerStepTelemetry } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
 import {
   LENGTH_CONTINUATION_PROMPT,
@@ -247,7 +250,7 @@ export class StreamRunner {
   constructor(private deps: StreamRunnerDeps) {}
 
   /** FC3 — usage this run recorded (see `run`); undefined until a stream finishes. */
-  private billedUsage?: { modelId: string; inputTokens: number; outputTokens: number; cachedInputTokens: number };
+  private billedUsage?: BilledUsage;
 
   /**
    * Phase 1 — resolve agent kind, prepare verify sandbox, spawn child Bash,
@@ -1063,14 +1066,13 @@ export class StreamRunner {
 
     const { stall, failureLoopDetector, failureLoopController } = armWorkerWatchdog(env, st);
 
-    // Per-step cache instrumentation: the aggregate `task` usage event only
-    // reports one cache-hit % for the whole sub-agent run, so an 8% aggregate
-    // can't be attributed to a step (is the growing prefix uncacheable, or does
-    // one late step dominate?). Record each step's input vs cache_read so the
-    // cache curve across the tool loop is falsifiable — the measure-first rule
-    // before any mid-loop-compaction / cache-key change. Opt out with
-    // MUONROI_SUBAGENT_STEP_METER=0 (default on, fail-open, one tiny row/step).
-    const stepMeterEnabled = isSubAgentStepMeterEnabled();
+    const billing: WorkerBilling = {
+      get: () => this.billedUsage,
+      set: (usage) => {
+        this.billedUsage = usage;
+      },
+    };
+    const telemetry = createWorkerStepTelemetry(env, st, billing);
     const prepareStep = createWorkerPrepareStep(
       env,
       st,
@@ -1105,112 +1107,8 @@ export class StreamRunner {
       ...resolveTemperatureParam(childRuntime, isExplore ? 0.2 : 0.5),
       ...childOutputBudget,
       ...(childProviderOptions ? { providerOptions: childProviderOptions } : {}),
-      onStepFinish: ({ usage, toolCalls, toolResults }) => {
-        const idx = st.subStepIndex++;
-        if (!stepMeterEnabled) return;
-        const sid = this.deps.getSessionId();
-        if (!sid) return; // nowhere to attribute
-        try {
-          const data = buildSubAgentStepData(usage, { stepIndex: idx, callId: subCallId });
-          logInteraction(sid, "subagent_step", {
-            eventSubtype: prepared.agentKey,
-            model: childRuntime.modelId,
-            inputTokens: data.inputTokens,
-            outputTokens: data.outputTokens,
-            data: { ...data },
-          });
-          // WHAT the sub-agent actually did — previously invisible. Sub-agent
-          // steps wrote a token meter and nothing else, so the delegation that
-          // dominates a session's cost (72% of input tokens in session
-          // 811336618ee0) left no record of which files it read or which
-          // searches it ran. Same event types as the top-level tool loop, so
-          // existing forensics queries pick these up unchanged; `subAgent` +
-          // `callId` distinguish them from parent-turn rows.
-          for (const tc of toolCalls ?? []) {
-            const call = tc as { toolCallId?: string; toolName?: string; input?: unknown };
-            logInteraction(sid, "tool_call", {
-              eventSubtype: call.toolName ?? "unknown",
-              data: {
-                toolCallId: call.toolCallId,
-                argsPreview: JSON.stringify(call.input ?? {}).slice(0, 200),
-                subAgent: prepared.agentKey,
-                callId: subCallId,
-                stepIndex: idx,
-              },
-            });
-          }
-          for (const tr of toolResults ?? []) {
-            const res = tr as { toolCallId?: string; toolName?: string; output?: unknown };
-            const rendered = typeof res.output === "string" ? res.output : JSON.stringify(res.output ?? null);
-            logInteraction(sid, "tool_result", {
-              eventSubtype: res.toolName ?? "unknown",
-              data: {
-                toolCallId: res.toolCallId,
-                outputChars: rendered.length,
-                outputPreview: rendered.slice(0, 200),
-                subAgent: prepared.agentKey,
-                callId: subCallId,
-                stepIndex: idx,
-              },
-            });
-          }
-        } catch (err) {
-          // Fail-open — instrumentation must never break a sub-agent step — but
-          // never silent: a logging path that dies quietly is how this blind spot
-          // would come back after being fixed.
-          logger.error("orchestrator", "[subagent-step] interaction logging failed", {
-            agent: prepared.agentKey,
-            stepIndex: idx,
-            error: (err as Error)?.message,
-          });
-        }
-      },
-      onFinish: ({ totalUsage, finishReason }) => {
-        const tu = totalUsage as Record<string, unknown>;
-        const details = tu.inputTokenDetails as Record<string, unknown> | undefined;
-        const raw = tu.raw as Record<string, unknown> | undefined;
-        const cacheReadTokens =
-          asNumber(tu.cachedInputTokens) ??
-          asNumber(details?.cacheReadTokens) ??
-          asNumber(raw?.prompt_cache_hit_tokens) ??
-          0;
-        const cacheCreationTokens =
-          asNumber(details?.cacheWriteTokens) ?? asNumber(raw?.cache_creation_input_tokens) ?? 0;
-        this.billedUsage = {
-          modelId: childRuntime.modelId,
-          inputTokens: (this.billedUsage?.inputTokens ?? 0) + (asNumber(tu.inputTokens) ?? 0),
-          outputTokens: (this.billedUsage?.outputTokens ?? 0) + (asNumber(tu.outputTokens) ?? 0),
-          cachedInputTokens: (this.billedUsage?.cachedInputTokens ?? 0) + cacheReadTokens,
-        };
-        this.deps.recordUsage(
-          { ...totalUsage, cacheReadTokens, cacheCreationTokens },
-          "task",
-          childRuntime.modelId,
-          // O1 — thread THIS sub-agent's providerOptions shape so the task event
-          // records its own shape, not whatever the mutable field last held.
-          extractProviderOptionsShape(childProviderOptions),
-        );
-        // Task 2.6b — emit llm-done (agent-mode only).
-        try {
-          const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-            | { emitEvent: (e: unknown) => void }
-            | undefined;
-          _ar?.emitEvent({
-            t: "event",
-            kind: "llm-done",
-            correlationId: subCallId,
-            totalChars: st.assistantText.length,
-            finishReason: finishReason ?? "stop",
-          });
-        } catch (err) {
-          // Best-effort agent-runtime event; never break the stream.
-          logger.debug("orchestrator", "agent-runtime llm-done emit failed", {
-            correlationId: subCallId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        this.deps.setCurrentCallId("");
-      },
+      onStepFinish: telemetry.onStepFinish,
+      onFinish: telemetry.onFinish,
     });
 
     let subTokenIndex = 0;
