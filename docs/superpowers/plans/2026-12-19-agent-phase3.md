@@ -109,7 +109,7 @@ All 16 commits landed on `refactor/process-message-core` (not pushed). `Agent.pr
 | interactive-handlers.ts | 107 | 57 / OT -13 +31, module +50 (4 body lines `self.` -> `host.`) |
 | consult-parent.ts + turn-tool-load.ts | 63 + 55 | 62 / OT -19 +33, modules +56 (13 body lines `self.` -> `host.`) |
 | shared deps base (in OT) | — | 23 + 21 / -62 (processor duplicates deleted) +26 |
-| turn-host.ts | 80 | types only; commit 8 rewrote 138 code lines `this.` -> `host.` in place (proof: every removed line equals an added line after the substitution) |
+| turn-host.ts | 67 | types only; commit 8 rewrote 138 code lines `this.` -> `host.` in place (proof: every removed line equals an added line after the substitution) |
 | turn-routing.ts | 117 | 92 / OT +4, module +27 |
 | ideal-turn-entry.ts | 82 | 50 / OT -2 +4, module +32 (`return;` -> `return true;`, final `return false;`) |
 | session-rotation.ts | 67 | 46 / OT +2, module +21 |
@@ -145,6 +145,10 @@ turn-driver.ts 96.8% (the host-turn allowance line, covered by the wider orchest
 
 Notes for a phase 4 (OT >= 1500 needs it): delegation tool surface, permission elevation, session
 persistence, background notifications (see design-pmc-phase3 "Expected").
+
+Final verification at 20b7044e: `bunx vitest run` 1261 files passed (7 skipped), 12316 tests passed + 1
+expected fail; `bun run test:bun` 15 pass; harness (`MUONROI_HARNESS_WORKERS=1`) 100 files passed
+(3 skipped), 349 tests passed.
 
 ## Status
 
