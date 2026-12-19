@@ -2672,9 +2672,9 @@ function pickActionItemsFromOutcome(outcome: EnhancedCouncilOutcome | null): unk
  * Convert a heterogeneous list of action items (strings OR
  * {step, owner_lens, time_estimate, depends_on, acceptance_criteria}
  * objects) into the ActionPlan.steps shape. Priority is heuristic:
- *   - steps with no depends_on AND first half → "high"
- *   - steps with depends_on or in last third → "medium"
- *   - everything else → "low"
+ *   - steps in the last third → "low" (with or without depends_on)
+ *   - other steps with no depends_on AND in the first half → "high"
+ *   - everything else (depends_on, or the middle band) → "medium"
  * The heuristic isn't perfect but gives the executor a usable ordering;
  * the user can re-rank in the action-plan review preflight.
  */
