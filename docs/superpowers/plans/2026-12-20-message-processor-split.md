@@ -119,7 +119,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 13. turn-vision-proxy.ts.
 - [x] 14. turn-context-notes.ts.
 - [x] 15. turn-system-prompt.ts.
-- [ ] 16. Driver + header rewrite. Full suites + harness subset.
+- [x] 16. Driver + header rewrite. Full suites + harness subset.
 - [ ] 17. Test-first fix: pre-engine exits leak the turn's abort controller.
 - [ ] 18. Outcome.
 

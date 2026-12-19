@@ -1,11 +1,20 @@
-// MessageProcessor — runs one user turn of the main conversation: prepares it
-// (abort ownership, turn-boundary resets, pre-stream hooks, PIL context, model
-// routing, provider, vision, user message + write-ahead, session notes, system
-// prompts) and hands the prepared turn to `executeToolEngine` (tool-engine.ts),
-// which owns the streaming tool loop.
-//
-// Also home of the SessionStart-hook notice helpers and the pre-stream phase
-// breadcrumb wrapper, exported for compaction-runner.ts and the tests.
+// MessageProcessor — drives one user turn of the main conversation. `run()`
+// sequences the pre-stream phases, each a module with one job, then hands the
+// prepared turn to `executeToolEngine` (tool-engine.ts), which owns the
+// streaming tool loop:
+//   turn-abort-scope.ts    own/borrow the abort controller; arm + release the user-veto listener
+//   turn-boundary.ts       per-turn resets; budget flag + intent fields; dedup re-serve report
+//   pre-stream-hooks.ts    readiness waits and hooks (yields the SessionStart notice)
+//   preprocessor.ts        background PIL preparation (prepareTurnContext)
+//   turn-pil-context.ts    workflow sync; PIL-derived values and telemetry
+//   turn-model-routing.ts  router, vision plan, routing row (a HALT ends the turn); SAMR step routing
+//   turn-provider.ts       provider for the routed model (a fallback rewrites the model)
+//   turn-user-message.ts   user message pair; provenance, write-ahead, append
+//   turn-vision-proxy.ts   images -> text for a text-only model
+//   turn-context-notes.ts  EE guidance + recall nag; approved-plan carry-over (after the prompts)
+//   turn-system-prompt.ts  system prompts and model runtime
+// Phases read the LIVE deps through TurnEnv/PrepEnv (turn-prep-env.ts) and
+// return values; generator phases are entered with `yield*`; throws propagate.
 
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { routerStore } from "../router/store.js";
@@ -43,7 +52,7 @@ export {
 export type { MessageProcessorDeps } from "./tool-engine-deps.js";
 
 /**
- * MessageProcessor — extracted streaming turn loop.
+ * MessageProcessor — one user turn.
  *
  * Lifecycle:
  *   const processor = new MessageProcessor(deps);
@@ -167,10 +176,6 @@ export class MessageProcessor {
       const patternLoopForceHalt = false;
       const agentLoopDecisionCount = 0;
       const MAX_AGENT_LOOP_DECISIONS = 2;
-      // Silent-hang guard: set true when the stall watchdog aborts a stuck stream.
-      // Reset before each streamText attempt; read in the stream catch to surface a
-      // clear toast and SKIP the transient-retry (a stalled provider just stalls
-      // again, wasting another full timeout of silence).
       try {
         yield* executeToolEngine({
           deps,
