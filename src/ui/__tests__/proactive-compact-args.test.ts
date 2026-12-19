@@ -7,16 +7,16 @@ import {
   detectProactiveCompactRequest,
 } from "../../orchestrator/proactive-compact-detector.js";
 
-// Execute the real proactive-/compact branch of processMessage: when a turn ends with a
-// `/compact <focus>` line the hook compacts inline and resumes. The hook has no
-// renderer-free export for this branch, so slice it from source and run it with stubs.
-const source = readFileSync(new URL("../use-app-logic.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const startMarker = '          if (finalContent.startsWith("/compact")) {\n            const _pc';
+// Execute the real proactive-/compact branch of a turn (app-logic/turn/run-turn.ts): when a
+// turn ends with a `/compact <focus>` line it compacts inline and resumes. The branch sits deep
+// inside runTurn's stream loop, so slice it from that module and run it with stubs.
+const source = readFileSync(new URL("../app-logic/turn/run-turn.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const startMarker = '      if (finalContent.startsWith("/compact")) {\n        const _pc';
 const start = source.indexOf(startMarker);
-const endMarker = "\n          }\n        }\n        if (wasInterrupted) {";
+const endMarker = "\n      }\n    }\n    if (wasInterrupted) {";
 const endAt = source.indexOf(endMarker, start);
 if (start < 0 || endAt < start) throw new Error("Could not locate the proactive /compact branch");
-const branch = source.slice(start, endAt + "\n          }".length);
+const branch = source.slice(start, endAt + "\n      }".length);
 const body = ts.transpileModule(branch, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
