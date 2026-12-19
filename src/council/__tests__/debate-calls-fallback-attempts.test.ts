@@ -8,7 +8,8 @@
  * throws for them); `deepseek-fallback` resolves to a provider by prefix, so it
  * is the only eligible fallback.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../../utils/logger.js";
 import { makeToolBudget } from "../debate-budget.js";
 import { debateWithRetry } from "../debate-calls.js";
 import type { CouncilLLM } from "../types.js";
@@ -20,6 +21,10 @@ function llmWith(debate: (model: string) => Promise<{ text: string; toolCalls: [
     research: async () => "",
   } as unknown as CouncilLLM;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const run = (llm: CouncilLLM, pool: string[], traces: string[] = []) =>
   debateWithRetry(llm, "zz-dead", "sys", "prompt", undefined, (t) => traces.push(t), makeToolBudget(), pool);
@@ -64,5 +69,19 @@ describe("debateWithRetry — failed cross-provider fallback", () => {
     expect(r.failureReason).toBe(
       "both attempts failed — initial: empty completion; retry: provider returned empty completion",
     );
+  });
+
+  it("logs (debug) the unresolvable providers it skips instead of swallowing them", async () => {
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+    await run(
+      llmWith(async () => ({ text: "", toolCalls: [] })),
+      ["zz-other"],
+    );
+    const messages = debug.mock.calls.map((c) => [c[1], (c[2] as { model?: string } | undefined)?.model]);
+    expect(messages).toContainEqual(["[council] debate fallback: failed model's provider unresolvable", "zz-dead"]);
+    expect(messages).toContainEqual([
+      "[council] debate fallback: candidate provider unresolvable, skipped",
+      "zz-other",
+    ]);
   });
 });

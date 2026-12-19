@@ -97,7 +97,13 @@ function pickDebateFallbackModel(failedModel: string, pool: string[], llm?: Coun
   let failedProvider: string | undefined;
   try {
     failedProvider = detectProviderForModel(failedModel);
-  } catch {
+  } catch (err) {
+    // Expected for ids with no catalog row or provider prefix: any resolvable
+    // candidate then counts as a different provider. Logged at debug only.
+    logger.debug("orchestrator", "[council] debate fallback: failed model's provider unresolvable", {
+      model: failedModel,
+      error: describeError(err).message,
+    });
     failedProvider = undefined;
   }
   for (const candidate of pool) {
@@ -109,7 +115,12 @@ function pickDebateFallbackModel(failedModel: string, pool: string[], llm?: Coun
     let candidateProvider: string | undefined;
     try {
       candidateProvider = detectProviderForModel(candidate);
-    } catch {
+    } catch (err) {
+      // An unresolvable candidate cannot be shown to be on another provider; skip it.
+      logger.debug("orchestrator", "[council] debate fallback: candidate provider unresolvable, skipped", {
+        model: candidate,
+        error: describeError(err).message,
+      });
       continue;
     }
     if (candidateProvider && candidateProvider !== failedProvider) return candidate;
