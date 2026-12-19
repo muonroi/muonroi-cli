@@ -62,7 +62,7 @@ vi.mock("../orchestration-policy.js", async (original) => {
   };
 });
 // (2) bash safety block: registry bash returns its block as the STRING
-//     "ERROR: BLOCKED (...)" (registry.ts toolResultText), which parseSafetyBlock's
+//     "ERROR: BLOCKED (...)" (builtin-output.ts toolResultText), which parseSafetyBlock's
 //     ^BLOCKED anchor never matches, so the engine's intercept only runs for a
 //     structured `{ success: false, error: "BLOCKED (...)" }` result, supplied here.
 vi.mock("../../tools/registry.js", async (original) => {
@@ -215,7 +215,7 @@ describe("executeToolEngine golden — consumer and post-drain paths", () => {
     `);
   }, 60_000);
 
-  // Agent turns register only the background convene_council (registry.ts:602), so the
+  // Agent turns register only the background convene_council (builtin-escalation.ts:15), so the
   // in-turn convene consumption is driven here by queueing the request directly while
   // the step that owns the tool-result is in flight (as the in-turn tool would).
   it("runs a convened council once and guards a second convene in the same turn", async () => {

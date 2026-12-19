@@ -28,7 +28,7 @@
  * `cd /d/sources/CompanyLibs/tcis-libraries/src && dotnet run …`, and the bash
  * tool's `cd` handler mutates `BashTool.cwd` permanently (src/tools/bash.ts:176
  * `this.cwd = nextCwd`). Every flow-state resolver downstream reads that value
- * — `src/tools/registry.ts:1420` hands `bash.getCwd()` to the FLOW workflow
+ * — `src/tools/registry.ts:196` (registerFlowWorkflowTools) hands `bash.getCwd()` to the FLOW workflow
  * tools, and `src/orchestrator/orchestrator.ts` hands the same value to
  * `runProductLoop` and `ensureFlowDir`. The stray's first file (config.json,
  * 15:25:45Z) lands 3m49s after that `cd`.

@@ -2,7 +2,7 @@
  * tests/harness/push-test-gate.spec.ts
  *
  * E2E for the host-enforced push gate (src/tools/git-safety.ts checkPushGate,
- * wired in src/tools/registry.ts bash execute). It replaced the prompt rule
+ * wired in src/tools/builtin-shell-preflight.ts). It replaced the prompt rule
  * "never push on red — run the check, await its result, then push"
  * (AGENT_OPERATING_CONTRACT #8), so the proof must be behavioral: the real TUI
  * dispatches a real worker whose bash `git push` is refused until the

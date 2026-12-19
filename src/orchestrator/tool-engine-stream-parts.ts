@@ -362,7 +362,7 @@ export async function* handleToolResult(
   // deps.askSafetyOverride. If allowed, rewrite the output as a
   // success so the model knows the command was approved (it may
   // retry on the next turn). The approved command is stored in
-  // the global __muonroiSafetyApproved map so registry.ts's
+  // the global __muonroiSafetyApproved map so builtin-shell-tool.ts's
   // bash.execute bypasses the block on the retry.
   const _outputText = [tr.output, tr.error].filter((x): x is string => typeof x === "string").join("\n");
   const _parsedBlock = parseSafetyBlock(_outputText);
@@ -375,7 +375,7 @@ export async function* handleToolResult(
         : "";
 
     // empty-bash: auto-block without askcard.
-    // The BLOCKED error from registry.ts already steers the agent
+    // The BLOCKED error from builtin-shell-tool.ts already steers the agent
     // to self-correct. Showing an askcard adds user friction for
     // no benefit (empty bash calls are never intentional) and
     // wastes a turn of user interaction per strike.
@@ -409,7 +409,7 @@ export async function* handleToolResult(
           : { action: "block" as const };
       }
       if (_verdict.action === "allow-once" || _verdict.action === "allow-session") {
-        // Store approval so registry.ts can bypass the block on retry.
+        // Store approval so builtin-shell-tool.ts can bypass the block on retry.
         const _globalSafety = globalThis as typeof globalThis & {
           __muonroiSafetyApproved?: Map<string, { kind: "once" | "session"; command: string }>;
         };
@@ -423,7 +423,7 @@ export async function* handleToolResult(
         // Rewrite tool result as success so the stream continues
         // without an error. The model will see "Approved: ..." and
         // may retry the tool call on the next turn, at which point
-        // registry.ts will see the approval and actually run it.
+        // builtin-shell-tool.ts will see the approval and actually run it.
         tr = { ...tr, success: true, output: `Approved (${_verdict.action}): ${_blockReason}` };
         yield {
           type: "content",

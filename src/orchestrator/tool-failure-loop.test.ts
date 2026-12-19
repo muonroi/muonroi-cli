@@ -54,7 +54,7 @@ describe("toolFailureClass", () => {
   });
 
   it("does not misread a successful grep whose OUTPUT mentions an error", () => {
-    // The marker is a LEADING `ERROR:` (registry.ts formatResult), not the
+    // The marker is a LEADING `ERROR:` (builtin-output.ts formatResult), not the
     // substring "error" — otherwise `grep "ERROR"` would class itself a failure.
     expect(toolFailureClass("grep", "src/a.ts:12: throw new Error('ERROR: boom')")).toBeNull();
   });

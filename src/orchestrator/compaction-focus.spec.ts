@@ -1,6 +1,6 @@
 /**
  * C1 — the `focus` the main-context agent states via the `compact` tool
- * (src/tools/registry.ts:309) must actually shape the compaction it triggers.
+ * (src/tools/builtin-turn-control.ts:35) must actually shape the compaction it triggers.
  *
  * Before this, tool-engine.ts consumed `_proactiveCompact.instructions` and then
  * called `runCompaction()` with no reference to it: the agent could say HOW to

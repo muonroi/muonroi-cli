@@ -139,11 +139,11 @@ Destination key: GUARDRAILS = constant created in W1b; enforced/redundant = file
 | context_load | topic "stage" accepts only stage, expected_revision, handoff | GUARDRAILS |
 | context_load | goal is the current wave, never the whole-task record | redundant: src/orchestrator/working-context.ts:326 (refusal text) |
 | flow_plan_review | Stale/failed verification never unlocks the gate | enforced: src/workflow/async-plan-review.ts:87 |
-| flow_plan_review | never create a new request to reset the council allowance | enforced: src/workflow/workflow-tools.ts:281 |
+| flow_plan_review | never create a new request to reset the council allowance | enforced: src/workflow/workflow-tools-plan-review.ts:149 (carried-over non-converging loop buys no council) |
 | flow_plan_review | End the turn when only background work remains; no polling | GUARDRAILS |
-| flow_plan_review | Exhaustion permits unchanged bound completion only | redundant: src/workflow/workflow-tools.ts:287 (exhaustion message) |
+| flow_plan_review | Exhaustion permits unchanged bound completion only | redundant: src/workflow/workflow-tools-review-policy.ts:160 (exhaustion message) |
 | flow_verify | your own reading is not evidence | GUARDRAILS |
-| flow_verify | verify council verdict overrides passed | enforced: src/workflow/workflow-tools.ts:738 |
+| flow_verify | verify council verdict overrides passed | enforced: src/workflow/workflow-tools-verify.ts:233 |
 | flow_verify | transform goals need source-vs-output sampled comparison, not counts | redundant: src/workflow/verify-gate-vocabulary.ts:75 |
 | flow_execute | Runs no code | GUARDRAILS |
 | flow_ship | commits and pushes nothing | GUARDRAILS |

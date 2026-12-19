@@ -729,7 +729,7 @@ export interface StagingBlockResult {
  * present in the working directory.
  *
  * Replaces the non-blocking `stagingWarning()`. Returns blocked=true when
- * sensitive paths are detected. The caller (registry.ts bash tool) must
+ * sensitive paths are detected. The caller (builtin-shell-preflight.ts) must
  * return `result.message` WITHOUT executing the command.
  *
  * The user can override this gate by:
@@ -962,7 +962,7 @@ function git(cwd: string, args: string[]): string {
 //      `--list`/`-n`/`-v`, lists/inspects tags — it does not create one.
 //
 // This detector is deliberately separate from `analyzeGitCommand` (used only
-// by the autoCommit-disabled bash-tool gate, registry.ts) rather than a
+// by the autoCommit-disabled bash-tool gate, builtin-shell-preflight.ts) rather than a
 // patch to it, because it makes an opposite, INTENTIONALLY more paranoid
 // tradeoff: it scans the RAW command — quotes included — so a `git` token
 // hidden inside a `sh -c`/`bash -c`/`eval "..."` string argument is still

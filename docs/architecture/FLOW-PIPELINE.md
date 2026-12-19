@@ -67,7 +67,7 @@ reads depth via `readState(cwd).depth`, never off a propagated pilCtx field.
    through (`mutation-gate.ts:86-101`). Blocked → `{success:false, output, error}`
    BEFORE the mutation runs. Also called from `stream-runner.ts:696` and
    `tool-engine.ts:1499`.
-5. **Verify layer** (`flow_verify` in `src/workflow/workflow-tools.ts`) — deterministic
+5. **Verify layer** (`flow_verify` in `src/workflow/workflow-tools-verify.ts`) — deterministic
    floor first (tests/lint evidence); if the floor passes at standard/heavy,
    `runVerifyCouncil` (`src/workflow/verify-council.ts`) adjudicates goal-achievement
    and its verdict **overrides** the model's self-reported `passed`. Parse

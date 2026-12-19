@@ -5,7 +5,7 @@
  * WORKTREE, whose tool cwd then drifts to the worktree's PARENT repo (the bash
  * tool's `cd` handler mutates BashTool.cwd with no containment —
  * src/tools/bash.ts:170), after which both commit entry points
- * (orchestrator.ts:3590 and src/tools/registry.ts:836 — both read
+ * (orchestrator.ts:3590 and src/tools/builtin-git-commit.ts:48 — both read
  * `bash.getCwd()`) write history onto the parent repo's branch.
  *
  * The fixture below is that geometry verbatim: `parent/` is a repo, `child/` is

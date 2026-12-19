@@ -48,7 +48,7 @@
  *  - A blocked call NEVER reaches the underlying `execute`. Inertness is
  *    load-bearing: a marker shaped like real arguments would otherwise
  *    overwrite a source file with the marker text.
- *  - Escalation follows the `bash` empty-command precedent (registry.ts) so a
+ *  - Escalation follows the `bash` empty-command precedent (builtin-shell-tool.ts) so a
  *    model that keeps repeating gets a stronger signal instead of the same
  *    sentence forever. The streak is per-session and shared ACROSS tools,
  *    because the observed failure alternated between `read_file` and `grep`.
@@ -344,7 +344,7 @@ export function isGuardRejectableCall(tool: unknown, toolName: string, input: un
  * builtin can be added later without inheriting the guard.
  *
  * `sessionKey` must be stable across registry rebuilds within one session
- * (registry.ts derives it the same way the git-safety gate does) — otherwise
+ * (builtin-context.ts derives it the same way the git-safety gate does) — otherwise
  * the escalation counter resets on every rebuild.
  */
 export function installArgGuards(tools: Record<string, unknown>, sessionKey: string): void {

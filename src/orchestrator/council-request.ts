@@ -3,7 +3,7 @@
  *
  * Process-global one-shot channel for an AGENT-initiated council convening.
  *
- * The `convene_council` tool (src/tools/registry.ts) sets a pending request when
+ * The `convene_council` tool (src/tools/builtin-escalation.ts) sets a pending request when
  * the model decides THIS request warrants a multi-model debate; the tool-engine
  * consumes it from the OUTER restart loop after a stream drain (NOT solely via
  * dynamicStopWhen — a phase-1 SAMR step ends on stepCountIs(1) and never

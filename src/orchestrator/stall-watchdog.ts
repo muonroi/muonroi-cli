@@ -346,7 +346,7 @@ export function normalizeToolErrorClass(raw: string): string {
  * result is not a failure (which RESETS the run — a single useful tool result
  * proves the sub-agent is still making progress).
  *
- * A builtin tool never throws: `registry.ts:formatResult` renders a failed
+ * A builtin tool never throws: `builtin-output.ts:formatResult` renders a failed
  * `ToolResult` as the string `ERROR: <message>` and the AI SDK delivers it as a
  * normal `tool-result` part. So a leading `ERROR:` is the repo's own failure
  * marker, matched deliberately narrowly — matching "error" anywhere would class

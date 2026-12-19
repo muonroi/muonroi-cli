@@ -4,7 +4,7 @@
  * Shared Experience Engine (EE) search/health helpers used by BOTH:
  *   - the MCP `ee.query` / `ee.health` tools (src/mcp/ee-tools.ts), for
  *     external agents driving the CLI over MCP, and
- *   - the in-CLI agent's builtin `ee_query` tool (src/tools/registry.ts), so
+ *   - the in-CLI agent's builtin `ee_query` tool (src/tools/builtin-ee-query.ts), so
  *     the anti-mù protocol's "Use ee_query tool with 'tool-artifact id=XXX'"
  *     instruction is actually executable from inside the agent loop.
  *

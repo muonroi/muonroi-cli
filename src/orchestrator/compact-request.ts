@@ -3,7 +3,7 @@
  *
  * Process-global one-shot channel for an AGENT-initiated proactive compaction.
  *
- * The `compact` tool (src/tools/registry.ts) sets a pending request when the
+ * The `compact` tool (src/tools/builtin-turn-control.ts) sets a pending request when the
  * model decides to free context mid-task; the tool-engine `prepareStep`
  * boundary consumes it exactly once and forces a compaction of the accumulated
  * tool/conversation history BEFORE the next LLM step, then continues the turn.

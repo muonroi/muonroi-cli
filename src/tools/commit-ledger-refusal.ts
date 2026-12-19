@@ -63,7 +63,7 @@ export async function countUncommittedChanges(cwd: string): Promise<number | nul
  *
  * Naming `bash git commit` is NOT the same as advertising the
  * `MUONROI_COMMIT_SCOPE` / `MUONROI_COMMIT_GATE` bypasses that
- * registry.ts deliberately withholds (see the comment there): those switch a
+ * builtin-git-commit.ts deliberately withholds (see the comment there): those switch a
  * gate OFF, while a bash `git commit` stays fully gated — it passes the live
  * git-safety checks and the LSP commit gate. Pointing at a gated route is
  * guidance; pointing at an escape hatch is an invitation to circumvent.

@@ -125,7 +125,7 @@ export interface SubAgentCompactorOptions {
   tailBudgetChars?: number;
   /**
    * C1 — the preservation focus the MAIN-CONTEXT agent stated (the `focus`
-   * argument of the `compact` tool, src/tools/registry.ts). Before this the
+   * argument of the `compact` tool, src/tools/builtin-turn-control.ts). Before this the
    * agent's answer was consumed at tool-engine.ts:2218 and dropped: it could
    * say HOW to compact and nothing read it.
    *

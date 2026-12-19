@@ -228,7 +228,7 @@ export function isAutoCommitEnabled(): boolean {
  * deliberate policy choice (e.g. a Shipd/Olympus challenge repo whose own
  * process owns every commit) — a model reaching for the bash tool to run
  * `git commit`/`git push` directly undoes the same policy the setting exists
- * to enforce. `src/tools/registry.ts`'s pre-execution git-safety gate is the
+ * to enforce. `src/tools/builtin-shell-preflight.ts`'s pre-execution git-safety gate is the
  * right place to enforce it (it already parses the command via
  * `analyzeGitCommand` and has the `_prefixBlock("git-safety", …)` askcard
  * plumbing); this predicate is deliberately narrow — the explicit project
@@ -311,7 +311,7 @@ export function isExcludedPath(path: string): boolean {
  *   (src/tools/bash.ts:170 `this.cwd = nextCwd`), so the tool cwd moved
  *   permanently to the PARENT repo. Both commit entry points read that same
  *   cwd — orchestrator.ts:3590 `const cwd = this.bash.getCwd()` and
- *   src/tools/registry.ts:836 `commitSpecificPaths(bash.getCwd(), ...)` — so
+ *   src/tools/builtin-git-commit.ts:48 `commitSpecificPaths(bash.getCwd(), ...)` — so
  *   three commits landed on the parent repo's branch (b3ff377e, 8cbc08b7,
  *   29b5abfe) while the run believed it was confined to the worktree.
  *

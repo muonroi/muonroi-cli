@@ -18,8 +18,8 @@
  * Sites not covered here (see the task report for the evidence):
  *  - tool-engine.ts:4526/4563 (convene graft): unreachable from an Agent turn. Both
  *    Agent deps builders pass `startCouncil` (orchestrator.ts:5341, 6546), so
- *    registry.ts:602 always registers the background convene_council; the in-turn
- *    variant (registry.ts:619, the only caller of requestCouncilConvene) never is.
+ *    builtin-escalation.ts:15 (buildBackgroundCouncilTool) is always the convene_council; the in-turn
+ *    variant (builtin-escalation.ts:52, the only caller of requestCouncilConvene) never is.
  *  - tool-engine.ts:5398 (DSML intent): needs streamOk=false after a stream that
  *    drained normally. streamOk=false needs `await result.response` to reject, which
  *    the AI SDK does only with zero recorded steps (ai/dist/index.mjs:6749); an

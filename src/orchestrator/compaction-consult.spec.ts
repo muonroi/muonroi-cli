@@ -4,7 +4,7 @@
  *
  * Evidence these tests pin:
  *   - C1: tool-engine.ts consumed `_proactiveCompact.instructions` (the `focus`
- *     argument of the `compact` tool, src/tools/registry.ts) and then called
+ *     argument of the `compact` tool, src/tools/builtin-turn-control.ts) and then called
  *     runCompaction() with no reference to it — the agent could say HOW to
  *     compact and the answer was dropped.
  *   - C2: Orchestrator.compactForContext threaded `customInstructions` into

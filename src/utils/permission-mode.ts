@@ -121,7 +121,7 @@ export interface SafetyBlockResult {
    * (`dangerous`, `git-safety`, `destructive-revert`, `empty-bash`) never
    * travel through this interface — they reach the askcard layer as the
    * `BLOCKED (<kind>):` output prefix written by `_prefixBlock` in
-   * `src/tools/registry.ts` and parsed back into `SafetyBlockKind` by
+   * `src/tools/builtin-shell-preflight.ts` and parsed back into `SafetyBlockKind` by
    * `src/orchestrator/safety-intercept.ts`. That union, not this field, is
    * the full block vocabulary.
    */

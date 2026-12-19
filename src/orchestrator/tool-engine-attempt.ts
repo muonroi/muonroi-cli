@@ -274,7 +274,7 @@ export async function* runStreamAttempt(
     // MCP tools too. They close over createBuiltinTools' local object, which
     // is built before any MCP server connects and is REPLACED (not mutated)
     // by the spread merges above - so without this both answered as if no
-    // mcp_* tool existed. See setLiveToolSet in src/tools/registry.ts.
+    // mcp_* tool existed. See setLiveToolSet in src/tools/builtin-introspection.ts.
     rawToolSet = filterExecutionTools(rawToolSet, baseToolsRaw, deps.executionRole ?? "worker");
     setLiveToolSet(rawToolSet);
     const pipeline = buildPipeline(rawToolSet, contextWindow);

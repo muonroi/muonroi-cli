@@ -12,7 +12,7 @@
  * updates, more dispatches, own reads while the worker ran, plan revalidation,
  * todo_write, delegation_read), and the rest by text that was often the turn's
  * real answer. So the turn ends host-side only on explicit intent: a dispatch
- * call carrying `endTurn: true` (schema in tools/registry.ts, contract line in
+ * call carrying `endTurn: true` (schema in tools/builtin-worker-dispatch.ts, contract line in
  * orchestration-policy.ts). The model's same-step text is the visible answer.
  *
  * Fail closed: the turn continues (today's behaviour) unless the last step

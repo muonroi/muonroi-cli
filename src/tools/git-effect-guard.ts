@@ -131,7 +131,7 @@
  * On a violation the tool result becomes an error (see
  * `effectViolationMessage`) and it is logged — nothing about the repository
  * is ever touched. `git push` remains a separate, still string-based concern
- * (`detectBlockedGitSubcommand`/registry.ts) — a push cannot be undone once
+ * (`detectBlockedGitSubcommand`/builtin-shell-preflight.ts) — a push cannot be undone once
  * a remote has it, so it must still be caught BEFORE execution.
  */
 import { spawnSync } from "node:child_process";
@@ -475,7 +475,7 @@ export interface EffectGuardHandle {
 /**
  * Begin an effect guard for `cwd`, or return `null` when one is not
  * applicable (not inside a git repo). Callers gate this on
- * `isAutoCommitDisabledByProject()` themselves — see registry.ts's bash tool
+ * `isAutoCommitDisabledByProject()` themselves — see builtin-shell-exec.ts's runBashWithEffectGuard
  * wiring — so the extra `git` subprocess calls are paid only for a project
  * that opted into the stricter guarantee.
  */

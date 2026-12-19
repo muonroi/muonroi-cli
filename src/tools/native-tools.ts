@@ -4,7 +4,7 @@
  * NATIVE in-process builtins for the capabilities that muonroi-tools previously
  * exposed only via a self-spawned MCP subprocess: ee_feedback, ee_write,
  * usage_forensics, lsp_query, setup_guide, and selfverify_* (start/status/
- * result/list/cancel). EE health is ee_query(action="health") in registry.ts.
+ * result/list/cancel). EE health is ee_query(action="health") in builtin-ee-query.ts.
  *
  * Why native: muonroi-tools is THIS CLI. Self-spawning a 137MB CLI as an MCP
  * server per turn cold-started ~2-3.5s and overran the build deadline (and a
@@ -12,7 +12,7 @@
  * For the CLI's OWN inner agent these tools should run in-process — no subprocess,
  * no MCP round-trip, no cold-start. The muonroi-tools MCP server (tools-server.ts)
  * stays for EXTERNAL agents (Claude Code etc.). `ee_query` is already native
- * (registry.ts) and is intentionally NOT duplicated here.
+ * (builtin-ee-query.ts) and is intentionally NOT duplicated here.
  *
  * Each tool reuses the SAME core the MCP server wraps (ee/search, cli/cost-
  * forensics, lsp/runtime, the shared self-verify JobManager), so behaviour is
@@ -130,7 +130,7 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
       }
     },
   });
-  // ── Experience Engine: feedback + write (ee_query, incl. action=health, lives in registry.ts) ──
+  // ── Experience Engine: feedback + write (ee_query, incl. action=health, lives in builtin-ee-query.ts) ──
   // ee_health is no longer a standalone tool: measured 25 calls lifetime, all
   // 2026-10-16..19 and none after (muonroi.db tool_calls), while its schema rode
   // every model step. tool-engine drops an mcp_muonroi-tools__ee_health twin
