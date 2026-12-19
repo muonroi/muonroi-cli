@@ -6,21 +6,10 @@
  * is sent to the API for all providers (including DeepSeek, Gemini, etc.).
  */
 
-import { dynamicTool, jsonSchema, type ToolSet } from "ai";
-import { MCP_FULL_INPUT_SCHEMA } from "../mcp/full-schema.js";
+import type { ToolSet } from "ai";
 import { isUnattendedTurn } from "../orchestrator/unattended-turn.js";
-import {
-  analyzeImageFromSource,
-  askVisionProxy,
-  closeVisionSessionAndCache,
-  listCachedImages,
-  listOpenVisionSessions,
-} from "../providers/mcp-vision-bridge.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
-import { mostRecentVisionSessionId } from "../providers/vision-session.js";
 import type { AgentMode } from "../types/index.js";
-import { logger } from "../utils/logger.js";
-import { loadMcpServers } from "../utils/settings.js";
 import { isIdealToolEntryEnabled } from "../workflow/flags.js";
 import { registerFlowWorkflowTools } from "../workflow/workflow-tools.js";
 import { installArgGuards } from "./arg-guard.js";
@@ -37,7 +26,9 @@ import {
 } from "./builtin-delegation-control.js";
 import { buildEeQueryTool, isToolArtifactQuery } from "./builtin-ee-query.js";
 import { buildAskUserTool, buildBackgroundCouncilTool, buildQueuedCouncilTool } from "./builtin-escalation.js";
+import { recordGateEvidence } from "./builtin-gate-evidence.js";
 import { buildGitCommitTool } from "./builtin-git-commit.js";
+import { buildDescribeToolTool, buildListMcpServersTool, buildListToolsTool } from "./builtin-introspection.js";
 import { MAX_TOOL_OUTPUT_CHARS, truncateOutput } from "./builtin-output.js";
 import {
   buildBashOutputGetTool,
@@ -55,12 +46,17 @@ import {
   buildTodoWriteTool,
 } from "./builtin-turn-control.js";
 import type { ToolRegistryOpts } from "./builtin-types.js";
+import {
+  buildAnalyzeImageTool,
+  buildAskVisionProxyTool,
+  buildListVisionCacheTool,
+  buildVisionDoneTool,
+} from "./builtin-vision.js";
 import { buildDelegateTool, buildTaskTool } from "./builtin-worker-dispatch.js";
 import { buildWorkerCapabilitiesTool, buildWorkerModelsTool } from "./builtin-worker-inventory.js";
 import { buildGrepTool, buildReadFileTool } from "./builtin-workspace-read.js";
 import { buildEditFileTool, buildWriteFileTool } from "./builtin-workspace-write.js";
 import { registerContextLoader } from "./context-load.js";
-import { nextGitSafetySeq, recordGateRun, recordVerificationRun } from "./git-safety.js";
 import { registerNativeMuonroiTools } from "./native-tools.js";
 import { registerNativeResearchTools } from "./research.js";
 import { registerRunGateTool, resolveGateCatalog } from "./run-gate.js";
@@ -68,78 +64,8 @@ import { registerSkillTools } from "./skill-tools.js";
 import { VISION_TOOL_NAMES } from "./vision-gate.js";
 import { filterScopedWorkerTools } from "./worker-write-scope.js";
 
+export { setLiveToolSet } from "./builtin-introspection.js";
 export { isToolArtifactQuery, MAX_TOOL_OUTPUT_CHARS, truncateOutput };
-
-/**
- * Feed `run_gate` and `verification_run` outcomes to the push gate's ledger
- * (git-safety.ts). run_gate runs a recipe gate verbatim, so a pass counts;
- * verification_run runs a subset of test files, so only its FAILURES gate a
- * push. Refused/unavailable calls ran nothing and are not recorded.
- */
-function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): void {
-  const runGate = tools.run_gate as { execute?: (input: any, ctx: any) => Promise<unknown> } | undefined;
-  if (runGate?.execute) {
-    const original = runGate.execute;
-    runGate.execute = async (input: any, ctx: any) => {
-      const startSeq = nextGitSafetySeq();
-      const out = await original(input, ctx);
-      if (
-        typeof out === "string" &&
-        typeof input?.command === "string" &&
-        !/^ERROR: run_gate_(?:refused|unavailable)/.test(out)
-      )
-        recordGateRun(sessionKey, cwd, input.command, !out.startsWith("ERROR"), startSeq);
-      return out;
-    };
-  }
-  const verification = tools.verification_run as { execute?: (input: any, ctx: any) => Promise<unknown> } | undefined;
-  if (verification?.execute) {
-    const original = verification.execute;
-    verification.execute = async (input: any, ctx: any) => {
-      const out = await original(input, ctx);
-      if (typeof out === "string" && out.startsWith("{") && Array.isArray(input?.files)) {
-        try {
-          const parsed = JSON.parse(out) as { success?: unknown; output?: unknown };
-          // Only a run that launched a runner carries `exit=`; argument
-          // rejections are not test outcomes.
-          if (typeof parsed.output === "string" && /\nexit=/.test(parsed.output))
-            recordVerificationRun(sessionKey, input.files, parsed.success === true);
-        } catch (err) {
-          logger.file("warn", "orchestrator", "[git-safety] verification_run result not parseable", {
-            operation: "recordGateEvidence",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      return out;
-    };
-  }
-}
-
-/**
- * The tool set the model was actually shown this turn - builtins PLUS the MCP
- * tools merged in downstream by the tool engine.
- *
- * `list_tools` and `describe_tool` close over `createBuiltinTools`' local
- * `tools` object, which is built BEFORE any MCP server is connected and is
- * replaced (not mutated) by the engine's `{...rawToolSet, ...mcpTools}` merge.
- * So both tools were structurally blind to every `mcp_*` tool. Measured in the
- * 2026-09-08 graduation session: `list_tools({category:"mcp"})` returned
- * `{"mcp_count":0,"mcp":[]}` in a run where 21 `mcp_muonroi-harness__*` tools
- * were live and the very next call to one of them succeeded - and
- * `describe_tool`, whose own description advertises
- * `name='mcp_context7__something'`, would have answered "Tool not found".
- *
- * Single-orchestrator-at-a-time holds (see the EE render-sink note in
- * src/index.ts), so one slot is enough: the engine publishes the assembled set
- * for the call it is about to make, and that is the set the model can ask about.
- */
-let liveToolSet: ToolSet | null = null;
-
-/** Publish the fully-assembled tool set for `list_tools` / `describe_tool`. */
-export function setLiveToolSet(next: ToolSet | null): void {
-  liveToolSet = next;
-}
 
 export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolRegistryOpts): ToolSet {
   const ctx = createBuiltinToolContext(bash, mode, opts);
@@ -311,114 +237,13 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   if (opts?.modelId && needsVisionProxy(opts.modelId)) {
     const cwd = bash.getCwd();
 
-    tools.analyze_image = dynamicTool({
-      description:
-        "Inspect an image and receive a <vision-observation> block — treat the result as your direct sight. " +
-        "Use IMMEDIATELY when you encounter any image file (.png, .jpg, .gif, .webp, .svg, etc.) " +
-        "or when the user references an image. Do not guess visual content. " +
-        "Accepts file paths, data URIs, or base64 strings. " +
-        "Optionally provide a question to focus the analysis (OCR, layout, specific UI element). " +
-        "If details remain unclear, call ask_vision_proxy or ask the user for another screenshot.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          image_source: {
-            type: "string",
-            description: "File path to the image, a data URI (data:image/...), or raw base64 string",
-          },
-          question: {
-            type: "string",
-            description:
-              "Optional specific question to focus the analysis (e.g. 'what text is in this image?', 'describe the layout')",
-          },
-        },
-        required: ["image_source"],
-      }),
-      execute: async (input: any) => {
-        return analyzeImageFromSource(input.image_source, input.question, cwd, undefined, opts?.sessionId);
-      },
-    });
+    tools.analyze_image = buildAnalyzeImageTool(ctx, cwd);
 
-    tools.ask_vision_proxy = dynamicTool({
-      description:
-        "Ask a follow-up about an image you are viewing (cached ID) or analyze a new file with a specific question. " +
-        "Returns a <vision-observation> — respond as if you saw it yourself. " +
-        "Use when any detail in a prior observation is unclear: zoom on a region, read text, compare colors, verify UI state. " +
-        "Reference a cached image by ID (from list_vision_cache) or provide a file path for a new image.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          question: {
-            type: "string",
-            description: "Your specific question about the image",
-          },
-          image_id_or_path: {
-            type: "string",
-            description:
-              "Cached image ID (e.g. img_1) OR a file path to a new image. If omitted, uses the most recent image.",
-          },
-        },
-        required: ["question"],
-      }),
-      execute: async (input: any) => {
-        return askVisionProxy(input.question, input.image_id_or_path, cwd, undefined, opts?.sessionId);
-      },
-    });
+    tools.ask_vision_proxy = buildAskVisionProxyTool(ctx, cwd);
 
-    tools.vision_done = dynamicTool({
-      description:
-        "Release a vision sub-session when you no longer need to look at its image(s). " +
-        "While a session is open the image stays loaded and ask_vision_proxy answers follow-ups " +
-        "from what it already saw — cheap and consistent. Call this ONCE you have finished " +
-        "reasoning about the image (before your final answer, or when the user moves on), " +
-        "so the image bytes are freed. Omit vision_session_id to close the most recent session.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {
-          vision_session_id: {
-            type: "string",
-            description:
-              "Session id from the <vision-observation> block (e.g. vs_1a2b3c4d). Defaults to the most recent.",
-          },
-        },
-      }),
-      execute: async (input: any) => {
-        const id = input?.vision_session_id ?? mostRecentVisionSessionId();
-        if (!id) return "No open vision session to close.";
-        return closeVisionSessionAndCache(id);
-      },
-    });
+    tools.vision_done = buildVisionDoneTool();
 
-    tools.list_vision_cache = dynamicTool({
-      description:
-        "List all cached images available for ask_vision_proxy queries. " +
-        "Shows image IDs, sources, labels, and ages.",
-      inputSchema: jsonSchema({
-        type: "object",
-        properties: {},
-      }),
-      execute: async () => {
-        const cached = listCachedImages();
-        if (cached.length === 0) {
-          return "No cached images. Use analyze_image to analyze an image file, or take a screenshot with browser_take_screenshot.";
-        }
-        const open = listOpenVisionSessions();
-        const openBlock =
-          open.length > 0
-            ? `\n\nOpen vision sessions (follow-ups are free — no re-read):\n${open
-                .map(
-                  (s) =>
-                    `${s.id}: ${s.imageCount} image(s) [${s.labels.join(", ")}], ${s.questionsAnswered} answered — close with vision_done`,
-                )
-                .join("\n")}`
-            : "";
-        return (
-          cached
-            .map((c) => `${c.id}: ${c.label} (${c.source}, ${c.age})${c.hasDescription ? " [analyzed]" : ""}`)
-            .join("\n") + openBlock
-        );
-      },
-    });
+    tools.list_vision_cache = buildListVisionCacheTool();
   }
 
   tools.todo_write = buildTodoWriteTool();
@@ -437,163 +262,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     tools.worker_capabilities = buildWorkerCapabilitiesTool();
   }
 
-  tools.list_mcp_servers = dynamicTool({
-    description:
-      "List every MCP server in the current user config (enabled or not). Returns id, label, enabled, transport, endpoint, and recommended_native (if any). " +
-      "Use this to discover exactly what MCPs you have right now. For each MCP, see if there is a preferred native replacement (e.g. fetch_url instead of legacy fetch). " +
-      "Memory, playwright, figma removed from defaults. Only enabled servers contribute tools this turn.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    }),
-    execute: async () => {
-      const servers = loadMcpServers();
+  tools.list_mcp_servers = buildListMcpServersTool();
 
-      // Native replacement recommendations (helps agent choose better tools)
-      const RECOMMENDATIONS: Record<string, string | null> = {
-        fetch: "Prefer native fetch_url (faster, always available, no external spawn).",
-        tavily: "Prefer native web_search (direct Tavily API call, same results).",
-        context7: "Consider keeping for library docs, or cache important docs into Experience Engine for offline use.",
-        "muonroi-docs": null, // already our own controlled service
-        playwright: "Use for full browser interaction/screenshots only; fetch_url sufficient for most content needs.",
-        memory: "Use native ee_query / ee_write (Experience Engine) instead.",
-        figma: "Add manually only if needed; no native equivalent yet.",
-      };
+  tools.list_tools = buildListToolsTool(ctx);
 
-      const summary = servers.map((s) => {
-        const rec = RECOMMENDATIONS[s.id] ?? null;
-        return {
-          id: s.id,
-          label: s.label,
-          enabled: s.enabled,
-          transport: s.transport,
-          endpoint: s.url || (s.command ? `${s.command} ${(s.args || []).join(" ")}` : undefined),
-          recommended_native: rec,
-        };
-      });
-
-      return JSON.stringify({ count: summary.length, servers: summary }, null, 2);
-    },
-  });
-
-  tools.list_tools = dynamicTool({
-    description:
-      "Compact grouped summary of every tool available this turn. " +
-      "native = always-on builtins (fetch_url, web_search, bash, read_file, grep, ee_query, list_mcp_servers, list_tools, ...). " +
-      "mcp = tools from your enabled MCP servers (prefixed mcp_<server-id>__). " +
-      "Each line: name + short description (tells you purpose and rough usage). " +
-      "Call list_mcp_servers() to see your MCP sources, then this to see concrete tools + how to use them. Full parameter schemas are in the system tool list this turn.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        category: {
-          type: "string",
-          enum: ["all", "native", "mcp"],
-          description: "Optional filter.",
-        },
-      },
-      additionalProperties: false,
-    }),
-    execute: async (input: any) => {
-      const cat = (input?.category as string) || "all";
-      const grouped: { native: string[]; mcp: string[] } = { native: [], mcp: [] };
-
-      const visible =
-        opts?.getToolSet?.() ?? (boundWriteScope ? filterScopedWorkerTools(tools, tools) : (liveToolSet ?? tools));
-      for (const [name, tool] of Object.entries(visible)) {
-        const t = tool as { description?: string };
-        const shortDesc = (t.description || "").split("\n")[0].slice(0, 140);
-        const entry = `${name}: ${shortDesc}`;
-        if (name.startsWith("mcp_")) {
-          if (cat === "all" || cat === "mcp") grouped.mcp.push(entry);
-        } else {
-          if (cat === "all" || cat === "native") grouped.native.push(entry);
-        }
-      }
-
-      grouped.native.sort();
-      grouped.mcp.sort();
-
-      return JSON.stringify(
-        {
-          total: Object.keys(visible).length,
-          native_count: grouped.native.length,
-          mcp_count: grouped.mcp.length,
-          ...grouped,
-          note: "Native tools are always preferred. MCP tools only from servers where enabled=true (see list_mcp_servers).",
-        },
-        null,
-        2,
-      );
-    },
-  });
-
-  tools.describe_tool = dynamicTool({
-    description:
-      "Get detailed usage information for a specific tool by name. Returns description, full input schema (parameters), and a short usage example or note. " +
-      "Call this when you need precise 'how to use' details for a tool (e.g. describe_tool with name='fetch_url' or name='mcp_context7__something'). " +
-      "This complements list_tools and list_mcp_servers.",
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        name: {
-          type: "string",
-          description:
-            "Exact tool name (e.g. 'fetch_url', 'web_search', 'mcp_context7__search' or any from list_tools)",
-        },
-      },
-      required: ["name"],
-      additionalProperties: false,
-    }),
-    execute: async (input: any) => {
-      const name = typeof input?.name === "string" ? input.name.trim() : "";
-      if (!name) return "ERROR: name is required";
-
-      const tool = (
-        (opts?.getToolSet?.() ??
-          (boundWriteScope ? filterScopedWorkerTools(tools, tools) : (liveToolSet ?? tools))) as any
-      )[name];
-      if (!tool) {
-        return JSON.stringify(
-          {
-            name,
-            error: "Tool not found in current tool set. Use list_tools to see available names.",
-          },
-          null,
-          2,
-        );
-      }
-
-      const t = tool as { description?: string; inputSchema?: unknown; [MCP_FULL_INPUT_SCHEMA]?: unknown };
-      // MCP tools ship a permissive placeholder schema to the model (Phase M1
-      // lazy schema loading, src/mcp/runtime.ts). Serving that placeholder here
-      // made describe_tool useless for exactly the tools it exists for: a model
-      // asking "what are this MCP tool's parameters?" got `{properties:{}}` and
-      // then guessed. Prefer the real schema the MCP server advertised.
-      const schema = t[MCP_FULL_INPUT_SCHEMA] || t.inputSchema || (tool as any).parameters || null;
-
-      // Provide a minimal example note for common tools
-      const examples: Record<string, string> = {
-        fetch_url: 'Example: {"url": "https://example.com/docs", "format": "markdown"}',
-        web_search: 'Example: {"query": "muonroi building block best practices", "maxResults": 5}',
-        list_mcp_servers: "Call with no args: {}",
-        list_tools: 'Example: {"category": "native"}',
-      };
-
-      return JSON.stringify(
-        {
-          name,
-          description: t.description,
-          inputSchema: schema,
-          example: examples[name] || "See inputSchema above. Call with correct parameters.",
-          note: "Use the exact parameters from inputSchema when calling this tool.",
-        },
-        null,
-        2,
-      );
-    },
-  });
+  tools.describe_tool = buildDescribeToolTool(ctx);
 
   // N1 — executor-side malformed-args guard, applied to EVERY builtin after all
   // register* helpers have contributed, so a tool added later cannot miss it.
