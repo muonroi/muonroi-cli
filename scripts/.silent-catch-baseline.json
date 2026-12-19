@@ -64,7 +64,7 @@
   "src/orchestrator/council-manager.ts": 2,
   "src/orchestrator/error-utils.ts": 1,
   "src/orchestrator/flow-resume.ts": 1,
-  "src/orchestrator/message-processor.ts": 12,
+  "src/orchestrator/message-processor.ts": 10,
   "src/orchestrator/orchestrator.ts": 5,
   "src/orchestrator/prompts.ts": 1,
   "src/orchestrator/provider-options-shape.ts": 1,

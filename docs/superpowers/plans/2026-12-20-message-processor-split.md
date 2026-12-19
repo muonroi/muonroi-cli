@@ -107,7 +107,7 @@ union with the suite above covers 465/485. Left uncovered: 243-259 (dead copy, d
 - [x] 1. This plan + confirmed coverage.
 - [x] 2. Characterization: fake deps + `vi.mock("../tool-engine.js")` capturing the bag; snapshot chunks, bag (functions masked), deps call log.
 - [x] 3. Pre-stream goldens through a real Agent turn (engine-transcript.ts).
-- [ ] 4. Delete dead copies (`computeEnvelopeChars`, `RESPONSE_TOOL_SPAM_CAP`) and unused imports; stale header. Full suites.
+- [x] 4. Delete dead copies (`computeEnvelopeChars`, `RESPONSE_TOOL_SPAM_CAP`) and unused imports; stale header. Full suites.
 - [ ] 5. session-start-notice.ts + pre-stream-phase.ts leaves, re-exported from MP.
 - [ ] 6. turn-abort-scope.ts.
 - [ ] 7. turn-boundary.ts.

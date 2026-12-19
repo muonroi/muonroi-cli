@@ -1,116 +1,27 @@
-// MessageProcessor — extracted from orchestrator.ts as part of Phase 12.4.
+// MessageProcessor — runs one user turn of the main conversation: prepares it
+// (abort ownership, turn-boundary resets, pre-stream hooks, PIL context, model
+// routing, provider, vision, user message + write-ahead, session notes, system
+// prompts) and hands the prepared turn to `executeToolEngine` (tool-engine.ts),
+// which owns the streaming tool loop.
 //
-// Owns the main streaming turn loop that lives in `Agent.processMessage`:
-//   - Abort wiring (external AbortContext + per-turn AbortController)
-//   - Trajectory + phase tracker observations on user_turn / abort
-//   - PIL enrichment pipeline (layers 1/3/6 — fail-open with logging)
-//   - ROUTE-11 per-turn model routing (decide + fallback to non-disabled
-//     provider via CouncilManager)
-//   - Vision proxy (history + current turn)
-//   - Auto-council gate (PIL taskType + heavy tier + role count) — routes
-//     into runCouncilV2 and re-enters processMessage with synthesis
-//   - System prompt assembly (chitchat / playwright gating + PIL suffix +
-//     model constraints)
-//   - SAMR step-aware routing (phase1 reasoning → phase2 execution)
-//   - Tool roundtrip loop:
-//       - Compaction (relax on overflow recovery, B4 top-level prepareStep)
-//       - Tool set assembly: builtin + MCP (smart filter for chitchat /
-//         browser-vocab) + PIL response tools, all wrapped with top-level
-//         cumulative cap (F1), cross-turn dedup (C3), read-path budget
-//       - ProviderOptions composition (buildTurnProviderOptions +
-//         taskTypeToReasoningEffort budget + thinkingType adaptive override
-//         + O1 shape capture)
-//       - streamText({...}) with prepareStep (top-level compactor +
-//         capability sanitizeHistory), onStepStart/Finish, onFinish
-//         (correlation cleanup)
-//       - fullStream consumer (text-delta / reasoning-delta / tool-call
-//         with EE PreToolUse intercept / tool-result with EE PostToolUse
-//         and vision-bridge / tool-error / tool-approval-request /
-//         error / abort)
-//   - Write-ahead persistence (Phase A4 tool_calls, A5 message_seq)
-//   - Context-overflow recovery + transient retry with exponential backoff
-//   - Post-turn compact + Stop / StopFailure hooks
-//   - Debug pipeline trace
-//
-// Zero behavioral changes — every method body mirrors the original
-// `processMessage` (see commit history). The DI surface (`MessageProcessorDeps`)
-// is the minimum proxy onto Agent state needed to reach back into Agent
-// without holding a circular reference. Public `Agent.processMessage`
-// signature is unchanged and continues to be the entrypoint; internally it
-// constructs a `MessageProcessor` per call.
-//
-// Cost-leak code paths preserved here:
-//   - F1 (top-level cumulative cap)         — wrapToolSetWithCap (top-level)
-//   - F1 (openai.promptCacheKey)            — buildTurnProviderOptions
-//   - G1 (OAuth `maxOutputTokens` drop)     — shouldDropParam(runtime, ...)
-//   - B4 (top-level prepareStep compaction) — compactSubAgentMessages
-//   - C3 (cross-turn dedup wrap)            — wrapToolSetWithDedup
-//   - A4 (tool_call write-ahead)            — persistToolCallWriteAhead
-//   - A5 (message_seq write-ahead)          — persistMessageWriteAhead
-//   - O1 (providerOptions shape forensics)  — extractProviderOptionsShape
-//   - reasoning-strip (provider quirk)       — turnCaps.sanitizeHistory
+// Also home of the SessionStart-hook notice helpers and the pre-stream phase
+// breadcrumb wrapper, exported for compaction-runner.ts and the tests.
 
-import { generateText, type ModelMessage, type StopCondition, stepCountIs, streamText, type ToolSet } from "ai";
+import type { ModelMessage } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
-import { recordArtifact } from "../ee/artifact-cache.js";
 import { getCachedAuthToken, getCachedServerBaseUrl } from "../ee/auth.js";
-import { routeFeedback } from "../ee/bridge.js";
-import { getDefaultEEClient } from "../ee/intercept.js";
 import { getMistakeDetector } from "../ee/mistake-detector.js";
 import { fireAndForgetPhaseOutcome } from "../ee/phase-outcome.js";
 import * as phaseTracker from "../ee/phase-tracker.js";
 import { buildScope as buildScopeForVeto } from "../ee/scope.js";
 import { fireTrajectoryEvent } from "../ee/session-trajectory.js";
 import { getTenantId as getTenantIdForVeto } from "../ee/tenant.js";
-import type {
-  PostToolUseFailureHookInput,
-  PostToolUseHookInput,
-  PreToolUseHookInput,
-  SessionStartHookInput,
-  StopFailureHookInput,
-  StopHookInput,
-  UserPromptSubmitHookInput,
-} from "../hooks/types";
-import { acquireMcpTools } from "../mcp/client-pool";
-import { dropRedundantFsMcpTools, filterMcpServersByMessage } from "../mcp/smart-filter";
-import {
-  cheapModelShellLine,
-  injectCheapModelPlaybook,
-  injectCheapModelShellDirective,
-  shouldInjectCheapModelPlaybook,
-} from "../pil/cheap-model-playbook.js";
-import { injectCheapModelWorkbook, shouldInjectCheapModelWorkbook } from "../pil/cheap-model-workbooks.js";
-import type { DiscoveryInteractionHandler } from "../pil/discovery-types.js";
-import {
-  applyPilSuffix,
-  getResponseTaskType,
-  getResponseToolSet,
-  isResponseTool,
-  normalizeStructuredResponseTaskType,
-  runPipeline,
-  shouldHaltOnResponseTool,
-} from "../pil/index.js";
+import type { SessionStartHookInput, UserPromptSubmitHookInput } from "../hooks/types";
+import { applyPilSuffix, getResponseToolSet } from "../pil/index.js";
 import { isContinuationPhrase } from "../pil/layer1-intent.js";
-import { isMetaAnalysisPrompt } from "../pil/layer6-output.js";
-import { taskTypeToMaxTokens, taskTypeToReasoningEffort, taskTypeToTier } from "../pil/task-tier-map.js";
-import { mentionsEcosystemScope } from "../playbook/directives.js";
-import { getProviderCapabilities } from "../providers/capabilities.js";
 import { loadKeyForProvider } from "../providers/keychain.js";
-import {
-  bridgeMcpToolResult,
-  getVisionGuidanceForTextOnly,
-  listCachedImages,
-  scrubImagePayloadsInMessages,
-} from "../providers/mcp-vision-bridge.js";
-import { captureToolSchemas } from "../providers/patch-zod-schema.js";
-import {
-  buildTurnProviderOptions,
-  detectProviderForModel,
-  type ResolvedModelRuntime,
-  requireRuntimeProvider,
-  resolveModelRuntime,
-  shouldDropParam,
-} from "../providers/runtime.js";
+import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
+import { detectProviderForModel, resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import {
   canHandleImagesForTextOnlyModel,
@@ -118,158 +29,33 @@ import {
   planImageHandlingForTextOnlyModel,
   proxyVision,
 } from "../providers/vision-proxy.js";
-import { wireDebug } from "../providers/wire-debug.js";
-import { reportRouteOutcome } from "../router/decide.js";
 import { getRoutingPolicy } from "../router/policy.js";
 import { decideStepRouting, getStepRouterConfig } from "../router/step-router.js";
 import { routerStore } from "../router/store.js";
 import { statusBarStore } from "../state/status-bar-store.js";
-import { isDebugEnabled, type PipelineStep, recordTurnTrace, type TurnTrace } from "../state/turn-trace.js";
+import { isDebugEnabled, type PipelineStep } from "../state/turn-trace.js";
 import {
   getLastApprovedPlan,
   getNextMessageSequence,
   logInteraction,
-  markMessageErrored,
-  markToolCallErrored,
   persistMessageWriteAhead,
-  persistToolCallWriteAhead,
 } from "../storage/index.js";
-import { persistSessionExperience } from "../storage/session-experience-store.js";
-import { createBuiltinTools } from "../tools/registry.js";
-import { snapshotFromTodoWriteArgs } from "../tools/todo-write-snapshot.js";
-import { visionToolsNeeded } from "../tools/vision-gate.js";
-import type { SessionInfo, StreamChunk, SubagentStatus, ToolCall } from "../types/index";
-import { appendDecisionLog } from "../usage/decision-log.js";
+import type { StreamChunk } from "../types/index";
 import { logger } from "../utils/logger.js";
-import { openUrl } from "../utils/open-url.js";
-import { appendAudit, type PermissionMode, toolNeedsApproval } from "../utils/permission-mode.js";
-import {
-  getAutoCouncilConfidence,
-  getAutoCouncilMinRoles,
-  getPrestreamPhaseMaxPingMs,
-  getProviderStallRetries,
-  getProviderStallTimeoutMs,
-  getRoleModels,
-  getSteerInjectionEnabled,
-  getTopLevelCompactKeepLast,
-  getTopLevelCompactThresholdChars,
-  getTopLevelToolBudgetChars,
-  isAutoCouncilEnabled,
-  isProviderDisabled,
-  loadMcpServers,
-  loadValidSubAgents,
-} from "../utils/settings";
-import { resolveShell } from "../utils/shell.js";
+import { getPrestreamPhaseMaxPingMs, isProviderDisabled, loadValidSubAgents } from "../utils/settings";
 import { isFlowNativeEnabled } from "../workflow/flags.js";
 import { getFlowLoopHost } from "../workflow/loop-host.js";
 import { readState, syncWorkflowContext } from "../workflow/workflow-engine.js";
 import type { LegacyProvider, ProcessMessageObserver } from "./agent-options";
 import { beginCompactionTurn } from "./compact-request.js";
-import { relaxCompactionSettings } from "./compaction";
-import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
-import { humanizeApiError, isAuthenticationError, isContextLimitError, summarizeApiErrorForLog } from "./error-utils";
-import { buildInterruptedTurnNote } from "./interrupted-turn.js";
-import { stableCallId } from "./pending-calls.js";
 import { prepareTurnContext } from "./preprocessor.js";
-import { applyModelConstraints, applyRateLimitRule, buildMcpCapabilityBlock, buildSystemPromptParts } from "./prompts";
-import { extractProviderOptionsShape } from "./provider-options-shape.js";
-import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
-import { containsEncryptedReasoning, sanitizeModelMessages } from "./reasoning";
-import { repairToolCallHook } from "./repair-tool-call.js";
-import {
-  buildRepetitionReminder,
-  recordAssistantBurst,
-  shouldInjectRepetitionReminder,
-} from "./repetition-detector.js";
-import { classifyStreamError } from "./retry-classifier.js";
-import type { SafetyBlockKind, SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
-import {
-  forcedFinalize,
-  getSessionLastTask,
-  incSessionStep,
-  parseBudgetOverride,
-  recordSessionLastTask,
-  resetSessionStep,
-  resolveCeiling,
-} from "./scope-ceiling.js";
-import {
-  attachReminderToMessages,
-  buildCheckpointReminder,
-  buildScopeReminder,
-  type ComplexitySize,
-  cadenceForSize,
-  shouldInjectCeilingCrossing,
-  shouldInjectReminder,
-  shouldInjectSoftWarn,
-  shouldPreWarnCompaction,
-} from "./scope-reminder.js";
-import {
-  formatElisionManifest,
-  getSessionExperienceCounts,
-  recordCompaction,
-  recordElision,
-} from "./session-experience.js";
+import { applyModelConstraints, applyRateLimitRule, buildSystemPromptParts } from "./prompts";
+import { parseBudgetOverride, resetSessionStep } from "./scope-ceiling.js";
 import { refreshRecallNag, refreshSessionGuidance } from "./session-guidance.js";
 import { shouldRunGate } from "./should-run-gate.js";
-import { attemptStallRescue, pushStallToolResult, type StallToolResult } from "./stall-rescue.js";
-import {
-  createStallWatchdog,
-  STALL_ERROR_MESSAGE,
-  shouldContinueAfterMidLoopStall,
-  shouldRepromptStall,
-  stallRepromptBackoffMs,
-} from "./stall-watchdog.js";
-import { planSteerInjection } from "./steer-inbox.js";
-import { wrapToolSetWithCap } from "./sub-agent-cap.js";
-import { applyAnthropicPromptCaching, compactSubAgentMessages, cumulativeMessageChars } from "./subagent-compactor.js";
-import { detectTextEmittedToolCall, parseDsmlToolCalls } from "./text-tool-call-detector.js";
 import { executeToolEngine } from "./tool-engine.js";
 import type { MessageProcessorDeps } from "./tool-engine-deps.js";
-import { createToolLoopCapPredicate, type ToolLoopCapAsk } from "./tool-loop-cap.js";
-import {
-  buildToolRepetitionAbortMessage,
-  recordToolError as recordToolRepetitionError,
-  recordToolSuccess as recordToolRepetitionSuccess,
-} from "./tool-repetition-detector.js";
 import { startPeriodicTurnProgressPing } from "./turn-progress.js";
-
-/**
- * F2 — approximate the char cost of the FIXED prompt envelope (system +
- * tools JSON-Schema) that streamText re-sends on every step. Used to feed
- * the compactor a realistic total-prompt size so it fires when billed input
- * is actually large, not when only `messages[]` is.
- */
-function computeEnvelopeChars(system: unknown, tools: unknown): number {
-  let n = 0;
-  if (typeof system === "string") n += system.length;
-  else if (system && typeof system === "object") {
-    try {
-      n += JSON.stringify(system).length;
-    } catch {
-      /* ignore — best-effort estimate */
-    }
-  }
-  if (tools && typeof tools === "object") {
-    try {
-      n += JSON.stringify(tools).length;
-    } catch {
-      /* ignore */
-    }
-  }
-  return n;
-}
-
-import type { ConversationState } from "./conversation-state.js";
-import {
-  combineAbortSignals,
-  getFinishReason,
-  getStepNumber,
-  getUsage,
-  notifyObserver,
-  toToolCall,
-  toToolResult,
-} from "./tool-utils";
-import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
 
 /**
  * Stable marker prefix for the SessionStart-hook system message (round 2,
@@ -680,16 +466,6 @@ export type { MessageProcessorDeps } from "./tool-engine-deps.js";
  * Constructed per call (heap allocation is negligible against the streamText
  * cost), matching the StreamRunner / CouncilManager pattern.
  */
-
-/**
- * Max response-tool (`respond_*`) calls tolerated within a single turn before
- * the orchestrator finalizes early with the best answer buffered so far. A
- * well-behaved turn emits the response tool ONCE; a hedge-then-answer emits 2.
- * Beyond that is degenerate spam (session 8d8f498268ed: 80× identical
- * respond_general in one generation). Set to 3 so the legitimate ≤2 patterns
- * are never cut short.
- */
-const RESPONSE_TOOL_SPAM_CAP = 3;
 
 export class MessageProcessor {
   constructor(private deps: MessageProcessorDeps) {}
