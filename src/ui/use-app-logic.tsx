@@ -112,6 +112,7 @@ import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
 import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaffold.js";
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
+import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scroll-lock.js";
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import {
@@ -1038,109 +1039,32 @@ export function useAppLogic(props: AppLogicProps) {
   const historyIndexRef = useRef<number>(-1);
   const historyDraftRef = useRef<string>("");
   const scrollRef = useRef<ScrollBoxRenderable>(null);
-  // Scroll-lock (MUONROI_SCROLL_LOCK): while the user has scrolled up to read,
-  // suppress forced `scrollToBottom()` yanks and surface a jump-to-latest pill.
-  // Count of new appends suppressed since the user left the bottom.
-  const newSinceLockRef = useRef(0);
-  const [newSinceLock, setNewSinceLock] = useState(0);
-  const [scrollLockedAway, setScrollLockedAway] = useState(false);
-  // Transcript length when the user last left the bottom. The pill counts new
-  // *entries* against this watermark. It must NOT count scrollToBottom() calls:
-  // those fire per 32ms stream flush and per tool event, so a single streaming
-  // answer used to push the pill into the hundreds ("251 new below").
-  const lockedAtCountRef = useRef(0);
-  // Ref mirror of scrollLockedAway so the scroll helpers can read the current
-  // lock state synchronously (React state lags a render behind).
-  const lockedAwayRef = useRef(false);
-  const messageCountRef = useRef(0);
-  useEffect(() => {
-    messageCountRef.current = messages.length;
-  }, [messages.length]);
+  // Scroll-lock state (app-logic/hooks/use-scroll-lock.ts): the same contiguous run of hooks, same spot.
+  const {
+    newSinceLockRef,
+    newSinceLock,
+    setNewSinceLock,
+    scrollLockedAway,
+    setScrollLockedAway,
+    lockedAtCountRef,
+    lockedAwayRef,
+    messageCountRef,
+  } = useScrollLock({ messages });
   // Context rail (MUONROI_CONTEXT_RAIL): user can hide/show the right metadata
   // panel with Ctrl+B. Defaults visible; the rail also auto-hides below 100 cols
   // (decided in app.tsx where terminal width is known).
   const [railVisible, setRailVisible] = useState(true);
-  // The pill follows visible scroll geometry. The private manual-scroll flag
-  // can remain set after reaching the tail or after a layout change (OpenTUI's
-  // wheel handler sets it on every notch while the log overflows, even one that
-  // lands on the last row). Exact, 0-row tolerance: native stickyScroll follows
-  // exactly when scrollTop >= maxScrollTop, and a 2-row slack here counted a
-  // reader one wheel notch up as "at the bottom", so soft scrolls pulled them back.
-  const isPinnedExactly = useCallback((): boolean => {
-    const sb = scrollRef.current;
-    if (!sb) return true;
-    const vpH = (sb.viewport as unknown as { height?: number }).height ?? 0;
-    return sb.scrollTop + vpH >= sb.scrollHeight;
-  }, []);
-  // Retire the jump-to-latest pill. Single writer for the three lock fields so
-  // the ref mirror can never drift from the rendered state.
-  const clearScrollLock = useCallback(() => {
-    lockedAwayRef.current = false;
-    lockedAtCountRef.current = messageCountRef.current;
-    if (newSinceLockRef.current !== 0) {
-      newSinceLockRef.current = 0;
-      setNewSinceLock(0);
-    }
-    setScrollLockedAway(false);
-  }, []);
-  // Engage the lock. Single writer, mirroring clearScrollLock. The first call
-  // after leaving the bottom sets the watermark; later calls are no-ops, so
-  // repeated scroll attempts for the SAME content (32ms stream flushes, tool
-  // events) can never inflate the pill.
-  const engageScrollLock = useCallback(() => {
-    if (!isScrollLockEnabled() || lockedAwayRef.current) return;
-    lockedAwayRef.current = true;
-    lockedAtCountRef.current = messageCountRef.current;
-    setScrollLockedAway(true);
-  }, []);
-  // Soft scroll: respects scroll-lock. New content that arrives while the user
-  // reads history does NOT move the viewport; it just increments the pill count.
-  const scrollToBottom = useCallback(() => {
-    if (isScrollLockEnabled() && !isPinnedExactly()) {
-      engageScrollLock();
-      const fresh = Math.max(0, messageCountRef.current - lockedAtCountRef.current);
-      newSinceLockRef.current = fresh;
-      setNewSinceLock(fresh);
-      return;
-    }
-    // Pinned (or lock off): scroll, and if the user had manually scrolled back
-    // to the bottom on their own, retire the jump-to-latest pill.
-    if (lockedAwayRef.current || newSinceLockRef.current !== 0) clearScrollLock();
-    try {
-      scrollRef.current?.scrollTo(scrollRef.current?.scrollHeight ?? 99999);
-    } catch {
-      /* */
-    }
-  }, [isPinnedExactly, clearScrollLock, engageScrollLock]);
-  // Hard scroll: re-arms native sticky and jumps to the latest line regardless
-  // of manual-scroll state. Used by explicit user actions (new prompt submit,
-  // jump-to-latest pill) that intend to return to the live tail.
-  const scrollToBottomForced = useCallback(() => {
-    const sb = scrollRef.current;
-    if (sb) {
-      try {
-        (sb as unknown as { _hasManualScroll?: boolean })._hasManualScroll = false;
-        sb.stickyScroll = true;
-        sb.scrollTo(sb.scrollHeight ?? 99999);
-      } catch {
-        /* */
-      }
-    }
-    clearScrollLock();
-  }, [clearScrollLock]);
-  // Streamed text grew. Never scrolls: while the user sits on the last row the
-  // scrollbox's native stickyScroll follows the new rows. When the user has
-  // scrolled away (geometry only, see isPinnedExactly), engage the lock and
-  // refresh the jump-to-latest pill instead.
-  const noteStreamGrowth = useCallback(() => {
-    if (!isScrollLockEnabled() || isPinnedExactly()) return;
-    engageScrollLock();
-    const fresh = Math.max(0, messageCountRef.current - lockedAtCountRef.current);
-    if (fresh !== newSinceLockRef.current) {
-      newSinceLockRef.current = fresh;
-      setNewSinceLock(fresh);
-    }
-  }, [isPinnedExactly, engageScrollLock]);
+  // Scroll-lock actions (app-logic/hooks/use-scroll-lock.ts): the same contiguous run of hooks, same spot.
+  const { isPinnedExactly, clearScrollLock, engageScrollLock, scrollToBottom, scrollToBottomForced, noteStreamGrowth } =
+    useScrollLockActions({
+      lockedAtCountRef,
+      lockedAwayRef,
+      messageCountRef,
+      newSinceLockRef,
+      scrollRef,
+      setNewSinceLock,
+      setScrollLockedAway,
+    });
   const { width, height } = useTerminalDimensions();
   const processedInitial = useRef(false);
   const contentAccRef = useRef("");
