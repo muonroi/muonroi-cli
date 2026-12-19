@@ -22,13 +22,12 @@
 // reappears anywhere under `src/`), so a default `rg` reads this file again.
 import * as path from "node:path";
 import type { AgentModeRuntime } from "@muonroi/agent-harness-opentui";
-import { Semantic, SemanticProvider, useAgentInputBridge } from "@muonroi/agent-harness-opentui";
+import { useAgentInputBridge } from "@muonroi/agent-harness-opentui";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import { decodePasteBytes, type PasteEvent, parseKeypress } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { approvalOpenEvent } from "./approval-card-events.js";
 import { isApprovalAllowed, toggleApprovalSelection, useLiveState } from "./live-state.js";
-import os from "os";
 import { recordInternalExperience } from "./utils/internal-activity.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COUNCIL_ANSWER_DISMISSED } from "../council/types.js";
@@ -61,7 +60,7 @@ import { getProviderCapabilities } from "../providers/capabilities.js";
 import { saveProviderCredentials, workspaceIdError } from "../providers/credential-setup.js";
 import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
 import { pageWorkerApprovalPreview } from "./modals/wallet-picker-modal.js";
-import { getConfiguredProviders, setKeyForProvider } from "../providers/keychain.js";
+import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
 import { buildAdoptExistingContinuationPrompt, buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
 import { continueAsCouncil } from "../scaffold/continue-as-council.js";
@@ -83,13 +82,11 @@ import type {
   CouncilMetaPatch,
   CouncilPhaseEvent,
   CouncilQuestionData,
-  CouncilQuestionOption,
   CouncilRoundRecord,
   CouncilStatusData,
   Plan,
   PlanQuestion,
   ReasoningEffort,
-  StructuredResponse,
   SubagentStatus,
   TaskListSnapshot,
   ToolCall,
@@ -114,7 +111,6 @@ import { logger } from "../utils/logger.js";
 import { signInMcpOAuth } from "../mcp/oauth-signin.js";
 import {
   type CustomSubagentConfig,
-  getCatalogDefaultModel,
   getCurrentModel,
   getSteerInjectionEnabled,
   getTelegramBotToken,
@@ -137,64 +133,32 @@ import {
 } from "../utils/settings";
 import { runSkillCreateFlow } from "../utils/skill-authoring.js";
 import { resolveSkillSlashCommand } from "../utils/skill-invocation.js";
-import { formatSubagentName } from "../utils/subagent-display";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
 import { setRetryReporter } from "../utils/visible-retry.js";
 import { buildVerifyPrompt } from "../verify/entrypoint";
-import {
-  buildSubagentBrowseRows,
-  SUBAGENT_EDITOR_FIELDS,
-  SubagentEditorModal,
-  SubagentsBrowserModal,
-} from "./agents-modal";
-import { ProductStatusCard } from "./cards/product-status-card.js";
-import { BtwOverlay, type BtwState } from "./components/btw-overlay.js";
+import { buildSubagentBrowseRows, SUBAGENT_EDITOR_FIELDS } from "./agents-modal";
+import type { BtwState } from "./components/btw-overlay.js";
 import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
-import { CopyFlashBanner } from "./components/copy-flash-banner.js";
-import { CouncilInfoCardView } from "./components/council-info-card.js";
-import { CouncilLeaderBubble } from "./components/council-leader-bubble.js";
-import { CouncilMessageBubble } from "./components/council-message-bubble.js";
-import { CouncilPhaseTimeline, upsertPhase } from "./components/council-phase-timeline.js";
-import { CouncilPlaceholderBubble } from "./components/council-placeholder-bubble.js";
-import {
-  type CouncilCardState,
-  CouncilQuestionCard,
-  initialCardState,
-  reduceCardKey,
-} from "./components/council-question-card.js";
+import { upsertPhase } from "./components/council-phase-timeline.js";
+import { type CouncilCardState, initialCardState, reduceCardKey } from "./components/council-question-card.js";
 import { cycleRoundSelection } from "./components/council-rail-rounds.js";
-import { CouncilStatusList, reapStatuses, upsertStatus } from "./components/council-status-list.js";
-import { CouncilSynthesisBanner } from "./components/council-synthesis-banner.js";
-import { HaltRecoveryCard } from "./components/halt-recovery-card.js";
-import { HeroLogo } from "./components/hero-logo.js";
+import { reapStatuses, upsertStatus } from "./components/council-status-list.js";
 import {
   BB_TEMPLATE_OPTIONS,
   FE_STACK_OPTIONS,
-  InitNewFormCard,
   type InitNewFormState,
   initialInitNewFormState,
 } from "./components/init-new-form-card.js";
-import { computeMcpRunInfo, findLastCollapsibleIndex, MessageView } from "./components/message-view.js";
+import { findLastCollapsibleIndex } from "./components/message-view.js";
 import { type AgentActivity, collectAgentActivities, orderForJobsView } from "./utils/agent-activities.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
 import { reconcileTranscript } from "./utils/local-entries.js";
 import {
   initialPointToExistingFormState,
-  PointToExistingFormCard,
   type PointToExistingFormState,
 } from "./components/point-to-existing-form-card.js";
-import { PromptBox } from "./components/prompt-box.js";
 import { useRolePalette } from "./components/role-palette.js";
-import { SessionHeader } from "./components/session-header.js";
-import { Toast, type ToastLevel } from "./components/Toast.js";
-import { TaskListPanel } from "./components/task-list-panel.js";
-import {
-  DelegationTaskLine,
-  InlineTool,
-  ShimmerText,
-  SubagentActivity,
-  SubagentTaskLine,
-} from "./components/tool-result-views.js";
+import type { ToastLevel } from "./components/Toast.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { mapCouncilStatusToSpeakerEvent } from "./council-harness-event.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
@@ -202,8 +166,7 @@ import { useMcpEditor } from "./hooks/use-mcp-editor.js";
 import { useModelPicker } from "./hooks/use-model-picker.js";
 import { useSessionPicker } from "./hooks/use-session-picker.js";
 import { useTypeahead } from "./hooks/useTypeahead.js";
-import { Markdown } from "./markdown";
-import { buildMcpBrowseRows, McpBrowserModal, McpEditorModal } from "./mcp-modal";
+import { buildMcpBrowseRows } from "./mcp-modal";
 import { createEmptyMcpEditorDraft, type McpEditorDraft } from "./mcp-modal-types";
 import {
   collectOpenModalSurfaces,
@@ -213,16 +176,9 @@ import {
   reconcileModalOpenOrder,
   resolveModalKeyboardOwner,
 } from "./modal-focus.js";
-import { ApiKeyModal } from "./modals/api-key-modal.js";
-import { ConnectModal, TelegramPairModal, TelegramTokenModal } from "./modals/connect-modal.js";
-import { ModelPickerModal } from "./modals/model-picker-modal.js";
-import { SandboxPickerModal } from "./modals/sandbox-picker-modal.js";
-import { SessionPickerModal } from "./modals/session-picker-modal.js";
-import { UpdateModal } from "./modals/update-modal.js";
-import { PaymentApprovalPanel, WalletPickerModal } from "./modals/wallet-picker-modal.js";
 import { resolvePickerProviders } from "./picker-providers.js";
-import { formatPlanAnswers, initialPlanQuestionsState, PlanQuestionsPanel, type PlanQuestionsState } from "./plan";
-import { buildScheduleBrowseRows, ScheduleBrowserModal } from "./schedule-modal";
+import { formatPlanAnswers, initialPlanQuestionsState, type PlanQuestionsState } from "./plan";
+import { buildScheduleBrowseRows } from "./schedule-modal";
 import {
   filterSlashMenuItems,
   resolveLiveSlashSelection,
@@ -232,7 +188,6 @@ import {
 } from "./slash/menu-items.js";
 import { dispatchSlash, listSlashCommands } from "./slash/registry.js";
 import { handlePermissionsSlash } from "./slash/permissions.js";
-import { StatusBar } from "./status-bar/index.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
 import { relaunchWithSession } from "./utils/relaunch.js";
@@ -261,14 +216,7 @@ import {
   MCP_STDIO_FIELDS,
   WALLET_ROWS,
 } from "./constants.js";
-import type {
-  ActiveTurnState,
-  AppProps,
-  FileMentionBlock,
-  PasteBlock,
-  QueuedMessage,
-  WalletDisplayInfo,
-} from "./types.js";
+import type { ActiveTurnState, FileMentionBlock, PasteBlock, QueuedMessage, WalletDisplayInfo } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
@@ -336,7 +284,6 @@ import { streamSmoothEnabled } from "./streaming/stream-engine.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 import { createContextStatsReader } from "./utils/context-stats.js";
 import { sanitizeContent } from "./utils/text.js";
-import { dominantVerb, toolArgs, toolLabel, tryParseArg } from "./utils/tools.js";
 import { buildAskcardAnswerEntry } from "./askcard-transcript.js";
 import { buildSprintFailedHaltData } from "./sprint-failed-halt.js";
 
