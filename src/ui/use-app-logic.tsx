@@ -4964,7 +4964,6 @@ export function useAppLogic(props: AppLogicProps) {
                     agent.getMessages(),
                     "",
                     4096,
-                    agent.getProvider(),
                     model,
                     _pc.instructions ?? undefined,
                   );
