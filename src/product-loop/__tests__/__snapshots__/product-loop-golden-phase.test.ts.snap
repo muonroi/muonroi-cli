@@ -1,0 +1,606 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`phase-orchestrated path > an impl-stage throw escapes the phase path → threw, sprint still counted 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=ctx problem leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
+    "tracked",
+    "sprint n=1 hist=0 carry=- scope=-",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "threw",
+      "reason": "isolated implementation stage exceeded watchdog",
+      "runId": "RUN1",
+      "shipped": false,
+      "sprintsRun": 1,
+      "subcommand": "start",
+      "success": false,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": false,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": null,
+    },
+  },
+  "result": {
+    "threw": "isolated implementation stage exceeded watchdog",
+  },
+}
+`;
+
+exports[`phase-orchestrated path > halt in a phase sprint returns the halted sentinel; phase fails → halted run 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=ctx problem leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
+    "tracked",
+    "sprint n=1 hist=0 carry=- scope=-",
+    "phase-sprint-returned {"sprintN":1,"stage":"halted","scoreBefore":0,"scoreAfter":0,"criteriaMet":0,"criteriaPartial":0,"criteriaUnmet":0,"costUsd":0,"lastVerifyResult":"no_recipe"}",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+    "[content] preflight",
+    "[halt] {"reason":"zero_coverage","sprintN":1}",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "halted",
+      "reason": "phase_orchestrator: sprint halted",
+      "runId": "RUN1",
+      "shipped": false,
+      "sprintsRun": 1,
+      "subcommand": "start",
+      "success": false,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": false,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": {
+        "pass": false,
+        "reason": "phase_orchestrator: sprint halted",
+        "score": 0,
+      },
+    },
+  },
+  "result": {
+    "reason": "phase_orchestrator: sprint halted",
+    "runId": "RUN1",
+    "sprintsRun": 1,
+    "stage": "halted",
+    "success": false,
+  },
+}
+`;
+
+exports[`phase-orchestrated path > no projectContext → falls back to the legacy drain 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=build a widget leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "tracked",
+    "sprint n=1 hist=0 carry=- scope=-",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "polishDelivery",
+    "extractRunToEE cwd=<CWD>",
+    "runInteraction ee_injection {"sessionId":"golden-session","runId":"RUN1"} {"eventSubtype":"extract","durationMs":1,"data":{"ok":true,"mistakes":0,"stored":2}}",
+    "focus:clear",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+    "[content] 
+> [phase-mode] projectContext or manifest unavailable — falling back to legacy sprint loop.
+",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "approved",
+      "reason": "shipped",
+      "runId": "RUN1",
+      "shipped": true,
+      "sprintsRun": 1,
+      "subcommand": "start",
+      "success": true,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": true,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": {
+        "pass": true,
+        "reason": "all_conditions_met",
+        "score": 0.95,
+      },
+    },
+  },
+  "result": {
+    "reason": "shipped",
+    "runId": "RUN1",
+    "shipped": true,
+    "sprintsRun": 1,
+    "stage": "approved",
+    "success": true,
+  },
+}
+`;
+
+exports[`phase-orchestrated path > resume takes the phase path from reconstructed state 1`] = `
+{
+  "calls": [
+    "phaseOutcome {"sessionId":"RUN1","phaseName":"sprint-1","outcome":"resumed"}",
+    "undebatedGate",
+    "runInteraction council {"sessionId":"golden-session","runId":"RUN1"} {"eventSubtype":"undebated_criteria_gate","data":{"phase":"resume","runId":"RUN1","decision":"proceed"}}",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=resume into phases leaderModelId=leader-of-golden-session-model cwd=set",
+    "tracked",
+    "sprint n=2 hist=0 carry=- scope=-",
+    "phase-sprint-returned {"sprintN":2,"stage":"shipped","scoreBefore":0,"scoreAfter":0.95,"criteriaMet":2,"criteriaPartial":0,"criteriaUnmet":1,"costUsd":0,"lastVerifyResult":"PASS"}",
+    "extractRunToEE cwd=<CWD>",
+    "runInteraction ee_injection {"sessionId":"golden-session","runId":"RUN1"} {"eventSubtype":"extract","durationMs":1,"data":{"ok":true,"mistakes":0,"stored":2}}",
+  ],
+  "chunks": [
+    "[content] gate: checked",
+  ],
+  "events": [
+    {
+      "kind": "run-finished",
+      "outcome": "approved",
+      "reason": "phases_complete",
+      "runId": "RUN1",
+      "shipped": true,
+      "sprintsRun": 1,
+      "subcommand": "resume",
+      "success": true,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": true,
+      "idea": "resume into phases",
+      "maxSprints": null,
+      "verdict": {
+        "pass": true,
+        "reason": "phases_complete",
+        "score": 0.95,
+      },
+    },
+  },
+  "result": {
+    "reason": "phases_complete",
+    "runId": "RUN1",
+    "shipped": true,
+    "sprintsRun": 1,
+    "stage": "approved",
+    "success": true,
+  },
+}
+`;
+
+exports[`phase-orchestrated path > sprint outcomes unreadable → logged, treated as none → halted 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=ctx problem leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
+    "stderr [product-loop] run verdict: readSprintOutcomes failed for RUN1: ENOTDIR: not a directory, scandir '<FLOW>/runs/RUN1/sprints' — treating as no outcomes, which cannot pass",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+    "[content] phases done",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "halted",
+      "reason": "no_sprint_outcomes",
+      "runId": "RUN1",
+      "shipped": false,
+      "sprintsRun": 0,
+      "subcommand": "start",
+      "success": false,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": false,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": {
+        "pass": false,
+        "reason": "no_sprint_outcomes",
+        "score": 0,
+      },
+    },
+  },
+  "result": {
+    "reason": "no_sprint_outcomes",
+    "runId": "RUN1",
+    "sprintsRun": 0,
+    "stage": "halted",
+    "success": false,
+  },
+}
+`;
+
+exports[`phase-orchestrated path > terminal verdict: abort, then accept on no answer 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=ctx problem leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
+    "question customer-review-verdict",
+    "verdict {"verdict":"abort"}",
+    "question customer-review-verdict",
+    "verdict {"verdict":"accept"}",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+    "[content] phases done",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "halted",
+      "reason": "no_sprint_outcomes",
+      "runId": "RUN1",
+      "shipped": false,
+      "sprintsRun": 0,
+      "subcommand": "start",
+      "success": false,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": false,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": {
+        "pass": false,
+        "reason": "no_sprint_outcomes",
+        "score": 0,
+      },
+    },
+  },
+  "result": {
+    "reason": "no_sprint_outcomes",
+    "runId": "RUN1",
+    "sprintsRun": 0,
+    "stage": "halted",
+    "success": false,
+  },
+}
+`;
+
+exports[`phase-orchestrated path > two phases: carry-over, per-phase history reset, push chunk, terminal verdict reject, pass 1`] = `
+{
+  "calls": [
+    "detectExistingProject",
+    "ui "golden-session" {"subtype":"route_decision","data":{"path":"council","complexity":"high","forceCouncil":false,"sufficiencyMissing":[],"runId":"RUN1"}}",
+    "driver idea=build a widget keys=cwd,detectVerifyRecipe,flags,flowDir,idea,llm,processMessageFn,respondToPreflight,respondToQuestion,runId,sessionId,sessionModelId",
+    "readProjectContext",
+    "buildBacklog slug=build-a-widget problem=ctx problem leader=leader-of-golden-session-model",
+    "writeBacklog",
+    "planSprints effort=8",
+    "writeSprintPlan",
+    "applySprintAssignments",
+    "setActiveSprint sp-1",
+    "focus:set {"runId":"RUN1","productSlug":"149e284c-build-a-widget","reason":"sprint-plan-committed"}",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "readProjectContext",
+    "stderr [product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: Cannot find module '../chat/factory.js'",
+    "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
+    "llm.generate model=leader-of-golden-session-model prompt=review p1",
+    "leader-returned {"content":"leader text","costUsd":0}",
+    "tracked",
+    "sprint n=1 hist=0 carry=- scope={"criteria":["AC-1"],"scope":"core"}",
+    "phase-sprint-returned {"sprintN":1,"stage":"verified","scoreBefore":0,"scoreAfter":0.5,"criteriaMet":1,"criteriaPartial":0,"criteriaUnmet":1,"costUsd":0,"lastVerifyResult":"FAIL","nextFocus":"cover AC-1"}",
+    "tracked",
+    "sprint n=2 hist=1 carry=cover AC-1 scope=-",
+    "phase-sprint-returned {"sprintN":2,"stage":"verified","scoreBefore":0,"scoreAfter":0.5,"criteriaMet":2,"criteriaPartial":0,"criteriaUnmet":1,"costUsd":0,"lastVerifyResult":"PASS"}",
+    "question customer-review-verdict",
+    "question customer-review-feedback",
+    "verdict {"verdict":"reject","feedback":"more tests"}",
+    "tracked",
+    "sprint n=3 hist=0 carry=- scope=-",
+    "phase-sprint-returned {"sprintN":3,"stage":"shipped","scoreBefore":0,"scoreAfter":0.5,"criteriaMet":3,"criteriaPartial":0,"criteriaUnmet":1,"costUsd":0,"lastVerifyResult":"PASS"}",
+    "extractRunToEE cwd=<CWD>",
+    "runInteraction ee_injection {"sessionId":"golden-session","runId":"RUN1"} {"eventSubtype":"extract","durationMs":1,"data":{"ok":true,"mistakes":0,"stored":2}}",
+  ],
+  "chunks": [
+    "[content] 
+COST-PREVIEW {"sessionModelId":"golden-session-model"}
+",
+    "[content] driver: scoping",
+    "[content] 
+> Committed: 2 sprints planned. Sprint 1 active.
+",
+    "[content] p1s1",
+    "[push] phase p1 done",
+  ],
+  "events": [
+    {
+      "complexity": "high",
+      "forceCouncil": false,
+      "kind": "route-decision",
+      "path": "council",
+      "runId": "RUN1",
+      "sufficiencyMissing": [],
+      "t": "event",
+      "underspecified": false,
+    },
+    {
+      "kind": "sprint-plan-committed",
+      "projectDir": "<CWD>",
+      "runId": "RUN1",
+      "source": "council",
+      "sprintCount": 2,
+      "sprintIds": [
+        "sp-1",
+        "sp-2",
+      ],
+      "t": "event",
+    },
+    {
+      "kind": "run-finished",
+      "outcome": "approved",
+      "reason": "phases_complete (1 earlier sprint failed, recovered by sprint 3)",
+      "runId": "RUN1",
+      "shipped": true,
+      "sprintsRun": 3,
+      "subcommand": "start",
+      "success": true,
+      "t": "event",
+    },
+  ],
+  "manifests": {
+    "RUN1": {
+      "aborted": false,
+      "doneAt": true,
+      "idea": "build a widget",
+      "maxSprints": null,
+      "verdict": {
+        "pass": true,
+        "reason": "phases_complete (1 earlier sprint failed, recovered by sprint 3)",
+        "score": 0.92,
+      },
+    },
+  },
+  "result": {
+    "reason": "phases_complete (1 earlier sprint failed, recovered by sprint 3)",
+    "runId": "RUN1",
+    "shipped": true,
+    "sprintsRun": 3,
+    "stage": "approved",
+    "success": true,
+  },
+}
+`;
