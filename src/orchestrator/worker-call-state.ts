@@ -3,8 +3,14 @@
 // One object per call, created at the top of runStream. Field names are the call's former
 // locals. The SDK callbacks (prepareStep, onStepFinish, onFinish, the stall watchdog) keep
 // writing the object they closed over even when they fire late, so it is never reset in place.
+// WorkerCallEnv is the call's read-only input, built once after the request wiring.
 
-import type { ModelMessage } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
+import type { getProviderCapabilities } from "../providers/capabilities.js";
+import type { ResolvedModelRuntime, resolveMaxOutputTokensParam } from "../providers/runtime.js";
+import type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
+import type { TaskContext } from "./task-context.js";
+import type { withTransientProviderRetry } from "./worker-stream-recovery.js";
 
 export interface WorkerCallState {
   /** Every text delta of the call, in order (read late by onFinish for llm-done). */
@@ -17,7 +23,11 @@ export interface WorkerCallState {
   terminalStepHadTools: boolean;
   /** Last tool activity line shown to the parent. */
   lastActivity: string;
-  /** The last prompt the model saw (prepareStep) and how many response messages it covered. */
+  // The last prompt the model actually saw (compacted/projected by prepareStep)
+  // and how many SDK response messages it already covered. Follow-up turns
+  // (forced synthesis, length continuation) build on THIS view rather than the
+  // raw uncompacted transcript, which in steady-blue-sparrow/lively-amber-falcon
+  // was 424-440k chars and tripped the 100k-token subagent input ceiling.
   lastStepView: { messages: ModelMessage[]; responseCount: number } | undefined;
   /** Set by the stall / progress watchdog when it aborts the call. */
   stallTriggered: boolean;
@@ -45,4 +55,34 @@ export function createWorkerCallState(lastActivity: string): WorkerCallState {
     toolCallCount: 0,
     synthesizedText: "",
   };
+}
+
+/** Read-only inputs of one runStream call; names are runStream's locals. */
+export interface WorkerCallEnv {
+  deps: StreamRunnerDeps;
+  prepared: PreparedSubAgentCall;
+  childRuntime: ResolvedModelRuntime;
+  childSystem: string;
+  childMessages: ModelMessage[];
+  maxSteps: number;
+  taskContext: TaskContext;
+  /** `prepared.childProviderOptions ?? childRuntime.providerOptions` (typed as the latter, `any`). */
+  childProviderOptions: ResolvedModelRuntime["providerOptions"];
+  taskCaps: ReturnType<typeof getProviderCapabilities>;
+  isExplore: boolean;
+  subCallId: string;
+  debugSubagent: boolean;
+  debugLog: (message: string, context?: Record<string, unknown>) => void;
+  configuredOutputTokens: number;
+  childOutputBudget: ReturnType<typeof resolveMaxOutputTokensParam>;
+  reservedOutputTokens: number;
+  compactThreshold: number;
+  compactKeepLast: number;
+  subMessagesForCall: ModelMessage[];
+  ownedToolActivities: Set<number>;
+  toolsForCall: ToolSet;
+  childModel: ReturnType<typeof withTransientProviderRetry>;
+  onActivity?: (detail: string) => void;
+  signal?: AbortSignal;
+  progress?: { text: string; toolCalls: number };
 }

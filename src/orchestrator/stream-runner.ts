@@ -34,7 +34,6 @@ import { InvalidPromptError } from "@ai-sdk/provider";
 import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { MAX_TOOL_ARTIFACT_CHARS, recordArtifact } from "../ee/artifact-cache.js";
-import { getDefaultEEClient } from "../ee/intercept.js";
 import { acquireMcpTools } from "../mcp/client-pool";
 import { mcpToolPrefix } from "../mcp/runtime.js";
 import { getSelfVerifyJobManager } from "../mcp/self-verify-runner.js";
@@ -56,18 +55,15 @@ import {
   minimalReasoningProviderOptions,
 } from "../providers/capabilities.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
-import { analyzePrompt, armedThrowCeilingTokens } from "../providers/model-gate.js";
 import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import { getProviderErrorDetails } from "../providers/rate-limit-backoff.js";
 import {
   buildTurnProviderOptions,
-  type ResolvedModelRuntime,
   requireRuntimeProvider,
   resolveMaxOutputTokensParam,
   resolveModelRuntime,
   resolveTemperatureParam,
 } from "../providers/runtime.js";
-import type { ProviderId } from "../providers/types.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { statusBarStore } from "../state/status-bar-store.js";
@@ -81,7 +77,6 @@ import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { observeShellReadiness } from "../utils/integration-health.js";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
 import { openUrl } from "../utils/open-url.js";
-import type { PermissionMode } from "../utils/permission-mode.js";
 import {
   getCurrentShellSettings,
   getFirstTokenTimeoutMs,
@@ -101,14 +96,12 @@ import { evaluateMutationGate } from "../workflow/mutation-gate.js";
 import { asNumber } from "./batch-utils";
 import { serializeConversation } from "./compaction.js";
 import { buildConvergenceMirror } from "./convergence-mirror.js";
-import type { CrossTurnDedup } from "./cross-turn-dedup.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, injectOwnerMessages, waitForWorkerReply } from "./delegation-mailbox.js";
 import { loadDelegation, readReviewArtifact, saveDelegationToolResult } from "./delegations.js";
 import { isInteractivePaused } from "./interactive-pause.js";
 import { createNoProgressStopWhen } from "./no-progress-guard.js";
 import { filterExecutionTools, filterReviewTools, workerMcpGrantError } from "./orchestration-policy.js";
-import { assertRequestFitsContext, createPromptMeasurer, recordPreparedRequest } from "./prompt-breakdown.js";
 import {
   applyModelConstraints,
   buildSubagentPrompt,
@@ -117,7 +110,6 @@ import {
   VISION_MODEL,
 } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
-import type { ReadPathBudget } from "./read-path-budget.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
@@ -131,7 +123,7 @@ import {
   shouldInjectReminder,
   shouldInjectSoftWarn,
 } from "./scope-reminder.js";
-import { recordCompaction, recordElision } from "./session-experience.js";
+import { recordCompaction } from "./session-experience.js";
 import {
   buildToolFailureLoopMessage,
   createStallWatchdog,
@@ -139,19 +131,15 @@ import {
   STALL_ERROR_MESSAGE,
   TOOL_FAILURE_LOOP_ABORT_REASON,
 } from "./stall-watchdog.js";
+import type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
 import {
   noteElidedForCap,
   refreshWorkerToolOutputBudget,
-  type SubAgentCapState,
   workerToolBudgetExhausted,
   wrapToolSetWithCap,
   wrapWorkerToolBudget,
 } from "./sub-agent-cap.js";
-import {
-  applyAnthropicPromptCaching,
-  compactSubAgentMessages,
-  fitSubAgentMessagesToCeiling,
-} from "./subagent-compactor.js";
+import { applyAnthropicPromptCaching, compactSubAgentMessages } from "./subagent-compactor.js";
 import { buildSubAgentStepData, isSubAgentStepMeterEnabled } from "./subagent-step-meter.js";
 import { foldMidConversationSystemMessages } from "./system-message-fold.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
@@ -159,7 +147,8 @@ import { isToolActivityLive, noteToolActivityProgress } from "./tool-activity.js
 import { combineAbortSignals, firstLine, formatSubagentActivity } from "./tool-utils";
 import { pingTurnProgress, startPeriodicTurnProgressPing } from "./turn-progress.js";
 import { gateWorkerTools, requestWorkerApproval, WORKER_APPROVAL_LIMITS } from "./worker-approval.js";
-import { createWorkerCallState } from "./worker-call-state.js";
+import { createWorkerCallState, type WorkerCallEnv } from "./worker-call-state.js";
+import { createWorkerContextFit } from "./worker-context-fit.js";
 import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
 import {
@@ -171,121 +160,7 @@ import {
 } from "./worker-stream-recovery.js";
 import { readScopedDelegationScope, runScopedDelegationWrite } from "./worker-write-authorization.js";
 
-/**
- * Dependency callbacks the StreamRunner needs to reach back into Agent state
- * without holding a circular reference. Mirrors the CouncilManager DI pattern.
- */
-export interface StreamRunnerDeps {
-  getPermissionMode?(): PermissionMode;
-  /** Resolve a specific task tier's model id (uses Agent's role config). */
-  resolveModelForTask(task: "compact" | "explore" | "general" | "title" | "verify"): string;
-  /** Top-level model id (for routed_from telemetry). */
-  getModelId(): string;
-  /** Top-level provider id fallback when child runtime has no explicit provider. */
-  getProviderId(): ProviderId;
-  /** Top-level Bash tool (cwd + sandbox baseline). */
-  getBash(): BashTool;
-  /** Cap on tool rounds inside a sub-agent loop. */
-  getMaxToolRounds(): number;
-  /** Top-level max output tokens (capped to 8192 for sub-agents). */
-  getMaxTokens(): number;
-  /** Whether the batch API is enabled (delegates to Agent.runTaskRequestBatch). */
-  isBatchApiEnabled(): boolean;
-  /** Cross-turn dedup wrapper (C3). */
-  getCrossTurnDedup(): CrossTurnDedup | null;
-  /** Per-session read-path budget enforcer. */
-  getReadBudget(): ReadPathBudget | null;
-  /** Record usage event (C1 cache split happens in onFinish). */
-  recordUsage(
-    usage: {
-      totalTokens?: number;
-      inputTokens?: number;
-      outputTokens?: number;
-      cacheReadTokens?: number;
-      cacheCreationTokens?: number;
-    },
-    source: "task",
-    model?: string,
-    /** O1 — providerOptions shape of this sub-agent call, threaded per event. */
-    providerOptionsShape?: string | null,
-  ): void;
-  /** Set the current call id (for forensics correlation). */
-  setCurrentCallId(id: string): void;
-  /** Persist the last providerOptions shape (O1 forensics). */
-  setLastProviderOptionsShape(shape: string | null): void;
-  /**
-   * Current session id, used to derive a stable openai.promptCacheKey for the
-   * sub-agent (F1 parity with the top-level turn). Returns undefined for
-   * headless one-shot requests with no persisted session.
-   */
-  getSessionId(): string | undefined;
-  /**
-   * Session id used ONLY to derive the sub-agent promptCacheKey. Detached
-   * workers have no session, so the host supplies a seed here. Falls back to
-   * getSessionId() when absent.
-   */
-  getPromptCacheSessionId?: () => string | undefined;
-  /**
-   * Delegate to Agent.runTaskRequestBatch when batchApi is enabled. Returning
-   * the call signature inline keeps StreamRunner from importing the orchestrator.
-   */
-  runTaskRequestBatch(args: {
-    request: TaskRequest;
-    childMessages: ModelMessage[];
-    childSystem: string;
-    childRuntime: ResolvedModelRuntime;
-    childTools: ToolSet;
-    maxSteps: number;
-    initialDetail: string;
-    /** Cap dedup ledger for this invocation — the batch loop compacts too, and
-     *  a pointer whose payload that compaction elided is a dead pointer. */
-    subAgentCapState: SubAgentCapState;
-    onActivity?: (detail: string) => void;
-    signal?: AbortSignal;
-  }): Promise<ToolResult>;
-}
-
-/**
- * Shape produced by `setup()` — everything `runStream()` needs to make the
- * `streamText` call. Exported for unit tests that exercise setup in isolation.
- */
-export interface PreparedSubAgentCall {
-  taskContext?: TaskContext;
-  request: TaskRequest;
-  agentKey: string;
-  childMode: AgentMode;
-  childBash: BashTool;
-  childRuntime: ResolvedModelRuntime;
-  childSystem: string;
-  childMessages: ModelMessage[];
-  childTools: ToolSet;
-  /**
-   * Per-turn providerOptions for the sub-agent streamText call. Built via
-   * buildTurnProviderOptions so it carries the session-derived
-   * openai.promptCacheKey (F1) on top of resolve-time defaults — not the bare
-   * childRuntime.providerOptions, which has no cache key.
-   */
-  childProviderOptions?: Record<string, unknown>;
-  initialDetail: string;
-  lastActivity: string;
-  maxSteps: number;
-  closeMcp?: () => Promise<void>;
-  /**
-   * The cumulative cap's own dedup ledger for this invocation. runStream needs
-   * it so the B3 compactor can invalidate pointers whose payload it just elided
-   * — the cap mints `[dup of call #N …]` pointers and cannot otherwise learn
-   * that prepareStep removed the anchor from the model's view.
-   */
-  subAgentCapState: SubAgentCapState;
-  /** True when caller should short-circuit to runTaskRequestBatch. */
-  useBatchApi: boolean;
-  reviewEvidence?: import("../types/index.js").ReviewToolEvidence[];
-  artifactFailure?: { error?: string };
-  /** run_gate observations: out-of-scope changes detected (not prevented) during a gate. */
-  gateObservations?: string[];
-  /** Delegated (non-review) workers: tool evidence the final answer is grounded against. */
-  workerEvidence?: WorkerEvidence;
-}
+export type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
 
 /**
  * Fold run_gate observations into the worker's result so the owning
@@ -365,14 +240,6 @@ export function writeSubagentDebug(enabled: boolean, message: string, context?: 
  * composition is directly unit-testable without mocking the whole streaming
  * call. Exported for the test.
  */
-/**
- * Fraction of the gate's armed throw line at which a worker request is
- * compacted to fit (fitSubAgentMessagesToCeiling). Measured in the gate's own
- * units, so the margin only covers ModelMessage→provider-prompt conversion
- * differences; it does not lower the line itself.
- */
-export const GATE_FIT_RATIO = 0.9;
-
 export function prepareSubAgentPromptMessages(messages: readonly ModelMessage[], modelId: string): ModelMessage[] {
   return applyAnthropicPromptCaching(foldMidConversationSystemMessages(messages), modelId);
 }
@@ -1204,107 +1071,34 @@ export class StreamRunner {
     // A transient provider rejection (HTTP 5xx before any chunk) is retried in
     // place instead of ending the worker (lively-amber-owl: HTTP 503 after one tool).
     const childModel = withTransientProviderRetry(childRuntime.model, { label: childRuntime.modelId });
-    // The last prompt the model actually saw (compacted/projected by prepareStep)
-    // and how many SDK response messages it already covered. Follow-up turns
-    // (forced synthesis, length continuation) build on THIS view rather than the
-    // raw uncompacted transcript, which in steady-blue-sparrow/lively-amber-falcon
-    // was 424-440k chars and tripped the 100k-token subagent input ceiling.
-    const measureChildPrompt = await createPromptMeasurer(childSystem, toolsForCall);
-    const checkChildContext = (messages: readonly ModelMessage[], stepNumber?: number) => {
-      const measured = { ...measureChildPrompt(messages), ...taskContext.measurements(messages) };
-      if (stepNumber !== undefined)
-        recordPreparedRequest(
-          {
-            sessionId: this.deps.getSessionId(),
-            modelId: childRuntime.modelId,
-            callId: subCallId,
-            stepNumber,
-            contextWindowTokens: childRuntime.modelInfo?.contextWindow ?? 0,
-            reservedOutputTokens: childOutputBudget.maxOutputTokens,
-            contextStage: taskContext.enabled ? taskContext.snapshot().stage : undefined,
-            contextStageSource: taskContext.enabled ? taskContext.selectionSource : undefined,
-          },
-          measured,
-          measureChildPrompt.toolSchemas,
-        );
-      assertRequestFitsContext(
-        measured.estimatedInputTokens,
-        childRuntime.modelInfo?.contextWindow ?? 0,
-        reservedOutputTokens,
-      );
+    const env: WorkerCallEnv = {
+      deps: this.deps,
+      prepared,
+      childRuntime,
+      childSystem,
+      childMessages,
+      maxSteps,
+      taskContext,
+      childProviderOptions,
+      taskCaps,
+      isExplore,
+      subCallId,
+      debugSubagent,
+      debugLog,
+      configuredOutputTokens,
+      childOutputBudget,
+      reservedOutputTokens,
+      compactThreshold,
+      compactKeepLast,
+      subMessagesForCall,
+      ownedToolActivities,
+      toolsForCall,
+      childModel,
+      onActivity,
+      signal,
+      progress,
     };
-    // Elided tool results go to the local artifact cache (+ EE) so
-    // retrieve_tool_result / ee_query can rehydrate them after compaction.
-    const makePersistSubArtifact =
-      (stepNumber: number) =>
-      (toolCallId: string, toolName: string, fullContent: string, reason: string, summary?: string) => {
-        // Local-first durable cache so ee_query rehydrates even when EE is down.
-        recordArtifact(toolCallId, toolName, fullContent);
-        recordElision(toolCallId, toolName, fullContent.length, stepNumber, summary);
-        try {
-          getDefaultEEClient()
-            .extract(
-              {
-                transcript: fullContent.slice(0, 4000),
-                projectPath: process.cwd(),
-                meta: { source: "tool-artifact", toolCallId, toolName, reason, summary },
-              },
-              AbortSignal.timeout(600),
-            )
-            .catch((err: unknown) =>
-              // Fail-open: the local artifact cache above already holds the content.
-              logger.debug("orchestrator", "Sub-agent tool-artifact EE extract failed", {
-                toolCallId,
-                error: err instanceof Error ? err.message : String(err),
-              }),
-            );
-        } catch (err) {
-          logger.debug("orchestrator", "Sub-agent tool-artifact EE extract threw", {
-            toolCallId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      };
-    // Ceiling fit — the metered gate throws on a worker request above its armed
-    // input line (subagent/vision stages). The B3 pass below is a COST pass and
-    // keeps keep-verbatim results and tail reasoning at any size, so a long
-    // worker could reach the line and fail outright (gentle-violet-panda,
-    // session 4edc02516a92: est 105,939 > 100,000). Measure every request in the
-    // gate's own units and, above GATE_FIT_RATIO of the line, compact harder
-    // first. The gate is unchanged and still throws if nothing fits.
-    const gateThrowAt = armedThrowCeilingTokens(prepared.agentKey === "vision" ? "vision" : "subagent");
-    const gateFitBudget = gateThrowAt === null ? 0 : Math.floor(gateThrowAt * GATE_FIT_RATIO);
-    const measureGateTokens = (messages: ReadonlyArray<ModelMessage>): number =>
-      analyzePrompt([{ role: "system", content: childSystem }, ...messages]).estInputTokens;
-    const fitToGateCeiling = (messages: ModelMessage[], stepNumber: number): ModelMessage[] => {
-      if (gateFitBudget <= 0) return messages;
-      const fit = fitSubAgentMessagesToCeiling(messages, {
-        budgetTokens: gateFitBudget,
-        measureTokens: measureGateTokens,
-        compactor: {
-          keepLastTurns: compactKeepLast,
-          persistArtifact: makePersistSubArtifact(stepNumber),
-          onElide: (ids) => {
-            noteElidedForCap(prepared.subAgentCapState, ids);
-            this.deps.getCrossTurnDedup()?.noteElided(ids);
-          },
-        },
-      });
-      if (fit.level === 0) return messages;
-      recordCompaction(stepNumber);
-      logger.file(fit.fitted ? "info" : "warn", "orchestrator", "Worker prompt compacted to fit the input ceiling", {
-        callId: subCallId,
-        artifactJobPath: prepared.request.artifactJobPath,
-        stepNumber,
-        level: fit.level,
-        estBefore: fit.estBefore,
-        estAfter: fit.estAfter,
-        budget: gateFitBudget,
-        throwAt: gateThrowAt,
-        fitted: fit.fitted,
-      });
-      return fit.messages;
-    };
+    const { checkChildContext, makePersistSubArtifact, fitToGateCeiling } = await createWorkerContextFit(env);
     checkChildContext(projectTaskContext(subMessagesForCall, taskContext));
     // Phase 4 Plan 04 (4B) — mirror top-level scope-ceiling integration.
     // Sub-agent ceiling resolves against ("general", "medium") because the
