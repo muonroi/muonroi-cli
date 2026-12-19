@@ -199,7 +199,7 @@ import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
 import { relaunchWithSession } from "./utils/relaunch.js";
 import { getFileMentionToken, getPasteBlockToken } from "./utils/composer-tokens.js";
-import { sanitizeSecretInput, stripControlBytes } from "./utils/secret-input.js";
+import { sanitizeSecretInput } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
 import "./slash/discuss.js";
