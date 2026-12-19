@@ -11,6 +11,7 @@
  */
 import type { CouncilStanceRow } from "../types/index.js";
 import type { ToolBudget } from "./debate-budget.js";
+import type { PanelLedger } from "./panel-ledger.js";
 import type {
   ClarifiedSpec,
   CouncilBudgetGuard,
@@ -53,6 +54,12 @@ export interface DebateEnv {
   citationCwd: string;
   toolBudget: ToolBudget;
   announcedDisabled: Set<string>;
+}
+
+/** The env once research ran: the context every speaker argues from + the per-speaker ledger. */
+export interface DebatePanelEnv extends DebateEnv {
+  enrichedContext: string;
+  panelLedger: PanelLedger;
 }
 
 export interface DebateRunState {
