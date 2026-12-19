@@ -270,6 +270,9 @@ export function extractEvalJson(raw: string): string | null {
  * `priorMet[i]` when a prior verdict exists (C2b — see `alignCriteriaField`);
  * with no prior (round 1) it defaults to not-met, so a hallucinated "all met"
  * still never silently marks an untouched criterion done.
+ *
+ * @testonly runDebate projects through `alignCriteriaField` directly (see the
+ * comment at its call site in debate.ts); only tests import this wrapper.
  */
 export function alignCriteriaMet(
   pinned: string[],
