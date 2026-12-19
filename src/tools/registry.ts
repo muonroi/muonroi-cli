@@ -1,9 +1,11 @@
 /**
- * Built-in AI SDK tool definitions for use when MCP servers are unavailable.
- *
- * These wrap the existing tool implementations (bash, file, grep) as proper
- * AI SDK tools using dynamicTool() + jsonSchema(), ensuring correct JSON Schema
- * is sent to the API for all providers (including DeepSeek, Gemini, etc.).
+ * One job: assemble a turn's builtin tool set. Builds the shared context,
+ * registers every tool in a FIXED order under its registration condition (the
+ * provider tool array follows insertion order, so the order is part of the
+ * prompt-cache prefix; registry-manifest-golden.test.ts pins it), then
+ * post-processes in a fixed order: vision gate, run_gate, gate evidence, arg
+ * guards, scoped-worker filter. Each tool's definition lives in a builtin-*.ts
+ * module; none of them imports this file.
  */
 
 import type { ToolSet } from "ai";
@@ -86,11 +88,12 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   registerNativeResearchTools(tools);
 
   tools.read_file = buildReadFileTool(ctx);
-
   tools.grep = buildGrepTool(ctx);
-
   tools.compact = buildCompactTool();
 
+  if (opts?.readPilContext) {
+    tools.read_pil_context = buildReadPilContextTool(opts);
+  }
   // convene_council — agent-initiated multi-model council. The model calls this
   // when THIS request genuinely warrants a cross-provider debate (conflicting
   // design tradeoffs, high-stakes decision). The request is queued here; the
@@ -100,9 +103,6 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   // tool_result, and restarts the step so the model reads the conclusion as the
   // result and continues. Registered only when the council is usable so the
   // model never calls a council that cannot convene.
-  if (opts?.readPilContext) {
-    tools.read_pil_context = buildReadPilContextTool(opts);
-  }
   if (opts?.councilConfigured && opts.startCouncil) {
     tools.convene_council = buildBackgroundCouncilTool(opts);
   } else if (opts?.councilConfigured && opts.executionRole !== "orchestrator") {
@@ -129,44 +129,34 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   }
 
   tools.bash = buildBashTool(ctx);
-
   tools.bash_output_get = buildBashOutputGetTool();
-
   tools.process_logs = buildProcessLogsTool(ctx);
-
   tools.process_stop = buildProcessStopTool(ctx);
-
   tools.process_list = buildProcessListTool(ctx);
 
   // Agent mode gets write/edit/task/delegate tools
   if (mode === "agent" || opts?.executionRole === "orchestrator") {
-    // Capture delegation functions for auto-routing logic below
+    // Registration-time captures read by the task tool's executor routing.
     const runTaskFn = opts?.runTask;
     const runDelegationFn = opts?.runDelegation;
     tools.write_file = buildWriteFileTool(ctx);
-
     tools.edit_file = buildEditFileTool(ctx);
-
     tools.git_commit = buildGitCommitTool(ctx);
 
-    // task
     if (opts?.runTask) {
       tools.task = buildTaskTool(ctx, runTaskFn, runDelegationFn);
     }
 
-    // consult_parent_session
     if (opts?.consultParentSession) {
       const consultParentSession = opts.consultParentSession;
       tools.consult_parent_session = buildConsultParentSessionTool(consultParentSession);
     }
 
-    // delegate
     if (opts?.runDelegation) {
       const runDelegation = opts.runDelegation;
       tools.delegate = buildDelegateTool(ctx, runDelegation);
     }
 
-    // delegation_read
     if (opts?.sendDelegation) {
       tools.delegation_send = buildDelegationSendTool(opts);
     }
@@ -179,13 +169,11 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       tools.delegation_accept = buildDelegationAcceptTool(opts);
     }
 
-    // delegation_list
     if (opts?.listDelegations) {
       const listDelegations = opts.listDelegations;
       tools.delegation_list = buildDelegationListTool(listDelegations);
     }
 
-    // delegation_kill
     if (opts?.killDelegation) {
       const killDelegation = opts.killDelegation;
       tools.delegation_kill = buildDelegationKillTool(killDelegation);
@@ -193,9 +181,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   }
 
   tools.ee_query = buildEeQueryTool(ctx);
-
   tools.retrieve_tool_result = buildRetrieveToolResultTool(ctx);
-
   tools.search_session_history = buildSearchSessionHistoryTool();
 
   if (mode === "agent" || opts?.executionRole === "orchestrator") {
@@ -238,11 +224,8 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
     const cwd = bash.getCwd();
 
     tools.analyze_image = buildAnalyzeImageTool(ctx, cwd);
-
     tools.ask_vision_proxy = buildAskVisionProxyTool(ctx, cwd);
-
     tools.vision_done = buildVisionDoneTool();
-
     tools.list_vision_cache = buildListVisionCacheTool();
   }
 
@@ -263,9 +246,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
   }
 
   tools.list_mcp_servers = buildListMcpServersTool();
-
   tools.list_tools = buildListToolsTool(ctx);
-
   tools.describe_tool = buildDescribeToolTool(ctx);
 
   // N1 — executor-side malformed-args guard, applied to EVERY builtin after all
