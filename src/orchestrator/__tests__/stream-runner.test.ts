@@ -499,9 +499,10 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       expect(String(await invoke("bash", { command: "echo SAFE_NATIVE_COMMAND" }, "native-command"))).toContain(
         "SAFE_NATIVE_COMMAND",
       );
-      expect(String(await invoke("bash", { command: "sudo true" }, "native-dangerous"))).toMatch(
-        /BLOCKED|not permitted|privilege escalation/i,
-      );
+      // A safety refusal is a `{success:false, error}` failure, not a string.
+      const dangerous = await invoke("bash", { command: "sudo true" }, "native-dangerous");
+      expect(dangerous).toMatchObject({ success: false });
+      expect(JSON.stringify(dangerous)).toMatch(/BLOCKED \(catastrophic\).*privilege escalation/i);
       expect((await loadDelegation(jobPath)).approvals?.map((r) => r.state)).toEqual([
         "consumed",
         "consumed",

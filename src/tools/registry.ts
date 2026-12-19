@@ -24,6 +24,7 @@ import {
   workerModelIdSchema,
   workerModelInventory,
 } from "../orchestrator/orchestration-policy.js";
+import { parseSafetyBlock } from "../orchestrator/safety-intercept.js";
 import { carriesElidedArgsMarker } from "../orchestrator/subagent-compactor.js";
 import { TaskContext } from "../orchestrator/task-context.js";
 import { canonicalizeBashCommand } from "../orchestrator/tool-args-hash.js";
@@ -324,6 +325,19 @@ function recordGateEvidence(tools: ToolSet, sessionKey: string, cwd: string): vo
 
 function toolResultText(result: ToolResult): string {
   return result.success ? (result.output ?? "OK") : `ERROR: ${result.error ?? result.output ?? "Unknown error"}`;
+}
+
+/**
+ * A BashTool safety refusal (`BLOCKED (<kind>): …` from prepareCommand) in the
+ * shape the tool-engine intercept reads: a failure whose text starts with the
+ * marker. Through toolResultText it became the string "ERROR: BLOCKED …", which
+ * toToolResult reports as success and the anchored parseSafetyBlock never
+ * matches — no approval askcard, and the model was told the call succeeded.
+ */
+function bashSafetyBlock(result: ToolResult): { success: false; error: string } | undefined {
+  if (result.success) return undefined;
+  const text = result.error ?? result.output;
+  return typeof text === "string" && parseSafetyBlock(text) ? { success: false, error: text } : undefined;
 }
 
 /**
@@ -979,7 +993,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
       if (input.background || isLongRunning(cmd)) {
         const result = await bash.startBackground(input.command);
-        return formatResult(result);
+        return bashSafetyBlock(result) ?? formatResult(result);
       }
       // A long foreground sleep while background jobs run is the agent waiting
       // on them — which keeps the turn "running" and locks the user out for the
@@ -1020,6 +1034,8 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
       // Record verification outcome so a later `git push` can be gated on it.
       recordCommandOutcome(gitSafetyKey, canonical, result.success);
       recordBashRun(gitSafetyKey, runCwd, cmd, result.success, runStartSeq);
+      const safetyBlock = bashSafetyBlock(result);
+      if (safetyBlock) return safetyBlock;
 
       // Update last-canonical state AFTER we compared, so the current call's
       // runId becomes the comparison target for the next one. Session-scoped
