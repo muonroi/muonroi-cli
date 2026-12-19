@@ -1,7 +1,7 @@
 /**
  * telegram-remnant.ts — one job: hold the removed Telegram feature's compile-only stubs, unchanged.
- * use-app-logic.tsx's Telegram hook code still calls them (keys/telegram-remnant.ts holds the two modal
- * key handlers). Deleting the remnant is a separate behaviour-change follow-up: createTelegramBridge
+ * hooks/use-telegram-remnant.ts (the Telegram hook remnant) still calls them (keys/telegram-remnant.ts
+ * holds the two modal key handlers). Deleting the remnant is a separate behaviour-change follow-up: createTelegramBridge
  * returns null and the bridge start path then calls bridge.start() on it.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

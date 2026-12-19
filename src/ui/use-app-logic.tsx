@@ -33,7 +33,7 @@ import type { CompactProgress } from "../flow/compaction/progress.js";
 import { setActiveEeYield } from "../index.js";
 import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { ToolApprovalAskInfo } from "../orchestrator/tool-approval.js";
-import { Agent } from "../orchestrator/orchestrator";
+import type { Agent } from "../orchestrator/orchestrator";
 import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
 import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js";
@@ -51,7 +51,6 @@ import type {
   SubagentStatus,
   TaskListSnapshot,
   ToolCall,
-  ToolResult,
 } from "../types/index";
 import { MODES } from "../types/index";
 import { FileIndex } from "../utils/file-index.js";
@@ -73,7 +72,6 @@ import {
   type McpServerConfig,
   type SandboxMode,
   type SandboxSettings,
-  saveApprovedTelegramUserId,
   saveMcpServers,
   saveUserSettings,
 } from "../utils/settings";
@@ -90,19 +88,18 @@ import { useCouncilRoundsState, useCouncilViewState } from "./app-logic/hooks/us
 import { useLiveTurnFinalize, useLiveTurnUi } from "./app-logic/hooks/use-live-turn-ui.js";
 import { HEARTBEAT_MAX_MS, HEARTBEAT_RE } from "./app-logic/inter-card-heartbeat.js";
 import { useModalActions } from "./app-logic/hooks/use-modal-actions.js";
+import {
+  useTelegramBridgeUi,
+  useTelegramConnectActions,
+  useTelegramRemnantState,
+} from "./app-logic/hooks/use-telegram-remnant.js";
 import { useSetupCardsState, useSetupCardsWiring } from "./app-logic/hooks/use-setup-cards.js";
 import { useModalEditorActions } from "./app-logic/hooks/use-modal-editor-actions.js";
 import { useProviderActions, useReasoningEffortActions } from "./app-logic/hooks/use-provider-actions.js";
 import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scroll-lock.js";
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
-import {
-  approvePairingCode,
-  createTelegramBridge,
-  createTurnCoordinator,
-  getTelegramSourceLabel,
-  type TelegramBridgeHandle,
-} from "./app-logic/telegram-remnant.js";
+import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import { runTurn } from "./app-logic/turn/run-turn.js";
@@ -168,7 +165,7 @@ export type { AppStartupConfig } from "./types.js";
 
 import { getCatalogProviderIds, getModelInfo, getModelsForProvider, isLoading, MODELS } from "../models/registry.js";
 import { getCustomProviders } from "../providers/custom/config.js";
-import { buildAssistantEntry, buildUserEntry } from "./utils/format.js";
+import { buildAssistantEntry } from "./utils/format.js";
 import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
@@ -863,21 +860,30 @@ export function useAppLogic(props: AppLogicProps) {
   const interruptedRunIdRef = useRef<number | null>(null);
   const activeTurnRef = useRef<ActiveTurnState | null>(null);
   const coordinatorRef = useRef(createTurnCoordinator());
-  const bridgeRef = useRef<TelegramBridgeHandle | null>(null);
-  const telegramAgentsRef = useRef<Map<number, Agent>>(new Map());
-  const telegramEntryCountsRef = useRef<Map<number, number>>(new Map());
-  const telegramSubagentUnsubsRef = useRef<Map<number, () => void>>(new Map());
-  const [showConnectModal, setShowConnectModal] = useState(false);
-  const [showTelegramTokenModal, setShowTelegramTokenModal] = useState(false);
-  const [showTelegramPairModal, setShowTelegramPairModal] = useState(false);
-  const [telegramTokenError, setTelegramTokenError] = useState<string | null>(null);
-  const [telegramPairError, setTelegramPairError] = useState<string | null>(null);
-  const [connectModalIndex, setConnectModalIndex] = useState(0);
-  const telegramTokenInputRef = useRef<TextareaRenderable>(null);
-  const telegramPairInputRef = useRef<TextareaRenderable>(null);
-  const showConnectModalRef = useRef(false);
-  const showTelegramTokenModalRef = useRef(false);
-  const showTelegramPairModalRef = useRef(false);
+  // Telegram remnant state (app-logic/hooks/use-telegram-remnant.ts): same contiguous run, same spot.
+  const {
+    telegramAgentsRef,
+    telegramEntryCountsRef,
+    telegramSubagentUnsubsRef,
+    bridgeRef,
+    showConnectModalRef,
+    showConnectModal,
+    showTelegramTokenModalRef,
+    showTelegramTokenModal,
+    showTelegramPairModalRef,
+    showTelegramPairModal,
+    telegramTokenInputRef,
+    setTelegramTokenError,
+    setShowTelegramTokenModal,
+    setShowTelegramPairModal,
+    setTelegramPairError,
+    telegramPairInputRef,
+    setShowConnectModal,
+    setConnectModalIndex,
+    connectModalIndex,
+    telegramPairError,
+    telegramTokenError,
+  } = useTelegramRemnantState();
   // Setup-card state (app-logic/hooks/use-setup-cards.ts): the same contiguous run of hooks, same spot.
   const {
     needsKeyQueueRef,
@@ -1171,6 +1177,7 @@ export function useAppLogic(props: AppLogicProps) {
     saveMcpServers(servers);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramAgentsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   const applySandboxMode = useCallback(
     (next: SandboxMode) => {
       agent.setSandboxMode(next);
@@ -1183,6 +1190,7 @@ export function useAppLogic(props: AppLogicProps) {
     [agent],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramAgentsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   const applySandboxSettings = useCallback(
     (next: SandboxSettings) => {
       agent.setSandboxSettings(next);
@@ -1459,180 +1467,30 @@ export function useAppLogic(props: AppLogicProps) {
     syncTelegramTurnEntries,
   });
 
-  const wireTelegramAgentUi = useCallback((userId: number, telegramAgent: Agent) => {
-    if (!telegramEntryCountsRef.current.has(userId)) {
-      telegramEntryCountsRef.current.set(userId, telegramAgent.getChatEntries().length);
-    }
+  // Telegram remnant bridge UI (app-logic/hooks/use-telegram-remnant.ts): same contiguous run, same spot.
+  const { startTelegramBridge } = useTelegramBridgeUi({
+    activeTurnRef,
+    appendLiveToolResult,
+    applyTelegramAssistantPreview,
+    beginLiveTurn,
+    bridgeRef,
+    coordinatorRef,
+    finalizeActiveTurn,
+    hasApiKey,
+    hasApiKeyRef,
+    sandboxMode,
+    sandboxSettings,
+    scrollToBottom,
+    setActiveSubagent,
+    setMessages,
+    showLiveToolCalls,
+    startupConfig,
+    telegramAgentsRef,
+    telegramEntryCountsRef,
+    telegramSubagentUnsubsRef,
+  });
 
-    if (telegramSubagentUnsubsRef.current.has(userId)) {
-      return;
-    }
-
-    const unsubscribe = telegramAgent.onSubagentStatus((status) => {
-      if (activeTurnRef.current?.agent !== telegramAgent) return;
-      setActiveSubagent(status);
-    });
-    telegramSubagentUnsubsRef.current.set(userId, unsubscribe);
-  }, []);
-
-  const getTelegramAgent = useCallback(
-    (userId: number) => {
-      const map = telegramAgentsRef.current;
-      const existing = map.get(userId);
-      if (existing) {
-        wireTelegramAgentUi(userId, existing);
-        return existing;
-      }
-
-      // F0: the key src/index.ts already resolved under the subscription-first
-      // policy (the "oauth" sentinel when a subscription login exists). Never
-      // re-read the ambient MUONROI_API_KEY here — it would become the Telegram
-      // Agent's silent subscription-fallback backup.
-      // Same gate as the Telegram bridge: when no key was resolved at startup but
-      // one was added since (hasApiKeyRef), the "oauth" sentinel lets the Agent's
-      // own auth init resolve it from the policy store.
-      const apiKey: string | undefined = startupConfig.apiKey || (hasApiKeyRef.current ? "oauth" : undefined);
-      if (!apiKey) {
-        throw new Error("API key required. Set MUONROI_API_KEY or add via CLI.");
-      }
-
-      const u = loadUserSettings();
-      const sid = u.telegram?.sessionsByUserId?.[String(userId)];
-      const a = new Agent(apiKey, startupConfig.baseURL, startupConfig.model, startupConfig.maxToolRounds, {
-        session: sid,
-        sandboxMode,
-        sandboxSettings,
-      });
-      if (!sid && a.getSessionId()) {
-        saveUserSettings({
-          telegram: {
-            ...u.telegram,
-            sessionsByUserId: {
-              ...u.telegram?.sessionsByUserId,
-              [String(userId)]: a.getSessionId()!,
-            },
-          },
-        });
-      }
-      wireTelegramAgentUi(userId, a);
-      map.set(userId, a);
-      return a;
-    },
-    [sandboxMode, sandboxSettings, startupConfig, wireTelegramAgentUi],
-  );
-
-  const appendTelegramUserMessage = useCallback(
-    (event: { turnKey: string; userId: number; content: string }) => {
-      const telegramAgent = getTelegramAgent(event.userId);
-      beginLiveTurn({
-        kind: "telegram",
-        agent: telegramAgent,
-        remoteKey: event.turnKey,
-        userId: event.userId,
-        sourceLabel: getTelegramSourceLabel("assistant", event.userId),
-      });
-      setMessages((prev) => [
-        ...prev,
-        buildUserEntry(event.content, {
-          remoteKey: event.turnKey,
-          sourceLabel: getTelegramSourceLabel("user", event.userId),
-        }),
-      ]);
-      setTimeout(scrollToBottom, 10);
-    },
-    [beginLiveTurn, getTelegramAgent, scrollToBottom],
-  );
-
-  const upsertTelegramAssistantMessage = useCallback(
-    (event: { turnKey: string; userId: number; content: string; done: boolean }) => {
-      if (activeTurnRef.current?.remoteKey !== event.turnKey) {
-        const telegramAgent = getTelegramAgent(event.userId);
-        beginLiveTurn({
-          kind: "telegram",
-          agent: telegramAgent,
-          remoteKey: event.turnKey,
-          userId: event.userId,
-          sourceLabel: getTelegramSourceLabel("assistant", event.userId),
-        });
-      }
-
-      applyTelegramAssistantPreview(event.content);
-      if (event.done) {
-        finalizeActiveTurn();
-      }
-    },
-    [applyTelegramAssistantPreview, beginLiveTurn, finalizeActiveTurn, getTelegramAgent],
-  );
-
-  const showTelegramToolCalls = useCallback(
-    (event: { turnKey: string; userId: number; toolCalls: ToolCall[] }) => {
-      if (activeTurnRef.current?.remoteKey !== event.turnKey) {
-        const telegramAgent = getTelegramAgent(event.userId);
-        beginLiveTurn({
-          kind: "telegram",
-          agent: telegramAgent,
-          remoteKey: event.turnKey,
-          userId: event.userId,
-          sourceLabel: getTelegramSourceLabel("assistant", event.userId),
-        });
-      }
-      showLiveToolCalls(event.toolCalls);
-    },
-    [beginLiveTurn, getTelegramAgent, showLiveToolCalls],
-  );
-
-  const appendTelegramToolResult = useCallback(
-    (event: { turnKey: string; userId: number; toolCall: ToolCall; toolResult: ToolResult }) => {
-      if (activeTurnRef.current?.remoteKey !== event.turnKey) {
-        const telegramAgent = getTelegramAgent(event.userId);
-        beginLiveTurn({
-          kind: "telegram",
-          agent: telegramAgent,
-          remoteKey: event.turnKey,
-          userId: event.userId,
-          sourceLabel: getTelegramSourceLabel("assistant", event.userId),
-        });
-      }
-      appendLiveToolResult(event.toolCall, event.toolResult);
-    },
-    [appendLiveToolResult, beginLiveTurn, getTelegramAgent],
-  );
-
-  const startTelegramBridge = useCallback(() => {
-    const token = getTelegramBotToken();
-    if (!token || !hasApiKeyRef.current) return;
-    if (bridgeRef.current) return;
-
-    const bridge = createTelegramBridge({
-      token,
-      getApprovedUserIds: () => loadUserSettings().telegram?.approvedUserIds ?? [],
-      coordinator: coordinatorRef.current,
-      getTelegramAgent,
-      onUserMessage: appendTelegramUserMessage,
-      onAssistantMessage: upsertTelegramAssistantMessage,
-      onToolCalls: showTelegramToolCalls,
-      onToolResult: appendTelegramToolResult,
-      onError: (msg: string) => {
-        setMessages((p) => [...p, { type: "assistant", content: `Telegram: ${msg}`, timestamp: new Date() }]);
-      },
-    });
-    bridgeRef.current = bridge;
-    bridge.start();
-  }, [
-    appendTelegramToolResult,
-    appendTelegramUserMessage,
-    getTelegramAgent,
-    showTelegramToolCalls,
-    upsertTelegramAssistantMessage,
-  ]);
-
-  /** Start long polling when a bot token is already saved (pairing UI is optional if already approved). */
-  useEffect(() => {
-    if (!hasApiKey) return;
-    if (!getTelegramBotToken()) return;
-    startTelegramBridge();
-  }, [hasApiKey, startTelegramBridge]);
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: bridgeRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   const handleExit = useCallback(() => {
     // Best-effort EE session-end reconciliation (fire-and-forget)
     try {
@@ -1828,12 +1686,15 @@ export function useAppLogic(props: AppLogicProps) {
     showApiKeyModalRef.current = showApiKeyModal;
   }, [showApiKeyModal]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showConnectModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   useEffect(() => {
     showConnectModalRef.current = showConnectModal;
   }, [showConnectModal]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showTelegramTokenModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   useEffect(() => {
     showTelegramTokenModalRef.current = showTelegramTokenModal;
   }, [showTelegramTokenModal]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showTelegramPairModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   useEffect(() => {
     showTelegramPairModalRef.current = showTelegramPairModal;
   }, [showTelegramPairModal]);
@@ -1889,109 +1750,21 @@ export function useAppLogic(props: AppLogicProps) {
     };
   }, [startupConfig.version]);
 
-  useEffect(() => {
-    return () => {
-      void bridgeRef.current?.stop();
-      bridgeRef.current = null;
-    };
-  }, []);
-
-  const submitTelegramToken = useCallback(() => {
-    const token = (telegramTokenInputRef.current?.plainText || "").trim();
-    if (!token) {
-      setTelegramTokenError("Paste your bot token from @BotFather.");
-      return;
-    }
-    if (!hasApiKeyRef.current) {
-      setTelegramTokenError("Add an API key first.");
-      return;
-    }
-    const u = loadUserSettings();
-    saveUserSettings({ telegram: { ...u.telegram, botToken: token } });
-    telegramTokenInputRef.current?.clear();
-    setShowTelegramTokenModal(false);
-    setTelegramTokenError(null);
-    startTelegramBridge();
-    setShowTelegramPairModal(true);
-    setTelegramPairError(null);
-    setMessages((p) => [
-      ...p,
-      {
-        type: "assistant",
-        content:
-          "Telegram polling started. In Telegram, DM your bot and send /pair. Copy the code, then enter it below.",
-        timestamp: new Date(),
-      },
-    ]);
-  }, [startTelegramBridge]);
-
-  const submitTelegramPair = useCallback(async () => {
-    const code = (telegramPairInputRef.current?.plainText || "").trim();
-    if (!code) {
-      setTelegramPairError("Enter the pairing code.");
-      return;
-    }
-    const result = approvePairingCode(code);
-    if (!result.ok) {
-      setTelegramPairError(result.error);
-      return;
-    }
-    saveApprovedTelegramUserId(result.userId);
-    telegramPairInputRef.current?.clear();
-    setShowTelegramPairModal(false);
-    setTelegramPairError(null);
-    setMessages((p) => [
-      ...p,
-      {
-        type: "assistant",
-        content: `Telegram user ${result.userId} paired. Keep this CLI open while you use the bot.`,
-        timestamp: new Date(),
-      },
-    ]);
-    try {
-      await bridgeRef.current?.sendDm(result.userId, "Pairing approved. You can message muonroi-cli here.");
-    } catch {
-      /* optional DM */
-    }
-  }, []);
-
-  const beginTelegramFromConnect = useCallback(() => {
-    setShowConnectModal(false);
-    if (!hasApiKeyRef.current) {
-      setMessages((p) => [...p, { type: "assistant", content: "Add an API key first.", timestamp: new Date() }]);
-      openApiKeyModal();
-      return;
-    }
-    if (!getTelegramBotToken()) {
-      setShowTelegramTokenModal(true);
-      setTelegramTokenError(null);
-      return;
-    }
-    startTelegramBridge();
-    const alreadyPaired = (loadUserSettings().telegram?.approvedUserIds?.length ?? 0) > 0;
-    if (!alreadyPaired) {
-      setShowTelegramPairModal(true);
-      setTelegramPairError(null);
-      setMessages((p) => [
-        ...p,
-        {
-          type: "assistant",
-          content:
-            "Telegram polling started. In Telegram, DM your bot and send /pair. Copy the code, then enter it below.",
-          timestamp: new Date(),
-        },
-      ]);
-    } else {
-      setMessages((p) => [
-        ...p,
-        {
-          type: "assistant",
-          content: "Telegram polling is running. Your chat is already paired.",
-          timestamp: new Date(),
-        },
-      ]);
-    }
-  }, [openApiKeyModal, startTelegramBridge]);
+  // Telegram remnant connect actions (app-logic/hooks/use-telegram-remnant.ts): same contiguous run, same spot.
+  const { beginTelegramFromConnect, submitTelegramPair, submitTelegramToken } = useTelegramConnectActions({
+    bridgeRef,
+    hasApiKeyRef,
+    openApiKeyModal,
+    setMessages,
+    setShowConnectModal,
+    setShowTelegramPairModal,
+    setShowTelegramTokenModal,
+    setTelegramPairError,
+    setTelegramTokenError,
+    startTelegramBridge,
+    telegramPairInputRef,
+    telegramTokenInputRef,
+  });
 
   // Raw, stdin and semantic key listeners share this owner snapshot. Keep it
   // stable for the key that dismisses a modal, even when its state refs close.
@@ -2313,6 +2086,7 @@ export function useAppLogic(props: AppLogicProps) {
       }),
     [agent],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramSubagentUnsubsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   useEffect(
     () => () => {
       for (const unsubscribe of telegramSubagentUnsubsRef.current.values()) {
@@ -2498,6 +2272,7 @@ export function useAppLogic(props: AppLogicProps) {
     ],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setConnectModalIndex, setShowConnectModal are stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
   const handleSlashMenuSelect = useCallback(
     (item: SlashMenuItem) => {
       // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
