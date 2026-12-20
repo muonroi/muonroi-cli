@@ -1,0 +1,2076 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`verify-floor golden: baseline capture + delta > build green at baseline, broken now 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.info [verify-floor] baseline captured for run run-broke: buildOk=true, 0 pre-existing test failure(s), unattributable=false
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-broke",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": null,
+    "gitBranch": null,
+    "gitDirty": null,
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": true,
+    "failingTests": [],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      },
+      {
+        "kind": "test",
+        "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/verify-baseline.json",
+  "witnessPath": "<ROOT>/witness/run-broke.json",
+  "elapsedMs": "N"
+}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "error TS1005: ';' expected.\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [
+        "error TS1005: ';' expected."
+      ],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-broke",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": null,
+      "failingCount": 0
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — this run BROKE THE BUILD. The build/typecheck gate failed, and no test result is attributable while it is red.\\nRule applied: DELTA — compared against the baseline captured for run run-broke at <ISO> (commit unknown-commit, 0 test(s) already failing). Source: the authoritative copy outside the working tree.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nerror TS1005: ';' expected.\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > build red at baseline: pre-existing, run-introduced, never broken 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] baseline captured for run run-build: buildOk=false, 0 pre-existing test failure(s), unattributable=false
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-build",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": "<SHA>",
+    "gitBranch": "main",
+    "gitDirty": true,
+    "dirtyFiles": [
+      "scratch.txt"
+    ],
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": false,
+    "failingTests": [],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 2,
+        "ok": false,
+        "failingTests": [],
+        "formats": [],
+        "failureSignature": "src/a.ts(1,1): error TS2304: Cannot find name 'x'.\\n",
+        "errorSet": [
+          "src/a.ts(1,1): error TS2304: Cannot find name 'x'."
+        ]
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/verify-baseline.json",
+  "witnessPath": "<ROOT>/witness/run-build.json",
+  "elapsedMs": "N"
+}
+== same error
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "src/a.ts(1,1): error TS2304: Cannot find name 'x'.\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [
+        "src/a.ts(1,1): error TS2304: Cannot find name 'x'."
+      ],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": true,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-build",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 0
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+    "buildAttribution": "pre-existing"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the build/typecheck gate failed, and it was ALREADY failing at baseline. This is not this run's doing — but nothing can be verified on a broken build, so the floor cannot open until it is fixed.\\nRule applied: DELTA — compared against the baseline captured for run run-build at <ISO> (commit <SHA>, 0 test(s) already failing). Source: the authoritative copy outside the working tree.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nsrc/a.ts(1,1): error TS2304: Cannot find name 'x'.\\n\`\`\`"
+}
+=====
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 2
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "src/b.ts(2,2): error TS2322: Type mismatch.\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [
+        "src/b.ts(2,2): error TS2322: Type mismatch."
+      ],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": true,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-build",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 0
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+    "buildAttribution": "run-introduced"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the build/typecheck gate failed, and while the baseline was ALSO red, this run's failure does not match the baseline's — this run introduced its own break. The floor cannot open until THIS run's break is fixed.\\nRule applied: DELTA — compared against the baseline captured for run run-build at <ISO> (commit <SHA>, 0 test(s) already failing). Source: the authoritative copy outside the working tree.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nsrc/b.ts(2,2): error TS2322: Type mismatch.\\n\`\`\`"
+}
+=====
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+profile probes: 3
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-build",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 0
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "pass"
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → OK (Nms)\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → OK (Nms)\\nRule applied: DELTA — compared against the baseline captured for run run-build at <ISO> (commit <SHA>, 0 test(s) already failing). Source: the authoritative copy outside the working tree."
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > capture: a red first build skips the remaining build commands and the tests 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":3}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":3,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.info [verify-floor] baseline captured for run run-red-first: buildOk=false, 0 pre-existing test failure(s), unattributable=false
+profile probes: 0
+--- result ---
+{
+  "baseline": {
+    "version": 1,
+    "runId": "run-red-first",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": null,
+    "gitBranch": null,
+    "gitDirty": null,
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "node -e \\"process.exit(0)\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": false,
+    "failingTests": [],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 2,
+        "ok": false,
+        "failingTests": [],
+        "formats": [],
+        "failureSignature": "error TS1005: ';' expected.\\n",
+        "errorSet": [
+          "error TS1005: ';' expected."
+        ]
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/r.json",
+  "witnessPath": null,
+  "elapsedMs": "N"
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > default witness path from the run id (MUONROI_FLOOR_BASELINE_DIR), flowDir destination 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.info [verify-floor] baseline captured for run run-default: buildOk=true, 1 pre-existing test failure(s), unattributable=false
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-default",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": null,
+    "gitBranch": null,
+    "gitDirty": null,
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": true,
+    "failingTests": [
+      "suite > a"
+    ],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      },
+      {
+        "kind": "test",
+        "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+        "exitCode": 1,
+        "ok": false,
+        "failingTests": [
+          "suite > a"
+        ],
+        "formats": [
+          "vitest"
+        ],
+        "failureSignature": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n",
+        "errorSet": [
+          "suite > a"
+        ]
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/flow/runs/run-default/verify-baseline.json",
+  "witnessPath": "<ROOT>/witness-home/run-default.json",
+  "elapsedMs": "N"
+}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+profile probes: 1
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n",
+      "elapsedMs": "N",
+      "failingTests": [
+        "suite > a"
+      ],
+      "formats": [
+        "vitest"
+      ],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [
+      "suite > a"
+    ],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-default",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": null,
+      "failingCount": 1
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "pass"
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → OK (Nms)\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → EXIT 1 — all failures pre-existing, tolerated (Nms)\\nRule applied: DELTA — compared against the baseline captured for run run-default at <ISO> (commit unknown-commit, 1 test(s) already failing). Source: the authoritative copy outside the working tree.\\nNOTE: 1 test(s) failed but were ALREADY failing at baseline, so they were ignored on purpose:\\n  - suite > a"
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > git repo, red tests at baseline: tolerated, regression, fixed 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] baseline captured for run run-delta: buildOk=true, 2 pre-existing test failure(s), unattributable=false
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-delta",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": "<SHA>",
+    "gitBranch": "main",
+    "gitDirty": true,
+    "dirtyFiles": [
+      "dirty.txt"
+    ],
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": true,
+    "failingTests": [
+      "suite > a",
+      "suite > b"
+    ],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      },
+      {
+        "kind": "test",
+        "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+        "exitCode": 1,
+        "ok": false,
+        "failingTests": [
+          "suite > a",
+          "suite > b"
+        ],
+        "formats": [
+          "vitest"
+        ],
+        "failureSignature": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n FAIL  suite > b\\n",
+        "errorSet": [
+          "suite > a",
+          "suite > b"
+        ]
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/verify-baseline.json",
+  "witnessPath": "<ROOT>/witness/run-delta.json",
+  "elapsedMs": "N"
+}
+== same failures
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+profile probes: 1
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n FAIL  suite > b\\n",
+      "elapsedMs": "N",
+      "failingTests": [
+        "suite > a",
+        "suite > b"
+      ],
+      "formats": [
+        "vitest"
+      ],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [
+      "suite > a",
+      "suite > b"
+    ],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-delta",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 2
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "pass"
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → OK (Nms)\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → EXIT 1 — all failures pre-existing, tolerated (Nms)\\nRule applied: DELTA — compared against the baseline captured for run run-delta at <ISO> (commit <SHA>, 2 test(s) already failing). Source: the authoritative copy outside the working tree.\\nNOTE: 2 test(s) failed but were ALREADY failing at baseline, so they were ignored on purpose:\\n  - suite > a\\n  - suite > b"
+}
+=====
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+logger.error [verify-floor] runVerifyFloor: FAIL (test-regression) via delta rule in <CWD> — 1 newly failing, 1 pre-existing ignored
+profile probes: 2
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n FAIL  suite > c\\n",
+      "elapsedMs": "N",
+      "failingTests": [
+        "suite > a",
+        "suite > c"
+      ],
+      "formats": [
+        "vitest"
+      ],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [
+      "suite > c"
+    ],
+    "preExisting": [
+      "suite > a"
+    ],
+    "fixed": [
+      "suite > b"
+    ],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-delta",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 2
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "test-regression",
+    "failedCommand": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor FAILED — this run BROKE 1 TEST(S) that were passing at baseline.\\nRule applied: DELTA — compared against the baseline captured for run run-delta at <ISO> (commit <SHA>, 2 test(s) already failing). Source: the authoritative copy outside the working tree.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → OK (Nms)\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → EXIT 1 (Nms)\\n\\nNewly failing (1) — passing at baseline, failing now. Fix these:\\n  - suite > c\\n\\nAlready failing at baseline (1) — IGNORED ON PURPOSE, not this run's doing:\\n  - suite > a"
+}
+=====
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+profile probes: 3
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [
+      "suite > a",
+      "suite > b"
+    ],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-delta",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 2
+    },
+    "baselineSource": "witness",
+    "runIdVerified": true,
+    "verdict": "pass"
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → OK (Nms)\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → OK (Nms)\\nRule applied: DELTA — compared against the baseline captured for run run-delta at <ISO> (commit <SHA>, 2 test(s) already failing). Source: the authoritative copy outside the working tree.\\nNOTE: 2 test(s) that were failing at baseline now pass."
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > in-tree write fails: logged and thrown 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.error [verify-floor] captureVerifyFloorBaseline: write failed for <CWD>/blocker/b.json: <fs-error>
+threw Error"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > legacy baseline without a build errorSet: changed files decide, already-dirty ones excluded 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "build broke in widget.ts somewhere\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": true,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-legacy",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 0
+    },
+    "baselineSource": "in-tree",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+    "buildAttribution": "unattributable"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the build/typecheck gate failed, and the baseline was ALSO red, but there is not enough evidence to tell whether this run caused it or only inherited it. Treat it as this run's responsibility — the floor cannot open until it is fixed.\\nRule applied: DELTA — compared against the baseline captured for run run-legacy at <ISO> (commit <SHA>, 0 test(s) already failing). Source: the copy inside the working tree the run itself edits, with no out-of-tree witness to check it against — a weaker guarantee, since anything the run does could have written it.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nbuild broke in widget.ts somewhere\\n\`\`\`"
+}
+=====
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 2
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "build broke in gadget.ts now\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": true,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-legacy",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": "<SHA>",
+      "failingCount": 0
+    },
+    "baselineSource": "in-tree",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+    "buildAttribution": "run-introduced"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the build/typecheck gate failed, and while the baseline was ALSO red, this run's failure does not match the baseline's — this run introduced its own break. The floor cannot open until THIS run's break is fixed.\\nRule applied: DELTA — compared against the baseline captured for run run-legacy at <ISO> (commit <SHA>, 0 test(s) already failing). Source: the copy inside the working tree the run itself edits, with no out-of-tree witness to check it against — a weaker guarantee, since anything the run does could have written it.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nbuild broke in gadget.ts now\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > no destination: throws before running anything 1`] = `"threw captureVerifyFloorBaseline: one of baselinePath or flowDir is required"`;
+
+exports[`verify-floor golden: baseline capture + delta > unattributable test failure at baseline poisons it 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log('boom, no names'); process.exit(1)"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.info [verify-floor] baseline captured for run run-poison: buildOk=true, 0 pre-existing test failure(s), unattributable=true
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-poison",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": null,
+    "gitBranch": null,
+    "gitDirty": null,
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"process.exit(0)\\""
+      ],
+      "test": [
+        "node -e \\"console.log('boom, no names'); process.exit(1)\\""
+      ]
+    },
+    "buildOk": true,
+    "failingTests": [],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"process.exit(0)\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      },
+      {
+        "kind": "test",
+        "command": "node -e \\"console.log('boom, no names'); process.exit(1)\\"",
+        "exitCode": 1,
+        "ok": false,
+        "failingTests": [],
+        "formats": [],
+        "failureSignature": "boom, no names\\n",
+        "errorSet": []
+      }
+    ],
+    "unattributable": true,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/b.json",
+  "witnessPath": null,
+  "elapsedMs": "N"
+}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.warn [verify-baseline] baseline at <ROOT>/in-tree/b.json rejected: baseline-unattributable
+progress {"phase":"start","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":1,"total":2}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log('boom, no names'); process.exit(1)"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":1,"total":2,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (test-absolute-no-baseline) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"process.exit(0)\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('boom, no names'); process.exit(1)\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "boom, no names\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"process.exit(0)\\""
+    ],
+    "test": [
+      "node -e \\"console.log('boom, no names'); process.exit(1)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "baseline-unattributable",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "test-absolute-no-baseline",
+    "failedCommand": "node -e \\"console.log('boom, no names'); process.exit(1)\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the test gate failed and there is no baseline to compare it against.\\nRule applied: ABSOLUTE (fail-closed) — the baseline itself recorded a test failure it could not attribute to a named test. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [build] \`node -e \\"process.exit(0)\\"\` → OK (Nms)\\n- [test] \`node -e \\"console.log('boom, no names'); process.exit(1)\\"\` → EXIT 1 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nboom, no names\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: baseline capture + delta > witness write fails: logged, in-tree copy still written 1`] = `
+"progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.error [verify-floor] captureVerifyFloorBaseline: could not write the out-of-tree baseline witness at <CWD>/blocker/w.json: <fs-error> — this run's floor will trust the in-tree copy, which anything the run does could overwrite
+logger.info [verify-floor] baseline captured for run run-wfail: buildOk=true, 0 pre-existing test failure(s), unattributable=false
+captured {
+  "baseline": {
+    "version": 1,
+    "runId": "run-wfail",
+    "capturedAtUtc": "<ISO>",
+    "cwd": "<CWD>",
+    "gitCommit": null,
+    "gitBranch": null,
+    "gitDirty": null,
+    "dirtyDiffHash": null,
+    "commands": {
+      "build": [
+        "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+      ],
+      "test": [
+        "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+      ]
+    },
+    "buildOk": true,
+    "failingTests": [],
+    "results": [
+      {
+        "kind": "build",
+        "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      },
+      {
+        "kind": "test",
+        "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+        "exitCode": 0,
+        "ok": true,
+        "failingTests": [],
+        "formats": []
+      }
+    ],
+    "unattributable": false,
+    "elapsedMs": "N"
+  },
+  "path": "<ROOT>/in-tree/verify-baseline.json",
+  "witnessPath": null,
+  "elapsedMs": "N"
+}"
+`;
+
+exports[`verify-floor golden: baseline cost read > in-tree record states and the witness preference 1`] = `
+"logger.warn [verify-floor] readBaselineVerifyCostMs: JSON parse failed for <ROOT>/cost.json
+logger.warn [verify-floor] readBaselineVerifyCostMs: read failed for <ROOT>/a-dir
+--- values ---
+missing null
+bad json null
+wrong version null
+wrong run null
+zero null
+in-tree 1234
+no run id 1234
+null record null
+witness 777
+broken witness 99
+directory null"
+`;
+
+exports[`verify-floor golden: git identity > non-git dir, clean repo, dirty repo with a rename 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+--- ids ---
+{"commit":null,"branch":null,"dirty":null,"dirtyFiles":null,"dirtyDiffHash":null}
+{"commit":"<SHA>","branch":"main","dirty":false,"dirtyFiles":[],"dirtyDiffHash":null}
+{"commit":"<SHA>","branch":"main","dirty":true,"dirtyFiles":["b.txt","new file.txt","renamed.txt"],"dirtyDiffHash":"<SHA256>"}"
+`;
+
+exports[`verify-floor golden: more failure shapes > blank discovered commands are dropped; a blank ecosystem is none 1`] = `
+"commands {"build":["node -e \\"process.exit(0)\\""],"test":["node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\""]} ecosystem null
+ecosystem trimmed "node""
+`;
+
+exports[`verify-floor golden: more failure shapes > build-only run never probes the ecosystem 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":1}
+progress {"phase":"done","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":1,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+profile probes: 0
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"process.exit(0)\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"process.exit(0)\\""
+    ],
+    "test": []
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "pass"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"process.exit(0)\\"\` → OK (Nms)\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one."
+}"
+`;
+
+exports[`verify-floor golden: more failure shapes > coverage parser throws: recorded unmeasured, gate still passes 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"","index":0,"total":1}
+logger.warn [verify-floor] coverage parse failed for "node -e "console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')"" (ecosystem=node)
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"","index":0,"total":1,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+profile probes: 1
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "Tests 3 passed\\nAll files | 85.5 | 80 |\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "pass"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor PASSED.\\n- [test] \`node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"\` → OK (Nms)\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one."
+}"
+`;
+
+exports[`verify-floor golden: more failure shapes > discovery probe throws: no commands, no ecosystem 1`] = `
+"logger.warn [verify-floor] ecosystem discovery failed for cwd=<CWD> — coverage will not be measured this run
+ecosystem null
+logger.error [verify-floor] command discovery failed for cwd=<CWD>: profile probe exploded
+logger.warn [verify-floor] no build/test command discoverable in <CWD> — the sprint verdict has no deterministic evidence behind it
+profile probes: 2
+--- result ---
+{
+  "verdict": "unavailable",
+  "unavailableReason": "no-commands-discovered",
+  "checks": [],
+  "commandsDiscovered": {
+    "build": [],
+    "test": []
+  },
+  "elapsedMs": "N",
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor could not run: no build or test command was discoverable in the working tree. This verdict rests on the verify sub-agent's narration alone, with no exit code behind it."
+}"
+`;
+
+exports[`verify-floor golden: more failure shapes > green baseline, unnamed failure now: test-unattributable 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+logger.info [verify-floor] baseline captured for run run-unattr: buildOk=true, 0 pre-existing test failure(s), unattributable=false
+captured unattributable=false failing=0
+logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\"","index":0,"total":1,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (test-unattributable) via delta rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "it broke somewhere\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "delta",
+    "baselineInfo": {
+      "runId": "run-unattr",
+      "capturedAtUtc": "<ISO>",
+      "gitCommit": null,
+      "failingCount": 0
+    },
+    "baselineSource": "in-tree",
+    "runIdVerified": true,
+    "verdict": "fail",
+    "failureKind": "test-unattributable",
+    "failedCommand": "node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — a test command failed, but its output named no failing test. The failures could not be attributed, so no baseline can excuse them.\\nRule applied: DELTA — compared against the baseline captured for run run-unattr at <ISO> (commit unknown-commit, 0 test(s) already failing). Source: the copy inside the working tree the run itself edits, with no out-of-tree witness to check it against — a weaker guarantee, since anything the run does could have written it.\\n- [test] \`node -e \\"if(require('fs').readFileSync('mode.txt','utf8').trim()==='unnamed'){console.log('it broke somewhere'); process.exit(1)}\\"\` → EXIT 1 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nit broke somewhere\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: more failure shapes > long output: tail truncated, failures beyond the name cap counted 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\"","index":0,"total":1,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (test-absolute-no-baseline) via absolute rule in <CWD> — 27 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "…(truncated 1477 chars)…\\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n FAIL  long > t0\\n FAIL  long > t1\\n FAIL  long > t2\\n FAIL  long > t3\\n FAIL  long > t4\\n FAIL  long > t5\\n FAIL  long > t6\\n FAIL  long > t7\\n FAIL  long > t8\\n FAIL  long > t9\\n FAIL  long > t10\\n FAIL  long > t11\\n FAIL  long > t12\\n FAIL  long > t13\\n FAIL  long > t14\\n FAIL  long > t15\\n FAIL  long > t16\\n FAIL  long > t17\\n FAIL  long > t18\\n FAIL  long > t19\\n FAIL  long > t20\\n FAIL  long > t21\\n FAIL  long > t22\\n FAIL  long > t23\\n FAIL  long > t24\\n FAIL  long > t25\\n FAIL  long > t26\\n",
+      "elapsedMs": "N",
+      "failingTests": [
+        "long > t0",
+        "long > t1",
+        "long > t10",
+        "long > t11",
+        "long > t12",
+        "long > t13",
+        "long > t14",
+        "long > t15",
+        "long > t16",
+        "long > t17",
+        "long > t18",
+        "long > t19",
+        "long > t2",
+        "long > t20",
+        "long > t21",
+        "long > t22",
+        "long > t23",
+        "long > t24",
+        "long > t25",
+        "long > t26",
+        "long > t3",
+        "long > t4",
+        "long > t5",
+        "long > t6",
+        "long > t7",
+        "long > t8",
+        "long > t9"
+      ],
+      "formats": [
+        "vitest"
+      ],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [
+      "long > t0",
+      "long > t1",
+      "long > t10",
+      "long > t11",
+      "long > t12",
+      "long > t13",
+      "long > t14",
+      "long > t15",
+      "long > t16",
+      "long > t17",
+      "long > t18",
+      "long > t19",
+      "long > t2",
+      "long > t20",
+      "long > t21",
+      "long > t22",
+      "long > t23",
+      "long > t24",
+      "long > t25",
+      "long > t26",
+      "long > t3",
+      "long > t4",
+      "long > t5",
+      "long > t6",
+      "long > t7",
+      "long > t8",
+      "long > t9"
+    ],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "test-absolute-no-baseline",
+    "failedCommand": "node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the test gate failed and there is no baseline to compare it against.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"console.log('x'.repeat(5000)); for(var i=0;i<27;i++){console.log(' FAIL  long > t'+i)} process.exit(1)\\"\` → EXIT 1 (Nms)\\n\\nFailing (27) — with no baseline the floor cannot say which of these this run caused:\\n  - long > t0\\n  - long > t1\\n  - long > t10\\n  - long > t11\\n  - long > t12\\n  - long > t13\\n  - long > t14\\n  - long > t15\\n  - long > t16\\n  - long > t17\\n  - long > t18\\n  - long > t19\\n  - long > t2\\n  - long > t20\\n  - long > t21\\n  - long > t22\\n  - long > t23\\n  - long > t24\\n  - long > t25\\n  - long > t26\\n  - long > t3\\n  - long > t4\\n  - long > t5\\n  - long > t6\\n  - long > t7\\n  - …and 2 more\\n\\nFirst failing command output (tail):\\n\`\`\`\\n…(truncated 1477 chars)…\\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n FAIL  long > t0\\n FAIL  long > t1\\n FAIL  long > t2\\n FAIL  long > t3\\n FAIL  long > t4\\n FAIL  long > t5\\n FAIL  long > t6\\n FAIL  long > t7\\n FAIL  long > t8\\n FAIL  long > t9\\n FAIL  long > t10\\n FAIL  long > t11\\n FAIL  long > t12\\n FAIL  long > t13\\n FAIL  long > t14\\n FAIL  long > t15\\n FAIL  long > t16\\n FAIL  long > t17\\n FAIL  long > t18\\n FAIL  long > t19\\n FAIL  long > t20\\n FAIL  long > t21\\n FAIL  long > t22\\n FAIL  long > t23\\n FAIL  long > t24\\n FAIL  long > t25\\n FAIL  long > t26\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: one gate command > build errorSet, test ids + formats + coverage, pre-aborted, aborted mid-run 1`] = `
+"logger.warn [verify-floor] build gate FAILED — "node -e "console.error('a.ts(1,1): error TS2304: x'); console.error('b.cs(2,2): error CS0246: y'); process.exit(1)"" in <CWD>: exit 1
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log(' FAIL  s > t1'); console.log('All files | 50 |'); process.exit(1)"" in <CWD>: exit 1
+logger.warn [verify-floor] test gate FAILED — "node -e "setTimeout(function(){}, 20000)"" in <CWD>: spawn-error: aborted
+--- checks ---
+{"kind":"build","command":"node -e \\"console.error('a.ts(1,1): error TS2304: x'); console.error('b.cs(2,2): error CS0246: y'); process.exit(1)\\"","exitCode":1,"ok":false,"timedOut":false,"outputTail":"a.ts(1,1): error TS2304: x\\nb.cs(2,2): error CS0246: y\\n","elapsedMs":"N","failingTests":[],"formats":[],"errorSet":["a.ts(1,1): error TS2304: x","b.cs(2,2): error CS0246: y"],"coverage":null}
+{"kind":"test","command":"node -e \\"console.log(' FAIL  s > t1'); console.log('All files | 50 |'); process.exit(1)\\"","exitCode":1,"ok":false,"timedOut":false,"outputTail":" FAIL  s > t1\\nAll files | 50 |\\n","elapsedMs":"N","failingTests":["s > t1"],"formats":["vitest"],"coverage":0.5}
+{"kind":"test","command":"node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"","exitCode":0,"ok":true,"timedOut":false,"outputTail":"Tests 3 passed\\nAll files | 85.5 | 80 |\\n","elapsedMs":"N","failingTests":[],"formats":[],"coverage":null}
+{"kind":"build","command":"node -e \\"console.log('note: Cannot find module x was handled')\\"","exitCode":0,"ok":true,"timedOut":false,"outputTail":"note: Cannot find module x was handled\\n","elapsedMs":"N","failingTests":[],"formats":[],"errorSet":[],"coverage":null}
+{"kind":"test","command":"node -e \\"setTimeout(function(){}, 20000)\\"","exitCode":"<killed>","ok":false,"timedOut":false,"spawnError":"aborted","outputTail":"","elapsedMs":"N"}
+{"kind":"test","command":"node -e \\"setTimeout(function(){}, 20000)\\"","exitCode":"<killed>","ok":false,"timedOut":false,"spawnError":"aborted","outputTail":"","elapsedMs":"N","failingTests":[],"formats":[],"coverage":null}"
+`;
+
+exports[`verify-floor golden: pure helpers > env gates, style gates, discovery, coverage fold, verdict folding 1`] = `
+"
+--- values ---
+unset enabled=true forced=true tests=true style=false timeout=600000
+"0" enabled=false forced=true tests=false style=false timeout=600000
+"false" enabled=false forced=true tests=false style=false timeout=600000
+"FALSE" enabled=false forced=true tests=false style=false timeout=600000
+"1" enabled=true forced=true tests=true style=true timeout=1
+"true" enabled=true forced=true tests=true style=true timeout=600000
+"TRUE" enabled=true forced=true tests=true style=true timeout=600000
+"" enabled=true forced=true tests=true style=false timeout=600000
+"abc" enabled=true forced=true tests=true style=false timeout=600000
+"250" enabled=true forced=true tests=true style=false timeout=250
+"-5" enabled=true forced=true tests=true style=false timeout=600000
+style "bun run lint" true
+style "npm run check" true
+style " yarn lint " true
+style "bun run test" false
+style "pytest -q" false
+style "lint-staged" false
+style "x check" true
+discover empty {"build":[],"test":[]} eco=unknown
+discover pkg {"build":["bun run build","bun run typecheck"],"test":["bun run test"]} eco=node
+discover pkg style {"build":["bun run build","bun run typecheck"],"test":["bun run test","bun run check","bun run lint"]}
+fold none null
+fold 0.6
+fold zeros 0
+apply pass PASS -> {"verdict":"PASS","downgraded":false,"upgraded":false,"note":"detail-pass"}
+apply pass FAIL -> {"verdict":"FAIL","downgraded":false,"upgraded":false,"note":"detail-pass"}
+apply pass ERROR -> {"verdict":"ERROR","downgraded":false,"upgraded":false,"note":"detail-pass"}
+apply pass UNKNOWN -> {"verdict":"PASS","downgraded":false,"upgraded":true,"note":"detail-pass"}
+apply fail PASS -> {"verdict":"FAIL","downgraded":true,"upgraded":false,"note":"detail-fail"}
+apply fail FAIL -> {"verdict":"FAIL","downgraded":false,"upgraded":false,"note":"detail-fail"}
+apply fail ERROR -> {"verdict":"ERROR","downgraded":false,"upgraded":false,"note":"detail-fail"}
+apply fail UNKNOWN -> {"verdict":"UNKNOWN","downgraded":false,"upgraded":false,"note":"detail-fail"}
+apply unavailable PASS -> {"verdict":"PASS","downgraded":false,"upgraded":false,"note":"detail-unavailable"}
+apply unavailable FAIL -> {"verdict":"FAIL","downgraded":false,"upgraded":false,"note":"detail-unavailable"}
+apply unavailable ERROR -> {"verdict":"ERROR","downgraded":false,"upgraded":false,"note":"detail-unavailable"}
+apply unavailable UNKNOWN -> {"verdict":"UNKNOWN","downgraded":false,"upgraded":false,"note":"detail-unavailable"}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > build broken, no baseline: stops before the tests 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2}
+logger.warn [verify-floor] build gate FAILED — "node -e "const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}"" in <CWD>: exit 2
+progress {"phase":"done","kind":"build","command":"node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"","index":0,"total":2,"ok":false,"exitCode":2,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (build-failed) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"",
+      "exitCode": 2,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "src/a.ts(1,1): error TS2304: Cannot find name 'x'.\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [
+        "src/a.ts(1,1): error TS2304: Cannot find name 'x'."
+      ],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+    ],
+    "test": [
+      "node -e \\"process.exit(0)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "build-failed",
+    "failedCommand": "node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — this run BROKE THE BUILD. The build/typecheck gate failed, and no test result is attributable while it is red.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [build] \`node -e \\"const e=require('fs').readFileSync('build.txt','utf8').trim(); if(e){console.error(e); process.exit(2)}\\"\` → EXIT 2 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nsrc/a.ts(1,1): error TS2304: Cannot find name 'x'.\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > disabled by env 1`] = `
+"logger.warn [verify-floor] disabled via MUONROI_SPRINT_VERIFY_FLOOR — no deterministic evidence for this sprint
+profile probes: 0
+--- result ---
+{
+  "verdict": "unavailable",
+  "unavailableReason": "disabled",
+  "checks": [],
+  "commandsDiscovered": {
+    "build": [],
+    "test": []
+  },
+  "elapsedMs": "N",
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor DISABLED (MUONROI_SPRINT_VERIFY_FLOOR=0) — this verdict rests on the verify sub-agent's narration alone, with no exit code behind it."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > discovered commands (no override): bun scripts, style gate filtered 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"bun run build","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"bun run build","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"bun run build","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"bun run build","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+profile probes: 2
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "bun run build",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "$ node -e \\"process.exit(0)\\"\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "bun run build",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "$ node -e \\"process.exit(0)\\"\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "bun run build"
+    ],
+    "test": [
+      "bun run build"
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "pass"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`bun run build\` → OK (Nms)\\n- [test] \`bun run build\` → OK (Nms)\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > gate could not run 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.error('Error: Cannot find module vitest-not-real'); process.exit(1)"" in <CWD>: could not run (dependency_missing): Cannot find module vitest-not-real
+progress {"phase":"done","kind":"test","command":"node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\"","index":0,"total":1,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (gate-could-not-run) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "Error: Cannot find module vitest-not-real\\n",
+      "elapsedMs": "N",
+      "couldNotRun": {
+        "kind": "dependency_missing",
+        "evidence": "Cannot find module vitest-not-real"
+      },
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "gate-could-not-run",
+    "failedCommand": "node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — a gate command could not RUN — its launcher, module or script is missing, so it never reached the code. This is an environment problem, NOT a test or build failure: install the missing dependency (or declare it in the project's manifest) and re-run. The floor stays closed because an un-runnable gate produces no evidence.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"console.error('Error: Cannot find module vitest-not-real'); process.exit(1)\\"\` → COULD-NOT-RUN (dependency_missing: Cannot find module vitest-not-real) (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nError: Cannot find module vitest-not-real\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > no commands discovered 1`] = `
+"logger.warn [verify-floor] no build/test command discoverable in <CWD> — the sprint verdict has no deterministic evidence behind it
+profile probes: 0
+--- result ---
+{
+  "verdict": "unavailable",
+  "unavailableReason": "no-commands-discovered",
+  "checks": [],
+  "commandsDiscovered": {
+    "build": [],
+    "test": []
+  },
+  "elapsedMs": "N",
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor could not run: no build or test command was discoverable in the working tree. This verdict rests on the verify sub-agent's narration alone, with no exit code behind it."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > no commands once the test tier is skipped 1`] = `
+"logger.warn [verify-floor] no build/test command discoverable in <CWD> — the sprint verdict has no deterministic evidence behind it
+profile probes: 0
+--- result ---
+{
+  "verdict": "unavailable",
+  "unavailableReason": "no-commands-discovered",
+  "checks": [],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor could not run: no build or test command was discoverable in the working tree. This verdict rests on the verify sub-agent's narration alone, with no exit code behind it."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > pass with measured coverage (ecosystem from disk), absolute rule 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2}
+progress {"phase":"done","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"","index":1,"total":2}
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"","index":1,"total":2,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 85.5% from the project's own test output
+profile probes: 1
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"process.exit(0)\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    },
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "Tests 3 passed\\nAll files | 85.5 | 80 |\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": 0.855
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"process.exit(0)\\""
+    ],
+    "test": [
+      "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "pass"
+  },
+  "measuredCoverage": 0.855,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"process.exit(0)\\"\` → OK (Nms)\\n- [test] \`node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\"\` → OK (Nms)\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > pass with the test tier skipped 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":1}
+progress {"phase":"done","kind":"build","command":"node -e \\"process.exit(0)\\"","index":0,"total":1,"ok":true,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+profile probes: 0
+--- result ---
+{
+  "verdict": "pass",
+  "checks": [
+    {
+      "kind": "build",
+      "command": "node -e \\"process.exit(0)\\"",
+      "exitCode": 0,
+      "ok": true,
+      "timedOut": false,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "errorSet": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [
+      "node -e \\"process.exit(0)\\""
+    ],
+    "test": [
+      "node -e \\"console.log('Tests 3 passed'); console.log('All files | 85.5 | 80 |')\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "pass"
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor PASSED.\\n- [build] \`node -e \\"process.exit(0)\\"\` → OK (Nms)\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\nNOTE: the test tier was skipped (MUONROI_SPRINT_FLOOR_TESTS=0) — zero tests were executed by the floor."
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > tests fail, no baseline: absolute rule names every failure 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"","index":0,"total":1,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] measured coverage 72.5% from the project's own test output
+logger.error [verify-floor] runVerifyFloor: FAIL (test-absolute-no-baseline) via absolute rule in <CWD> — 2 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "Tests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n FAIL  suite > b\\n",
+      "elapsedMs": "N",
+      "failingTests": [
+        "suite > a",
+        "suite > b"
+      ],
+      "formats": [
+        "vitest"
+      ],
+      "coverage": 0.725
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [
+      "suite > a",
+      "suite > b"
+    ],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "test-absolute-no-baseline",
+    "failedCommand": "node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\""
+  },
+  "measuredCoverage": 0.725,
+  "detail": "Deterministic verify floor FAILED — the test gate failed and there is no baseline to compare it against.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"const f=require('fs').readFileSync('fails.txt','utf8').trim(); console.log('Tests 4 run'); console.log('All files | 72.5 | 70 |'); if(f){f.split(',').forEach(function(n){console.log(' FAIL  '+n)}); process.exit(1)}\\"\` → EXIT 1 (Nms)\\n\\nFailing (2) — with no baseline the floor cannot say which of these this run caused:\\n  - suite > a\\n  - suite > b\\n\\nFirst failing command output (tail):\\n\`\`\`\\nTests 4 run\\nAll files | 72.5 | 70 |\\n FAIL  suite > a\\n FAIL  suite > b\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > timed-out gate 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"setTimeout(function(){}, 20000)\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "setTimeout(function(){}, 20000)"" in <CWD>: timed out after 700ms
+progress {"phase":"done","kind":"test","command":"node -e \\"setTimeout(function(){}, 20000)\\"","index":0,"total":1,"ok":false,"exitCode":"<killed>","elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (infra) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"setTimeout(function(){}, 20000)\\"",
+      "exitCode": "<killed>",
+      "ok": false,
+      "timedOut": true,
+      "outputTail": "",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"setTimeout(function(){}, 20000)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "infra",
+    "failedCommand": "node -e \\"setTimeout(function(){}, 20000)\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — a gate command could not be run to completion (spawn error or timeout), so it produced no evidence.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"setTimeout(function(){}, 20000)\\"\` → TIMEOUT (Nms)"
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > unnamed test failure 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log('boom, no names'); process.exit(1)"" in <CWD>: exit 1
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('boom, no names'); process.exit(1)\\"","index":0,"total":1,"ok":false,"exitCode":1,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (test-absolute-no-baseline) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('boom, no names'); process.exit(1)\\"",
+      "exitCode": 1,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "boom, no names\\n",
+      "elapsedMs": "N",
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.log('boom, no names'); process.exit(1)\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "test-absolute-no-baseline",
+    "failedCommand": "node -e \\"console.log('boom, no names'); process.exit(1)\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — the test gate failed and there is no baseline to compare it against.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"console.log('boom, no names'); process.exit(1)\\"\` → EXIT 1 (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nboom, no names\\n\`\`\`"
+}"
+`;
+
+exports[`verify-floor golden: runVerifyFloor > zero tests executed 1`] = `
+"logger.warn [verify-floor] readGitIdentity: git rev-parse HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git rev-parse --abbrev-ref HEAD exited 128 in <CWD>: <stderr>
+logger.warn [verify-floor] readGitIdentity: git status --porcelain exited 128 in <CWD>: <stderr>
+progress {"phase":"start","kind":"test","command":"node -e \\"console.log('No test files found, exiting with code 0')\\"","index":0,"total":1}
+logger.warn [verify-floor] test gate FAILED — "node -e "console.log('No test files found, exiting with code 0')"" in <CWD>: zero tests executed (empty_selection): No test files found, exiting with code 0
+progress {"phase":"done","kind":"test","command":"node -e \\"console.log('No test files found, exiting with code 0')\\"","index":0,"total":1,"ok":false,"exitCode":0,"elapsedMs":"N"}
+logger.info [verify-floor] no coverage figure in the test output — coverage is UNMEASURED for this sprint (this does not block the engineering floor)
+logger.error [verify-floor] runVerifyFloor: FAIL (no-tests-executed) via absolute rule in <CWD> — 0 newly failing, 0 pre-existing ignored
+profile probes: 1
+--- result ---
+{
+  "verdict": "fail",
+  "checks": [
+    {
+      "kind": "test",
+      "command": "node -e \\"console.log('No test files found, exiting with code 0')\\"",
+      "exitCode": 0,
+      "ok": false,
+      "timedOut": false,
+      "outputTail": "No test files found, exiting with code 0\\n",
+      "elapsedMs": "N",
+      "noTests": {
+        "kind": "empty_selection",
+        "evidence": "No test files found, exiting with code 0"
+      },
+      "failingTests": [],
+      "formats": [],
+      "coverage": null
+    }
+  ],
+  "commandsDiscovered": {
+    "build": [],
+    "test": [
+      "node -e \\"console.log('No test files found, exiting with code 0')\\""
+    ]
+  },
+  "elapsedMs": "N",
+  "delta": {
+    "newlyFailing": [],
+    "preExisting": [],
+    "fixed": [],
+    "buildAlreadyBroken": false,
+    "rule": "absolute",
+    "rejectReason": "not-configured",
+    "runIdVerified": false,
+    "verdict": "fail",
+    "failureKind": "no-tests-executed",
+    "failedCommand": "node -e \\"console.log('No test files found, exiting with code 0')\\""
+  },
+  "measuredCoverage": null,
+  "detail": "Deterministic verify floor FAILED — a test command executed ZERO tests. Absence of evidence is not evidence of correctness.\\nRule applied: ABSOLUTE (fail-closed) — no baseline was configured for this run. With no baseline the floor cannot tell a failure this run caused from one it inherited, and a gate whose evidence is missing must not open. Capture a baseline before the loop starts changing things, or point MUONROI_SPRINT_FLOOR_BASELINE at one.\\n- [test] \`node -e \\"console.log('No test files found, exiting with code 0')\\"\` → NO-TESTS-EXECUTED (empty_selection: No test files found, exiting with code 0) (Nms)\\n\\nFirst failing command output (tail):\\n\`\`\`\\nNo test files found, exiting with code 0\\n\`\`\`"
+}"
+`;
