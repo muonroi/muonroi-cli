@@ -17,7 +17,7 @@ import {
   readManifest,
   writeManifest,
 } from "./artifact-io.js";
-import { chatEnvConfig, fireAutoReport } from "./chat-bridge.js";
+import { broadcastPhaseChunk, chatEnvConfig, createCustomerVerdictAwaiter, fireAutoReport } from "./chat-bridge.js";
 import { formatCostPreview, previewRunCost } from "./cost-preview.js";
 import { announceDriverBail, buildBacklogAndSprintPlan, loadProductSpec } from "./council-handoff.js";
 import { extractRunToEE } from "./cross-run-memory.js";
@@ -841,7 +841,138 @@ async function* runPhasesPath(args: {
   // while runSprint expects the full RunSprintArgs shape.
   // History is accumulated per-phase so circuit-breaker CB-2 (oscillation detection)
   // and carry-over between sprints within a phase work correctly.
-  const sprintRunner = async function* (sprintCtx: unknown) {
+  const sprintRunner = createPhaseSprintRunner(state, { ctx, productSpec, roleAssignments, runIdSink });
+
+  // Chat setup (opt-in via env vars; no-op when unset).
+  const chatCfg = chatEnvConfig();
+  let chatClient: import("../chat/types.js").ChatClient | null = null;
+  let slug: string | null = null;
+  if (chatCfg) {
+    chatClient = chatCfg.client;
+    const { productSlug } = await import("./product-identity.js");
+    slug = productSlug(manifest.idea);
+  }
+
+  const awaitCustomerVerdict = createCustomerVerdictAwaiter({ ctx, chatClient, slug, manifest, leader });
+
+  // No spend gate here. CB-0 (halt when the spend gauge is unreadable) and the
+  // `remainingUsd` headroom that phase-plan, review/retro/standup and the verdict
+  // resolver used to read all existed to enforce `--max-cost`; `/ideal` has no
+  // spend cap (user decision). Spend is still MEASURED per phase (phase-budget.ts)
+  // and per sprint (sprint-runner.ts), and an unreadable gauge is still reported.
+
+  const phaseGen = runPhases({
+    flowDir: ctx.flowDir,
+    runId: ctx.runId,
+    manifest,
+    clarifiedSpec,
+    projectContext,
+    leader: leader as any,
+    leaderModelId,
+    awaitCustomerVerdict,
+    sprintRunner,
+    projectCwd: ctx.cwd,
+    idea: ctx.idea,
+  } as any);
+
+  let phaseOutcome: { pass: boolean; reason?: string } = { pass: false };
+  while (true) {
+    const step = await phaseGen.next();
+    if (step.done) {
+      phaseOutcome = step.value as { pass: boolean; reason?: string };
+      break;
+    }
+    const chunk = step.value as StreamChunk;
+    await broadcastPhaseChunk({ chunk, chatClient, slug, manifest });
+    yield chunk;
+  }
+
+  // The run-level verdict is DERIVED from the sprint outcomes this run actually
+  // recorded — never asserted. It was previously a hardcoded
+  // `{pass:true, score:1, reason:"phases_complete"}` written whenever the phase
+  // orchestrator returned, so a run whose every sprint failed its engineering
+  // floor still marked itself passed AND stamped `doneAt`, which made it
+  // permanently unresumable (findLatestIncompleteRun skips any manifest with
+  // doneAt set).
+  const sprintOutcomes = await readSprintOutcomes(ctx.flowDir, ctx.runId).catch((e) => {
+    console.error(
+      `[product-loop] run verdict: readSprintOutcomes failed for ${ctx.runId}: ${(e as Error)?.message}` +
+        " — treating as no outcomes, which cannot pass",
+    );
+    return [];
+  });
+  const runVerdict = deriveRunVerdict({
+    outcomes: sprintOutcomes,
+    phasesPassed: phaseOutcome.pass,
+    phaseReason: phaseOutcome.reason,
+  });
+
+  // Persist the derived verdict on every path, pass or fail, so `/ideal status`
+  // reports the truth. `doneAt` is stamped ONLY for a terminal (passing) run;
+  // a failed run stays resumable.
+  const finalManifest = await readManifest(ctx.flowDir, ctx.runId);
+  if (finalManifest) {
+    await writeManifest(ctx.flowDir, ctx.runId, {
+      ...finalManifest,
+      ...(runIsTerminal(runVerdict) ? { doneAt: new Date() } : {}),
+      verdict: runVerdict,
+    });
+  }
+
+  if (!runVerdict.pass) {
+    return {
+      runId: ctx.runId,
+      stage: "halted",
+      success: false,
+      reason: runVerdict.reason ?? phaseOutcome.reason ?? "phase-orchestrator-halt",
+      sprintsRun: state.sprintsRun,
+    };
+  }
+  // P1.3: extract run artifacts to EE for cross-run memory. Non-fatal —
+  // EE client absorbs failures into the offline queue.
+  // P1.6: log telemetry for the extract outcome.
+  if (ctx.cwd) {
+    const eeResult = await extractRunToEE(ctx.flowDir, ctx.runId, ctx.cwd);
+    try {
+      logRunInteraction({ sessionId: ctx.sessionId, runId: ctx.runId }, "ee_injection", {
+        eventSubtype: "extract",
+        durationMs: Math.round(eeResult.durationMs),
+        data: {
+          ok: eeResult.ok,
+          mistakes: eeResult.mistakes ?? null,
+          stored: eeResult.stored ?? null,
+        },
+      });
+    } catch {
+      // DB errors must not break /ideal
+    }
+  }
+  return {
+    runId: ctx.runId,
+    stage: "approved",
+    success: true,
+    reason: runVerdict.reason ?? "phases_complete",
+    sprintsRun: state.sprintsRun,
+    shipped: true,
+  };
+}
+
+/**
+ * The sprint adapter runPhases drives: runPhases passes `{ sprintN, phaseId,
+ * conversationContext, phaseScope }`, runSprintTracked needs the full sprint args.
+ * Counts every sprint it starts and keeps the per-phase history in `state`.
+ */
+function createPhaseSprintRunner(
+  state: PhaseRunState,
+  args: {
+    ctx: DriverContext;
+    productSpec: ProductSpec;
+    roleAssignments: Map<RoleSlot, { modelId: string; provider: string; tier?: string }>;
+    runIdSink?: RunIdSink;
+  },
+) {
+  const { ctx, productSpec, roleAssignments, runIdSink } = args;
+  return async function* (sprintCtx: unknown) {
     const sc = sprintCtx as {
       sprintN: number;
       phaseId?: string;
@@ -916,182 +1047,6 @@ async function* runPhasesPath(args: {
       state.sprintHistory.push(result);
     }
     return result!;
-  };
-
-  // Chat setup (opt-in via env vars; no-op when unset).
-  const chatCfg = chatEnvConfig();
-  let chatClient: import("../chat/types.js").ChatClient | null = null;
-  let slug: string | null = null;
-  if (chatCfg) {
-    chatClient = chatCfg.client;
-    const { productSlug } = await import("./product-identity.js");
-    slug = productSlug(manifest.idea);
-  }
-
-  // Terminal fallback: use respondToQuestion (the existing user-prompt API).
-  // QuestionResponder takes a questionId string; the UI layer resolves the prompt text.
-  const terminalFallback = async (): Promise<{ verdict: "accept" | "reject" | "abort"; feedback?: string }> => {
-    const ans = await ctx.respondToQuestion("customer-review-verdict");
-    const lower = (ans ?? "").trim().toLowerCase();
-    if (lower.startsWith("x")) return { verdict: "abort" as const };
-    if (lower.startsWith("r")) {
-      const fb = await ctx.respondToQuestion("customer-review-feedback");
-      return { verdict: "reject" as const, feedback: fb ?? "" };
-    }
-    return { verdict: "accept" as const };
-  };
-
-  const awaitCustomerVerdict = async (verdictArgs: {
-    flowDir: string;
-    runId: string;
-    phaseId: string;
-    sprintN: number;
-    reviewSummary: string;
-  }): Promise<{ verdict: "accept" | "reject" | "abort"; feedback?: string }> => {
-    if (!chatClient || !slug) return terminalFallback();
-    const { ensureChannel } = await import("../chat/channel-manager.js");
-    const { discordAwaitVerdict } = await import("../chat/verdict-resolver.js");
-    const ch = await ensureChannel({
-      client: chatClient,
-      guildId: process.env.MUONROI_DISCORD_GUILD_ID ?? "unknown",
-      slug,
-      displayName: manifest.idea,
-    });
-    if (!ch) return terminalFallback();
-    return discordAwaitVerdict({
-      flowDir: verdictArgs.flowDir,
-      runId: verdictArgs.runId,
-      phaseId: verdictArgs.phaseId,
-      sprintN: verdictArgs.sprintN,
-      productSlug: slug,
-      channelId: ch.channelId,
-      client: chatClient,
-      leader,
-      reviewSummary: verdictArgs.reviewSummary,
-      fallback: terminalFallback,
-    });
-  };
-
-  // No spend gate here. CB-0 (halt when the spend gauge is unreadable) and the
-  // `remainingUsd` headroom that phase-plan, review/retro/standup and the verdict
-  // resolver used to read all existed to enforce `--max-cost`; `/ideal` has no
-  // spend cap (user decision). Spend is still MEASURED per phase (phase-budget.ts)
-  // and per sprint (sprint-runner.ts), and an unreadable gauge is still reported.
-
-  const phaseGen = runPhases({
-    flowDir: ctx.flowDir,
-    runId: ctx.runId,
-    manifest,
-    clarifiedSpec,
-    projectContext,
-    leader: leader as any,
-    leaderModelId,
-    awaitCustomerVerdict,
-    sprintRunner,
-    projectCwd: ctx.cwd,
-    idea: ctx.idea,
-  } as any);
-
-  let phaseOutcome: { pass: boolean; reason?: string } = { pass: false };
-  while (true) {
-    const step = await phaseGen.next();
-    if (step.done) {
-      phaseOutcome = step.value as { pass: boolean; reason?: string };
-      break;
-    }
-    const chunk = step.value as StreamChunk;
-    if (chunk.type === "push_notification" && chatClient && slug) {
-      try {
-        const { ensureChannel } = await import("../chat/channel-manager.js");
-        const { publish } = await import("../chat/broadcast-bus.js");
-        const ch = await ensureChannel({
-          client: chatClient,
-          guildId: process.env.MUONROI_DISCORD_GUILD_ID ?? "unknown",
-          slug,
-          displayName: manifest.idea,
-        });
-        if (ch) {
-          await publish({
-            client: chatClient,
-            channelId: ch.channelId,
-            type: "phase-event",
-            content: chunk.content ?? "",
-          });
-        }
-      } catch (e) {
-        console.warn("muonroi: chat broadcast failed", e);
-      }
-    }
-    yield chunk;
-  }
-
-  // The run-level verdict is DERIVED from the sprint outcomes this run actually
-  // recorded — never asserted. It was previously a hardcoded
-  // `{pass:true, score:1, reason:"phases_complete"}` written whenever the phase
-  // orchestrator returned, so a run whose every sprint failed its engineering
-  // floor still marked itself passed AND stamped `doneAt`, which made it
-  // permanently unresumable (findLatestIncompleteRun skips any manifest with
-  // doneAt set).
-  const sprintOutcomes = await readSprintOutcomes(ctx.flowDir, ctx.runId).catch((e) => {
-    console.error(
-      `[product-loop] run verdict: readSprintOutcomes failed for ${ctx.runId}: ${(e as Error)?.message}` +
-        " — treating as no outcomes, which cannot pass",
-    );
-    return [];
-  });
-  const runVerdict = deriveRunVerdict({
-    outcomes: sprintOutcomes,
-    phasesPassed: phaseOutcome.pass,
-    phaseReason: phaseOutcome.reason,
-  });
-
-  // Persist the derived verdict on every path, pass or fail, so `/ideal status`
-  // reports the truth. `doneAt` is stamped ONLY for a terminal (passing) run;
-  // a failed run stays resumable.
-  const finalManifest = await readManifest(ctx.flowDir, ctx.runId);
-  if (finalManifest) {
-    await writeManifest(ctx.flowDir, ctx.runId, {
-      ...finalManifest,
-      ...(runIsTerminal(runVerdict) ? { doneAt: new Date() } : {}),
-      verdict: runVerdict,
-    });
-  }
-
-  if (!runVerdict.pass) {
-    return {
-      runId: ctx.runId,
-      stage: "halted",
-      success: false,
-      reason: runVerdict.reason ?? phaseOutcome.reason ?? "phase-orchestrator-halt",
-      sprintsRun: state.sprintsRun,
-    };
-  }
-  // P1.3: extract run artifacts to EE for cross-run memory. Non-fatal —
-  // EE client absorbs failures into the offline queue.
-  // P1.6: log telemetry for the extract outcome.
-  if (ctx.cwd) {
-    const eeResult = await extractRunToEE(ctx.flowDir, ctx.runId, ctx.cwd);
-    try {
-      logRunInteraction({ sessionId: ctx.sessionId, runId: ctx.runId }, "ee_injection", {
-        eventSubtype: "extract",
-        durationMs: Math.round(eeResult.durationMs),
-        data: {
-          ok: eeResult.ok,
-          mistakes: eeResult.mistakes ?? null,
-          stored: eeResult.stored ?? null,
-        },
-      });
-    } catch {
-      // DB errors must not break /ideal
-    }
-  }
-  return {
-    runId: ctx.runId,
-    stage: "approved",
-    success: true,
-    reason: runVerdict.reason ?? "phases_complete",
-    sprintsRun: state.sprintsRun,
-    shipped: true,
   };
 }
 
