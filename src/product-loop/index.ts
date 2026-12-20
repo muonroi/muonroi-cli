@@ -774,6 +774,20 @@ async function* runStart(
 }
 
 /**
+ * The phase path's multi-writer state, one object passed by reference: the
+ * sprint adapter runPhases drives writes all three fields; runPhasesPath reads
+ * `sprintsRun` for its result.
+ */
+interface PhaseRunState {
+  /** Sprints STARTED on this path (also published to the RunIdSink). */
+  sprintsRun: number;
+  /** The phase `sprintHistory` belongs to; a new phase resets the history. */
+  currentPhaseId: string | null;
+  /** Completed sprints of the current phase (CB-2 history, carry-over source). */
+  sprintHistory: IterationState[];
+}
+
+/**
  * Phase-orchestrated sprint path (Subsystem E).
  *
  * Returns a ProductLoopResult when it ran to completion (pass or abort),
@@ -791,7 +805,7 @@ async function* runPhasesPath(args: {
   const { ctx, productSpec, roleAssignments, runIdSink } = args;
   // This path returned NO `sprintsRun` on any exit, so every phase-orchestrated
   // run — the default — reported `undefined ?? 0` in `run-finished`.
-  let sprintsRun = 0;
+  const state: PhaseRunState = { sprintsRun: 0, currentPhaseId: null, sprintHistory: [] };
 
   // Load prerequisites: projectContext and manifest.
   const { readProjectContext } = await import("./discovery-persistence.js");
@@ -827,9 +841,6 @@ async function* runPhasesPath(args: {
   // while runSprint expects the full RunSprintArgs shape.
   // History is accumulated per-phase so circuit-breaker CB-2 (oscillation detection)
   // and carry-over between sprints within a phase work correctly.
-  let currentPhaseId: string | null = null;
-  let sprintHistory: IterationState[] = [];
-
   const sprintRunner = async function* (sprintCtx: unknown) {
     const sc = sprintCtx as {
       sprintN: number;
@@ -843,13 +854,13 @@ async function* runPhasesPath(args: {
     // escapes runPhases and runPhasesPath entirely and lands in
     // runProductLoop's `catch`, which never sees a result. That is run
     // mtv9v1xu7615's exact exit.
-    sprintsRun++;
-    if (runIdSink) runIdSink.sprintsRun = sprintsRun;
+    state.sprintsRun++;
+    if (runIdSink) runIdSink.sprintsRun = state.sprintsRun;
 
     // Reset history when a new phase begins.
-    if ((sc.phaseId ?? null) !== currentPhaseId) {
-      currentPhaseId = sc.phaseId ?? null;
-      sprintHistory = [];
+    if ((sc.phaseId ?? null) !== state.currentPhaseId) {
+      state.currentPhaseId = sc.phaseId ?? null;
+      state.sprintHistory = [];
     }
 
     // Carry the previous sprint's failure focus (unmet criteria / verify failures
@@ -857,7 +868,7 @@ async function* runPhasesPath(args: {
     // specific risky parts instead of restarting blind — parity with the legacy
     // drainSprints path. Without this the phase-orchestrated loop dropped the
     // feedback-routing focus between sprints.
-    const prevSprint = sprintHistory[sprintHistory.length - 1];
+    const prevSprint = state.sprintHistory[state.sprintHistory.length - 1];
     // S1: runSprintTracked wraps runSprint verbatim (every yielded chunk,
     // including halt, is forwarded unchanged) and registers the sprint in
     // sprint-plan.json + moves tasks.json statuses around it — see
@@ -867,7 +878,7 @@ async function* runPhasesPath(args: {
       ctx,
       productSpec,
       roleAssignments,
-      history: [...sprintHistory],
+      history: [...state.sprintHistory],
       phaseScope: sc.phaseScope,
       carryOver: prevSprint?.nextFocus ? { focus: prevSprint.nextFocus } : undefined,
     });
@@ -902,7 +913,7 @@ async function* runPhasesPath(args: {
 
     // Accumulate completed sprint into history for subsequent sprints in this phase.
     if (result && typeof result === "object" && "criteriaMet" in result) {
-      sprintHistory.push(result);
+      state.sprintHistory.push(result);
     }
     return result!;
   };
@@ -1052,7 +1063,7 @@ async function* runPhasesPath(args: {
       stage: "halted",
       success: false,
       reason: runVerdict.reason ?? phaseOutcome.reason ?? "phase-orchestrator-halt",
-      sprintsRun,
+      sprintsRun: state.sprintsRun,
     };
   }
   // P1.3: extract run artifacts to EE for cross-run memory. Non-fatal —
@@ -1079,7 +1090,7 @@ async function* runPhasesPath(args: {
     stage: "approved",
     success: true,
     reason: runVerdict.reason ?? "phases_complete",
-    sprintsRun,
+    sprintsRun: state.sprintsRun,
     shipped: true,
   };
 }
