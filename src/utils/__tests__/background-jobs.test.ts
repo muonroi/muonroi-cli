@@ -288,7 +288,8 @@ describe("worker_message contract text", () => {
     const sentence =
       "If you are blocked, need a decision, input or permission, use kind=question — progress is informational and may not be read immediately.";
     const registry = readFileSync(resolve(__dirname, "../../tools/builtin-delegation-control.ts"), "utf8");
-    const runner = readFileSync(resolve(__dirname, "../../orchestrator/stream-runner.ts"), "utf8");
+    // The worker's host grant tail (StreamRunner.setup) is built in worker-system-prompt.ts.
+    const runner = readFileSync(resolve(__dirname, "../../orchestrator/worker-system-prompt.ts"), "utf8");
     expect(registry).toContain(sentence);
     expect(runner).toContain(sentence);
   });
