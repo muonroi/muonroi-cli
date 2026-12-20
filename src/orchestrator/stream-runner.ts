@@ -38,7 +38,6 @@ import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
 import { MAX_TOOL_ARTIFACT_CHARS, recordArtifact } from "../ee/artifact-cache.js";
 import { acquireMcpTools } from "../mcp/client-pool";
 import { mcpToolPrefix } from "../mcp/runtime.js";
-import { normalizeModelId } from "../models/registry.js";
 import {
   cheapModelShellLine,
   injectCheapModelPlaybook,
@@ -54,20 +53,12 @@ import { getProviderCapabilities } from "../providers/capabilities.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
 import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import { getProviderErrorDetails } from "../providers/rate-limit-backoff.js";
-import {
-  buildTurnProviderOptions,
-  requireRuntimeProvider,
-  resolveMaxOutputTokensParam,
-  resolveModelRuntime,
-  resolveTemperatureParam,
-} from "../providers/runtime.js";
+import { requireRuntimeProvider, resolveMaxOutputTokensParam, resolveTemperatureParam } from "../providers/runtime.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
-import { statusBarStore } from "../state/status-bar-store.js";
 import { createBuiltinTools } from "../tools/registry.js";
 import { filterScopedWorkerTools } from "../tools/worker-write-scope.js";
 import type { TaskRequest, ToolResult } from "../types/index";
-import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { observeShellReadiness } from "../utils/integration-health.js";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
 import { openUrl } from "../utils/open-url.js";
@@ -84,7 +75,7 @@ import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, waitForWorkerReply } from "./delegation-mailbox.js";
 import { loadDelegation, readReviewArtifact, saveDelegationToolResult } from "./delegations.js";
 import { filterExecutionTools, filterReviewTools } from "./orchestration-policy.js";
-import { applyModelConstraints, buildSubagentPrompt, COMPUTER_MODEL, VISION_MODEL } from "./prompts";
+import { applyModelConstraints, buildSubagentPrompt } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
@@ -113,6 +104,7 @@ import {
   workerChildMode,
   workerInitialDetail,
 } from "./worker-setup-admission.js";
+import { resolveWorkerModelId, resolveWorkerRuntime, workerStepsAndOptions } from "./worker-setup-runtime.js";
 import { prepareWorkerWorkspace, workerApproveChannel } from "./worker-setup-workspace.js";
 import { createWorkerStepTelemetry, recordWorkerCallUsage } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
@@ -213,8 +205,7 @@ export class StreamRunner {
     const approve = workerApproveChannel(request);
     const agent = resolveWorkerAgent(request);
     if (agent.kind === "short-circuit") return agent;
-    const { agentKey, isExplore, isVision, isVerify, isVerifyDetect, isVerifyManifest, isComputer, subagents, custom } =
-      agent;
+    const { agentKey, isExplore, isVision, isVerify, isComputer, subagents, custom } = agent;
 
     const childMode = workerChildMode(agentKey);
     const workspace = await prepareWorkerWorkspace(request, this.deps, {
@@ -227,21 +218,7 @@ export class StreamRunner {
     if (workspace.kind === "short-circuit") return workspace;
     const { topBash, childCwd, scoped, verifyPreparedRecipe, childBash } = workspace;
 
-    // Resolve child model early so we can pass modelId to createBuiltinTools
-    // (needed for vision-proxy tools: analyze_image / ask_vision_proxy).
-    const childModelId = normalizeModelId(
-      request.modelId
-        ? request.modelId
-        : isVision
-          ? VISION_MODEL
-          : isComputer
-            ? COMPUTER_MODEL
-            : custom
-              ? custom.model
-              : this.deps.resolveModelForTask(
-                  isExplore ? "explore" : isVerify || isVerifyDetect || isVerifyManifest ? "verify" : "general",
-                ),
-    );
+    const childModelId = resolveWorkerModelId(request, this.deps, agent);
 
     // Mirror the file-local `createTools` wrapper from orchestrator.ts —
     // pass modelId so registry can inject analyze_image/ask_vision_proxy for
@@ -463,41 +440,9 @@ export class StreamRunner {
     let lastActivity = initialDetail;
     let childTools: ToolSet = filterExecutionTools(childBaseTools, childBaseTools, "worker");
     let closeMcp: (() => Promise<void>) | undefined;
-    const topModelId = this.deps.getModelId();
-    if (childModelId !== topModelId) {
-      statusBarStore.setState({ routed_from: topModelId, model: childModelId });
-    }
-    // Bước 2 / H1: sub-agents (vision included) resolve through the factory like
-    // every other call. The old vision branch spread the resolved runtime then
-    // REPLACED `model` with a freshly-built `factoryForModel(...)` handle — the
-    // one path that bypassed the metered gate (an unwrapped, unmetered model).
-    // `resolveModelRuntime` already derives the factory from the CHILD model's
-    // own provider (the original cross-wire bug the override guarded against is
-    // fixed there) AND picks responses-vs-chat via the provider strategy, so the
-    // override is now pure bypass. Drop it; stamp the stage for attribution (H8).
-    const childRuntime = resolveModelRuntime(childModelId, {
-      stage: isVision ? "vision" : "subagent",
-      sessionId: this.deps.getSessionId(),
-      // Affinity headers hash the same id as childProviderOptions' promptCacheKey below.
-      cacheSessionId: this.deps.getPromptCacheSessionId?.() ?? this.deps.getSessionId(),
-      reasoningEffort: request.reasoningEffort,
-    });
-    const taskCaps = getProviderCapabilities(requireRuntimeProvider(childRuntime));
-    if (isComputer && !taskCaps.supportsClientTools(childRuntime.modelInfo)) {
-      return {
-        kind: "short-circuit",
-        result: {
-          success: false,
-          output:
-            "Computer sub-agent requires a tool-capable model, but the selected runtime does not support client tools.",
-          task: {
-            agent: agentKey,
-            description: request.description,
-            summary: "Computer sub-agent could not start because the chosen model does not support tools.",
-          },
-        },
-      };
-    }
+    const runtime = resolveWorkerRuntime(request, this.deps, { agentKey, childModelId, isVision, isComputer });
+    if (runtime.kind === "short-circuit") return runtime;
+    const { childRuntime, taskCaps } = runtime;
     // The child's system prompt is built from the tools it is finally granted
     // (after MCP, write-scope, review and capability filtering below), so a
     // worker is never sent delegation/schedule/shell policy for tools it does
@@ -733,25 +678,7 @@ export class StreamRunner {
       },
     ];
 
-    // The main agent manages its sub-agents, so don't apply an arbitrary hard limit.
-    // Inside an `/ideal` run there is no step count at all (user decision: no
-    // limits) — not even one a request asks for. That loop ends on the model's own
-    // stop, the no-progress guard (see runStream), or the hang watchdogs.
-    const unlimited = isIdealRunUnlimited();
-    const maxSteps = unlimited ? Number.POSITIVE_INFINITY : (request.maxToolRounds ?? this.deps.getMaxToolRounds() * 2);
-
-    // F1 parity — derive per-turn providerOptions so the sub-agent OpenAI calls
-    // carry a stable session-derived promptCacheKey (every tool round routes to
-    // the same cache node, keeping the unchanging prefix cached). The top-level
-    // turn does this in message-processor.ts; the sub-agent path previously used
-    // only resolve-time childRuntime.providerOptions (no cache key). Guard on a
-    // resolvable provider so a runtime without catalog modelInfo (vision/computer
-    // constants) falls back to the resolve-time options instead of throwing.
-    const childProviderOptions = childRuntime.modelInfo?.provider
-      ? (buildTurnProviderOptions(childRuntime, {
-          sessionId: this.deps.getPromptCacheSessionId?.() ?? this.deps.getSessionId(),
-        }) ?? (childRuntime.providerOptions as Record<string, unknown> | undefined))
-      : (childRuntime.providerOptions as Record<string, unknown> | undefined);
+    const { maxSteps, childProviderOptions } = workerStepsAndOptions(request, this.deps, childRuntime);
 
     return {
       kind: "prepared",
