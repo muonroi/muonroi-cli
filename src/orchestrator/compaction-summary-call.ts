@@ -1,0 +1,355 @@
+/**
+ * src/orchestrator/compaction-summary-call.ts
+ *
+ * Produce a checkpoint summary with ONE summarizer model: the visible output budget (meta-analysis
+ * cap, reasoning-aware resolution, host-state headroom), the one wider retry after an empty
+ * cut-off, rejection of unusable output, the two halves of a split turn, and the ledger checkpoint.
+ * The compact → main → mechanical chain around it is compaction-summarizer.ts (the runner's step).
+ *
+ * Moved verbatim from compaction.ts (docs/superpowers/plans/2026-12-20-compaction-module-split.md),
+ * which re-exports the public names for its existing importers (and for the vi.mock overrides of
+ * generateCompactionSummary in the compaction tests).
+ */
+
+import type { ModelMessage } from "ai";
+import { isMetaAnalysisPrompt } from "../pil/layer6-output.js";
+import { minimalReasoningProviderOptions } from "../providers/capabilities.js";
+import { resolveMaxOutputTokensParam, resolveModelRuntime, resolveTemperatureParam } from "../providers/runtime.js";
+import { generateTextStreamed } from "../providers/streamed-generate.js";
+import type { ModelInfo } from "../types/index.js";
+import { logger } from "../utils/logger.js";
+import type { PreparedCompaction } from "./compaction";
+import { LEDGER_CHECKPOINT_MAX_TOKENS, reconcileCheckpointSummary } from "./compaction-checkpoint-ledger.js";
+import { capSummarizerInput } from "./compaction-input-budget.js";
+import {
+  SUMMARIZATION_PROMPT,
+  SUMMARIZATION_SYSTEM_PROMPT,
+  TURN_PREFIX_SUMMARIZATION_PROMPT,
+  UPDATE_SUMMARIZATION_PROMPT,
+} from "./compaction-summary-prompts.js";
+import {
+  addUsage,
+  attachBilledCompactionUsage,
+  type CompactionUsage,
+  emptyUsage,
+  getBilledCompactionUsage,
+  readUsage,
+} from "./compaction-summary-usage.js";
+import { extractUserContent, serializeConversation } from "./compaction-transcript-text.js";
+
+export const COMPACTION_MAX_OUTPUT_TOKENS = 4_096;
+// Meta-analysis (agent/PIL self-eval) summaries are capped tighter than normal
+// to prevent runaway summaries (session df2dbb878984: 73k input → 14k-char
+// summary). Default 1536 (was a hard 1024) — modestly more fidelity now that
+// anti-mù recovery (layer3 surfacing + the in-process/disk artifact cache)
+// backstops detail loss, still ~2.3x below the 14k-char problem. Tune per machine
+// with MUONROI_META_COMPACT_MAX_TOKENS (clamped 512..COMPACTION_MAX_OUTPUT_TOKENS).
+export const COMPACTION_META_MAX_OUTPUT_TOKENS = 1_536;
+
+export function metaCompactionMaxTokens(): number {
+  const raw = Number(process.env.MUONROI_META_COMPACT_MAX_TOKENS);
+  if (Number.isFinite(raw) && raw >= 512 && raw <= COMPACTION_MAX_OUTPUT_TOKENS) return Math.floor(raw);
+  return COMPACTION_META_MAX_OUTPUT_TOKENS;
+}
+
+export interface CompactionSummaryResult {
+  summary: string;
+  usage: CompactionUsage;
+}
+
+/**
+ * Below this many characters, a summary the provider cut off at the output
+ * limit (`finishReason: "length"`) carries less than the deterministic
+ * mechanical stub does, so it is rejected instead of replacing history.
+ */
+export const COMPACTION_TRUNCATED_MIN_CHARS = 400;
+
+/**
+ * A summarizer call that RETURNED but produced no usable summary. Thrown so the
+ * caller's existing fallback chain (other model, then the mechanical stub)
+ * handles it exactly like a provider error.
+ *
+ * Measured (session 4edc02516a92): 15 of 74 compactions stored an EMPTY
+ * summary - ids 315, 324, 328, 331, 333, 345, 348, 367, 382, 383, 384, 386,
+ * 387, 390, 394 - each billed exactly its output cap (1536/3072/4096/5632/8192
+ * output tokens, step-3.7-flash) with zero text, and `compactForContext`
+ * replaced history with it because it only fell back on a THROW.
+ */
+export class CompactionSummaryRejectedError extends Error {
+  constructor(
+    readonly reason: "empty" | "truncated-short",
+    readonly modelId: string,
+    readonly finishReason: string | undefined,
+    readonly outputTokens: number,
+    readonly budget: number | undefined,
+    readonly textChars: number,
+    readonly reasoningChars: number,
+  ) {
+    super(
+      `compaction summary rejected (${reason}): model=${modelId} finishReason=${finishReason ?? "unknown"} ` +
+        `outputTokens=${outputTokens} budget=${budget ?? "provider-default"} textChars=${textChars} reasoningChars=${reasoningChars}`,
+    );
+    this.name = "CompactionSummaryRejectedError";
+  }
+}
+
+/** Throws {@link CompactionSummaryRejectedError} when a returned summary is unusable. */
+export function assertUsableCompactionSummary(
+  modelId: string,
+  result: { text: string; finishReason?: string; reasoningText?: string },
+  outputTokens: number,
+  budget: number | undefined,
+): void {
+  const text = result.text.trim();
+  const reason =
+    text.length === 0
+      ? "empty"
+      : result.finishReason === "length" && text.length < COMPACTION_TRUNCATED_MIN_CHARS
+        ? "truncated-short"
+        : null;
+  if (!reason) return;
+  const reasoningChars = result.reasoningText?.length ?? 0;
+  logger.warn("orchestrator", "[compaction] summarizer returned an unusable summary; using fallback chain", {
+    reason,
+    modelId,
+    finishReason: result.finishReason,
+    outputTokens,
+    budget,
+    textChars: text.length,
+    reasoningChars,
+  });
+  throw new CompactionSummaryRejectedError(
+    reason,
+    modelId,
+    result.finishReason,
+    outputTokens,
+    budget,
+    text.length,
+    reasoningChars,
+  );
+}
+
+async function summarizeConversation(
+  modelId: string,
+  messages: ModelMessage[],
+  reserveTokens: number,
+  customInstructions?: string,
+  previousSummary?: string,
+  promptOverride?: string,
+  signal?: AbortSignal,
+  visibleLimit?: number,
+  cacheSessionId?: string,
+): Promise<CompactionSummaryResult> {
+  const serialized = serializeConversation(messages);
+  const promptParts = [serialized];
+
+  // Improvement from session df2dbb878984 analysis: detect meta-analysis (self-evaluation of agent/PIL)
+  // and force tighter maxOutputTokens to prevent 14k+ char summaries (see DB compaction at seq 52, 73k tokens -> 14k chars).
+  const userText = messages.map((m) => extractUserContent(m.content)).join("\n");
+  const isMeta = isMetaAnalysisPrompt(userText);
+  const defaultMax = isMeta
+    ? Math.min(metaCompactionMaxTokens(), Math.max(512, Math.floor(reserveTokens * 0.5)))
+    : Math.min(COMPACTION_MAX_OUTPUT_TOKENS, Math.max(512, Math.floor(reserveTokens * 0.8)));
+  const effectiveMax = visibleLimit === undefined ? defaultMax : Math.min(defaultMax, visibleLimit);
+
+  if (previousSummary) {
+    promptParts.push(`Existing summary:\n${previousSummary}`);
+  }
+
+  const basePrompt = promptOverride ?? (previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT);
+  promptParts.push(basePrompt);
+
+  if (customInstructions?.trim()) {
+    promptParts.push(`Additional focus: ${customInstructions.trim()}`);
+  }
+
+  const runtime = resolveModelRuntime(modelId, { cacheSessionId });
+  // Ask for the cheapest reasoning the provider exposes: output tokens are
+  // shared with reasoning, and a summary whose budget is spent thinking comes
+  // back empty (see CompactionSummaryRejectedError). Providers with no knob
+  // return undefined and the merge is a no-op.
+  const providerOptions = minimalReasoningProviderOptions(runtime);
+  // `effectiveMax` is a VISIBLE-summary budget. On a reasoning model the
+  // provider's max_tokens bounds thinking + answer together, so it must go
+  // through the catalog-driven resolver (widened to the model's declared
+  // ceiling) — never inlined. Session c2fda568be6b (2026-11-06 07:11:56Z on):
+  // step-3.7-flash and step-5-preview both came back `finishReason=length
+  // outputTokens=1536 budget=1536 textChars=0 reasoningChars≈6.0-6.5k` with
+  // reasoning_effort=low already applied — the inlined 1536 was spent thinking.
+  // The OAuth `unsupportedParams` veto (shouldDropParam) is honoured inside.
+  const resolvedOutput = resolveMaxOutputTokensParam(runtime, effectiveMax);
+  // Reasoning models may need extra hidden output to produce the visible
+  // budget. Bound that headroom when authoritative host state is available.
+  const outputLimit = visibleLimit === undefined ? Infinity : visibleLimit + 1024;
+  const outputParam =
+    resolvedOutput.maxOutputTokens === undefined
+      ? resolvedOutput
+      : { maxOutputTokens: Math.min(resolvedOutput.maxOutputTokens, outputLimit) };
+  // The summarizer must fit its OWN window, which can be far smaller than the
+  // main model's (same session: step-3.7-flash, 262,144-token window, was sent
+  // 301k-334k tokens and refused with "maximum context length").
+  const prompt = capSummarizerInput(promptParts.filter(Boolean).join("\n\n"), runtime.modelInfo?.contextWindow ?? 0);
+  const attempt = (maxOutput: { maxOutputTokens?: number }) =>
+    generateTextStreamed({
+      model: runtime.model,
+      system: SUMMARIZATION_SYSTEM_PROMPT,
+      prompt,
+      abortSignal: signal,
+      maxRetries: 0,
+      ...resolveTemperatureParam(runtime, 0.2),
+      ...maxOutput,
+      ...(providerOptions ? { providerOptions } : {}),
+    });
+
+  const first = await attempt(outputParam);
+  let usage = readUsage(first);
+  try {
+    assertUsableCompactionSummary(modelId, first, usage.completionTokens, outputParam.maxOutputTokens);
+    return { summary: first.text.trim(), usage };
+  } catch (firstErr) {
+    // Rethrown, not swallowed: assertUsableCompactionSummary already logged the
+    // rejection; this only carries the billed tokens to the caller.
+    const proposedWider =
+      firstErr instanceof CompactionSummaryRejectedError && first.finishReason === "length"
+        ? widerSummaryBudget(runtime.modelInfo, outputParam.maxOutputTokens)
+        : null;
+    const wider = proposedWider === null ? null : Math.min(proposedWider, outputLimit);
+    if (wider === null || wider === outputParam.maxOutputTokens) {
+      attachBilledCompactionUsage(firstErr, usage);
+      throw firstErr;
+    }
+    // The budget ran out before any usable text: ask ONCE for MORE room, never
+    // less (a smaller cap only guarantees the same empty result sooner).
+    logger.warn("orchestrator", "[compaction] summary hit its output cap with no usable text; retrying once wider", {
+      modelId,
+      budget: outputParam.maxOutputTokens,
+      retryBudget: wider,
+      reasoningChars: first.reasoningText?.length ?? 0,
+    });
+    signal?.throwIfAborted();
+    let second: Awaited<ReturnType<typeof attempt>>;
+    try {
+      second = await attempt({ maxOutputTokens: wider });
+    } catch (retryErr) {
+      // The provider threw on the retry: the first attempt was still billed.
+      attachBilledCompactionUsage(retryErr, usage);
+      throw retryErr;
+    }
+    usage = addUsage(usage, readUsage(second));
+    try {
+      assertUsableCompactionSummary(modelId, second, readUsage(second).completionTokens, wider);
+    } catch (secondErr) {
+      attachBilledCompactionUsage(secondErr, usage);
+      throw secondErr;
+    }
+    return { summary: second.text.trim(), usage };
+  }
+}
+
+/**
+ * The output budget for the ONE retry after a summary ran out of budget with no
+ * usable text, or null when no wider budget exists (param not sent, or already
+ * at the model's declared ceiling). Catalog-driven: the declared
+ * `max_output_tokens` is the bound; an undeclared ceiling grows 4x.
+ */
+export function widerSummaryBudget(model: ModelInfo | undefined, current: number | undefined): number | null {
+  if (current === undefined || !(current > 0)) return null;
+  const ceiling = model?.maxOutputTokens;
+  if (ceiling !== undefined && current >= ceiling) return null;
+  const wider = current * 4;
+  return ceiling !== undefined ? Math.min(wider, ceiling) : wider;
+}
+
+export async function generateCompactionSummary(
+  modelId: string,
+  preparation: PreparedCompaction,
+  customInstructions?: string,
+  signal?: AbortSignal,
+  /** Prompt-cache affinity id (resolveModelRuntime `cacheSessionId`); metering unchanged. */
+  cacheSessionId?: string,
+): Promise<CompactionSummaryResult> {
+  const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, settings, checkpointLedger } =
+    preparation;
+
+  if (checkpointLedger) {
+    const guidance =
+      "Write a historical checkpoint of durable decisions, completed work, paths and exact evidence IDs. " +
+      "The host carries the current working set and worker state separately. Omit Current State and In Progress " +
+      "sections and do not restate a worker's current status from this transcript.";
+    const result = await summarizeConversation(
+      modelId,
+      [...messagesToSummarize, ...turnPrefixMessages],
+      settings.reserveTokens,
+      [guidance, customInstructions].filter(Boolean).join("\n"),
+      previousSummary,
+      undefined,
+      signal,
+      LEDGER_CHECKPOINT_MAX_TOKENS,
+      cacheSessionId,
+    );
+    return { ...result, summary: reconcileCheckpointSummary(result.summary, checkpointLedger) };
+  }
+
+  if (isSplitTurn && turnPrefixMessages.length > 0) {
+    // allSettled, not all: when one half fails, the OTHER half was still billed,
+    // and that spend must reach the caller with the error (see
+    // getBilledCompactionUsage) instead of vanishing with the dropped result.
+    const settled = await Promise.allSettled([
+      messagesToSummarize.length > 0
+        ? summarizeConversation(
+            modelId,
+            messagesToSummarize,
+            settings.reserveTokens,
+            customInstructions,
+            previousSummary,
+            undefined,
+            signal,
+            undefined,
+            cacheSessionId,
+          )
+        : Promise.resolve<CompactionSummaryResult>({ summary: previousSummary?.trim() || "", usage: emptyUsage() }),
+      summarizeConversation(
+        modelId,
+        turnPrefixMessages,
+        settings.reserveTokens,
+        undefined,
+        undefined,
+        TURN_PREFIX_SUMMARIZATION_PROMPT,
+        signal,
+        undefined,
+        cacheSessionId,
+      ),
+    ]);
+
+    const failure = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+    if (failure) {
+      let billed = emptyUsage();
+      for (const s of settled) {
+        billed = addUsage(billed, s.status === "fulfilled" ? s.value.usage : getBilledCompactionUsage(s.reason));
+      }
+      attachBilledCompactionUsage(failure.reason, billed);
+      throw failure.reason;
+    }
+    const [historyResult, prefixResult] = settled.map(
+      (s) => (s as PromiseFulfilledResult<CompactionSummaryResult>).value,
+    ) as [CompactionSummaryResult, CompactionSummaryResult];
+
+    const usage = addUsage(historyResult.usage, prefixResult.usage);
+    if (historyResult.summary && prefixResult.summary) {
+      return { summary: `${historyResult.summary}\n\n---\n\n${prefixResult.summary}`, usage };
+    }
+    return { summary: (historyResult.summary || prefixResult.summary).trim(), usage };
+  }
+
+  return summarizeConversation(
+    modelId,
+    messagesToSummarize,
+    settings.reserveTokens,
+    customInstructions,
+    previousSummary,
+    undefined,
+    signal,
+    undefined,
+    cacheSessionId,
+  );
+}
