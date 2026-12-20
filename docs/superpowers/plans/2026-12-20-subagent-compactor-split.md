@@ -133,16 +133,16 @@ killed, 1 equivalent (`firstUserSeen`, see B3).
 
 ## Tasks
 
-- [ ] 1. docs: this plan.
-- [ ] 2. test: golden + mutation checks.
-- [ ] 3. `anthropic-prompt-caching.ts`.
-- [ ] 4. `compaction-hysteresis.ts`.
-- [ ] 5. `subagent-compactor-history.ts`.
-- [ ] 6. `subagent-compactor-keep.ts`.
-- [ ] 7. `subagent-compactor-reasoning.ts`.
-- [ ] 8. `subagent-compactor-args.ts`.
-- [ ] 9. `subagent-compactor-stub.ts` (+ silent-catch baseline).
-- [ ] 10. `subagent-compactor-gate.ts`.
+- [x] 1. docs: this plan.
+- [x] 2. test: golden + mutation checks.
+- [x] 3. `anthropic-prompt-caching.ts`.
+- [x] 4. `compaction-hysteresis.ts`.
+- [x] 5. `subagent-compactor-history.ts`.
+- [x] 6. `subagent-compactor-keep.ts`.
+- [x] 7. `subagent-compactor-reasoning.ts`.
+- [x] 8. `subagent-compactor-args.ts`.
+- [x] 9. `subagent-compactor-stub.ts` (+ silent-catch baseline).
+- [x] 10. `subagent-compactor-gate.ts`.
 - [ ] 11. docs: SC header, REPO_DEEP_MAP, this plan's outcome; full suite, test:bun, harness subset.
 
 ## Bugs (recorded, NOT fixed)
@@ -174,3 +174,31 @@ killed, 1 equivalent (`firstUserSeen`, see B3).
 4. SC re-exports every previously exported name (tsc catches importers; the bench script does not).
 
 Line numbers are SC at 78903ae3; re-locate by symbol after each move.
+
+## Outcome (2026-12-20)
+
+Commits on `refactor/subagent-compactor-split` (base develop 78903ae3, not pushed).
+subagent-compactor.ts 1448 -> 300 lines; largest function unchanged (`compactSubAgentMessages` 113 lines,
+`rewriteOlderToolMessage` 113 lines, now in -stub). Every module ≤ 324 lines.
+
+| Commit | Module | Lines | dimmed-zebra moved / non-moved (+/-) |
+|---|---|---|---|
+| c04b12bd | plan | — | — |
+| 2e491bab | subagent-compactor-golden.test.ts + .snap | 25 tests | 19/20 mutations killed, 1 equivalent |
+| c3ee86ed | anthropic-prompt-caching.ts | 83 | 72/72 ; 13/1 |
+| 857373ef | compaction-hysteresis.ts | 71 | 60/60 ; 16/1 |
+| 94c98f12 | subagent-compactor-history.ts | 119 | 105/106 ; 21/2 |
+| b3340495 | subagent-compactor-keep.ts | 117 | 107/107 ; 24/1 |
+| 653d0f1d | subagent-compactor-reasoning.ts | 30 | 18/18 ; 14/2 |
+| 56798583 | subagent-compactor-args.ts | 277 | 265/265 ; 19/1 |
+| 47aa3fc7 | subagent-compactor-stub.ts (+ silent-catch baseline entry renamed) | 275 | 258/259 ; 25/10 |
+| c66acc8a | subagent-compactor-gate.ts | 324 | 307/307 ; 33/4 |
+
+Every non-moved line is a module header, an import, a re-export, an `export` keyword added on a moved
+declaration, or a blank line (listed per commit message). Per commit: tsc 0 errors; 19 files / 242
+tests green (the 18 gate files + golden 25/25, never edited); lint:silent-catch 477 = baseline;
+hardcoded-ids OK; reachability no unreachable new exports; biome clean on touched files (2 moved
+noExplicitAny warnings in anthropic-prompt-caching.ts).
+
+Deviation: none from the move map. The full-suite / test:bun / harness evidence is recorded in the
+compaction-module-split plan's outcome (both series share the end gate).

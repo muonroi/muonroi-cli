@@ -46,6 +46,13 @@
  * Env overrides:
  *   MUONROI_SUBAGENT_COMPACT_THRESHOLD_CHARS — 20_000..500_000, default 80_000
  *   MUONROI_SUBAGENT_COMPACT_KEEP_LAST       — 1..20,           default 3
+ *
+ * Module layout (split by responsibility, docs/superpowers/plans/2026-12-20-subagent-compactor-split.md):
+ *   this file runs the compaction pass and its ceiling-pressure escalation; the gate
+ *   (subagent-compactor-gate.ts), keep-verbatim policy (-keep), tool-result stubs (-stub),
+ *   elided-args marker (-args), reasoning strip (-reasoning), history measurement (-history),
+ *   O3 hysteresis (compaction-hysteresis.ts) and Anthropic cache breakpoints
+ *   (anthropic-prompt-caching.ts) live in their own modules and are re-exported below.
  */
 
 import type { ModelMessage } from "ai";

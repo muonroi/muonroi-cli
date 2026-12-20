@@ -572,6 +572,25 @@ Agent spies (getContextProtection, fireHook, recordUsage, delegations.*) still i
 | `compaction-rebuild.ts` | appendCompaction, host head + kept tail, budget pass, durable shrink spec |
 | `compaction-notices.ts` | EE promptStale/extract, transcript snapshot, Pre/PostCompact hooks, interaction log |
 
+### subagent-compactor — the in-loop (prepareStep) compactor (split 2026-12-20, one job per module)
+
+`subagent-compactor.ts` runs the compaction pass (`compactSubAgentMessages`) and its ceiling-pressure
+escalation (`fitSubAgentMessagesToCeiling`), and re-exports every moved public name, so importers and
+`vi.mock("…/subagent-compactor.js")` keep one specifier. Golden:
+`__tests__/subagent-compactor-golden.test.ts` (byte-exact outputs + side-effect trace). Plan + bugs:
+`docs/superpowers/plans/2026-12-20-subagent-compactor-split.md`.
+
+| Module | Job |
+|---|---|
+| `subagent-compactor-gate.ts` | options, resolveOpts, G1/G2 threshold + keep window, O2 tail budget, C3 `estimateCompactionPressure` |
+| `subagent-compactor-keep.ts` | keep-verbatim policy: `isHighValueToolResult`, focus terms (C1) |
+| `subagent-compactor-stub.ts` | older tool result → stub / receipt (+ persistArtifact), stub recognition, `onElide` report |
+| `subagent-compactor-args.ts` | elided-args marker: build, strip old tool-call args, `carriesElidedArgsMarker` (arg-guard, no-progress) |
+| `subagent-compactor-reasoning.ts` | strip reasoning without provider replay metadata |
+| `subagent-compactor-history.ts` | message char cost, keep-from index, turn-safe `sliceMessageHistory` |
+| `compaction-hysteresis.ts` | O3 frozen compacted prefix between compactions in one turn |
+| `anthropic-prompt-caching.ts` | Anthropic cache breakpoint on the last parts-capable message |
+
 ### buildLeaderAssessorRunner (message-processor.ts:414-427)
 
 ```ts
