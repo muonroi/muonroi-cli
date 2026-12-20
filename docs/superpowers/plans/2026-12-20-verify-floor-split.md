@@ -116,7 +116,7 @@ in 2s: host-dependent), the silence-mode re-arm (580-581, covered by ideal-no-wa
 - [x] 5 `verify-floor-commands.ts`.
 - [x] 6 `verify-floor-gate.ts`.
 - [x] 7 `verify-floor-git.ts`.
-- [ ] 8 `verify-floor-report.ts`.
+- [x] 8 `verify-floor-report.ts`.
 - [ ] 9 `verify-floor-baseline-io.ts`.
 - [ ] 10 `verify-floor-verdict.ts`.
 - [ ] 11 cleanup (stale comments, VF header map, this plan's Result / Status) + full suites.
