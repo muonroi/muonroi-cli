@@ -20,32 +20,21 @@
 // exhaustively over every UTF-16 code unit in
 // `src/ui/__tests__/strip-control-bytes.test.ts`, which also fails if a 0x00 byte
 // reappears anywhere under `src/`), so a default `rg` reads this file again.
-import * as path from "node:path";
+import { setActiveEeYield } from "../index.js";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import type { PasteEvent } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompactProgress } from "../flow/compaction/progress.js";
-import { setActiveEeYield } from "../index.js";
 import type { Agent } from "../orchestrator/orchestrator";
 
 import type { PlanQuestion } from "../types/index";
 import { MODES } from "../types/index";
-import {
-  backgroundWakeLabel,
-  buildBackgroundWakePrompt,
-  getProgressWakeDebounceMs,
-  isBackgroundAutoWakeEnabled,
-  parseWakeNotices,
-  shouldWakeForNotices,
-} from "../utils/background-jobs.js";
-import { logger } from "../utils/logger.js";
 import { getCurrentModel, getSteerInjectionEnabled } from "../utils/settings";
 import type { UpdateCheckResult } from "../utils/update-checker";
 import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
 import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.js";
 import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
-import { runScaffoldAttemptFlow, type ScaffoldCtx } from "./app-logic/flows/scaffold.js";
 import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
 import { useBackgroundJobs } from "./app-logic/hooks/use-background-jobs.js";
@@ -84,14 +73,14 @@ import { useModalVisibilityRefs } from "./app-logic/hooks/use-modal-visibility-r
 import { useRunInterrupt } from "./app-logic/hooks/use-run-interrupt.js";
 import { useScrollFollowInput } from "./app-logic/hooks/use-scroll-follow-input.js";
 import { useEscapeListeners } from "./app-logic/hooks/use-escape-listeners.js";
+import { useTurnRunner } from "./app-logic/hooks/use-turn-runner.js";
+import { useIdealAutopilot } from "./app-logic/hooks/use-ideal-autopilot.js";
+import { useScaffoldAttempt } from "./app-logic/hooks/use-scaffold-attempt.js";
+import { useSubagentStatus } from "./app-logic/hooks/use-subagent-status.js";
+import { useBackgroundWake } from "./app-logic/hooks/use-background-wake.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
-import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
-import { runTurn } from "./app-logic/turn/run-turn.js";
-import type { RunTurnCtx } from "./app-logic/turn/run-turn-ctx.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
-import type { InitNewFormState } from "./components/init-new-form-card.js";
-import { groupToolEntries } from "./utils/group-tool-entries.js";
 import { useRolePalette } from "./components/role-palette.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
@@ -1172,261 +1161,116 @@ export function useAppLogic(props: AppLogicProps) {
   // Raw Escape listeners (app-logic/hooks/use-escape-listeners.ts): same contiguous run, same spot.
   useEscapeListeners({ interruptActiveRun, renderer });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan, setExpandedMessages, setMessages, setSessionId, setSessionTitle: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const resetToNewSession = useCallback(() => {
-    const snapshot = agent.startNewSession();
-    setMessages(groupToolEntries(snapshot?.entries ?? []));
-    setExpandedMessages(new Set());
-    activeTurnRef.current = null;
-    clearLiveTurnUi();
-    setSessionTitle(snapshot?.session.title ?? null);
-    setSessionId(snapshot?.session.id ?? agent.getSessionId());
-    setActivePlan(null);
-    setPqs(initialPlanQuestionsState());
-    replacePasteBlocks([]);
-    queuedMessagesRef.current = [];
-    setQueuedMessages([]);
-  }, [agent, clearLiveTurnUi, replacePasteBlocks, setPqs]);
+  // Turn runner (app-logic/hooks/use-turn-runner.ts): same contiguous run, same spot.
+  const { resetToNewSession, processMessage } = useTurnRunner({
+    activeRunIdRef,
+    activeTurnRef,
+    agent,
+    agentRuntime,
+    appendLiveLocalText,
+    appendLiveToolResult,
+    applyCouncilMetaPatch,
+    applyCouncilRound,
+    applyLocalAssistantDelta,
+    beginLiveTurn,
+    clearInterCardHeartbeat,
+    clearLiveTurnUi,
+    closeCurrentToolGroup,
+    collapseCouncilUi,
+    contentAccRef,
+    coordinatorRef,
+    councilDoneAtRef,
+    finalizeActiveTurn,
+    flushPendingAssistantMessage,
+    getSide,
+    hasApiKey,
+    idealAutopilotStepRef,
+    initialMessage,
+    interruptedRunIdRef,
+    isProcessingRef,
+    lastReasoningRenderTimeRef,
+    maybeStripCouncilContent,
+    modeInfoRef,
+    modelRef,
+    openHaltCard,
+    pendingCouncilQuestionRef,
+    processedInitial,
+    processMessageRef,
+    pushToast,
+    queuedMessagesRef,
+    reasoningAccRef,
+    reasoningStartRef,
+    replacePasteBlocks,
+    resolveStyle,
+    scrollToBottom,
+    sessionTitle,
+    setActiveEeYield,
+    setActivePlan,
+    setApiKeyError,
+    setCouncilCardStateSync,
+    setCouncilInfoCards,
+    setCouncilMessages,
+    setCouncilPhases,
+    setCouncilPlaceholders,
+    setCouncilStatuses,
+    setExpandedMessages,
+    setIsProcessing,
+    setLastReasoningElapsedMs,
+    setMessages,
+    setPendingCouncilPreflight,
+    setPendingCouncilQuestionSync,
+    setPqs,
+    setPreflightCardStateSync,
+    setQueuedMessages,
+    setReasoningActive,
+    setSessionId,
+    setSessionTitle,
+    setShowApiKeyModal,
+    setStreamReasoning,
+    setTaskListSnapshot,
+    showApiKeyModalRef,
+    showLiveToolCalls,
+    storeQuote,
+    t,
+    taskListClearTimerRef,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: getSide, resolveStyle, storeQuote are stable hooks/callbacks that do not need to be in the dep array — adding them would cause unnecessary re-creation of processMessage on every render
-  const processMessage = useCallback(
-    async (
-      text: string,
-      displayText?: string,
-      images?: Array<{ path: string; mediaType: string; base64: string }>,
-      // true = hidden host turn (background wake); "autopilot" = host turn that stays visible in the transcript.
-      internalActivity: boolean | "autopilot" = false,
-    ) => {
-      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-      const ctx: RunTurnCtx = {
-        activeRunIdRef,
-        activeTurnRef,
-        agent,
-        agentRuntime,
-        appendLiveLocalText,
-        appendLiveToolResult,
-        applyCouncilMetaPatch,
-        applyCouncilRound,
-        applyLocalAssistantDelta,
-        beginLiveTurn,
-        clearInterCardHeartbeat,
-        closeCurrentToolGroup,
-        collapseCouncilUi,
-        contentAccRef,
-        coordinatorRef,
-        councilDoneAtRef,
-        finalizeActiveTurn,
-        flushPendingAssistantMessage,
-        getSide,
-        idealAutopilotStepRef,
-        interruptedRunIdRef,
-        isProcessingRef,
-        lastReasoningRenderTimeRef,
-        maybeStripCouncilContent,
-        modeInfoRef,
-        modelRef,
-        openHaltCard,
-        pendingCouncilQuestionRef,
-        processMessageRef,
-        pushToast,
-        reasoningAccRef,
-        reasoningStartRef,
-        resolveStyle,
-        scrollToBottom,
-        sessionTitle,
-        setActiveEeYield,
-        setApiKeyError,
-        setCouncilCardStateSync,
-        setCouncilInfoCards,
-        setCouncilMessages,
-        setCouncilPhases,
-        setCouncilPlaceholders,
-        setCouncilStatuses,
-        setIsProcessing,
-        setLastReasoningElapsedMs,
-        setMessages,
-        setPendingCouncilPreflight,
-        setPendingCouncilQuestionSync,
-        setPreflightCardStateSync,
-        setReasoningActive,
-        setSessionTitle,
-        setShowApiKeyModal,
-        setStreamReasoning,
-        setTaskListSnapshot,
-        showApiKeyModalRef,
-        showLiveToolCalls,
-        storeQuote,
-        t,
-        taskListClearTimerRef,
-      };
-      await runTurn(text, displayText, images, internalActivity, ctx);
-    },
-    [
-      agent,
-      appendLiveToolResult,
-      appendLiveLocalText,
-      applyLocalAssistantDelta,
-      beginLiveTurn,
-      closeCurrentToolGroup,
-      finalizeActiveTurn,
-      scrollToBottom,
-      sessionTitle,
-      showLiveToolCalls,
-      flushPendingAssistantMessage,
-      pushToast,
-      // FROZEN (phase 2 keeps this array byte-identical; fixing it is a behaviour change, phase 3).
-      // Read but omitted, so a turn can run with a stale copy of: agentRuntime, applyCouncilMetaPatch,
-      // applyCouncilRound, clearInterCardHeartbeat, collapseCouncilUi, getSide, maybeStripCouncilContent,
-      // openHaltCard, resolveStyle, setCouncilCardStateSync, setPendingCouncilQuestionSync,
-      // setPreflightCardStateSync, storeQuote, t (refs and useState setters omitted too are stable).
-    ],
-  );
+  // /ideal host autopilot (app-logic/hooks/use-ideal-autopilot.ts): same contiguous run, same spot.
+  useIdealAutopilot({
+    agent,
+    askUserResolversRef,
+    finishTurnProcessing,
+    idealAutopilotStepRef,
+    isProcessingRef,
+    pendingCouncilQuestionRef,
+    preflightCardStateRef,
+    processMessageRef,
+    pushToast,
+    queuedMessagesRef,
+    safetyOverrideResolversRef,
+    scrollToBottom,
+    setMessages,
+    toolLoopCapResolversRef,
+  });
 
-  useEffect(() => {
-    if (initialMessage && hasApiKey && !processedInitial.current) {
-      processedInitial.current = true;
-      processMessage(initialMessage);
-    }
-  }, [hasApiKey, initialMessage, processMessage]);
-  useEffect(() => {
-    processMessageRef.current = (text, displayText, internalActivity) =>
-      processMessage(text, displayText, undefined, internalActivity);
-  }, [processMessage]);
-
-  // Host autopilot of an orchestrator-role /ideal run (orchestrator/ideal-autopilot.ts).
-  // Called when a turn of the run ends. The agent decides from host-observable facts
-  // (root goal complete? budget? progress? workers running?); this only applies it:
-  // start the next turn as a visible host turn, or say why the run stopped. A no-op
-  // for any session without an armed autopilot.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingCouncilQuestionRef, preflightCardStateRef are stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    idealAutopilotStepRef.current = (turn) => {
-      // Built when the step runs: the bindings this effect run captured (deps below decide staleness).
-      const ctx: AutopilotCtx = {
-        agent,
-        askUserResolversRef,
-        finishTurnProcessing,
-        isProcessingRef,
-        pendingCouncilQuestionRef,
-        preflightCardStateRef,
-        processMessageRef,
-        pushToast,
-        queuedMessagesRef,
-        safetyOverrideResolversRef,
-        scrollToBottom,
-        setMessages,
-        toolLoopCapResolversRef,
-      };
-      runIdealAutopilotStep(turn, ctx);
-    };
-  }, [agent, finishTurnProcessing, pushToast, scrollToBottom]);
-
-  // Scaffold-checkpoint integration — wraps initNewProject() so a single helper
-  // serves both submit branches (design-preview + bb-template) and the R-key
-  // retry on the error step. Persists a checkpoint at submitted/done/error to
-  // .muonroi-flow/runs/<runId>/scaffold-checkpoint.json so future restarts can
-  // (eventually) auto-resume. The error catch stamps the form with
-  // errorRetryable=true + replayInputs so R-retry can re-run with no debate.
-  const runScaffoldAttempt = useCallback(
-    async (replayInputs: NonNullable<InitNewFormState["replayInputs"]>) => {
-      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-      const ctx: ScaffoldCtx = {
-        agent,
-        originalIdealPromptRef,
-        processMessageRef,
-        setInitNewForm,
-      };
-      await runScaffoldAttemptFlow(replayInputs, ctx);
-    },
-    [agent, setInitNewForm],
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setActiveSubagent: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  useEffect(
-    () =>
-      agent.onSubagentStatus((status) => {
-        if (activeTurnRef.current?.agent !== agent) return;
-        setActiveSubagent(status);
-      }),
-    [agent],
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramSubagentUnsubsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  useEffect(
-    () => () => {
-      for (const unsubscribe of telegramSubagentUnsubsRef.current.values()) {
-        unsubscribe();
-      }
-      telegramSubagentUnsubsRef.current.clear();
-    },
-    [],
-  );
-  const lastProgressWakeRef = useRef<Map<string, number>>(new Map());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    let active = true;
-    // A consume can outlast the 2s tick (every job lock that never frees costs a
-    // ~10.5s timeout). Starting another while one is pending only stacks work.
-    let consumeInFlight = false;
-    const id = setInterval(() => {
-      refreshBackgroundSnapshot();
-      // While a turn runs, leave notices queued: the model cannot see a notice
-      // claimed mid-turn, and the next turn's pre-stream consume delivers it.
-      // Once the turn ends this tick claims it and wakes the agent.
-      if (isProcessingRef.current || consumeInFlight) return;
-      consumeInFlight = true;
-      agent
-        .consumeBackgroundNotifications()
-        .finally(() => {
-          consumeInFlight = false;
-        })
-        .then((notifications) => {
-          if (!active || notifications.length === 0) return;
-          setMessages((prev) => [
-            ...prev,
-            ...notifications.map((message) => ({
-              type: "assistant" as const,
-              content: message,
-              internal: true,
-              timestamp: new Date(),
-            })),
-          ]);
-          setTimeout(scrollToBottom, 10);
-          // The callback half of "run it in the background": the agent ended
-          // its turn instead of waiting, so the finished job starts the next one.
-          if (isBackgroundAutoWakeEnabled() && !isProcessingRef.current) {
-            // Progress-only batches never wake by default (MUONROI_WAKE_ON_PROGRESS=1
-            // restores a per-job debounce); questions and terminal notices always
-            // wake. An unwoken notice is already persisted, so the next wake or
-            // user turn sees it.
-            const progressDebounceMs = getProgressWakeDebounceMs();
-            if (shouldWakeForNotices(notifications, lastProgressWakeRef.current, Date.now(), progressDebounceMs)) {
-              void processMessageRef.current(
-                buildBackgroundWakePrompt(notifications),
-                backgroundWakeLabel(notifications),
-                true,
-              );
-            } else {
-              logger.info(
-                "ui",
-                progressDebounceMs === null
-                  ? "background wake skipped: progress-only notices never wake"
-                  : "background wake deferred: progress debounce",
-                { jobIds: parseWakeNotices(notifications).progressJobIds },
-              );
-            }
-          }
-        })
-        .catch((err: unknown) => {
-          logger.warn("ui", "background notification poll failed", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-    }, 2000);
-
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
-  }, [agent, scrollToBottom, refreshBackgroundSnapshot]);
+  // Scaffold attempt (app-logic/hooks/use-scaffold-attempt.ts): same contiguous run, same spot.
+  const { runScaffoldAttempt } = useScaffoldAttempt({
+    agent,
+    originalIdealPromptRef,
+    processMessageRef,
+    setInitNewForm,
+  });
+  // Sub-agent status feed (app-logic/hooks/use-subagent-status.ts): same contiguous run, same spot.
+  useSubagentStatus({ activeTurnRef, agent, setActiveSubagent, telegramSubagentUnsubsRef });
+  // Background-job wake (app-logic/hooks/use-background-wake.ts): same contiguous run, same spot.
+  useBackgroundWake({
+    agent,
+    isProcessingRef,
+    processMessageRef,
+    refreshBackgroundSnapshot,
+    scrollToBottom,
+    setMessages,
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: getSide, resolveStyle, storeQuote are stable hooks/callbacks; adding them to deps would unnecessarily recreate handleCommand on each render
   const handleCommand = useCallback(
