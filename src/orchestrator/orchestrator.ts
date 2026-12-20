@@ -97,7 +97,7 @@ import type {
   RunCouncilV2Options,
   TurnImages,
 } from "./entry-options.js";
-import { initSessionFlowRun } from "./flow-resume.js";
+import { initSessionFlowRun, type SessionFlowRunHost } from "./flow-resume.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
@@ -183,7 +183,9 @@ export class Agent {
   private bash: BashTool;
   private delegations: DelegationManager;
   private _helperParentSessionId: string | null = null;
-  private _planReviewAllowance?: { owner: string | undefined; cwd: string; budget: PlanReviewBudget };
+  // Initialized (even to undefined) so the field exists for late-bound views under any class-field
+  // emit semantics; late-bound.test.ts checks every listed key.
+  private _planReviewAllowance?: { owner: string | undefined; cwd: string; budget: PlanReviewBudget } = undefined;
 
   private requestPlanReviewBudget(): PlanReviewBudget | undefined {
     if (this.executionRole !== "orchestrator") return undefined;
@@ -508,7 +510,15 @@ export class Agent {
 
   /** Give this session its .muonroi-flow/ run and resume digest, fail-open (flow-resume.ts). */
   private async _initFlow(): Promise<void> {
-    return initSessionFlowRun(liveFields(this, { ro: ["bash"], rw: ["_activeRunId", "_resumeDigest"] }));
+    return initSessionFlowRun(this.flowRunHost());
+  }
+
+  /**
+   * Where initSessionFlowRun writes the run id and digest. It only writes them; the getters
+   * liveFields also defines read the same live fields and have no side effects.
+   */
+  private flowRunHost(): SessionFlowRunHost {
+    return liveFields(this, { ro: ["bash"], rw: ["_activeRunId", "_resumeDigest"] });
   }
 
   getModel(): string {
@@ -1303,7 +1313,7 @@ export class Agent {
   /** Delivery watermark at the start of the current model turn (see consumeNotificationsForTurn). */
   private _turnVisibleDeliverySeq = 0;
   /** Wall clock taken right after the turn's pre-stream consume; deliveries at or before it were in the prompt. */
-  private _turnDeliveryCutoff: string | undefined;
+  private _turnDeliveryCutoff: string | undefined = undefined;
 
   /** Pre-stream notification consume for a model turn; moves the delivery watermark (background-delivery.ts). */
   private async consumeNotificationsForTurn(): Promise<string[]> {

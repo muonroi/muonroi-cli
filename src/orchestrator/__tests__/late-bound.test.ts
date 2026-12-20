@@ -4,6 +4,8 @@
  * fields the Agent has (the runtime half of the type check the private fields cannot get).
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadCatalog, MODELS } from "../../models/registry.js";
 import * as settings from "../../utils/settings.js";
@@ -120,6 +122,7 @@ describe("every Agent late-bound view names only Agent fields", () => {
     "modelBindingHost",
     "compactionSettingsHost",
     "cacheBreakHost",
+    "flowRunHost",
   ];
 
   it.each(BUILDERS)("%s builds, and each same-named accessor reads the Agent's field", (builder) => {
@@ -128,5 +131,79 @@ describe("every Agent late-bound view names only Agent fields", () => {
       if (!descriptor.get || !(key in agent)) continue;
       expect(view[key], key).toBe(agent[key]);
     }
+  });
+});
+
+/**
+ * `key in owner` only sees a field that exists as an own property. A field declared without an
+ * initializer exists before its first write only under define semantics for class fields
+ * (useDefineForClassFields / ES2022 targets); under assign semantics it does not, and the view
+ * build would throw on the first turn. So every field a late-bound view names must have an
+ * initializer or an unconditional constructor assignment — checked here statically on the
+ * source, independent of how this test run happens to emit class fields.
+ */
+describe("every field a late-bound view names exists without relying on class-field emit semantics", () => {
+  const source = readFileSync(join(__dirname, "..", "orchestrator.ts"), "utf8");
+  const classBody = source.slice(source.indexOf("export class Agent {"));
+  // CRLF-safe: biome writes CRLF on Windows (biome.json lineEnding), git stores LF.
+  const lines = classBody.split(/\r?\n/);
+
+  /** True when the statement starting at `start` assigns at bracket depth 0 (`=`, not `=>`/`==`). */
+  const hasInitializer = (start: number): boolean => {
+    let depth = 0;
+    const text = lines.slice(start, start + 40).join("\n");
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]!;
+      if (c === "(" || c === "{" || c === "[") depth++;
+      else if (c === ")" || c === "}" || c === "]") depth--;
+      else if (c === ";" && depth === 0) return false;
+      else if (c === "=" && depth === 0 && text[i + 1] !== ">" && text[i + 1] !== "=" && !"=!<>".includes(text[i - 1]!))
+        return true;
+    }
+    return false;
+  };
+
+  const MODIFIERS = String.raw`(?:(?:private|protected|public|readonly|static|declare)\s+)*`;
+  const fieldRe = new RegExp(String.raw`^  ${MODIFIERS}([A-Za-z_$][\w$]*)[?!]?\s*[:=]`);
+  const accessorRe = new RegExp(String.raw`^  ${MODIFIERS}(?:get|set)\s+([A-Za-z_$][\w$]*)\s*\(`);
+  const fields = new Map<string, boolean>();
+  const accessors = new Set<string>();
+  lines.forEach((line, i) => {
+    const accessor = accessorRe.exec(line);
+    if (accessor) {
+      accessors.add(accessor[1]!);
+      return;
+    }
+    const field = fieldRe.exec(line);
+    if (field && !fields.has(field[1]!)) fields.set(field[1]!, hasInitializer(i));
+  });
+
+  const ctorStart = lines.findIndex((l) => l.startsWith("  constructor("));
+  const ctorEnd = lines.findIndex((l, i) => i > ctorStart && l === "  }");
+  const assignedInCtor = new Set(
+    lines
+      .slice(ctorStart, ctorEnd)
+      .map((l) => /^ {4}this\.([A-Za-z_$][\w$]*)\s*=(?![=>])/.exec(l)?.[1])
+      .filter((name): name is string => name !== undefined),
+  );
+
+  const listed = new Set<string>();
+  for (const list of source.matchAll(/\b(?:ro|rw):\s*\[([^\]]*)\]/g))
+    for (const key of list[1]!.matchAll(/"([^"]+)"/g)) listed.add(key[1]!);
+
+  it("parses the class (sanity)", () => {
+    expect(ctorStart).toBeGreaterThan(0);
+    expect(ctorEnd).toBeGreaterThan(ctorStart);
+    expect(listed.size).toBeGreaterThan(40);
+    expect(fields.get("session")).toBe(true);
+    expect(assignedInCtor.has("bash")).toBe(true);
+    expect(accessors.has("permissionMode")).toBe(true);
+  });
+
+  it("each listed key is an accessor, an initialized field, or assigned unconditionally in the constructor", () => {
+    const unsafe = [...listed].filter(
+      (key) => !accessors.has(key) && !(fields.has(key) && (fields.get(key) || assignedInCtor.has(key))),
+    );
+    expect(unsafe).toEqual([]);
   });
 });
