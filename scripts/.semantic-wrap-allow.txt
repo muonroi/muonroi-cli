@@ -27,6 +27,8 @@ src/ui/components/prompt-box.tsx
 # to the harness tree.
 # Fragment dispatcher: renders child modals (each self-wraps with <Dialog isModal>).
 src/ui/app-view/modals-layer.tsx
+# Layout fragments composing already-wrapped surfaces (prompt box, status bar, toast, hero).
+src/ui/app-view/home-screen.tsx
 
 # Inline child components / primitives (no standalone observable identity needed).
 src/ui/components/council-leader-bubble.tsx

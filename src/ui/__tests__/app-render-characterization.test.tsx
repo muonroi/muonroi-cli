@@ -89,7 +89,7 @@ vi.mock("../components/council-watchlist.js", async (importOriginal) => {
 const FIXED_NOW = new Date("2026-12-20T10:00:00.000Z");
 // App and the stateless app-view components split out of it are flattened (their output is App's
 // output); every other component is recorded as a node with its props.
-const APP_VIEW_COMPONENTS = new Set<string>(["App", "ModalsLayer"]);
+const APP_VIEW_COMPONENTS = new Set<string>(["App", "ModalsLayer", "HomeScreen"]);
 
 interface AnyElement {
   type: unknown;
