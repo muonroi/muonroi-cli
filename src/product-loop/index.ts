@@ -6,7 +6,6 @@ import { fireAndForgetPhaseOutcome } from "../ee/phase-outcome.js";
 import { readArtifact } from "../flow/artifact-io.js";
 import { parseResumeDigest, readSprintOutcomes } from "../flow/run-artifacts.js";
 import { createRun, loadRun } from "../flow/run-manager.js";
-import { defaultResolveChannelId, maybeAutoFire } from "../reporter/auto-fire.js";
 import { clearWorkspaceFocus, setWorkspaceFocus } from "../state/active-run.js";
 import { logUIInteraction } from "../storage/index.js";
 import type { StreamChunk } from "../types/index.js";
@@ -21,6 +20,7 @@ import {
 } from "./artifact-io.js";
 import { buildBacklog } from "./backlog-builder.js";
 import { readBacklog, writeBacklog } from "./backlog-store.js";
+import { chatEnvConfig, fireAutoReport } from "./chat-bridge.js";
 import { formatCostPreview, previewRunCost } from "./cost-preview.js";
 import { extractRunToEE } from "./cross-run-memory.js";
 import type { ContinueFeedback } from "./feedback-routing.js";
@@ -1213,62 +1213,6 @@ async function* drainSprints(args: {
     reason: "max_sprints_reached",
     sprintsRun,
   };
-}
-
-function chatEnvConfig(): { client: import("../chat/types.js").ChatClient } | null {
-  // Lazy load to avoid circular imports. The CJS `require` is unavailable in
-  // some ESM hosts, and a resolution failure here used to propagate out of
-  // runPhasesPath and abort the whole run — chat broadcasting is optional, so a
-  // missing chat provider must degrade to "no chat", never kill the loop.
-  try {
-    const { readChatProvider } = require("../chat/factory.js") as typeof import("../chat/factory.js");
-    const client = readChatProvider();
-    return client ? { client } : null;
-  } catch (err) {
-    console.error(
-      `[product-loop] chatEnvConfig: chat provider unavailable, continuing without chat: ${(err as Error)?.message}`,
-    );
-    return null;
-  }
-}
-
-/**
- * Best-effort auto-fire helper (B2).
- * Fires-and-forgets a reporter event; never throws.
- * Only does I/O when a Discord client is configured AND reporter.autoFire=true.
- */
-function fireAutoReport(
-  kind: import("../reporter/auto-fire.js").AutoFireEvent["kind"],
-  opts: {
-    runId: string;
-    flowDir: string;
-    productSlug: string;
-    sprintN?: number;
-    pct?: number;
-    verdict?: "pass" | "fail";
-    haltReason?: string;
-    sprintCount?: number;
-  },
-): void {
-  const chatCfg = chatEnvConfig();
-  if (!chatCfg) return;
-  void maybeAutoFire(
-    {
-      kind,
-      runId: opts.runId,
-      flowDir: opts.flowDir,
-      productSlug: opts.productSlug,
-      sprintN: opts.sprintN,
-      pct: opts.pct,
-      verdict: opts.verdict,
-      haltReason: opts.haltReason,
-      sprintCount: opts.sprintCount,
-    },
-    {
-      chat: chatCfg.client,
-      resolveChannelId: defaultResolveChannelId,
-    },
-  );
 }
 
 /**
