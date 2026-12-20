@@ -4,7 +4,7 @@
  * prototype and instance spies on the manager keep intercepting every internal call, and
  * `approvalDigest()` / `getOwnerId()` are live reads (never cache them across an await).
  */
-import type { TaskRequest, ToolResult } from "../types/index";
+import type { DelegationRun, TaskRequest, ToolResult } from "../types/index";
 import type { PlanReviewBinding, PlanReviewDispatch } from "../workflow/async-plan-review.js";
 import type { StartDelegationOptions, StoredDelegation } from "./delegation-store.js";
 import type { WriterLike } from "./worker-dispatch-guard.js";
@@ -40,4 +40,7 @@ export interface DelegationHost {
     planRevalidation?: StoredDelegation["planRevalidation"],
   ): Promise<ToolResult>;
   jobPathForRecord(record: StoredDelegation): string;
+  rejectedWorkerModels(): Promise<Map<string, string>>;
+  list(): Promise<DelegationRun[]>;
+  revalidationHasNoVerdict(job: StoredDelegation): boolean;
 }
