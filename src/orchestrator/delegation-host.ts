@@ -16,4 +16,5 @@ export interface DelegationHost {
   isUnackedDelivery(record: StoredDelegation): boolean;
   hydrateStaleCandidates(): Promise<Set<string>>;
   ackStaleDeliveries(turnStartedAt: string): Promise<string[]>;
+  reconcile(jobPath: string): Promise<StoredDelegation | null>;
 }
