@@ -35,7 +35,7 @@
     "test": "bunx vitest run",
     "test:watch": "bunx vitest",
     "test:coverage": "bunx vitest run --coverage.enabled",
-    "test:bun": "bun test ./src/ee/__tests__/export-transcripts.test.ts ./src/storage/__tests__/transcript-fts.test.ts ./src/__test-stubs__/__tests__/bun-http-guard.test.ts",
+    "test:bun": "bun test ./src/ee/__tests__/export-transcripts.test.ts ./src/storage/__tests__/transcript-fts.test.ts ./src/__test-stubs__/__tests__/bun-http-guard.test.ts ./src/orchestrator/__tests__/worker-usage-tap.test.ts",
     "test:harness": "bunx vitest -c vitest.harness.config.ts run tests/harness/",
     "test:harness:strict": "MUONROI_HARNESS_RETRY=0 bunx vitest -c vitest.harness.config.ts run tests/harness/",
     "test:core": "bunx vitest run packages/agent-harness-core/__tests__/",
