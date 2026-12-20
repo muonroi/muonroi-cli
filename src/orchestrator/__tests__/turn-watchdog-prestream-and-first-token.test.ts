@@ -167,7 +167,10 @@ describe("round 5 (G8 HIGH #2) — first-token liveness: a request in flight kee
         },
       });
       try {
-        await new Promise((r) => setTimeout(r, ceilingMs + localIdleMs * 4)); // never produces a byte
+        // Never produces a byte. The idle rule must trip after the ceiling (~ceilingMs + idleMs);
+        // sleep well past that so a slow CI runner (Windows: timer callbacks delayed by hundreds of
+        // ms under load) cannot wake the generator first and yield "too-late" before the trip.
+        await new Promise((r) => setTimeout(r, ceilingMs + 2_500)); // never produces a byte
       } finally {
         stop();
       }
@@ -185,7 +188,7 @@ describe("round 5 (G8 HIGH #2) — first-token liveness: a request in flight kee
       ),
     ).rejects.toMatchObject({ name: "TurnStallError", kind: "idle" });
     expect(ceilingHit).toBe(true);
-  }, 3000);
+  }, 6000);
 });
 
 describe("round 5 — a genuinely idle turn (nothing pre-stream, nothing in flight) is still killed", () => {
