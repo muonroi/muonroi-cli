@@ -33,7 +33,11 @@ import { HaltRecoveryCard } from "../components/halt-recovery-card.js";
 import type { Theme } from "../theme.js";
 
 const THEME = {} as Theme;
-const HOOK_PATH = fileURLToPath(new URL("../use-app-logic.tsx", import.meta.url));
+// openHaltCard and the two --inject-halt* test seams live in the /ideal recovery hook; useAppLogic only
+// passes openHaltCard on. Both are read so a direct open reappearing in either is caught.
+const HOOK_PATHS = ["../use-app-logic.tsx", "../app-logic/hooks/use-ideal-recovery.ts"].map((rel) =>
+  fileURLToPath(new URL(rel, import.meta.url)),
+);
 // Open sites that moved out of the hook with their code; they receive openHaltCard via ctx.
 const IDEAL_FLOW_SOURCE = ["../app-logic/flows/ideal-run.ts", "../app-logic/turn/run-turn.ts"]
   .map((rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8"))
@@ -204,8 +208,8 @@ describe("HaltRecoveryCard renders one answer, not three", () => {
   });
 });
 
-describe("use-app-logic.tsx opens the halt card through the derivation", () => {
-  const source = readFileSync(HOOK_PATH, "utf8");
+describe("useAppLogic (via hooks/use-ideal-recovery.ts) opens the halt card through the derivation", () => {
+  const source = HOOK_PATHS.map((p) => readFileSync(p, "utf8")).join("\n");
 
   it("sets the halt card and its index together in one place", () => {
     // Every remaining direct setActiveHaltCard call must be a DISMISS (null).

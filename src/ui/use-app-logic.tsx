@@ -33,10 +33,7 @@ import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { Agent } from "../orchestrator/orchestrator";
 import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
-import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js";
-import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
 import type { ProviderId } from "../providers/types.js";
-import { logUIInteraction } from "../storage/index.js";
 import type { AgentMode, Plan, PlanQuestion, SubagentStatus, TaskListSnapshot, ToolCall } from "../types/index";
 import { MODES } from "../types/index";
 import { FileIndex } from "../utils/file-index.js";
@@ -72,7 +69,6 @@ import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
 import { useBackgroundJobs } from "./app-logic/hooks/use-background-jobs.js";
 import { useCouncilRoundsState, useCouncilViewState } from "./app-logic/hooks/use-council-view-state.js";
 import { useLiveTurnFinalize, useLiveTurnUi } from "./app-logic/hooks/use-live-turn-ui.js";
-import { HEARTBEAT_MAX_MS, HEARTBEAT_RE } from "./app-logic/inter-card-heartbeat.js";
 import { useModalActions } from "./app-logic/hooks/use-modal-actions.js";
 import {
   useTelegramBridgeUi,
@@ -89,6 +85,9 @@ import { useModelCredentials } from "./app-logic/hooks/use-model-credentials.js"
 import { useTranscriptState } from "./app-logic/hooks/use-transcript-state.js";
 import { useSandboxWalletState } from "./app-logic/hooks/use-sandbox-wallet-state.js";
 import { useApprovalQueue } from "./app-logic/hooks/use-approval-queue.js";
+import { useIdealRecoveryState, useIdealRecoveryCards } from "./app-logic/hooks/use-ideal-recovery.js";
+import { useInterCardHeartbeat } from "./app-logic/hooks/use-inter-card-heartbeat.js";
+import { useCouncilStatusReaper } from "./app-logic/hooks/use-council-status-reaper.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -97,10 +96,8 @@ import { runTurn } from "./app-logic/turn/run-turn.js";
 import type { RunTurnCtx } from "./app-logic/turn/run-turn-ctx.js";
 import type { BtwState } from "./components/btw-overlay.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
-import { reapStatuses } from "./components/council-status-list.js";
 import type { InitNewFormState } from "./components/init-new-form-card.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
-import type { PointToExistingFormState } from "./components/point-to-existing-form-card.js";
 import { useRolePalette } from "./components/role-palette.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
@@ -150,7 +147,6 @@ import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 import { createContextStatsReader } from "./utils/context-stats.js";
-import { SPRINT_FAILED_RECOVERY_OPTIONS } from "./sprint-failed-halt.js";
 
 const DEFAULT_MODEL = getCurrentModel();
 
@@ -388,178 +384,40 @@ export function useAppLogic(props: AppLogicProps) {
   const resolveStyle = useRolePalette();
   const getSide = usePairSideMap();
   const { store: storeQuote, getPartnerLast } = usePairQuoteBuffer();
-  const [productStatus, setProductStatus] = useState<ProductStatusCardData | null>(null);
-  const [activeHaltCard, setActiveHaltCard] = useState<HaltChunk | null>(null);
-  // Live: Enter on the halt card must run the option the cursor is on (the list
-  // includes destructive Abort) even when ↑/↓ and Enter share a stdin chunk.
-  const [haltSelectedIndex, setHaltSelectedIndex, haltSelectedIndexRef] = useLiveState(0);
-  // A — most recent sprint number seen on a product_status_card, used to title
-  // the recovery card ("Sprint N failed") when an /ideal run throws mid-run.
-  const lastProductSprintNRef = useRef<number | null>(null);
-  // Live: handleKey reads initNewFormRef so a ↑/↓+Enter burst scaffolds the stack/
-  // template the cursor is on, not the one from the last render (live-state.ts).
-  const [initNewForm, setInitNewForm, initNewFormRef] = useLiveState<InitNewFormState | null>(null);
-  const lastInitNewStepRef = useRef<string | null>(null);
+  // /ideal recovery state (app-logic/hooks/use-ideal-recovery.ts): same contiguous run, same spot.
+  const {
+    productStatus,
+    setProductStatus,
+    activeHaltCard,
+    setActiveHaltCard,
+    haltSelectedIndex,
+    setHaltSelectedIndex,
+    haltSelectedIndexRef,
+    lastProductSprintNRef,
+    initNewForm,
+    setInitNewForm,
+    initNewFormRef,
+    lastInitNewStepRef,
+  } = useIdealRecoveryState();
 
-  // E2 — start/clear post-answer heartbeat. Renders "⏳ Waiting for next phase...
-  // elapsed Ns" as a fresh assistant entry that updates in place every second
-  // until the next chunk arrives. clearInterCardHeartbeat is idempotent and is
-  // also called from the chunk-loop (line ~3402) and on AskCard cancel.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: interCardHeartbeatRef is a stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  const clearInterCardHeartbeat = useCallback(() => {
-    const h = interCardHeartbeatRef.current;
-    if (!h) return;
-    clearInterval(h.interval);
-    interCardHeartbeatRef.current = null;
-    // Strip the heartbeat assistant entry so the next chunk starts clean. It is
-    // usually the last entry, but an askcard answer can insert a `user` message
-    // AFTER it (the answer flow runs outside the chunk loop), which left the
-    // heartbeat orphaned + frozen in scrollback. Match the precise heartbeat
-    // shape (`⏳ ... elapsed Ns`) and remove it wherever it landed in the tail —
-    // the shape is distinctive enough not to hit real assistant content.
-    setMessages((prev) => {
-      // Strip EVERY heartbeat entry, not just the first. The tick below appends a
-      // NEW entry whenever the tail is no longer the heartbeat (an askcard answer
-      // or a fresh user message lands after it), so a stalled run can leave more
-      // than one frozen "⏳ … elapsed Ns" row in scrollback — that is exactly what
-      // session 0e2ef2d2b869 showed (8113s above the user message, 8132s below).
-      const next = prev.filter((e) => !(e.type === "assistant" && HEARTBEAT_RE.test((e.content ?? "").trim())));
-      return next.length === prev.length ? prev : next;
-    });
-  }, []);
+  // Inter-card heartbeat (app-logic/hooks/use-inter-card-heartbeat.ts): same contiguous run, same spot.
+  const { clearInterCardHeartbeat, startInterCardHeartbeat } = useInterCardHeartbeat({
+    interCardHeartbeatRef,
+    setMessages,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: interCardHeartbeatRef is a stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  const startInterCardHeartbeat = useCallback(
-    (label: string) => {
-      clearInterCardHeartbeat();
-      const startedAt = Date.now();
-      const marker = "⏳ ";
-      // Do NOT render the heartbeat immediately. Council phase transitions are
-      // frequently sub-second, and an entry that flashes "elapsed 0s" for every
-      // short gap is pure noise (this is exactly the "meaningless elapsed 0s" the
-      // user reported). Only surface the ticking entry once a gap is long enough
-      // to warrant a "still working" reassurance — and never show "0s".
-      const MIN_VISIBLE_S = 3;
-      const interval = setInterval(() => {
-        const elapsedMs = Date.now() - startedAt;
-        // Self-terminate rather than tick forever when nobody cleared us. The
-        // entry is removed too: a stale "still working" claim is worse than no
-        // claim, because it is indistinguishable from a live run.
-        if (elapsedMs >= HEARTBEAT_MAX_MS) {
-          clearInterCardHeartbeat();
-          return;
-        }
-        const elapsed = Math.floor(elapsedMs / 1000);
-        if (elapsed < MIN_VISIBLE_S) return;
-        const line = `${marker}${label}... elapsed ${elapsed}s\n`;
-        setMessages((prev) => {
-          // Update the EXISTING heartbeat wherever it sits — do not assume it is
-          // the tail. The old code only matched `prev[len-1]`, so anything
-          // appended after it (an askcard answer echo, the next user message)
-          // made this branch append a SECOND heartbeat and freeze the first.
-          const idx = prev.findIndex((e) => e.type === "assistant" && HEARTBEAT_RE.test((e.content ?? "").trim()));
-          if (idx === -1) return [...prev, buildAssistantEntry(line)];
-          const hit = prev[idx];
-          return [...prev.slice(0, idx), { ...hit, content: line }, ...prev.slice(idx + 1)];
-        });
-      }, 1_000);
-      interCardHeartbeatRef.current = { interval, marker };
-    },
-    [clearInterCardHeartbeat],
-  );
-
-  useEffect(() => {
-    const cur = initNewForm?.step ?? null;
-    const prev = lastInitNewStepRef.current;
-    if (cur !== prev) {
-      if (cur !== null) {
-        logUIInteraction(agent.getSessionId() ?? undefined, {
-          subtype: "init_new_step",
-          data: { from: prev ?? "(closed)", to: cur },
-        });
-      }
-      lastInitNewStepRef.current = cur;
-    }
-  }, [initNewForm?.step, agent]);
-  const [pointToExistingForm, setPointToExistingForm] = useState<PointToExistingFormState | null>(null);
-  const [councilProgress, setCouncilProgress] = useState<{
-    status: "running" | "done" | "error";
-    specPath: string;
-    hasContent: boolean;
-    error?: string;
-  } | null>(null);
-  /**
-   * The ONE path that opens the halt recovery card. Both pieces of state move
-   * together here so no site can open the card with a pre-selection of its own:
-   * `deriveHaltRecommendation` decides the index, and `HaltRecoveryCard` renders
-   * the reason from the SAME call on the same chunk, which is what keeps the
-   * marked option and the reason shown for it from drifting apart (they did on
-   * the post-debate card — 109aeef7). Every site used to call
-   * `setHaltSelectedIndex(0)`, and on the CB-3 card index 0 is "Init new
-   * project" — a scaffold, pre-selected on a tree that already exists.
-   */
-  const openHaltCard = useCallback(
-    (halt: HaltChunk) => {
-      setActiveHaltCard(halt);
-      setHaltSelectedIndex(deriveHaltRecommendation(halt).index);
-    },
-    [setHaltSelectedIndex],
-  );
-  // TEST SEAM — inject a synthetic halt chunk on boot when --inject-halt is set.
-  // This lets harness E2E specs verify the recovery card without a real CB-3 run.
-  useEffect(() => {
-    if (!startupConfig.injectHalt) return;
-    openHaltCard({
-      type: "halt",
-      reason: "no_recipe",
-      detail: "Injected by --inject-halt for E2E testing.",
-      recovery_options: [
-        {
-          id: "init_new",
-          label: "Init new project",
-          description: "Run /ideal init to scaffold a fresh verify recipe.",
-        },
-        {
-          id: "point_to_existing",
-          label: "Point to existing recipe",
-          description: "Provide the path to an existing verify-manifest.yml.",
-        },
-        {
-          id: "continue_as_council",
-          label: "Continue as council brainstorm",
-          description: "Skip verification and proceed with the council debate flow.",
-        },
-      ],
+  // /ideal recovery cards + test seams (app-logic/hooks/use-ideal-recovery.ts): same run, same spot.
+  const { pointToExistingForm, setPointToExistingForm, councilProgress, setCouncilProgress, openHaltCard } =
+    useIdealRecoveryCards({
+      agent,
+      initNewForm,
+      lastInitNewStepRef,
+      setActiveHaltCard,
+      setHaltSelectedIndex,
+      startupConfig,
     });
-  }, [startupConfig.injectHalt, openHaltCard]);
-  // TEST SEAM (A) — inject a synthetic sprint-failed recovery card on boot when
-  // --inject-halt-sprint is set, so E2E specs can verify the break-recovery card.
-  useEffect(() => {
-    if (!startupConfig.injectHaltSprint) return;
-    openHaltCard({
-      type: "halt",
-      reason: "sprint_failed",
-      sprintN: 3,
-      detail: "Injected by --inject-halt-sprint for E2E testing.",
-      recovery_options: [...SPRINT_FAILED_RECOVERY_OPTIONS],
-    });
-  }, [startupConfig.injectHaltSprint, openHaltCard]);
-  // Reap completed status rows after their hold window so the row clears.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: councilDoneAtRef, setCouncilStatuses are stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    if (councilStatuses.length === 0) return;
-    const id = setInterval(() => {
-      setCouncilStatuses((prev) => {
-        const next = reapStatuses(prev, councilDoneAtRef.current, Date.now());
-        if (next.length === prev.length) return prev;
-        for (const s of prev) {
-          if (!next.includes(s)) councilDoneAtRef.current.delete(s.statusId);
-        }
-        return next;
-      });
-    }, 500);
-    return () => clearInterval(id);
-  }, [councilStatuses.length]);
+  // Council status reaper (app-logic/hooks/use-council-status-reaper.ts): same contiguous run, same spot.
+  useCouncilStatusReaper({ councilDoneAtRef, councilStatuses, setCouncilStatuses });
   const [activeToolCalls, setActiveToolCalls] = useState<ToolCall[]>([]);
   // ID of the in-progress ToolGroup entry (Claude-style grouping). Non-null while
   // the assistant is in a tool-calling streak; cleared when text arrives or the
@@ -927,7 +785,7 @@ export function useAppLogic(props: AppLogicProps) {
   const typeaheadRef = useRef(typeahead);
   typeaheadRef.current = typeahead;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setModeState come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const setMode = useCallback(
     (m: AgentMode) => {
       if (m === "agent" && mode === "plan" && activePlan) {
@@ -1050,7 +908,7 @@ export function useAppLogic(props: AppLogicProps) {
     [agent],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setSandboxSettingsEditBuffer, setSandboxSettingsEditing, setShowSandboxPicker come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const openSandboxPicker = useCallback(() => {
     setSandboxSettingsFocusIndex(0);
     setSandboxSettingsEditing(null);
@@ -1058,7 +916,7 @@ export function useAppLogic(props: AppLogicProps) {
     setShowSandboxPicker(true);
   }, [setSandboxSettingsFocusIndex]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setShowWalletPicker, setWalletDisplayInfo, setWalletSettings come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const openWalletPicker = useCallback(() => {
     setWalletFocusIndex(0);
     setWalletSettings({});
@@ -1465,7 +1323,7 @@ export function useAppLogic(props: AppLogicProps) {
   // the startup UpdateModal's Enter, and a click on the "Update available"
   // banner. Guarded against a double-trigger while one is already running.
   const isUpdatingRef = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const runUpdateFromUi = useCallback(() => {
     if (isUpdatingRef.current) return;
     isUpdatingRef.current = true;
@@ -1504,7 +1362,7 @@ export function useAppLogic(props: AppLogicProps) {
     setShowApiKeyModal(false);
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setHasApiKey come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const submitApiKey = useCallback(() => {
     const apiKey = (apiKeyInputRef.current?.plainText || "").trim();
     if (!apiKey) {
@@ -1762,7 +1620,7 @@ export function useAppLogic(props: AppLogicProps) {
     };
   }, [interruptActiveRun, renderer]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const resetToNewSession = useCallback(() => {
     const snapshot = agent.startNewSession();
     setMessages(groupToolEntries(snapshot?.entries ?? []));
@@ -1949,7 +1807,7 @@ export function useAppLogic(props: AppLogicProps) {
     [],
   );
   const lastProgressWakeRef = useRef<Map<string, number>>(new Map());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   useEffect(() => {
     let active = true;
     // A consume can outlast the 2s tick (every job lock that never frees costs a
