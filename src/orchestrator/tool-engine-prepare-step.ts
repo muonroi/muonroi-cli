@@ -14,7 +14,6 @@ import { logger } from "../utils/logger.js";
 import { getTopLevelCompactWindowFraction } from "../utils/settings";
 import { consumeProactiveCompact, getCompactionFocus } from "./compact-request.js";
 import { evaluateCompactionConsult } from "./compaction-consult.js";
-import { completionScopeGuidance, ownedCompletionScope } from "./completion-scope.js";
 import { readContextPreservation } from "./context-preservation.js";
 import { buildConvergenceMirror } from "./convergence-mirror.js";
 import { buildRepetitionReminder, shouldInjectRepetitionReminder } from "./repetition-detector.js";
@@ -31,20 +30,18 @@ import {
   shouldPreWarnCompaction,
 } from "./scope-reminder.js";
 import { formatElisionManifest, recordCompaction, recordElision } from "./session-experience.js";
-import { planSteerInjection } from "./steer-inbox.js";
 import { noteElidedForCap } from "./sub-agent-cap.js";
 import {
-  applyAnthropicPromptCaching,
   applyCompactionHysteresis,
   compactSubAgentMessages,
   cumulativeMessageChars,
   estimateCompactionPressure,
 } from "./subagent-compactor.js";
-import { foldMidConversationSystemMessages } from "./system-message-fold.js";
-import { projectTaskContext, type TaskContext } from "./task-context.js";
+import type { TaskContext } from "./task-context.js";
 import type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js";
 import { coalesceReadOnlyMessages } from "./tool-engine-history.js";
 import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
+import { finalizeStep } from "./tool-engine-step-seal.js";
 
 /**
  * F2 — approximate the char cost of the FIXED prompt envelope (system +
@@ -115,21 +112,17 @@ export function createPrepareStep(
 ): PrepareStepFunction<ToolSet> {
   const {
     deps,
-    signal,
     userMessage,
-    isChitchat,
     _stepCeiling,
     _naturalCeiling,
     _ceilingTaskType,
     _ceilingSize,
     _ceilingSessionId,
     taskContext,
-    steerEnabled,
     tools,
     READ_ONLY_TOOLS,
     turnCaps,
     systemForModel,
-    capturePromptBreakdown,
     topLevelCompactThreshold,
     topLevelCompactKeepLast,
     topLevelCompactTailBudget,
@@ -168,101 +161,8 @@ export function createPrepareStep(
         detail: `[Sub-Session] Executing tool round ${sn + 1} of ${deps.maxToolRounds}...`,
       });
     }
-    // --- Live-queue steering injection ---------------------------
-    // Drain the UI steer queue ONCE per prepareStep call (sn >= 1),
-    // accumulate into pendingSteers, and graft pendingSteers onto the
-    // messages this step returns. Dedup-by-content makes re-appending
-    // idempotent even if a stall-reprompt restart re-reads history.
-    const withSteers = (r: { messages?: typeof stepMessages }): { messages?: typeof stepMessages } => {
-      // Guard the drain on !signal.aborted too: planSteerInjection
-      // already refuses to inject on abort, but draining still CLEARS
-      // the UI queue — so on a (programmatic) abort we must not drain,
-      // or a queued-but-uninjected message is lost (spec §143).
-      const _drained = sn >= 1 && steerEnabled && !signal.aborted ? (deps.drainSteerMessages?.() ?? []) : [];
-      const _newSteers = planSteerInjection({
-        drained: _drained,
-        aborted: signal.aborted,
-        enabled: steerEnabled,
-      });
-      if (_newSteers.length > 0) {
-        turn.pendingSteers.push(..._newSteers);
-        deps.appendMidTurnMessages?.(_newSteers);
-        try {
-          const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-            | { emitEvent: (e: unknown) => void }
-            | undefined;
-          _ar?.emitEvent({
-            t: "event",
-            kind: "steer-inject",
-            count: _newSteers.length,
-            atStep: sn,
-            runId: deps.getActiveRunId() ?? "",
-          });
-        } catch (emitErr) {
-          logger.error("orchestrator", "steer-inject telemetry failed", { error: emitErr });
-        }
-      }
-      const baseRes = (() => {
-        if (turn.pendingSteers.length === 0) return r;
-        const _base = r.messages ?? stepMessages;
-        const _existingContents = new Set(
-          _base
-            .filter((m) => m.role === "user")
-            .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))),
-        );
-        const steersToAdd = turn.pendingSteers.filter((s) => {
-          const sContent = typeof s.content === "string" ? s.content : JSON.stringify(s.content);
-          return !_existingContents.has(sContent);
-        });
-        if (steersToAdd.length === 0) return r;
-        const insertIdx = _base.length;
-        return {
-          ...r,
-          messages: [..._base.slice(0, insertIdx), ...steersToAdd, ..._base.slice(insertIdx)] as typeof stepMessages,
-        };
-      })();
-
-      // Convergence mirror — a "you are here" note reflecting the
-      // turn's own tool-call history so the model can spot when it is
-      // circling the same concept without converging (session
-      // d0fbdd730b08 burned 2M tokens on 5 angles of one bug). Agent-
-      // first: this only OBSERVES + suggests ask_user/ee_query; it
-      // never blocks. Computed once per step from the raw stepMessages.
-      // Task 4b — re-append earlier steps' annotations before this
-      // step's mirror/completion-scope attaches (idempotent: a site
-      // that already reapplied + attached is left unchanged).
-      if (baseRes.messages) baseRes.messages = stickyAnnotations.reapply(baseRes.messages);
-      if (_mirrorNote && baseRes.messages) {
-        baseRes.messages = stickyAnnotations.attach(baseRes.messages, _mirrorNote) as typeof stepMessages;
-      }
-      taskContext.alignCwd(deps.bash.getCwd());
-      if (sn > 0) taskContext.observe(baseRes.messages ?? stepMessages);
-      const _view = baseRes.messages ?? stickyAnnotations.reapply(stepMessages);
-      const projected =
-        isChitchat && !taskContext.working.active()
-          ? _view
-          : projectTaskContext(_view, taskContext, deps.executionRole);
-      const completionScope = ownedCompletionScope(
-        deps.bash.getCwd(),
-        deps.session?.id,
-        deps.executionRole,
-        attempt.currentTurnFlowUsed,
-      );
-      const scoped = completionScope
-        ? stickyAnnotations.attach(projected, completionScopeGuidance(completionScope))
-        : projected;
-      capturePromptBreakdown(scoped, sn);
-      // Fold + cache markers run LAST, after every attach*/project* step:
-      // attachReminderToMessages falls back to pushing a fresh system
-      // message when the tail is not a tool result (step 0, user-steer
-      // tails), which re-creates the mid-conversation system message the
-      // provider rejects. Also covers the `r.messages === undefined` path.
-      const prepared = applyAnthropicPromptCaching(
-        foldMidConversationSystemMessages(scoped),
-        turn.runtime.modelId,
-      ) as typeof stepMessages;
-      return { ...baseRes, messages: prepared };
-    };
+    const withSteers = (r: { messages?: typeof stepMessages }): { messages?: typeof stepMessages } =>
+      finalizeStep(turn, attempt, cx, { sn, stepMessages, mirrorNote: _mirrorNote }, r);
     // Compute the mirror once per prepareStep call. Empty on early steps
     // or when there's no overlap signal — see buildConvergenceMirror.
     const _mirrorNote = buildConvergenceMirror(stepMessages, { stepNumber: sn });

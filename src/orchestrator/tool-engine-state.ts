@@ -92,6 +92,25 @@ export interface StreamCallState {
   observedStepNumber: number;
 }
 
+/**
+ * One top-level prepareStep call's view of the step (attempt split): built by
+ * beginStep, read by every later stage. `envelopeChars`, `compacted` and `coalesced`
+ * are set by the compaction stage before any reader runs.
+ */
+export interface StepCx {
+  sn: number;
+  stepMessages: ModelMessage[];
+  mirrorNote: string;
+  stripped: ModelMessage[];
+  stickyAttach: (msgs: ModelMessage[], note: string) => ModelMessage[];
+  hasPreserve: boolean;
+  keepToolIds: string[];
+  currentTurnToolIds: string[];
+  envelopeChars: number;
+  compacted: ModelMessage[];
+  coalesced: ModelMessage[];
+}
+
 /** A fresh AttemptState: one per stream attempt (moved from runStreamAttempt). */
 export function newAttemptState(): AttemptState {
   return {
