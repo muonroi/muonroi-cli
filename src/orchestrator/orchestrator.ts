@@ -3,20 +3,17 @@
 import { randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
 import { extractSession } from "../ee/extract-session.js";
-import { bootstrapEEClient } from "../ee/intercept.js";
 import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
-import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
-import { ensureFlowDir } from "../flow/scaffold.js";
 import { executeEventHooks } from "../hooks/index";
 import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
+import { prewarmAlwaysOnMcpServers } from "../mcp/prewarm.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { detectProviderForModel, type resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import {
   loadSessionChainTranscriptState,
-  logInteraction,
   persistApprovedPlan,
   recordUsageEvent,
   SessionStore,
@@ -37,8 +34,7 @@ import type {
   VerifyRecipe,
   WorkspaceInfo,
 } from "../types/index";
-import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-break.js";
-import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
+import { CacheBreakTracker } from "../usage/cache-break.js";
 import type { BackgroundJobSnapshot } from "../utils/background-jobs.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
@@ -67,6 +63,8 @@ import * as backgroundDelivery from "./background-delivery.js";
 import { BackgroundJobSnapshotReader } from "./background-job-snapshot.js";
 import { createTools } from "./batch-api-stubs.js";
 import { BatchTurnRunner, type BatchTurnRunnerDeps } from "./batch-turn-runner.js";
+import type { CacheBreakHost } from "./cache-break-observer.js";
+import * as cacheBreakObserver from "./cache-break-observer.js";
 import { runCleanupSteps } from "./cleanup-steps.js";
 import { type CompactionSettings, estimateConversationTokens } from "./compaction";
 import { CompactionRunner } from "./compaction-runner.js";
@@ -93,7 +91,7 @@ import type { DelegationSurfaceHost } from "./delegation-surface.js";
 import * as delegationSurface from "./delegation-surface.js";
 import { DelegationManager } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
-import { loadFlowResumeDigest } from "./flow-resume.js";
+import { initSessionFlowRun } from "./flow-resume.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
@@ -103,7 +101,7 @@ import {
   askToolApproval,
   askToolLoopContinue,
   askUser,
-  type InteractiveHandlerHost,
+  InteractiveHandlerRegistry,
 } from "./interactive-handlers.js";
 import type { MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
@@ -483,26 +481,7 @@ export class Agent {
     this.pendingCalls = options.pendingCalls ?? null;
     this.permissionMode = options.permissionMode ?? "safe";
     ensureDefaultMcpServers();
-    // Pre-warm the always-on MCP servers in the BACKGROUND so they're pooled
-    // before the first user turn. npx stdio servers (filesystem/memory)
-    // cold-start >2.5s and would otherwise miss the first turn's build deadline
-    // (shown as "MCP unavailable: ... still connecting — available next turn").
-    // Empty-message smart-filter keeps only the baseline (drops browser/web
-    // categories) so we don't speculatively spawn playwright/tavily. Fire-and-
-    // forget; the pool handles errors and the per-turn acquire still connects on
-    // demand if this is skipped.
-    void (async () => {
-      try {
-        const [{ warmMcpClients }, { loadMcpServers }, { filterMcpServersByMessage }] = await Promise.all([
-          import("../mcp/client-pool.js"),
-          import("../utils/settings.js"),
-          import("../mcp/smart-filter.js"),
-        ]);
-        warmMcpClients(filterMcpServersByMessage(loadMcpServers(), ""));
-      } catch (err) {
-        logger.error("orchestrator", "MCP pre-warm skipped", { error: err });
-      }
-    })();
+    prewarmAlwaysOnMcpServers();
 
     if (options.persistSession !== false) {
       this.sessionStore = new SessionStore(this.bash.getCwd());
@@ -533,32 +512,20 @@ export class Agent {
     }
   }
 
-  /**
-   * Initialize .muonroi-flow/ run for this session.
-   * Fail-open: any error sets _activeRunId = null silently.
-   */
+  /** Give this session its .muonroi-flow/ run and resume digest, fail-open (flow-resume.ts). */
   private async _initFlow(): Promise<void> {
-    await bootstrapEEClient().catch(() => {});
-    try {
-      const flowDir = await ensureFlowDir(this.bash.getCwd());
-      const existing = await getActiveRunId(flowDir);
-      if (existing) {
-        this._activeRunId = existing;
-        return;
-      }
-      const run = await createRun(flowDir);
-      await setActiveRunId(flowDir, run.id);
-      this._activeRunId = run.id;
-    } catch {
-      this._activeRunId = null;
-    }
-
-    // Load resume digest for PIL context injection (fail-open).
-    try {
-      this._resumeDigest = await loadFlowResumeDigest(this.bash.getCwd());
-    } catch {
-      this._resumeDigest = null;
-    }
+    const self = this;
+    return initSessionFlowRun({
+      get bash() {
+        return self.bash;
+      },
+      set _activeRunId(value: string | null) {
+        self._activeRunId = value;
+      },
+      set _resumeDigest(value: string | null) {
+        self._resumeDigest = value;
+      },
+    });
   }
 
   getModel(): string {
@@ -904,15 +871,11 @@ export class Agent {
     ]);
   }
 
-  // Tool-loop cap handler — set by the UI (app.tsx) at startup. Invoked from
-  // the message-processor streamText loop when stepCount reaches the current
-  // cap. The UI surfaces an askcard ("Continue +50? / Stop and answer") and
-  // resolves with the verdict. When unset, the loop stops gracefully — no
-  // hard-throw, matches the user-friendly behaviour we promised.
-  private _toolLoopCapHandler: ToolLoopCapAsk | null = null;
+  /** UI-registered human handlers (interactive-handlers.ts). */
+  private readonly handlers = new InteractiveHandlerRegistry();
 
   setToolLoopCapHandler(fn: ToolLoopCapAsk | null): void {
-    this._toolLoopCapHandler = fn;
+    this.handlers.setToolLoopCapHandler(fn);
   }
 
   /**
@@ -932,43 +895,18 @@ export class Agent {
     this.hardMaxToolRounds = Math.min(this.hardMaxToolRounds + bump, absoluteMax);
   }
 
-  // Safety-override handler — set by the UI (app.tsx) at startup. Invoked
-  // from the message-processor tool-result pipeline when a safety block
-  // (catastrophic, dangerous, git-safety, empty-bash) is detected. The UI
-  // surfaces an askcard ("Allow once / Allow session / Block") and resolves
-  // with the verdict. When unset, blocks pass through as normal errors.
-  private _safetyOverrideHandler: ((block: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>) | null = null;
-
   setSafetyOverrideHandler(fn: ((block: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>) | null): void {
-    this._safetyOverrideHandler = fn;
+    this.handlers.setSafetyOverrideHandler(fn);
   }
-
-  // ask_user handler — set by the UI (app.tsx). Invoked when the model calls the
-  // `ask_user` tool: the UI surfaces an agent-authored card and resolves with the
-  // human's answer string, which becomes the tool result. When unset (headless
-  // without an answerer), the tool returns the dismissed sentinel so the agent
-  // still continues from its own judgment.
-  private _askUserHandler: ((info: AskUserAskInfo) => Promise<string>) | null = null;
 
   setAskUserHandler(fn: ((info: AskUserAskInfo) => Promise<string>) | null): void {
-    this._askUserHandler = fn;
+    this.handlers.setAskUserHandler(fn);
   }
-
-  // Tool-approval handler — set by the UI. Invoked from INSIDE a must-confirm
-  // tool's execute (safe mode: main's read_file/grep) and resolves "allow" or
-  // "deny"; the turn waits and then continues with the real tool-result or a
-  // denial result. Unset (headless) → "no-approver". The signal aborts when the
-  // turn does, so the UI can withdraw a card nobody is waiting on any more. See
-  // tool-approval.ts for why this replaced the SDK needsApproval + "[Payment
-  // approved]" resume.
-  private _toolApprovalHandler:
-    | ((info: ToolApprovalAskInfo, signal?: AbortSignal) => Promise<"allow" | "deny">)
-    | null = null;
 
   setToolApprovalHandler(
     fn: ((info: ToolApprovalAskInfo, signal?: AbortSignal) => Promise<"allow" | "deny">) | null,
   ): void {
-    this._toolApprovalHandler = fn;
+    this.handlers.setToolApprovalHandler(fn);
   }
 
   /** Extract the conversation, then start a new session (session-reset.ts). */
@@ -1262,62 +1200,30 @@ export class Agent {
     });
   }
 
-  /** Scope of the cache-break tracker: the active session, or the session-less worker loop. */
-  private cacheBreakScope(): string {
-    return this.session?.id ?? "detached";
-  }
-
-  /**
-   * The next top-level call follows a deliberate history rewrite (post-turn
-   * compaction or an in-stream compaction step): its cache miss is expected.
-   */
+  /** The next top-level call follows a deliberate history rewrite; its cache miss is expected. */
   noteCacheCompaction(): void {
-    this._cacheBreaks.noteCompaction(this.cacheBreakScope());
+    cacheBreakObserver.noteCacheCompaction(this.cacheBreakHost());
   }
 
-  /**
-   * Judge this top-level call against the previous one in the same loop
-   * (armed per CacheBreakTracker: catalog cache pricing, else a first read > 0). A
-   * main session logs `cache_break` to interaction_logs; a detached worker
-   * (no session) appends a zero-spend cost-log row, which carries the
-   * parentSessionId/delegationId attribution tags of its process.
-   */
+  /** Judge this top-level call against the previous one; record a break (cache-break-observer.ts). */
   private observeCacheBreak(usage: { inputTokens?: number; cacheReadTokens?: number }, model: string): void {
-    if (!isCacheBreakDetectorEnabled()) return;
-    const inputTokens = usage.inputTokens ?? 0;
-    if (inputTokens <= 0) return;
-    const result = this._cacheBreaks.observe(this.cacheBreakScope(), {
-      inputTokens,
-      cacheReadTokens: usage.cacheReadTokens,
-      model,
-      // Catalog prices cached input → the model caches: arm from call 1.
-      cachePriced: typeof getModelInfo(model)?.cachedInputPrice === "number",
-    });
-    if (!result?.broken) return;
-    const data = {
-      missedTokens: result.missedTokens,
-      prevInputTokens: result.prevInputTokens,
-      cacheReadTokens: usage.cacheReadTokens ?? 0,
+    cacheBreakObserver.observeCacheBreak(this.cacheBreakHost(), usage, model);
+  }
+
+  /** Late-bound view of this Agent for cache-break-observer.ts: fields as accessors. */
+  private cacheBreakHost(): CacheBreakHost {
+    const self = this;
+    return {
+      get _cacheBreaks() {
+        return self._cacheBreaks;
+      },
+      get session() {
+        return self.session;
+      },
+      get providerId() {
+        return self.providerId;
+      },
     };
-    if (this.session) {
-      logInteraction(this.session.id, "cache_break", { model, inputTokens, data });
-      return;
-    }
-    appendCostLog({
-      ts: Date.now(),
-      provider: this.providerId,
-      model,
-      estimatedUsd: 0,
-      callsite: CACHE_BREAK_CALLSITE,
-      phase: "cache_break",
-      cacheBreakMissedTokens: result.missedTokens,
-    }).catch((err: unknown) => {
-      logger.warn("orchestrator", "cache-break: cost-log append failed", {
-        model,
-        missedTokens: result.missedTokens,
-        error: (err as Error)?.message,
-      });
-    });
   }
 
   /** Put finished background work into main's transcript once (background-delivery.ts). */
@@ -2395,11 +2301,11 @@ export class Agent {
         return drained;
       },
       appendMidTurnMessages: (msgs) => self.appendMidTurnMessages(msgs),
-      askToolApproval: (info, signal) => askToolApproval(self.interactiveHandlerHost(), info, signal),
-      askToolLoopContinue: (info) => askToolLoopContinue(self.interactiveHandlerHost(), info),
-      askSafetyOverride: (info) => askSafetyOverride(self.interactiveHandlerHost(), info),
+      askToolApproval: (info, signal) => askToolApproval(self.handlers, info, signal),
+      askToolLoopContinue: (info) => askToolLoopContinue(self.handlers, info),
+      askSafetyOverride: (info) => askSafetyOverride(self.handlers, info),
       resolveAskUserJobTitle: (id) => self.delegations.ownedJobTitle(id),
-      askUser: (info) => askUser(self.interactiveHandlerHost(), info),
+      askUser: (info) => askUser(self.handlers, info),
       enterIdeal: (idea: string) => {
         // Feature B2 — record a pending product-loop request. processMessage
         // dispatches runProductLoopV1 after the current turn's tool phase ends.
@@ -2409,25 +2315,6 @@ export class Agent {
       processMessage: (msg, obs, imgs) => self.processMessage(msg, obs, imgs),
       processMessageBatchTurn: (args) => self.processMessageBatchTurn(args),
     });
-  }
-
-  /** Late-bound view of the UI-registered human handlers for interactive-handlers.ts. */
-  private interactiveHandlerHost(): InteractiveHandlerHost {
-    const self = this;
-    return {
-      get _toolApprovalHandler() {
-        return self._toolApprovalHandler;
-      },
-      get _toolLoopCapHandler() {
-        return self._toolLoopCapHandler;
-      },
-      get _safetyOverrideHandler() {
-        return self._safetyOverrideHandler;
-      },
-      get _askUserHandler() {
-        return self._askUserHandler;
-      },
-    };
   }
 
   /** Late-bound view of the turn state consult-parent.ts and turn-tool-load.ts read and write. */

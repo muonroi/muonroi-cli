@@ -3,7 +3,7 @@
  * tool-loop cap, a safety override, an ask_user card — failing closed when there is no
  * handler, the turn is aborted or the handler crashes, and holding both watchdogs open
  * while the human decides (interactive-pause.ts). Moved from orchestrator.ts (Agent split
- * phase 3); the handlers stay Agent fields, read through the host at call time.
+ * phase 3); the handlers live in InteractiveHandlerRegistry below (phase 4), read at call time.
  */
 
 import { logger } from "../utils/logger.js";
@@ -103,5 +103,59 @@ export async function askUser(host: InteractiveHandlerHost, info: AskUserAskInfo
     return ASK_USER_DISMISSED;
   } finally {
     endInteractivePause();
+  }
+}
+
+/**
+ * The handlers the UI registers at startup, one per kind of human question. Unset means
+ * headless: each ask above fails closed. Moved from orchestrator.ts (Agent split phase 4).
+ */
+export class InteractiveHandlerRegistry implements InteractiveHandlerHost {
+  // Tool-loop cap handler — set by the UI (app.tsx) at startup. Invoked from
+  // the message-processor streamText loop when stepCount reaches the current
+  // cap. The UI surfaces an askcard ("Continue +50? / Stop and answer") and
+  // resolves with the verdict. When unset, the loop stops gracefully — no
+  // hard-throw, matches the user-friendly behaviour we promised.
+  _toolLoopCapHandler: ToolLoopCapAsk | null = null;
+
+  setToolLoopCapHandler(fn: ToolLoopCapAsk | null): void {
+    this._toolLoopCapHandler = fn;
+  }
+
+  // Safety-override handler — set by the UI (app.tsx) at startup. Invoked
+  // from the message-processor tool-result pipeline when a safety block
+  // (catastrophic, dangerous, git-safety, empty-bash) is detected. The UI
+  // surfaces an askcard ("Allow once / Allow session / Block") and resolves
+  // with the verdict. When unset, blocks pass through as normal errors.
+  _safetyOverrideHandler: ((block: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>) | null = null;
+
+  setSafetyOverrideHandler(fn: ((block: SafetyOverrideAskInfo) => Promise<SafetyOverrideVerdict>) | null): void {
+    this._safetyOverrideHandler = fn;
+  }
+
+  // ask_user handler — set by the UI (app.tsx). Invoked when the model calls the
+  // `ask_user` tool: the UI surfaces an agent-authored card and resolves with the
+  // human's answer string, which becomes the tool result. When unset (headless
+  // without an answerer), the tool returns the dismissed sentinel so the agent
+  // still continues from its own judgment.
+  _askUserHandler: ((info: AskUserAskInfo) => Promise<string>) | null = null;
+
+  setAskUserHandler(fn: ((info: AskUserAskInfo) => Promise<string>) | null): void {
+    this._askUserHandler = fn;
+  }
+
+  // Tool-approval handler — set by the UI. Invoked from INSIDE a must-confirm
+  // tool's execute (safe mode: main's read_file/grep) and resolves "allow" or
+  // "deny"; the turn waits and then continues with the real tool-result or a
+  // denial result. Unset (headless) → "no-approver". The signal aborts when the
+  // turn does, so the UI can withdraw a card nobody is waiting on any more. See
+  // tool-approval.ts for why this replaced the SDK needsApproval + "[Payment
+  // approved]" resume.
+  _toolApprovalHandler: ((info: ToolApprovalAskInfo, signal?: AbortSignal) => Promise<"allow" | "deny">) | null = null;
+
+  setToolApprovalHandler(
+    fn: ((info: ToolApprovalAskInfo, signal?: AbortSignal) => Promise<"allow" | "deny">) | null,
+  ): void {
+    this._toolApprovalHandler = fn;
   }
 }

@@ -1,5 +1,6 @@
 /**
- * Flow state resume hook for cold start.
+ * Flow state for a starting session: its active .muonroi-flow run (initSessionFlowRun, moved
+ * from orchestrator.ts in Agent split phase 4) and the resume digest for cold start.
  *
  * On cold start with --session latest, .muonroi-flow/runs/<id>/state.md
  * is read BEFORE chat transcript. The Resume Digest section is injected
@@ -15,9 +16,10 @@
 
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
+import { bootstrapEEClient } from "../ee/intercept.js";
 import { getSection } from "../flow/parser.js";
-import { getActiveRunId, loadRun } from "../flow/run-manager.js";
-import { FLOW_DIR_NAME } from "../flow/scaffold.js";
+import { createRun, getActiveRunId, loadRun, setActiveRunId } from "../flow/run-manager.js";
+import { ensureFlowDir, FLOW_DIR_NAME } from "../flow/scaffold.js";
 
 /**
  * Load the Resume Digest from the active run's state.md.
@@ -51,4 +53,39 @@ export async function loadFlowResumeDigest(cwd: string): Promise<string | null> 
   if (!digest?.trim()) return null;
 
   return digest.trim();
+}
+
+/** Where a starting session's run id and digest go (Agent fields, written at call time). */
+export interface SessionFlowRunHost {
+  readonly bash: { getCwd(): string };
+  _activeRunId: string | null;
+  _resumeDigest: string | null;
+}
+
+/**
+ * Initialize .muonroi-flow/ run for this session.
+ * Fail-open: any error sets _activeRunId = null silently.
+ */
+export async function initSessionFlowRun(host: SessionFlowRunHost): Promise<void> {
+  await bootstrapEEClient().catch(() => {});
+  try {
+    const flowDir = await ensureFlowDir(host.bash.getCwd());
+    const existing = await getActiveRunId(flowDir);
+    if (existing) {
+      host._activeRunId = existing;
+      return;
+    }
+    const run = await createRun(flowDir);
+    await setActiveRunId(flowDir, run.id);
+    host._activeRunId = run.id;
+  } catch {
+    host._activeRunId = null;
+  }
+
+  // Load resume digest for PIL context injection (fail-open).
+  try {
+    host._resumeDigest = await loadFlowResumeDigest(host.bash.getCwd());
+  } catch {
+    host._resumeDigest = null;
+  }
 }
