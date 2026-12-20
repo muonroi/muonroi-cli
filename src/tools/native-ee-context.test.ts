@@ -270,6 +270,22 @@ describe("native EE owns the task scope", () => {
     expect(await call("ee_query", { query: "q", cwd: "relative-path" })).toContain("invalid_scope");
     expect(requests).toHaveLength(0);
   });
+  it("logs the rejected recall scope value, truncated to 80 chars", async () => {
+    const { logger } = await import("../utils/logger.js");
+    const spy = vi.spyOn(logger, "file");
+    const rejected = `bad slug ${"x".repeat(200)}`;
+    try {
+      expect(await call("ee_query", { query: "q", project: rejected })).toContain("invalid_scope");
+      expect(spy).toHaveBeenCalledWith(
+        "warn",
+        "ee",
+        "Invalid native recall scope",
+        expect.objectContaining({ project: rejected.slice(0, 80) }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it("keeps local artifact retrieval available independently of scope and network", async () => {
     recordArtifact("native-fixture-call", "read_file", "LOCAL_ARTIFACT_BODY");
     expect(await call("ee_query", { query: "tool-artifact id=native-fixture-call" })).toContain("LOCAL_ARTIFACT_BODY");

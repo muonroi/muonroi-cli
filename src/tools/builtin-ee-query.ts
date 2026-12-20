@@ -128,6 +128,9 @@ export function buildEeQueryTool(ctx: BuiltinToolContext): Tool {
         } catch (error) {
           logger.file("warn", "ee", "Invalid native recall scope", {
             error: error instanceof Error ? error.message : String(error),
+            // The rejected values (a project slug / a path, not secrets) make the warn diagnosable.
+            ...(input?.project !== undefined ? { project: String(input.project).slice(0, 80) } : {}),
+            ...(input?.cwd !== undefined ? { cwd: String(input.cwd).slice(0, 80) } : {}),
           });
           return `ERROR invalid_scope: ${error instanceof Error ? error.message : String(error)}`;
         }
