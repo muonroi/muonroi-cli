@@ -100,7 +100,7 @@ exports[`phase-orchestrated path > halt in a phase sprint returns the halted sen
     "runPhases idea=build a widget leaderModelId=leader-of-golden-session-model cwd=set",
     "tracked",
     "sprint n=1 hist=0 carry=- scope=-",
-    "phase-sprint-returned {"sprintN":1,"stage":"halted","scoreBefore":0,"scoreAfter":0,"criteriaMet":0,"criteriaPartial":0,"criteriaUnmet":0,"costUsd":0,"lastVerifyResult":"no_recipe"}",
+    "phase-sprint-returned {"sprintN":1,"stage":"halted","scoreBefore":0,"scoreAfter":0,"criteriaMet":0,"criteriaPartial":0,"criteriaUnmet":0,"costUsd":0,"lastVerifyResult":"zero_coverage"}",
   ],
   "chunks": [
     "[content] 

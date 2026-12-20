@@ -170,7 +170,7 @@ see the Result table.
 - [x] 16 `run-resume.ts` (+ harness subset).
 - [x] 17 `route-dispatch.ts` (full suite + harness subset).
 - [x] 18 cleanup (stale comments, unused import, baselines, this plan's Result) + test:core + harness subset.
-- [ ] B1 fix (test-first) after commit 18.
+- [x] B1 fix (test-first) after commit 18.
 
 ## Bugs found (recorded, not fixed in move commits)
 
@@ -179,7 +179,11 @@ see the Result table.
   including CB-3 `zero_coverage`, returns a sentinel with `lastVerifyResult: "no_recipe"`; the other two
   sites read `.haltChunk?.reason` (IX 588, 1334). Pinned by golden "halt in a phase sprint returns the
   halted sentinel" (`[halt] {"reason":"zero_coverage"}` vs sentinel `"lastVerifyResult":"no_recipe"`).
-  FIXED after commit 18 (the only behaviour change on this branch).
+  FIXED after commit 18, test-first (the only behaviour change on this branch): the adapter
+  (phase-path.ts `createPhaseSprintRunner`) reads `(n.value as StreamChunk).haltChunk?.reason`.
+  New golden-phase test "B1: …" was red on the old line (`no_recipe` x2), green after; the pinning
+  golden's sentinel line changed `no_recipe` → `zero_coverage` (its only diff); reverting the fix
+  turns both red.
 - **B2** backlog/plan build failures are discarded: both callers pass `onChunk: (chunk) => void chunk`
   (IX 1093, 2506), so "[backlog] Build skipped: …" / "[sprint-plan] Build skipped: …" (1233, 1258) are
   never shown or logged; the comment at 1093 ("chunks yielded below via the emit event") is false.

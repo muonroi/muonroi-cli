@@ -283,7 +283,7 @@ function createPhaseSprintRunner(
           criteriaPartial: 0,
           criteriaUnmet: 0,
           costUsd: 0,
-          lastVerifyResult: (n.value as any).reason ?? "no_recipe",
+          lastVerifyResult: (n.value as StreamChunk).haltChunk?.reason ?? "no_recipe",
         } as IterationState;
       }
       yield n.value;

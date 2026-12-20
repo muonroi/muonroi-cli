@@ -157,6 +157,25 @@ describe("phase-orchestrated path", () => {
     expect(r).toMatchSnapshot();
   });
 
+  it("B1: the halted sentinel carries the halt chunk's reason (haltChunk.reason)", async () => {
+    // The adapter read `(chunk as any).reason`, but a halt chunk is `{ type: "halt", haltChunk }`
+    // (sprint-step-preflight.ts), so every phase-mode halt was recorded as "no_recipe".
+    const s = defaultScript();
+    s.projectContext = PROJECT_CONTEXT;
+    s.sprints = [{ halt: "zero_coverage" }, { halt: "no_test_commands" }];
+    const returned: IterationState[] = [];
+    s.phases = async function* (a) {
+      returned.push(yield* runSprintVia(a, { sprintN: 1, phaseId: "p1" }));
+      returned.push(yield* runSprintVia(a, { sprintN: 2, phaseId: "p1" }));
+      return { pass: false, reason: "sprint halted" };
+    };
+    await runGolden(s);
+    expect(returned.map((it) => [it.stage, it.lastVerifyResult])).toEqual([
+      ["halted", "zero_coverage"],
+      ["halted", "no_test_commands"],
+    ]);
+  });
+
   it("terminal verdict: abort, then accept on no answer", async () => {
     const s = defaultScript();
     s.projectContext = PROJECT_CONTEXT;
