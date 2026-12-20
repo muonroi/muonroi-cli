@@ -166,11 +166,11 @@ export async function* recheckAfterTimeout(
       // itself reported a timeout — inconclusive from the cheap path
       // alone (only a full pass can confirm coverage/structure/the whole
       // picture, and this round already spent its fixer budget on the
-      // timeout), so fall through to the ordinary timeout-stop below
+      // timeout), so fall through to the caller's ordinary timeout-stop
       // rather than fabricating a pass.
     }
     // `cheap === undefined` or `!cheap.ranOk` — inconclusive; fall through
-    // to the ordinary timeout-stop below rather than guessing.
+    // to the caller's ordinary timeout-stop rather than guessing.
   }
   return { kind: "fall-through" };
 }
@@ -270,7 +270,7 @@ export async function* recheckAfterFix(
         }
         return { kind: "next-round" };
       }
-      // The floor now passes — fall through to the full pass below so the
+      // The floor now passes — fall through to the full pass (reverifyRound) so the
       // sub-agent gets to confirm the whole picture (coverage, structure,
       // its own opinion), exactly as before D2.
     }

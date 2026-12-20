@@ -18,7 +18,7 @@ import type { VerifyVerdict } from "./verify-result.js";
 
 /**
  * What a failure IS, in a vocabulary the fix loop owns — never done-gate's own
- * strings, since this module runs BEFORE the done-gate and must not imply an
+ * strings, since the fix loop runs BEFORE the done-gate and must not imply an
  * equivalence that does not hold. `errorSet` is always sorted, so the same
  * failure produces the same key regardless of output ordering.
  */
@@ -193,7 +193,7 @@ export function deriveFailureIdentity(input: {
   // PASS while the new project's tests never ran at all — that is exactly
   // what "not registered" means). Checked before the zero_coverage/verify_
   // verdict fallbacks below because it is usually their ROOT CAUSE in the
-  // exact scenario this module closes (an unregistered project's tests never
+  // exact scenario the fix loop closes (an unregistered project's tests never
   // run at all, which IS zero coverage) — the more specific, actionable
   // signal wins rather than being silently absorbed into a generic one.
   if (structureViolated) {

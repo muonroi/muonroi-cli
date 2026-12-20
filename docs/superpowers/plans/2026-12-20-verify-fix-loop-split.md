@@ -135,7 +135,7 @@ Goldens-only coverage of VFL: statements 241/241 (100%), branches 212/227. Mutat
 - [x] 8 `verify-fix-fixer.ts` (prompt, timeout, bound + `dispatchFixRound`).
 - [x] 9 `verify-fix-recheck.ts` (eligibility + `recheckAfterTimeout` + `recheckAfterFix`).
 - [x] 10 `verify-fix-reverify.ts` (`reverifyRound`).
-- [ ] 11 cleanup (stale comments, this plan's Result / Status).
+- [x] 11 cleanup (stale comments, this plan's Result / Status).
 
 ## Bugs found (recorded, NOT fixed — refactor phase)
 
@@ -167,3 +167,77 @@ Goldens-only coverage of VFL: statements 241/241 (100%), branches 212/227. Mutat
    moves whole.
 
 Line numbers are VFL at 78903ae3 and shift after each move: re-locate by symbol name.
+
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/product-loop production files, tests excluded).
+Non-moved lines are the declared substitutions: module headers / imports / re-exports, `export` on
+moved declarations, step signatures and the env / st / rc destructures, call sites and the outcome
+mapping, the `st.*` routing (7).
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 1 | afba83c9 | plan (docs only) | - | - |
+| 2 | b3fc653d | goldens 41 loop scenarios + 3 tables (test only) | - | - |
+| 3 | 24ee221b | verify-fix-config.ts | +117 -117 | +25 -0 |
+| 4 | 94d68bf6 | verify-fix-identity.ts (+ verifyOutputOf) | +242 -242 | +32 -2 |
+| 5 | a49fe1c4 | verify-fix-trigger.ts | +123 -123 | +22 -1 |
+| 6 | a5a56f35 | verify-fix-types.ts | +173 -173 | +29 -2 |
+| 7 | 9103f3a9 | VerifyFixLoopState routed in place | +0 -0 | +83 -64 |
+| 8 | 0bf8f6fb | verify-fix-fixer.ts (+ dispatchFixRound, hasFixerCapability) | +131 -131 | +87 -5 |
+| 8a | aacbf211 | fix: `...cur` -> `...st.cur` in the two folds (+ 2 goldens) | - | +2 -2 |
+| 9 | 1f10276e | verify-fix-recheck.ts (recheckAfterTimeout, recheckAfterFix) | +213 -213 | +81 -19 |
+| 10 | bb1cf138 | verify-fix-reverify.ts (reverifyRound) | +83 -83 | +45 -4 |
+| 11 | (this) | cleanup: cross-module comments, VFL header map, this Result | - | - |
+
+Mutation checks (commit 2, `vfl_mutate.py`, CI=1; each mutation applied to VFL, the golden file must
+go red, bytes restored) — all 27 KILLED: config default rounds, cheap switch; identity structure
+suffix, manifest filter, key separator, verify errorSet union; trigger gate skip; eligibility
+reasons; prompt tail bound; timeout pattern; summary bound; loop disabled result, no-capability log,
+deadline chunk, dispatch order, fixer-threw passKind, between-check reason, D12 deadline gate, D12
+floorDetail fold (B2 "fix"), D12 label, D2 fold, D2 round cap, re-verify throw key, undecidable gate,
+pass label, fixer deadline, skip chunk.
+
+Reverse substitution (after commit 10): the multiset of trimmed lines of the original
+`runVerifyFixLoop` vs the split driver + `dispatchFixRound` + `recheckAfterTimeout` +
+`recheckAfterFix` + `reverifyRound`, with `st.cur` / `st.previousKey` / `st.stopReason` normalized
+to the bare names, differs only in: the 3 state declarations -> the state literal, `let cur` ->
+`const cur`, the capability guard, 6 `break;` -> `return { kind: "stop" }`, 2 `continue;` -> 2
+`next-round` returns (+1 at the end of `reverifyRound`), 2 `fall-through` returns, the step
+signatures / destructures / call sites, and the result line.
+
+Deviations from the plan, each for a measured reason:
+- Commit 7 left `...cur` in the D12 and D2 fold spreads (the routing regex skipped identifiers after a
+  dot), so the folds spread the INITIAL outcome. The 44 goldens stayed green: none folded after a full
+  pass. Found while reading the moved D12 block for commit 9; two goldens for that gap were added in
+  aacbf211, recorded on the unsplit VFL (b3fc653d's file restored for the recording), red on 0bf8f6fb,
+  green after the two-line fix. The only golden change on the branch is that addition.
+- `args.runIsolatedTask` is narrowed for the steps by a type guard (`hasFixerCapability`, same
+  truthiness as `!args.runIsolatedTask`) so the steps keep reading it live from `args`, rather than
+  a snapshot in the env or a new `!`.
+- The between-check (abort / deadline after the fixer) and the fixer-failure stop stayed in the
+  driver: both are loop stop decisions, not part of a re-check or the fixer.
+- `isCheapRecheckEnabled` lives with the other env knobs in `verify-fix-config.ts` (the plan table had
+  it there; the eligibility set moved to `verify-fix-recheck.ts`).
+
+Sizes: verify-fix-loop.ts 1327 -> 314 (runVerifyFixLoop 475 -> 166 lines, of which ~60 are the
+trigger gate and early returns). Modules: verify-fix-recheck 281, verify-fix-identity 260,
+verify-fix-types 225, verify-fix-fixer 176, verify-fix-trigger 138, verify-fix-config 127,
+verify-fix-reverify 124. Largest functions: deriveFailureIdentity 134, recheckAfterTimeout 116,
+computeVerifyFixTrigger 105, recheckAfterFix 99, reverifyRound 92, dispatchFixRound 68; none over 300.
+
+Baselines: silent-catch 477 = baseline throughout (VFL had no entries; every moved catch logs).
+Hardcoded-ids: no change (141, OK). Reachability `--rev HEAD` clean on every commit. Biome
+(`--line-ending=lf`) clean on every touched file.
+
+## Status
+
+Done 2026-12-20 on `refactor/verify-loop-split` (base develop 78903ae3): tasks 1-11, not pushed.
+Every move commit: tsc 0; gate tests (verify-fix-loop*, project-registration-check,
+verify-floor-runs-on-fail, sprint-runner*, run-artifacts; CI=1, workers 2) 22 files / 307 tests
+(309 after aacbf211) green, goldens unchanged. Full-suite evidence is in the commit-11 message.
+Full `bunx vitest run` (MUONROI_TEST_WORKERS=2) on the commit-11 tree: 1314 files passed, 7 skipped /
+12969 tests passed, 1 expected fail, 20 skipped, 2 todo (1238 s); `bun run test:bun` 18 pass / 0 fail.
+B1-B3 recorded, not fixed.
+

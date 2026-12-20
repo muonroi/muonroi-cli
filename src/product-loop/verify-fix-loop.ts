@@ -74,6 +74,17 @@
  * cheap path (e.g. `zero_coverage`), no `runFloorRecheck`, an inconclusive
  * re-check, or the total deadline already spent all fall through to the
  * pre-D12 timeout-stop, unchanged.
+ *
+ * ## Where the parts live (split 2026-12-20, plan
+ * docs/superpowers/plans/2026-12-20-verify-fix-loop-split.md)
+ *
+ * This file keeps `runVerifyFixLoop` (limits, the trigger gate, the round loop
+ * and its abort / deadline / fixer-failure stops) and re-exports the public
+ * API. Env knobs: `verify-fix-config.ts`; failure identity + no-progress key:
+ * `verify-fix-identity.ts`; the trigger: `verify-fix-trigger.ts`; contracts and
+ * loop state: `verify-fix-types.ts`; the fixer: `verify-fix-fixer.ts`; the D2 /
+ * D12 cheap re-check: `verify-fix-recheck.ts`; the full re-verify:
+ * `verify-fix-reverify.ts`.
  */
 
 import type { StreamChunk } from "../types/index.js";

@@ -76,7 +76,7 @@ export function getVerifyFixDeadlineMs(): number {
  * single call was the ENTIRE measured lifetime of the loop: it never reached
  * a re-verify pass, let alone `getVerifyFixRoundLimit()`'s second round. A
  * bounded "verify -> fix -> re-verify" loop whose round cap a single stuck
- * fixer call can silently override is not the loop this module documents
+ * fixer call can silently override is not the loop `verify-fix-loop.ts` documents
  * itself as being.
  *
  * `plan-adherence-review.ts`'s reviewer/fixer loop shares the SAME generic
@@ -94,8 +94,8 @@ export function getVerifyFixDeadlineMs(): number {
  * Default 600_000ms (10 min): at 2 default rounds that reserves at most
  * 1_200_000ms of the 1_800_000ms total for fixer calls, leaving >= 600_000ms
  * for the interleaved re-verify passes — >= 4x the ~150_000ms/2.5min a full
- * verify+floor pass measures per this module's own doc (the D2 section
- * above), so a legitimately full-length pass is never starved by this
+ * verify+floor pass measures per `verify-fix-loop.ts`'s own doc (its D2
+ * section), so a legitimately full-length pass is never starved by this
  * choice. Override with `MUONROI_IDEAL_VERIFY_FIX_FIXER_MS`; unset/blank
  * falls back to the default silently, an invalid value (non-numeric,
  * non-positive, non-integer) is logged and still falls back — same

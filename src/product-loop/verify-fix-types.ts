@@ -51,7 +51,7 @@ export interface VerifyPassOutcome {
    * The floor's own formatted per-command record for this pass (`- [build] … →
    * OK (Nms)`, `Rule applied: …`), carried so the sprint artifact can preserve
    * the MEASUREMENT independently of the verdict. Not read by any decision in
-   * this module — a record, not a signal.
+   * the fix loop — a record, not a signal.
    */
   floorDetail?: string;
   floorMustFixNote?: string;
@@ -61,7 +61,7 @@ export interface VerifyPassOutcome {
    * workspace index. Independent of `floorDelta` — a repo's own build/test
    * gates can PASS while a new project sits outside the solution entirely
    * (invisible to `dotnet test`, not a build/test failure at all). See
-   * `computeVerifyFixTrigger`'s `structureCheck` handling below.
+   * `computeVerifyFixTrigger`'s `structureCheck` handling (verify-fix-trigger.ts).
    */
   structureCheck?: ProjectRegistrationCheckResult;
 }
@@ -165,7 +165,7 @@ export interface RunVerifyFixLoopArgs {
    * caller (`sprint-runner.ts`) uses this to emit its own `sprint-stage`
    * harness event (`stage: "implementation"` — the fixer is editing code,
    * the same class of work as the sprint's main implementation stage; no new
-   * stage kind was added for this) without this module needing to know about
+   * stage kind was added for this) without the loop needing to know about
    * `ctx`/`__muonroiAgentRuntime`.
    */
   onRoundStart?: (round: number) => void;

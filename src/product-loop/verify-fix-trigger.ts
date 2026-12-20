@@ -26,7 +26,7 @@ export interface VerifyFixTriggerResult {
 
 /**
  * Decide whether this sprint's failure is one a code fixer can plausibly
- * repair. See the module doc for the full trigger/skip rule; the one hard
+ * repair. See `verify-fix-loop.ts`'s module doc for the full trigger/skip rule; the one hard
  * SKIP is a build failure the floor could only honestly call `pre-existing`
  * (`describeBuildMustFix`'s own rule in `verify-baseline.ts`) — repairing the
  * user's own already-broken build is out of scope for this run.
