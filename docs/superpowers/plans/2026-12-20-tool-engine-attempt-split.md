@@ -180,6 +180,25 @@ param is dropped), and dropping the drain's `chunksThisStep++` (the counter is r
 7. The comment-only pin scope-adherence-tui.spec.ts:176-188 contradicts :147-153.
 8. Sub-session flag: DB query at attempt:223 vs `deps.isSubSession` at prepare-step:160.
 9. The phase-2 plan says the epilogue lives in -finalize, but attempt:55 imports tool-engine-epilogue.js.
+10. (found by the CI fix, 2d2e69bf) Claude-shaped non-orchestrator requests send part of the static
+    prefix twice: the second system message is `systemWithCaps.slice(staticPrefix.length)`
+    (tool-engine-request.ts assembleRequestSystem), but systemWithCaps carries the front-loaded
+    playbook / "[ENV] OS=…" lines, so the slice starts inside the prefix (golden scenario 10: the
+    second system message repeats the last ~2.6K chars of the first).
+
+## Golden environment fix (CI, ci-matrix 50601145983)
+
+The payload hash covered machine-dependent bytes; pinned or scrubbed in 2d2e69bf:
+- prompts.ts ENVIRONMENT block (non-orchestrator system prompt): OS + platform, shell kind,
+  checkout dir (process.cwd() at module load), project stack, the win32-only shell rule — scrubbed
+  as `<ENVIRONMENT>` (exact text read back from MODE_PROMPTS.plan).
+- tool-engine-request.ts A2 `cheapModelShellLine(resolveShell().kind, process.platform)` — pinned to
+  (bash, linux) by a test mock; its length also sets where bug 10's slice starts.
+- temp HOME realpath spellings (macOS /private/var, Windows 8.3 vs long) — scrubbed with the HOME.
+- token estimates `~N of W tokens` / `~N estimated prompt tokens` — N counts raw path and
+  environment chars; scrubbed to `~<EST>`.
+Already scrubbed before: date/time, HOME, model id, temp-run dir, UUIDs, promptCacheKey.
+Verified: dumps byte-identical under 4 simulated environments and against the pre-split sources.
 
 ## Status (2026-12-20: all tasks done)
 
