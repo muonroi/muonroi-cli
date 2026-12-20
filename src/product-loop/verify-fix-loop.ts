@@ -361,7 +361,7 @@ export async function* runVerifyFixLoop(
           });
           if (cheapIdentity.failedCondition === "engineering_floor") {
             st.cur = {
-              ...cur,
+              ...st.cur,
               floorDelta: cheap.floorDelta,
               floorChecks: cheap.floorChecks,
               floorMustFixNote: cheap.floorMustFixNote ?? st.cur.floorMustFixNote,
@@ -473,7 +473,7 @@ export async function* runVerifyFixLoop(
           // ran, without fabricating a verify sub-agent verdict this round
           // never asked for.
           st.cur = {
-            ...cur,
+            ...st.cur,
             floorDelta: cheap.floorDelta,
             floorChecks: cheap.floorChecks,
             // Folded with the checks, never separately: a record that describes a

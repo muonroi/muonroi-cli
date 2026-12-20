@@ -868,6 +868,51 @@ describe("verify-fix-loop golden: D2 cheap re-check after a fixer", () => {
 
 // ── pure tables ─────────────────────────────────────────────────────────────
 
+// Added after the state commit (9103f3a9) exposed a gap: no scenario folded a cheap
+// re-check into an outcome a FULL pass had already replaced, so a fold that spread the
+// initial outcome instead of the current one stayed green. Recorded on the unsplit
+// verify-fix-loop.ts (b3fc653d) like every other golden.
+describe("verify-fix-loop golden: a cheap fold after a full pass", () => {
+  const initial = outcome({
+    verifyVerdict: "FAIL",
+    verifyResult: { success: false, output: "initial pass output" },
+    floorDelta: testFloor("test-regression", ["T.a"]),
+    floorDetail: "initial detail",
+  });
+  const second = outcome({
+    verifyVerdict: "UNKNOWN",
+    verifyResult: { success: false, output: "second pass output" },
+    recipeFromVerify: recipe({ coverage: 70 }),
+    floorDelta: testFloor("test-regression", ["T.b"]),
+    floorDetail: "second detail",
+    floorMustFixNote: "second note",
+  });
+
+  it("D2 fold in round 2 keeps the full pass's fields", async () => {
+    expect(
+      await record({
+        initial,
+        fixer: [fixerOk("r1"), fixerOk("r2")],
+        rechecks: [{ ranOk: false }, { ranOk: true, floorDelta: testFloor("test-regression", ["T.c"]) }],
+        maxRounds: 2,
+        passes: [second],
+      }),
+    ).toMatchSnapshot();
+  });
+
+  it("D12 fold in round 2 keeps the full pass's fields", async () => {
+    expect(
+      await record({
+        initial,
+        fixer: [fixerOk("r1"), timeout(2)],
+        rechecks: [{ ranOk: false }, { ranOk: true, floorDelta: testFloor("test-regression", ["T.c"]) }],
+        maxRounds: 2,
+        passes: [second],
+      }),
+    ).toMatchSnapshot();
+  });
+});
+
 describe("verify-fix-loop golden: pure decisions", () => {
   it("trigger / identity / key / eligibility table", () => {
     const cases: Array<[string, Parameters<typeof computeVerifyFixTrigger>[0]]> = [
