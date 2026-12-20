@@ -47,8 +47,6 @@ import {
   getCurrentModel,
   getCurrentShellSettings,
   getExplicitModelPreference,
-  getProjectSubAgentModel,
-  isModelPinnedByProject,
   loadUserSettings,
   type SandboxMode,
   type SandboxSettings,
@@ -70,15 +68,17 @@ import { BackgroundJobSnapshotReader } from "./background-job-snapshot.js";
 import { createTools } from "./batch-api-stubs.js";
 import { BatchTurnRunner, type BatchTurnRunnerDeps } from "./batch-turn-runner.js";
 import { runCleanupSteps } from "./cleanup-steps.js";
-import {
-  type CompactionSettings,
-  DEFAULT_KEEP_RECENT_TOKENS,
-  DEFAULT_RESERVE_TOKENS,
-  estimateConversationTokens,
-  isCompactionSummaryMessage,
-} from "./compaction";
+import { type CompactionSettings, estimateConversationTokens } from "./compaction";
 import { CompactionRunner } from "./compaction-runner.js";
+import type { CompactionSettingsHost } from "./compaction-settings.js";
+import * as compactionSettings from "./compaction-settings.js";
 import { type ConsultParentHost, consultParentSession } from "./consult-parent.js";
+import {
+  buildRecentTurnsSummary,
+  countFilesTouched,
+  estimateConversationChars,
+  sideQuestionContext,
+} from "./conversation-digest.js";
 import { ConversationState } from "./conversation-state.js";
 import {
   type CouncilFlowHost,
@@ -128,7 +128,8 @@ import * as sessionReset from "./session-reset.js";
 import { genTitle } from "./session-title.js";
 import type { SessionTranscriptHost } from "./session-transcript.js";
 import * as sessionTranscript from "./session-transcript.js";
-import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
+import type { ModelTaskKind } from "./sub-agent-model-tier.js";
+import { resolveTaskModel } from "./task-model.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
 import type { ToolApprovalAskInfo } from "./tool-approval.js";
@@ -864,26 +865,7 @@ export class Agent {
       return { response: "No API key configured." };
     }
 
-    const contextParts: string[] = [];
-    let charBudget = 2000;
-    for (let i = this.conversation.length - 1; i >= 0 && charBudget > 0; i--) {
-      const msg = this.conversation.view()[i];
-      if (msg.role !== "user" && msg.role !== "assistant") continue;
-      const text =
-        typeof msg.content === "string"
-          ? msg.content
-          : Array.isArray(msg.content)
-            ? msg.content
-                .filter((p: { type: string }) => p.type === "text")
-                .map((p: { type: string; text?: string }) => p.text ?? "")
-                .join("")
-            : "";
-      if (!text) continue;
-      const snippet = text.length > 400 ? `${text.slice(0, 400)}…` : text;
-      contextParts.unshift(`[${msg.role}]: ${snippet}`);
-      charBudget -= snippet.length;
-    }
-    const conversationContext = contextParts.join("\n\n");
+    const conversationContext = sideQuestionContext(this.conversation.view());
 
     const result = await runSideQuestion(question, this.modelId, conversationContext, signal);
     this.recordUsage(result.usage, "other");
@@ -1692,45 +1674,33 @@ export class Agent {
     return delegationSurface.killDelegation(this.delegationHost(), id);
   }
 
+  /** How much recent history compaction keeps (compaction-settings.ts). */
   private getCompactionSettings(contextWindow?: number): CompactionSettings {
-    let keepRecentTokens = DEFAULT_KEEP_RECENT_TOKENS;
+    return compactionSettings.getCompactionSettings(this.compactionSettingsHost(), contextWindow);
+  }
 
-    // For models with very large context windows, keep more recent tokens
-    if (contextWindow && contextWindow > 200_000) {
-      keepRecentTokens = Math.min(100_000, Math.max(20_000, Math.floor(contextWindow * 0.1)));
-    }
-
-    // For long sessions, reduce keepRecentTokens slightly to slow context growth
-    // (0.85 instead of old 0.75 — session bf58d0f46b51 showed 0.75 created a
-    // tight compact-loop: keep 15K → add 50K tool results → re-compact immediately).
-    if (this.compaction.getCompactionStats().count >= 2) {
-      keepRecentTokens = Math.floor(keepRecentTokens * 0.85);
-    }
-
-    // For sub-sessions, reduce keepRecentTokens to 8000 to keep active history light
-    try {
-      if (this.session) {
-        const { getDatabase } = require("../storage/db.js");
-        const db = getDatabase();
-        const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(this.session.id) as
-          | { parent_session_id: string | null }
-          | undefined;
-        if (row?.parent_session_id) {
-          keepRecentTokens = 8000;
-        }
-      }
-    } catch (err) {
-      // Sub-session lookup failed: keep the default keepRecentTokens. Debug —
-      // this runs on every compaction-settings read.
-      logger.debug("orchestrator", "getCompactionSettings: sub-session lookup failed", {
-        sessionId: this.session?.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-
+  /** Late-bound view of this Agent for compaction-settings.ts: fields as accessors. */
+  private compactionSettingsHost(): CompactionSettingsHost {
+    const self = this;
     return {
-      reserveTokens: Math.max(this.maxTokens, DEFAULT_RESERVE_TOKENS),
-      keepRecentTokens,
+      get compaction() {
+        return self.compaction;
+      },
+      get session() {
+        return self.session;
+      },
+      get maxTokens() {
+        return self.maxTokens;
+      },
+      get delegations() {
+        return self.delegations;
+      },
+      get conversation() {
+        return self.conversation;
+      },
+      get _pinnedSeqs() {
+        return self._pinnedSeqs;
+      },
     };
   }
 
@@ -1738,62 +1708,14 @@ export class Agent {
     return this._resolveModelForTask("compact");
   }
 
+  /** The model an internal task runs on (task-model.ts); tests call this name directly. */
   private _resolveModelForTask(task: ModelTaskKind): string {
-    const parentTier = getModelInfo(this.modelId)?.tier;
-    // Round 2 (G3 HIGH) / round 3 (MEDIUM correction): a project model pin
-    // holds for automatic task-model resolution through this SHARED
-    // resolver — see `resolveModelForTask`'s `opts.pinned` doc comment in
-    // sub-agent-model-tier.ts — but NOT for `task === "compact"`.
-    // Round 2 applied the pin unconditionally here, which pinned
-    // compaction too: compaction is deliberately on its own cheap tier
-    // table (`TASK_TIER_PREFS.compact = ["fast","balanced"]`) precisely so
-    // a session summarization pass never rides the expensive pinned model —
-    // the pin exists to keep JUDGEMENT turns (the sub-agent dispatch this
-    // resolver otherwise serves: explore/general/verify) on the pinned
-    // model, not to make every internal housekeeping call as expensive as
-    // the orchestrator's own turns. `task !== "compact"` is the only
-    // exclusion needed: stream-runner.ts's sub-agent dispatch never passes
-    // "compact" (that task kind is only ever requested by
-    // `_resolveCompactModel` below), so this one condition fully separates
-    // "delegated sub-agent/sub-session dispatch" (pinned) from
-    // "compaction" (never pinned) without threading a second parameter
-    // through the DI interface.
-    //
-    // Round 9 (HR8, owner correction to round 2's G3): making sub-agent
-    // dispatch inherit the main session's `model` pin unconditionally was
-    // the owner's own mistake to fix, not a bug in the pin mechanism itself
-    // — the owner's framework wants the orchestrator tier (main session) and
-    // worker tier (sub-agents/sub-sessions) to be able to run DIFFERENT
-    // models. `subAgentModel`, when set, is what delegated (non-"compact")
-    // dispatch pins to INSTEAD of `this.modelId` — same "pinned" bypass of
-    // tier resolution, just aimed at a different model string. Unset means
-    // exactly today's behaviour (falls through to `this.modelId` +
-    // `isModelPinnedByProject()`, unchanged).
-    const subAgentModel = task !== "compact" ? getProjectSubAgentModel() : undefined;
-    return resolveModelForTask(task, this.providerId, subAgentModel ?? this.modelId, undefined, {
-      parentTier,
-      pinned: task !== "compact" && (subAgentModel !== undefined || isModelPinnedByProject()),
-    });
+    return resolveTaskModel(task, this.modelId, this.providerId);
   }
 
+  /** What compaction must keep verbatim: pins, system notes, undelivered jobs (compaction-settings.ts). */
   private async getContextProtection(): Promise<import("./working-context.js").ContextProtection> {
-    const { WORKING_CONTEXT_TAG } = await import("./working-context.js");
-    const jobs = await this.delegations.list();
-    const seqs = this.conversation.seqs();
-    return {
-      pinned: this.conversation
-        .view()
-        .filter(
-          (m, i) =>
-            (seqs[i] !== null && this._pinnedSeqs.has(seqs[i]!)) ||
-            (m.role === "system" &&
-              !isCompactionSummaryMessage(m) &&
-              !(typeof m.content === "string" && m.content.startsWith(`${WORKING_CONTEXT_TAG}\n`))),
-        ),
-      pendingJobIds: jobs
-        .filter((j) => j.status === "running" || !j.resultVersion || j.deliveryStatus !== "acknowledged")
-        .map((j) => j.id),
-    };
+    return compactionSettings.getContextProtection(this.compactionSettingsHost());
   }
 
   /** Context compaction (see compaction-runner.ts); created on first use. */
@@ -2204,19 +2126,7 @@ export class Agent {
   }
 
   private estimateConversationChars(): number {
-    let count = 0;
-    for (const m of this.conversation.view()) {
-      if (typeof m.content === "string") {
-        count += m.content.length;
-      } else if (Array.isArray(m.content)) {
-        for (const p of m.content) {
-          if (p.type === "text" && p.text) {
-            count += p.text.length;
-          }
-        }
-      }
-    }
-    return count;
+    return estimateConversationChars(this.conversation.view());
   }
 
   // ========================================================================
@@ -2560,36 +2470,7 @@ export class Agent {
   // ========================================================================
 
   private _buildRecentTurnsSummary(): string | null {
-    if (this.conversation.length < 2) return null;
-    const recent = this.conversation.view().slice(-6);
-    const parts: string[] = [];
-    for (const msg of recent) {
-      if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "tool") continue;
-
-      let text = "";
-      if (msg.role === "tool") {
-        text = Array.isArray(msg.content)
-          ? msg.content.map((p: any) => (typeof p.result === "string" ? p.result : JSON.stringify(p.result))).join(" ")
-          : typeof msg.content === "string"
-            ? msg.content
-            : JSON.stringify(msg.content);
-      } else {
-        text =
-          typeof msg.content === "string"
-            ? msg.content
-            : Array.isArray(msg.content)
-              ? msg.content
-                  .filter((p: { type: string }) => p.type === "text")
-                  .map((p: { type: string; text?: string }) => p.text ?? "")
-                  .join("")
-              : "";
-      }
-
-      if (!text) continue;
-      const snippet = text.length > 300 ? `${text.slice(0, 297)}...` : text;
-      parts.push(`[${msg.role}]: ${snippet.replace(/\n/g, " ")}`);
-    }
-    return parts.length > 0 ? parts.join(" | ") : null;
+    return buildRecentTurnsSummary(this.conversation.view());
   }
 
   /**
@@ -2619,17 +2500,7 @@ export class Agent {
   }
 
   private _countFilesTouched(): number {
-    let count = 0;
-    for (const msg of this.conversation.view()) {
-      if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
-      for (const part of msg.content) {
-        if ((part as { type: string }).type === "tool-call") {
-          const tc = part as { type: string; toolName?: string; args?: Record<string, unknown> };
-          if (tc.toolName === "write_file" || tc.toolName === "edit_file" || tc.toolName === "bash") count++;
-        }
-      }
-    }
-    return count;
+    return countFilesTouched(this.conversation.view());
   }
 
   /** Live accessors over the auth fields, for provider-auth.ts (late-bound: reads and writes go to this Agent). */
