@@ -1,6 +1,7 @@
 /**
  * Build-time guard: every PIL response schema must have a UI renderer case in
- * StructuredResponseView (src/ui/app.tsx). Without this, adding a new taskType
+ * StructuredResponseView (src/ui/components/structured-response-view.tsx) and in the
+ * text formatter (src/headless/output.ts). Without this, adding a new taskType
  * + schema and forgetting to update the UI silently falls back to raw-JSON
  * dump (or the graceful "renderer missing" warning).
  */
@@ -21,12 +22,12 @@ describe("StructuredResponseView renderer coverage", () => {
 
     // The codebase has TWO consumers of sr.taskType: the React renderer
     // (src/ui/components/structured-response-view.tsx) and the text formatter
-    // (`_formatStructuredResponse` in src/ui/app.tsx). Both must cover every key.
-    // Note: after the app.tsx split, the React renderer switch lives in
-    // structured-response-view.tsx — scan both files.
-    const appSrc = readFileSync(resolve("src/ui/app.tsx"), "utf8");
+    // (`formatStructuredResponseText` in src/headless/output.ts). Both must cover
+    // every key. (app.tsx's `_formatStructuredResponse` was a dead copy of the text
+    // formatter; it was deleted with the rest of app.tsx's dead code.)
+    const textSrc = readFileSync(resolve("src/headless/output.ts"), "utf8");
     const rendererSrc = readFileSync(resolve("src/ui/components/structured-response-view.tsx"), "utf8");
-    const combinedSrc = `${appSrc}\n${rendererSrc}`;
+    const combinedSrc = `${textSrc}\n${rendererSrc}`;
 
     const switchOffsets: number[] = [];
     let idx = 0;

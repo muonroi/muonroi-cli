@@ -21,9 +21,6 @@ src/ui/status-bar/usd-meter.tsx
 src/ui/components/message-view.tsx
 src/ui/components/tool-result-views.tsx
 src/ui/components/prompt-box.tsx
-# Fragment dispatcher: renders child modals (each self-wraps with <Dialog isModal>);
-# its own `onSubmit` is a prop forwarded to those children, not a wired handler.
-src/ui/containers/modals-layer.tsx
 
 # Inline child components / primitives (no standalone observable identity needed).
 src/ui/components/council-leader-bubble.tsx

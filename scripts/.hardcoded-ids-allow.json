@@ -148,13 +148,6 @@
   "src/self-qa/agentic-loop.ts": {
     "deepseek": 1
   },
-  "src/ui/app.tsx": {
-    "deepseek": 1,
-    "zai": 1,
-    "opencode-go": 1,
-    "xai": 1,
-    "stepfun": 1
-  },
   "src/ui/use-app-logic.tsx": {
     "deepseek": 1,
     "zai": 1,

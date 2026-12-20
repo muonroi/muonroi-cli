@@ -1,95 +1,16 @@
 // @ts-nocheck
-import * as path from "node:path";
-import type { AgentModeRuntime } from "@muonroi/agent-harness-opentui";
 import { Semantic, SemanticProvider, useAgentInputBridge } from "@muonroi/agent-harness-opentui";
-import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
-import { decodePasteBytes, type PasteEvent, parseKeypress } from "@opentui/core";
-import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import os from "os";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { clearLastSurfacedMatches, getDefaultEEClient, getLastSurfacedMatches } from "../ee/intercept.js";
-import { deliberateCompact } from "../flow/compaction/index.js";
-import { writeScaffoldCheckpoint } from "../flow/scaffold-checkpoint.js";
+import { useEffect, useMemo, useState } from "react";
 import { isContextRailEnabled, isCouncilSurfaceEnabled, isRoundGroupsEnabled } from "../workflow/flags.js";
-import { appendCrashLog, setActiveEeYield } from "../index.js";
-import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
-import { parseEnvLines, parseHeaderLines } from "../mcp/parse-headers";
-import { toMcpServerId, validateMcpServerConfig } from "../mcp/validate";
-import { Agent } from "../orchestrator/orchestrator";
-import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
-import { planSafetyAskcard } from "../orchestrator/safety-askcard.js";
 
-import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
-import { getConfiguredProviders, setKeyForProvider } from "../providers/keychain.js";
-import type { ProviderId } from "../providers/types.js";
-import { buildIdealContinuationPrompt } from "../scaffold/continuation-prompt.js";
-import { continueAsCouncil } from "../scaffold/continue-as-council.js";
-import { initNewProject } from "../scaffold/init-new.js";
-import { pointToExisting } from "../scaffold/point-to-existing.js";
-import { statusBarStore, wireStatusBar } from "../state/status-bar-store.js";
-import { logUIInteraction } from "../storage/index.js";
-import type { StoredSchedule } from "../tools/schedule";
-import type {
-  AgentMode,
-  ChatEntry,
-  CouncilInfoCard,
-  CouncilMessage,
-  CouncilPhaseEvent,
-  CouncilQuestionData,
-  CouncilQuestionOption,
-  CouncilStanceRow,
-  CouncilStatusData,
-  Plan,
-  PlanQuestion,
-  ReasoningEffort,
-  StructuredResponse,
-  SubagentStatus,
-  TaskListSnapshot,
-  ToolCall,
-  ToolResult,
-} from "../types/index";
-import { MODES } from "../types/index";
-import { processAtMentions } from "../utils/at-mentions.js";
-import { readClipboardImage } from "../utils/clipboard-image";
-import { FileIndex } from "../utils/file-index.js";
-import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
-import {
-  type CustomSubagentConfig,
-  getApiKey,
-  getCatalogDefaultModel,
-  getCurrentModel,
-  getSteerInjectionEnabled,
-  getTelegramBotToken,
-  isModelDisabled,
-  isReservedSubagentName,
-  loadMcpServers,
-  loadUserSettings,
-  loadValidSubAgents,
-  type McpRemoteTransport,
-  type McpServerConfig,
-  type SandboxMode,
-  type SandboxSettings,
-  saveApprovedTelegramUserId,
-  saveMcpServers,
-  saveProjectSettings,
-  saveUserSettings,
-  setDefaultProvider,
-  setModelDisabled,
-  setProviderDisabled,
-} from "../utils/settings";
-import { discoverSkills, formatSkillsForChat } from "../utils/skills";
+import { statusBarStore } from "../state/status-bar-store.js";
+import type { CouncilStanceRow } from "../types/index";
 import { formatSubagentName } from "../utils/subagent-display";
-import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
-import { buildVerifyPrompt } from "../verify/entrypoint";
-import {
-  buildSubagentBrowseRows,
-  SUBAGENT_EDITOR_FIELDS,
-  SubagentEditorModal,
-  SubagentsBrowserModal,
-} from "./agents-modal";
+import { SubagentEditorModal, SubagentsBrowserModal } from "./agents-modal";
 import { ProductStatusCard } from "./cards/product-status-card.js";
-import { BtwOverlay, type BtwState } from "./components/btw-overlay.js";
-import { makePairKey, usePairSideMap } from "./components/bubble-layout.js";
+import { BtwOverlay } from "./components/btw-overlay.js";
+import { makePairKey } from "./components/bubble-layout.js";
 import { ContextRail, type ContextRailRow, type ContextRailStage } from "./components/context-rail.js";
 import { AgentRailActivities } from "./components/agent-rail-activities.js";
 import { buildStageDividerTitle, buildStageRows, deriveSprintStage, pushActivity } from "./components/sprint-stage.js";
@@ -100,14 +21,9 @@ import { CouncilDebatePill } from "./components/council-debate-pill.js";
 import { CouncilInfoCardView } from "./components/council-info-card.js";
 import { CouncilLeaderBubble } from "./components/council-leader-bubble.js";
 import { CouncilMessageBubble } from "./components/council-message-bubble.js";
-import { CouncilPhaseTimeline, upsertPhase } from "./components/council-phase-timeline.js";
+import { CouncilPhaseTimeline } from "./components/council-phase-timeline.js";
 import { CouncilPlaceholderBubble } from "./components/council-placeholder-bubble.js";
-import {
-  type CouncilCardState,
-  CouncilQuestionCard,
-  initialCardState,
-  reduceCardKey,
-} from "./components/council-question-card.js";
+import { CouncilQuestionCard } from "./components/council-question-card.js";
 import { CouncilBanner } from "./components/council-banner.js";
 import { CouncilRail } from "./components/council-rail.js";
 import { CouncilScoreboard, countOpenSplits } from "./components/council-scoreboard.js";
@@ -121,17 +37,11 @@ import { CouncilRailRounds } from "./components/council-rail-rounds.js";
 import { CouncilRoundGroup, CouncilRoundsOverview, CouncilRunLedger } from "./components/council-round-group.js";
 import { CouncilStrip } from "./components/council-strip.js";
 import { resolveCouncilLayout, resolveCouncilRailWidth } from "./components/council-surface.js";
-import { CouncilStatusList, reapStatuses, upsertStatus } from "./components/council-status-list.js";
+import { CouncilStatusList } from "./components/council-status-list.js";
 import { CouncilSynthesisBanner } from "./components/council-synthesis-banner.js";
 import { HaltRecoveryCard } from "./components/halt-recovery-card.js";
 import { HeroLogo } from "./components/hero-logo.js";
-import {
-  BB_TEMPLATE_OPTIONS,
-  FE_STACK_OPTIONS,
-  InitNewFormCard,
-  type InitNewFormState,
-  initialInitNewFormState,
-} from "./components/init-new-form-card.js";
+import { InitNewFormCard } from "./components/init-new-form-card.js";
 import { JumpToLatestPill } from "./components/jump-to-latest-pill.js";
 import {
   buildWatchlist,
@@ -141,26 +51,14 @@ import {
 } from "./components/council-watchlist.js";
 import { computeMcpRunInfo, MessageView } from "./components/message-view.js";
 import { internalActivityForDisplay, isInternalActivityTool } from "./utils/internal-activity.js";
-import {
-  initialPointToExistingFormState,
-  PointToExistingFormCard,
-  type PointToExistingFormState,
-} from "./components/point-to-existing-form-card.js";
+import { PointToExistingFormCard } from "./components/point-to-existing-form-card.js";
 import { PromptBox } from "./components/prompt-box.js";
-import { useRolePalette } from "./components/role-palette.js";
 import { SessionHeader } from "./components/session-header.js";
-import { Toast, type ToastLevel } from "./components/Toast.js";
+import { Toast } from "./components/Toast.js";
 import { TaskListPanel } from "./components/task-list-panel.js";
 import { DelegationTaskLine, InlineTool, ShimmerText, SubagentTaskLine } from "./components/tool-result-views.js";
-import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
-import { useAgentEditor } from "./hooks/use-agent-editor.js";
-import { useMcpEditor } from "./hooks/use-mcp-editor.js";
-import { useModelPicker } from "./hooks/use-model-picker.js";
-import { useSessionPicker } from "./hooks/use-session-picker.js";
-import { useTypeahead } from "./hooks/useTypeahead.js";
 import { Markdown } from "./markdown";
-import { buildMcpBrowseRows, McpBrowserModal, McpEditorModal } from "./mcp-modal";
-import { createEmptyMcpEditorDraft, type McpEditorDraft } from "./mcp-modal-types";
+import { McpBrowserModal, McpEditorModal } from "./mcp-modal";
 import { ApiKeyModal } from "./modals/api-key-modal.js";
 import { McpNeedsKeyCard } from "./modals/mcp-needs-key-card.js";
 import { buildNeedsKeyActions } from "./needs-key-controller.js";
@@ -174,16 +72,10 @@ import { SandboxPickerModal } from "./modals/sandbox-picker-modal.js";
 import { SessionPickerModal } from "./modals/session-picker-modal.js";
 import { UpdateModal } from "./modals/update-modal.js";
 import { PaymentApprovalPanel, WalletPickerModal, WorkerApprovalPanel } from "./modals/wallet-picker-modal.js";
-import { resolvePickerProviders } from "./picker-providers.js";
-import { formatPlanAnswers, initialPlanQuestionsState, PlanQuestionsPanel, type PlanQuestionsState } from "./plan";
+import { PlanQuestionsPanel } from "./plan";
 import { JobsModal } from "./modals/jobs-modal.js";
-import { buildScheduleBrowseRows, ScheduleBrowserModal } from "./schedule-modal";
-import { SLASH_MENU_ITEMS, type SlashMenuItem, VISIBLE_SLASH_MENU_ITEMS } from "./slash/menu-items.js";
-import { dispatchSlash } from "./slash/registry.js";
+import { ScheduleBrowserModal } from "./schedule-modal";
 import { StatusBar } from "./status-bar/index.js";
-import { getCompactTuiSelectionText } from "./terminal-selection-text";
-import { dark } from "./theme";
-import { relaunchWithSession } from "./utils/relaunch.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
 import "./slash/discuss.js";
@@ -203,396 +95,13 @@ import "./slash/export.js";
 import "./slash/status.js";
 import "./slash/ponytail.js";
 import "./slash/provider.js";
-import {
-  CONNECT_CHANNELS,
-  getSandboxVisibleRows,
-  MCP_REMOTE_FIELDS,
-  MCP_STDIO_FIELDS,
-  WALLET_ROWS,
-} from "./constants.js";
-import type {
-  ActiveTurnState,
-  AppProps,
-  FileMentionBlock,
-  PasteBlock,
-  QueuedMessage,
-  WalletDisplayInfo,
-} from "./types.js";
+import { CONNECT_CHANNELS } from "./constants.js";
+import type { AppProps } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
-import {
-  getEffectiveReasoningEffort,
-  getModelByTier,
-  getModelIds,
-  getModelInfo,
-  getModelsForProvider,
-  getSupportedReasoningEfforts,
-  isLoading,
-  MODELS,
-  normalizeModelId,
-} from "../models/registry.js";
-import {
-  buildAssistantEntry,
-  buildPreflightQuestion,
-  buildToolGroupEntry,
-  buildToolResultEntry,
-  buildUserEntry,
-  formatAnswerForLog,
-  formatScheduleDetails,
-  mapCouncilCardKey,
-} from "./utils/format.js";
-import { isEscapeKey } from "./utils/modal.js";
-import { sanitizeContent } from "./utils/text.js";
-import { dominantVerb, toolArgs, toolLabel, tryParseArg } from "./utils/tools.js";
-
-/**
- * Render the EE "experience injected" chunk for the TUI: the count line PLUS a
- * capped per-point list (tier + title + short id) so the user sees WHAT was
- * injected, not just how many. Shared by both render sites to avoid drift.
- */
-function formatExperienceInjectedBlock(d: {
-  pointCount?: number;
-  scoreFloor?: number;
-  points?: Array<{ id: string; title: string; tier: string }>;
-}): string {
-  const head = `\n💡 [Experience Injected] ${d.pointCount ?? 0} point(s) loaded (score ≥ ${d.scoreFloor ?? 0})`;
-  const pts = d.points ?? [];
-  if (pts.length === 0) return `${head}\n`;
-  const MAX = 8;
-  const lines = pts.slice(0, MAX).map((p) => `   • [${p.tier}] ${p.title || "(untitled)"} {id:${p.id.slice(0, 8)}}`);
-  if (pts.length > MAX) lines.push(`   … +${pts.length - MAX} more`);
-  return `${head}\n${lines.join("\n")}\n`;
-}
-
-/**
- * Strip terminal bracketed-paste guards (ESC[200~ / ESC[201~), all control
- * bytes, and DEL from pasted/typed text. Keeps printable characters including
- * spaces (a master password may legitimately contain them).
- */
-function stripControlBytes(raw: string): string {
-  return (
-    raw
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal bracketed-paste guards (ESC[200~ / ESC[201~)
-      .replace(/\x1b?\[20[01]~/g, "")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip control bytes + DEL from typed/pasted secrets
-      .replace(/[\x00-\x1f\x7f]/g, "")
-  );
-}
-
-/**
- * Sanitize text destined for a single-line secret field (provider API key).
- * stripControlBytes + removes every whitespace character — an API key never
- * contains whitespace, and terminal paste often arrives wrapped in guards or
- * with a trailing newline. Shared by the keydown and paste handlers so both
- * input routes behave identically.
- */
-function sanitizeSecretInput(raw: string): string {
-  return stripControlBytes(raw).replace(/\s+/g, "");
-}
-
-const DEFAULT_MODEL = getCurrentModel();
-
-// ---------------------------------------------------------------------------
-// Telegram stubs — removed feature, compile-only placeholders
-// ---------------------------------------------------------------------------
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type TelegramBridgeHandle = any;
-function createTelegramBridge(_opts: unknown): TelegramBridgeHandle {
-  return null as TelegramBridgeHandle;
-}
-function approvePairingCode(_code: string): { ok: true; userId: number } | { ok: false; error: string } {
-  return { ok: false, error: "Telegram bridge not available." };
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function createTurnCoordinator(): any {
-  return {
-    reset: () => {},
-    handleEvent: () => {},
-    run: async (fn: () => Promise<void>) => fn(),
-  };
-}
-
-function _formatStructuredResponse(sr: StructuredResponse): string {
-  const d = sr.data;
-  switch (sr.taskType) {
-    case "refactor": {
-      const r = d as { summary?: string; changes?: Array<{ file: string; diff: string }>; verify_command?: string };
-      const parts = [r.summary ?? ""];
-      for (const c of r.changes ?? []) parts.push(`\n── ${c.file} ──\n${c.diff}`);
-      if (r.verify_command) parts.push(`\nverify: ${r.verify_command}`);
-      return parts.join("\n");
-    }
-    case "debug": {
-      const r = d as {
-        hypothesis?: string;
-        root_cause?: string;
-        fix?: { file: string; diff: string };
-        verify_command?: string;
-      };
-      const parts = [`hypothesis: ${r.hypothesis}`, `root cause: ${r.root_cause}`];
-      if (r.fix) parts.push(`\n── fix: ${r.fix.file} ──\n${r.fix.diff}`);
-      if (r.verify_command) parts.push(`verify: ${r.verify_command}`);
-      return parts.join("\n");
-    }
-    case "plan": {
-      const r = d as {
-        steps?: Array<{ action: string; criterion: string; rationale?: string }>;
-        assumptions?: string[];
-        risks?: string[];
-      };
-      const lines = (r.steps ?? []).map(
-        (s, i) => `${i + 1}. ${s.action}\n   done when: ${s.criterion}${s.rationale ? `\n   why: ${s.rationale}` : ""}`,
-      );
-      if (r.assumptions?.length) lines.push(`\nassumptions:\n${r.assumptions.map((a) => `  - ${a}`).join("\n")}`);
-      if (r.risks?.length) lines.push(`\nrisks:\n${r.risks.map((r2) => `  - ${r2}`).join("\n")}`);
-      return lines.join("\n");
-    }
-    case "analyze": {
-      const r = d as { findings?: Array<{ text: string; evidence: string; severity: string }> };
-      return (r.findings ?? [])
-        .map((f) => `[${f.severity.toUpperCase()}] ${f.text}\n  evidence: ${f.evidence}`)
-        .join("\n");
-    }
-    case "documentation": {
-      const r = d as { content?: string; examples?: Array<{ code: string; description: string }> };
-      const parts = [r.content ?? ""];
-      for (const ex of r.examples ?? []) parts.push(`\n${ex.description}\n${ex.code}`);
-      return parts.join("\n");
-    }
-    case "generate": {
-      const r = d as { files?: Array<{ path: string; content: string; language: string }>; explanation?: string };
-      const parts: string[] = [];
-      if (r.explanation) parts.push(r.explanation);
-      for (const f of r.files ?? []) parts.push(`\n── ${f.path} (${f.language}) ──\n${f.content}`);
-      return parts.join("\n");
-    }
-    case "general": {
-      const r = d as { response?: string; reasoning?: string };
-      return r.response ?? JSON.stringify(d, null, 2);
-    }
-    default: {
-      // Graceful fallback for unknown taskTypes; probe common text fields.
-      const obj = (d ?? {}) as Record<string, unknown>;
-      const primary =
-        (typeof obj.response === "string" && obj.response) ||
-        (typeof obj.summary === "string" && obj.summary) ||
-        (typeof obj.content === "string" && obj.content) ||
-        (typeof obj.text === "string" && obj.text) ||
-        null;
-      return primary || JSON.stringify(d, null, 2);
-    }
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function decorateTelegramEntries(_entries: any[], _userId: number, _remoteKey: string): any[] {
-  return [];
-}
-function getTelegramSourceLabel(_role?: string, _userId?: number): string {
-  return "";
-}
-function getUnflushedTelegramAssistantContent(_content: string, _flushedChars: number): string {
-  return "";
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function replaceTurnEntries(_prev: any[], _remoteKey: string, _delta: any[]): any[] {
-  return _prev;
-}
-
-// STAR_PALETTE, LOADING_SPINNER_FRAMES, PROMPT_LOADING_FRAMES, Star, Row extracted to ./constants.ts
-// ContextStats, PasteBlock, FileMentionBlock, QueuedMessage extracted to ./types.ts
-
-function getPasteBlockToken(block: Pick<PasteBlock, "id" | "lines" | "isImage">): string {
-  if (block.isImage) {
-    return `[Image #${block.id}]`;
-  }
-  return `[Pasted text #${block.id} +${block.lines} lines]`;
-}
-
-function getFileMentionToken(block: FileMentionBlock): string {
-  const name = block.path.split("/").pop() || block.path;
-  return `[File: ${name}]`;
-}
-
-// HERO_ROWS extracted to ./constants.ts
-
-const SPLIT = {
-  topLeft: "",
-  bottomLeft: "",
-  vertical: "┃",
-  topRight: "",
-  bottomRight: "",
-  horizontal: " ",
-  bottomT: "",
-  topT: "",
-  cross: "",
-  leftT: "",
-  rightT: "",
-};
-const _SPLIT_END = { ...SPLIT, bottomLeft: "╹" };
-const _EMPTY = {
-  topLeft: "",
-  bottomLeft: "",
-  vertical: "",
-  topRight: "",
-  bottomRight: "",
-  horizontal: " ",
-  bottomT: "",
-  topT: "",
-  cross: "",
-  leftT: "",
-  rightT: "",
-};
-const _LINE = {
-  topLeft: "━",
-  bottomLeft: "━",
-  vertical: "",
-  topRight: "━",
-  bottomRight: "━",
-  horizontal: "━",
-  bottomT: "━",
-  topT: "━",
-  cross: "━",
-  leftT: "━",
-  rightT: "━",
-};
-
-const REVIEW_PROMPT = `Review all current changes in this repository. Follow these steps:
-
-1. Run \`git status\` to see which files have been modified, staged, or are untracked.
-2. Run \`git diff\` to see unstaged changes and \`git diff --cached\` to see staged changes.
-3. If there are no changes at all, say so and stop.
-4. Read any changed files in full if needed for context.
-
-Then produce a **Review Report** in this exact structure:
-
-## Summary
-One paragraph overview of what changed and why (inferred from the diff).
-
-## Files Changed
-For each changed file, list the filename and a brief description of the change.
-
-## Issues Found
-List any bugs, logic errors, security concerns, missing error handling, or correctness problems. If none, say "No issues found."
-
-## Suggestions
-Code quality, naming, performance, and best-practice improvements. If none, say "No suggestions."
-
-## Risk Assessment
-Rate the overall risk of these changes as **Low**, **Medium**, or **High** with a short justification.`;
-
-const COMMIT_PUSH_PROMPT = `Create a git commit for the current repository changes and push the current branch to its remote.
-
-Before committing, inspect the current branch. If it is not already a feature branch, create and switch to a new feature branch with a descriptive name based on the changes.
-
-Follow the repository's commit workflow and safety checks. Inspect the current changes, stage any relevant untracked files, create an appropriate commit message, and push the branch if a commit was created. If there is nothing to commit, say so and stop.`;
-
-const COMMIT_PR_PROMPT = `Create a git commit for the current repository changes and open a pull request for the current branch.
-
-Before committing, inspect the current branch. If it is not already a feature branch, create and switch to a new feature branch with a descriptive name based on the changes.
-
-Follow the repository's commit and pull request workflows. Inspect the current changes, stage any relevant untracked files, create an appropriate commit, push the branch if needed, then open a pull request with a concise summary and test plan. Return the pull request URL. If there is nothing to commit or open in a pull request, explain why and stop.`;
-
-const BUILTIN_TYPED_SLASH_COMMANDS = new Set([
-  "/clear",
-  "/providers",
-  "/model",
-  "/models",
-  "/sandbox",
-  "/remote-control",
-  "/mcp",
-  "/mcps",
-  "/agents",
-  "/agent",
-  "/schedule",
-  "/schedules",
-  "/jobs",
-  "/bg",
-  "/quit",
-  "/exit",
-  "/q",
-  "/review",
-  "/verify",
-  "/commit-push",
-  "/commit-pr",
-  "/wallet",
-  "/btw",
-  // Registry-dispatched commands. Must be reserved so the custom-subagent
-  // matcher does not hijack them when a user-defined subagent name happens to
-  // prefix-match (e.g. an "ideal" subagent would otherwise swallow /ideal,
-  // routing the input to the LLM which then runs `/ideal "..."` via bash and
-  // shows the resulting Windows cmd error as a fake assistant message).
-  "/ideal",
-  "/council",
-  "/compact",
-  "/expand",
-  "/pin",
-  "/pins",
-  "/unpin",
-  "/cost",
-  "/ee",
-  "/debug",
-]);
-
-// SandboxRow extracted to ./types.ts
-// SANDBOX_ROWS, getSandboxVisibleRows extracted to ./constants.ts
-
-// WalletDisplayInfo, WalletRow extracted to ./types.ts
-// WALLET_ROWS extracted to ./constants.ts
-
-function parseCustomSubagentSlashCommand(
-  cmd: string,
-  subagents: CustomSubagentConfig[],
-): { agentName: string; prompt: string } | null {
-  const trimmed = cmd.trim();
-  if (!trimmed.startsWith("/")) return null;
-
-  const body = trimmed.slice(1).trim();
-  if (!body) return null;
-
-  const commandToken = body.split(/\s+/, 1)[0]?.toLowerCase();
-  if (commandToken && BUILTIN_TYPED_SLASH_COMMANDS.has(`/${commandToken}`)) {
-    return null;
-  }
-
-  const lowerBody = body.toLowerCase();
-  const sortedSubagents = [...subagents].sort((a, b) => b.name.length - a.name.length);
-  const match = sortedSubagents.find((item) => {
-    const lowerName = item.name.trim().toLowerCase();
-    return lowerBody === lowerName || lowerBody.startsWith(`${lowerName} `);
-  });
-  if (!match) return null;
-
-  return {
-    agentName: match.name,
-    prompt: body.slice(match.name.length).trim(),
-  };
-}
-
-function buildCustomSubagentSlashPrompt(agentName: string, prompt: string): string {
-  return `Use the custom sub-agent "${agentName}" for this task.
-
-Delegate the work with the \`task\` tool using:
-- \`agent\`: "${agentName}"
-- \`description\`: a short summary of the work
-- \`prompt\`: a detailed prompt based on the user's request
-
-User request:
-${prompt}`;
-}
-
-// CONNECT_CHANNELS, MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS extracted to ./constants.ts
-
-// AppStartupConfig, AppProps, ActiveTurnState extracted to ./types.ts
-
-// Splash UX: only DeepSeek + SiliconFlow are surfaced. Other providers
-// (openai/anthropic/google/xai/ollama) keep working programmatically when
-// the router picks them, but the user-facing picker hides them so the
-// user cannot enable a provider we are not actively maintaining UX for.
-// Hoisted to module-level so React useEffect deps stay stable across renders.
-const SPLASH_PROVIDERS: readonly ProviderId[] = ["deepseek", "zai", "opencode-go", "xai", "stepfun"];
+import { buildPreflightQuestion } from "./utils/format.js";
+import { toolArgs, toolLabel, tryParseArg } from "./utils/tools.js";
 
 import { useAppLogic } from "./use-app-logic.js";
 
@@ -2361,14 +1870,3 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
 
 export type { McpRunInfo } from "./components/message-view.js";
 export { computeMcpRunInfo } from "./components/message-view.js";
-
-function shouldOpenApiKeyModalForKey(key: {
-  name?: string;
-  sequence?: string;
-  ctrl?: boolean;
-  meta?: boolean;
-}): boolean {
-  if (key.ctrl || key.meta) return false;
-  if (key.name === "return" || key.name === "backspace") return true;
-  return !!(key.sequence && key.sequence.length === 1);
-}
