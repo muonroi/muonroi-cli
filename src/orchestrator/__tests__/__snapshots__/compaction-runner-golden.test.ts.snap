@@ -1,0 +1,1994 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`compactForContext golden trace > budget pass shrinks the retained history and persists the shrink spec; pins are never dropped 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 138,
+        "shrink_json": "{"v":1,"throughSeq":160,"level":2,"tailFromSeq":138,"currentTurnFromSeq":157,"droppedRanges":[]}",
+        "summaryHead": "## Goal
+summary from deepseek-v4-flash
+
+---
+
+## Goal
+summary from deepseek-v4-fl",
+        "summaryLength": 83,
+        "tokens_before": 142367,
+      },
+    ],
+    "interactions": [
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":1,"tokensBefore":142367,"tokensAfter":5908,"saved":136459,"pct":"95.9","isLongSession":false,"summaryModel":"deepseek-v4-flash","budgetLevel":2,"budgetStubbedToolResults":5,"budgetStrippedReasoning":5,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+    ],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 100,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 1,
+    "totalSaved": 136459,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 160,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "messages": 160,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "manual",
+    },
+    {
+      "ctx": {
+        "budgetTokens": 76800,
+        "contextWindow": 128000,
+        "elidedChars": 219996,
+        "inputTokens": 102992,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer input capped to the summarizer's context window",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 100,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 100,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0.00065,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 138,
+      "summaryHead": "## Goal
+summary from deepseek-v4-flash
+
+---
+
+## Goal
+summary from deepseek-v4-fl",
+      "tokensBefore": 142367,
+    },
+    {
+      "ctx": {
+        "droppedMessages": 0,
+        "level": 2,
+        "strippedReasoningParts": 5,
+        "stubbedToolResults": 5,
+        "tokensAfter": 5908,
+        "tokensBefore": 21418,
+        "truncatedTexts": 0,
+      },
+      "log": "info",
+      "msg": "[compaction] host budget pass shrank retained history",
+    },
+    {
+      "db": "setLatestCompactionShrink",
+      "spec": {
+        "currentTurnFromSeq": 157,
+        "droppedRanges": [],
+        "level": 2,
+        "tailFromSeq": 138,
+        "throughSeq": 160,
+        "v": 1,
+      },
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 142367,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+## Goal
+summary from deepseek-v",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 136.5K saved via deepseek-v4-flash",
+        "ctx_tokens": 5908,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "manual",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 2,
+          "budgetStrippedReasoning": 5,
+          "budgetStubbedToolResults": 5,
+          "budgetTruncatedTexts": 0,
+          "count": 1,
+          "isLongSession": false,
+          "pct": "95.9",
+          "saved": 136459,
+          "summaryModel": "deepseek-v4-flash",
+          "tokensAfter": 5908,
+          "tokensBefore": 142367,
+        },
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] ## Goal summary from deepseek-v4-flash -",
+    "null|system|[Original user request — verbatim historical text] Question 0",
+    "null|system|[Pinned user message — kept verbatim across compaction] Question 0",
+    "138|assistant|[{"type":"tool-call","toolCallId":"call_34","toolName":"read_file","in",
+    "139|tool|[{"type":"tool-result","toolCallId":"call_34","toolName":"read_file","",
+    "140|assistant|Answer 34: context context context context context context context con",
+    "141|user|Question 35",
+    "142|assistant|[{"type":"tool-call","toolCallId":"call_35","toolName":"read_file","in",
+    "143|tool|[{"type":"tool-result","toolCallId":"call_35","toolName":"read_file","",
+    "144|assistant|Answer 35: context context context context context context context con",
+    "145|user|Question 36",
+    "146|assistant|[{"type":"tool-call","toolCallId":"call_36","toolName":"read_file","in",
+    "147|tool|[{"type":"tool-result","toolCallId":"call_36","toolName":"read_file","",
+    "148|assistant|Answer 36: context context context context context context context con",
+    "149|user|Question 37",
+    "150|assistant|[{"type":"tool-call","toolCallId":"call_37","toolName":"read_file","in",
+    "151|tool|[{"type":"tool-result","toolCallId":"call_37","toolName":"read_file","",
+    "152|assistant|Answer 37: context context context context context context context con",
+    "153|user|Question 38",
+    "154|assistant|[{"type":"tool-call","toolCallId":"call_38","toolName":"read_file","in",
+    "155|tool|[{"type":"tool-result","toolCallId":"call_38","toolName":"read_file","",
+    "156|assistant|Answer 38: context context context context context context context con",
+    "157|user|Question 39",
+    "158|assistant|[{"type":"reasoning","text":"REASONING_39 think think think think thin",
+    "159|tool|[{"type":"tool-result","toolCallId":"call_39","toolName":"read_file","",
+    "160|assistant|Answer 39: context context context context context context context con",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > every fail-open path logs and the compaction still completes 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 138,
+        "shrink_json": null,
+        "summaryHead": "## Goal
+summary from deepseek-v4-pro
+
+---
+
+## Goal
+summary from deepseek-v4-pro",
+        "summaryLength": 79,
+        "tokens_before": 142367,
+      },
+    ],
+    "interactions": [],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 1024,
+        "source": "compaction",
+      },
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-pro",
+        "output_tokens": 100,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 1,
+    "totalSaved": 136477,
+  },
+  "trace": [
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "prior-suggestion",
+      ],
+    },
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 160,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "ee": "promptStale",
+      "surfacedIds": [
+        "prior-suggestion",
+      ],
+      "trigger": "auto-compact",
+    },
+    {
+      "messages": 160,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "ctx": {
+        "error": "disk full",
+        "sessionId": "<sid>",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] pre-compact transcript snapshot failed",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "manual",
+    },
+    {
+      "ctx": {
+        "error": "ee down",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "[compactForContext] EE promptStale failed",
+    },
+    {
+      "ctx": {
+        "error": "hook crashed",
+        "sessionId": "<sid>",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] PreCompact hook failed",
+    },
+    {
+      "ctx": {
+        "error": "focus store unreadable",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] agent focus lookup failed",
+    },
+    {
+      "ctx": {
+        "budgetTokens": 76800,
+        "contextWindow": 128000,
+        "elidedChars": 219996,
+        "inputTokens": 102992,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer input capped to the summarizer's context window",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 1024,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 1024,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction.rejected",
+        "estimatedUsd": 0.0016664000000000002,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ctx": {
+        "error": "cost log locked",
+        "modelId": "deepseek-v4-flash",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] cost-log append for rejected summary failed",
+    },
+    {
+      "ctx": {
+        "error": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=length outputTokens=512 budget=8000 textChars=0 reasoningChars=0",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (compact model)",
+    },
+    {
+      "ctx": {
+        "budgetTokens": 76800,
+        "contextWindow": 128000,
+        "elidedChars": 219996,
+        "inputTokens": 102992,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer input capped to the summarizer's context window",
+    },
+    {
+      "maxOutputTokens": 16000,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "maxOutputTokens": 16000,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "stallNotice": "Compaction fell back to the main model (deepseek-v4-pro) after deepseek-v4-flash failed.",
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 100,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 100,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0.001319,
+        "iteration": 1,
+        "model": "deepseek-v4-pro",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 138,
+      "summaryHead": "## Goal
+summary from deepseek-v4-pro
+
+---
+
+## Goal
+summary from deepseek-v4-pro",
+      "tokensBefore": 142367,
+    },
+    {
+      "ctx": {
+        "error": "cost log locked",
+        "modelId": "deepseek-v4-pro",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] cost-log append for compaction failed",
+    },
+    {
+      "ctx": {
+        "droppedMessages": 0,
+        "level": 2,
+        "strippedReasoningParts": 5,
+        "stubbedToolResults": 5,
+        "tokensAfter": 5890,
+        "tokensBefore": 21400,
+        "truncatedTexts": 0,
+      },
+      "log": "info",
+      "msg": "[compaction] host budget pass shrank retained history",
+    },
+    {
+      "db": "setLatestCompactionShrink",
+      "spec": {
+        "currentTurnFromSeq": 157,
+        "droppedRanges": [],
+        "level": 2,
+        "tailFromSeq": 138,
+        "throughSeq": 160,
+        "v": 1,
+      },
+    },
+    {
+      "ctx": {
+        "error": "db busy",
+        "sessionId": "<sid>",
+      },
+      "log": "warn",
+      "msg": "[compaction] persisting the retained-set spec failed; reload will re-inflate",
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 142367,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+## Goal
+summary from deepseek-v",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 136.5K saved",
+        "ctx_tokens": 5890,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "manual",
+    },
+    {
+      "ctx": {
+        "error": "ee down",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "[compactForContext] EE checkpoint extract failed",
+    },
+    {
+      "ctx": {
+        "error": "hook crashed",
+        "sessionId": "<sid>",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] PostCompact hook failed",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 2,
+          "budgetStrippedReasoning": 5,
+          "budgetStubbedToolResults": 5,
+          "budgetTruncatedTexts": 0,
+          "count": 1,
+          "isLongSession": false,
+          "pct": "95.9",
+          "saved": 136477,
+          "summaryModel": "deepseek-v4-pro",
+          "tokensAfter": 5890,
+          "tokensBefore": 142367,
+        },
+      },
+      "type": "compaction",
+    },
+    {
+      "ctx": {
+        "error": "log closed",
+        "sessionId": "<sid>",
+      },
+      "log": "warn",
+      "msg": "[compactForContext] compaction interaction log failed",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] ## Goal summary from deepseek-v4-pro ---",
+    "null|system|[Original user request — verbatim historical text] Question 0",
+    "138|assistant|[{"type":"tool-call","toolCallId":"call_34","toolName":"read_file","in",
+    "139|tool|[{"type":"tool-result","toolCallId":"call_34","toolName":"read_file","",
+    "140|assistant|Answer 34: context context context context context context context con",
+    "141|user|Question 35",
+    "142|assistant|[{"type":"tool-call","toolCallId":"call_35","toolName":"read_file","in",
+    "143|tool|[{"type":"tool-result","toolCallId":"call_35","toolName":"read_file","",
+    "144|assistant|Answer 35: context context context context context context context con",
+    "145|user|Question 36",
+    "146|assistant|[{"type":"tool-call","toolCallId":"call_36","toolName":"read_file","in",
+    "147|tool|[{"type":"tool-result","toolCallId":"call_36","toolName":"read_file","",
+    "148|assistant|Answer 36: context context context context context context context con",
+    "149|user|Question 37",
+    "150|assistant|[{"type":"tool-call","toolCallId":"call_37","toolName":"read_file","in",
+    "151|tool|[{"type":"tool-result","toolCallId":"call_37","toolName":"read_file","",
+    "152|assistant|Answer 37: context context context context context context context con",
+    "153|user|Question 38",
+    "154|assistant|[{"type":"tool-call","toolCallId":"call_38","toolName":"read_file","in",
+    "155|tool|[{"type":"tool-result","toolCallId":"call_38","toolName":"read_file","",
+    "156|assistant|Answer 38: context context context context context context context con",
+    "157|user|Question 39",
+    "158|assistant|[{"type":"reasoning","text":"REASONING_39 think think think think thin",
+    "159|tool|[{"type":"tool-result","toolCallId":"call_39","toolName":"read_file","",
+    "160|assistant|Answer 39: context context context context context context context con",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > full path: rejected compact summary billed, main-model fallback, ledger reconcile, pins, hooks, EE > after resetForNewSession 1`] = `
+{
+  "reset": true,
+  "traced": [
+    {
+      "ee": "promptStale",
+      "surfacedIds": [
+        "compact-checkpoint-2",
+      ],
+      "trigger": "auto-compact",
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 1000,
+        "actualOutputTokens": 50,
+        "cachedInputTokens": 200,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0.0006595,
+        "iteration": 1,
+        "model": "deepseek-v4-pro",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 45855,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+[Historical checkpoint. Use the",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 25.2K saved",
+        "ctx_tokens": 20672,
+      },
+    },
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > full path: rejected compact summary billed, main-model fallback, ledger reconcile, pins, hooks, EE > first compaction (auto) 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 14,
+        "shrink_json": null,
+        "summaryHead": "[Historical checkpoint. Use the host job ledger or delegation_list for current w",
+        "summaryLength": 132,
+        "tokens_before": 25627,
+      },
+    ],
+    "interactions": [
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":1,"tokensBefore":25627,"tokensAfter":21110,"saved":4517,"pct":"17.6","isLongSession":false,"summaryModel":"deepseek-v4-pro","budgetLevel":0,"budgetStubbedToolResults":0,"budgetStrippedReasoning":0,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+    ],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 200,
+        "input_tokens": 1000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 4096,
+        "source": "compaction",
+      },
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 200,
+        "input_tokens": 1000,
+        "model": "deepseek-v4-pro",
+        "output_tokens": 50,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 1,
+    "totalSaved": 4517,
+  },
+  "trace": [
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "prior-suggestion",
+      ],
+    },
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 60,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "ledgerSnapshot": [
+        "steady-ivory-panda",
+      ],
+    },
+    {
+      "ee": "promptStale",
+      "surfacedIds": [
+        "prior-suggestion",
+      ],
+      "trigger": "auto-compact",
+    },
+    {
+      "messages": 60,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "auto",
+    },
+    {
+      "maxOutputTokens": 4024,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "ctx": {
+        "budget": 4024,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 4096,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 200,
+        "inputTokens": 1000,
+        "outputTokens": 4096,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 1000,
+        "actualOutputTokens": 4096,
+        "cachedInputTokens": 200,
+        "callsite": "orchestrator.compaction.rejected",
+        "estimatedUsd": 0.0047756000000000005,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ctx": {
+        "error": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=length outputTokens=4096 budget=4024 textChars=0 reasoningChars=0",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (compact model)",
+    },
+    {
+      "maxOutputTokens": 4024,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "stallNotice": "Compaction fell back to the main model (deepseek-v4-pro) after deepseek-v4-flash failed.",
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 200,
+        "inputTokens": 1000,
+        "outputTokens": 50,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 1000,
+        "actualOutputTokens": 50,
+        "cachedInputTokens": 200,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0.0006595,
+        "iteration": 1,
+        "model": "deepseek-v4-pro",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 14,
+      "summaryHead": "[Historical checkpoint. Use the host job ledger or delegation_list for current w",
+      "tokensBefore": 25627,
+    },
+    {
+      "ledgerSnapshot": [
+        "steady-ivory-panda",
+      ],
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 25627,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+[Historical checkpoint. Use the",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 4.5K saved",
+        "ctx_tokens": 21110,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "auto",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 0,
+          "budgetStrippedReasoning": 0,
+          "budgetStubbedToolResults": 0,
+          "budgetTruncatedTexts": 0,
+          "count": 1,
+          "isLongSession": false,
+          "pct": "17.6",
+          "saved": 4517,
+          "summaryModel": "deepseek-v4-pro",
+          "tokensAfter": 21110,
+          "tokensBefore": 25627,
+        },
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] [Historical checkpoint. Use the host job ",
+    "null|system|[Live delegation ledger — host-carried across compaction] Snapshot fro",
+    "null|system|[Original user request — verbatim historical text] first question 0: d",
+    "null|system|[Pinned user message — kept verbatim across compaction] first question",
+    "14|assistant|first answer 6: context context context context context context contex",
+    "15|user|first question 7: detail detail detail detail detail detail detail det",
+    "16|assistant|first answer 7: context context context context context context contex",
+    "17|user|first question 8: detail detail detail detail detail detail detail det",
+    "18|assistant|first answer 8: context context context context context context contex",
+    "19|user|first question 9: detail detail detail detail detail detail detail det",
+    "20|assistant|first answer 9: context context context context context context contex",
+    "21|user|first question 10: detail detail detail detail detail detail detail de",
+    "22|assistant|first answer 10: context context context context context context conte",
+    "23|user|first question 11: detail detail detail detail detail detail detail de",
+    "24|assistant|first answer 11: context context context context context context conte",
+    "25|user|first question 12: detail detail detail detail detail detail detail de",
+    "26|assistant|first answer 12: context context context context context context conte",
+    "27|user|first question 13: detail detail detail detail detail detail detail de",
+    "28|assistant|first answer 13: context context context context context context conte",
+    "29|user|first question 14: detail detail detail detail detail detail detail de",
+    "30|assistant|first answer 14: context context context context context context conte",
+    "31|user|first question 15: detail detail detail detail detail detail detail de",
+    "32|assistant|first answer 15: context context context context context context conte",
+    "33|user|first question 16: detail detail detail detail detail detail detail de",
+    "34|assistant|first answer 16: context context context context context context conte",
+    "35|user|first question 17: detail detail detail detail detail detail detail de",
+    "36|assistant|first answer 17: context context context context context context conte",
+    "37|user|first question 18: detail detail detail detail detail detail detail de",
+    "38|assistant|first answer 18: context context context context context context conte",
+    "39|user|first question 19: detail detail detail detail detail detail detail de",
+    "40|assistant|first answer 19: context context context context context context conte",
+    "41|user|first question 20: detail detail detail detail detail detail detail de",
+    "42|assistant|first answer 20: context context context context context context conte",
+    "43|user|first question 21: detail detail detail detail detail detail detail de",
+    "44|assistant|first answer 21: context context context context context context conte",
+    "45|user|first question 22: detail detail detail detail detail detail detail de",
+    "46|assistant|first answer 22: context context context context context context conte",
+    "47|user|first question 23: detail detail detail detail detail detail detail de",
+    "48|assistant|first answer 23: context context context context context context conte",
+    "49|user|first question 24: detail detail detail detail detail detail detail de",
+    "50|assistant|first answer 24: context context context context context context conte",
+    "51|user|first question 25: detail detail detail detail detail detail detail de",
+    "52|assistant|first answer 25: context context context context context context conte",
+    "53|user|first question 26: detail detail detail detail detail detail detail de",
+    "54|assistant|first answer 26: context context context context context context conte",
+    "55|user|first question 27: detail detail detail detail detail detail detail de",
+    "56|assistant|first answer 27: context context context context context context conte",
+    "57|user|first question 28: detail detail detail detail detail detail detail de",
+    "58|assistant|first answer 28: context context context context context context conte",
+    "59|user|first question 29: detail detail detail detail detail detail detail de",
+    "60|assistant|first answer 29: context context context context context context conte",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > full path: rejected compact summary billed, main-model fallback, ledger reconcile, pins, hooks, EE > second compaction (manual, cooldown) 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 14,
+        "shrink_json": null,
+        "summaryHead": "[Historical checkpoint. Use the host job ledger or delegation_list for current w",
+        "summaryLength": 132,
+        "tokens_before": 25627,
+      },
+      {
+        "first_kept_seq": 74,
+        "shrink_json": null,
+        "summaryHead": "[Historical checkpoint. Use the host job ledger or delegation_list for current w",
+        "summaryLength": 132,
+        "tokens_before": 46293,
+      },
+    ],
+    "interactions": [
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":1,"tokensBefore":25627,"tokensAfter":21110,"saved":4517,"pct":"17.6","isLongSession":false,"summaryModel":"deepseek-v4-pro","budgetLevel":0,"budgetStubbedToolResults":0,"budgetStrippedReasoning":0,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":2,"tokensBefore":46293,"tokensAfter":20672,"saved":25621,"pct":"55.3","isLongSession":false,"summaryModel":"deepseek-v4-pro","budgetLevel":0,"budgetStubbedToolResults":0,"budgetStrippedReasoning":0,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+    ],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 200,
+        "input_tokens": 1000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 4096,
+        "source": "compaction",
+      },
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 200,
+        "input_tokens": 1000,
+        "model": "deepseek-v4-pro",
+        "output_tokens": 50,
+        "source": "compaction",
+      },
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 200,
+        "input_tokens": 1000,
+        "model": "deepseek-v4-pro",
+        "output_tokens": 50,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 2,
+    "totalSaved": 30138,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 111,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "ledgerSnapshot": [
+        "steady-ivory-panda",
+      ],
+    },
+    {
+      "ee": "promptStale",
+      "surfacedIds": [
+        "compact-checkpoint-1",
+      ],
+      "trigger": "auto-compact",
+    },
+    {
+      "messages": 111,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "manual",
+    },
+    {
+      "ctx": {
+        "error": "compaction model deepseek-v4-flash is cooling down after a recent failure this session",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (compact model)",
+    },
+    {
+      "maxOutputTokens": 4024,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "stallNotice": "Compaction fell back to the main model (deepseek-v4-pro) after deepseek-v4-flash failed.",
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 200,
+        "inputTokens": 1000,
+        "outputTokens": 50,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 1000,
+        "actualOutputTokens": 50,
+        "cachedInputTokens": 200,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0.0006595,
+        "iteration": 2,
+        "model": "deepseek-v4-pro",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 74,
+      "summaryHead": "[Historical checkpoint. Use the host job ledger or delegation_list for current w",
+      "tokensBefore": 46293,
+    },
+    {
+      "ledgerSnapshot": [
+        "steady-ivory-panda",
+      ],
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 2,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 46293,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+[Historical checkpoint. Use the",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-2",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "2 cmp, 30.1K saved",
+        "ctx_tokens": 20672,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "manual",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 0,
+          "budgetStrippedReasoning": 0,
+          "budgetStubbedToolResults": 0,
+          "budgetTruncatedTexts": 0,
+          "count": 2,
+          "isLongSession": false,
+          "pct": "55.3",
+          "saved": 25621,
+          "summaryModel": "deepseek-v4-pro",
+          "tokensAfter": 20672,
+          "tokensBefore": 46293,
+        },
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] [Historical checkpoint. Use the host job ",
+    "null|system|[Live delegation ledger — host-carried across compaction] Snapshot fro",
+    "null|system|[Original user request — verbatim historical text] first question 0: d",
+    "74|assistant|second answer 6: context context context context context context conte",
+    "75|user|second question 7: detail detail detail detail detail detail detail de",
+    "76|assistant|second answer 7: context context context context context context conte",
+    "77|user|second question 8: detail detail detail detail detail detail detail de",
+    "78|assistant|second answer 8: context context context context context context conte",
+    "79|user|second question 9: detail detail detail detail detail detail detail de",
+    "80|assistant|second answer 9: context context context context context context conte",
+    "81|user|second question 10: detail detail detail detail detail detail detail d",
+    "82|assistant|second answer 10: context context context context context context cont",
+    "83|user|second question 11: detail detail detail detail detail detail detail d",
+    "84|assistant|second answer 11: context context context context context context cont",
+    "85|user|second question 12: detail detail detail detail detail detail detail d",
+    "86|assistant|second answer 12: context context context context context context cont",
+    "87|user|second question 13: detail detail detail detail detail detail detail d",
+    "88|assistant|second answer 13: context context context context context context cont",
+    "89|user|second question 14: detail detail detail detail detail detail detail d",
+    "90|assistant|second answer 14: context context context context context context cont",
+    "91|user|second question 15: detail detail detail detail detail detail detail d",
+    "92|assistant|second answer 15: context context context context context context cont",
+    "93|user|second question 16: detail detail detail detail detail detail detail d",
+    "94|assistant|second answer 16: context context context context context context cont",
+    "95|user|second question 17: detail detail detail detail detail detail detail d",
+    "96|assistant|second answer 17: context context context context context context cont",
+    "97|user|second question 18: detail detail detail detail detail detail detail d",
+    "98|assistant|second answer 18: context context context context context context cont",
+    "99|user|second question 19: detail detail detail detail detail detail detail d",
+    "100|assistant|second answer 19: context context context context context context cont",
+    "101|user|second question 20: detail detail detail detail detail detail detail d",
+    "102|assistant|second answer 20: context context context context context context cont",
+    "103|user|second question 21: detail detail detail detail detail detail detail d",
+    "104|assistant|second answer 21: context context context context context context cont",
+    "105|user|second question 22: detail detail detail detail detail detail detail d",
+    "106|assistant|second answer 22: context context context context context context cont",
+    "107|user|second question 23: detail detail detail detail detail detail detail d",
+    "108|assistant|second answer 23: context context context context context context cont",
+    "109|user|second question 24: detail detail detail detail detail detail detail d",
+    "110|assistant|second answer 24: context context context context context context cont",
+    "111|user|second question 25: detail detail detail detail detail detail detail d",
+    "112|assistant|second answer 25: context context context context context context cont",
+    "113|user|second question 26: detail detail detail detail detail detail detail d",
+    "114|assistant|second answer 26: context context context context context context cont",
+    "115|user|second question 27: detail detail detail detail detail detail detail d",
+    "116|assistant|second answer 27: context context context context context context cont",
+    "117|user|second question 28: detail detail detail detail detail detail detail d",
+    "118|assistant|second answer 28: context context context context context context cont",
+    "119|user|second question 29: detail detail detail detail detail detail detail d",
+    "120|assistant|second answer 29: context context context context context context cont",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > mechanical stub when both summarizers fail 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 14,
+        "shrink_json": null,
+        "summaryHead": "[Mechanical compaction — no LLM available] 13 earlier message(s) elided after ev",
+        "summaryLength": 177,
+        "tokens_before": 25687,
+      },
+    ],
+    "interactions": [
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":1,"tokensBefore":25687,"tokensAfter":20608,"saved":5079,"pct":"19.8","isLongSession":false,"summaryModel":null,"budgetLevel":0,"budgetStubbedToolResults":0,"budgetStrippedReasoning":0,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+    ],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 1024,
+        "source": "compaction",
+      },
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-pro",
+        "output_tokens": 1024,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 1,
+    "totalSaved": 5079,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 60,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "messages": 60,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "manual",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 1024,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 1024,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction.rejected",
+        "estimatedUsd": 0.0016664000000000002,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ctx": {
+        "error": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=length outputTokens=512 budget=8000 textChars=0 reasoningChars=0",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (compact model)",
+    },
+    {
+      "maxOutputTokens": 16000,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "maxOutputTokens": 16000,
+      "transport": "deepseek-v4-pro",
+    },
+    {
+      "ctx": {
+        "budget": 16000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-pro",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "ctx": {
+        "budget": 16000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-pro",
+        "outputTokens": 512,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 1024,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 1024,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction.rejected",
+        "estimatedUsd": 0.0033425599999999996,
+        "iteration": 1,
+        "model": "deepseek-v4-pro",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ctx": {
+        "error": "compaction summary rejected (empty): model=deepseek-v4-pro finishReason=length outputTokens=512 budget=16000 textChars=0 reasoningChars=0",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (main model fallback)",
+    },
+    {
+      "stallNotice": "Compaction summarizers failed (deepseek-v4-flash and deepseek-v4-pro) — used a mechanical fallback (no LLM). Context still shrank.",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 0,
+        "actualOutputTokens": 0,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 14,
+      "summaryHead": "[Mechanical compaction — no LLM available] 13 earlier message(s) elided after ev",
+      "tokensBefore": 25687,
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 25687,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+[Mechanical compaction — no LLM",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 5.1K saved via deepseek-v4-flash",
+        "ctx_tokens": 20608,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "manual",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 0,
+          "budgetStrippedReasoning": 0,
+          "budgetStubbedToolResults": 0,
+          "budgetTruncatedTexts": 0,
+          "count": 1,
+          "isLongSession": false,
+          "pct": "19.8",
+          "saved": 5079,
+          "summaryModel": null,
+          "tokensAfter": 20608,
+          "tokensBefore": 25687,
+        },
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] [Mechanical compaction — no LLM available",
+    "null|system|[Original user request — verbatim historical text] mech question 0: de",
+    "14|assistant|mech answer 6: context context context context context context context",
+    "15|user|mech question 7: detail detail detail detail detail detail detail deta",
+    "16|assistant|mech answer 7: context context context context context context context",
+    "17|user|mech question 8: detail detail detail detail detail detail detail deta",
+    "18|assistant|mech answer 8: context context context context context context context",
+    "19|user|mech question 9: detail detail detail detail detail detail detail deta",
+    "20|assistant|mech answer 9: context context context context context context context",
+    "21|user|mech question 10: detail detail detail detail detail detail detail det",
+    "22|assistant|mech answer 10: context context context context context context contex",
+    "23|user|mech question 11: detail detail detail detail detail detail detail det",
+    "24|assistant|mech answer 11: context context context context context context contex",
+    "25|user|mech question 12: detail detail detail detail detail detail detail det",
+    "26|assistant|mech answer 12: context context context context context context contex",
+    "27|user|mech question 13: detail detail detail detail detail detail detail det",
+    "28|assistant|mech answer 13: context context context context context context contex",
+    "29|user|mech question 14: detail detail detail detail detail detail detail det",
+    "30|assistant|mech answer 14: context context context context context context contex",
+    "31|user|mech question 15: detail detail detail detail detail detail detail det",
+    "32|assistant|mech answer 15: context context context context context context contex",
+    "33|user|mech question 16: detail detail detail detail detail detail detail det",
+    "34|assistant|mech answer 16: context context context context context context contex",
+    "35|user|mech question 17: detail detail detail detail detail detail detail det",
+    "36|assistant|mech answer 17: context context context context context context contex",
+    "37|user|mech question 18: detail detail detail detail detail detail detail det",
+    "38|assistant|mech answer 18: context context context context context context contex",
+    "39|user|mech question 19: detail detail detail detail detail detail detail det",
+    "40|assistant|mech answer 19: context context context context context context contex",
+    "41|user|mech question 20: detail detail detail detail detail detail detail det",
+    "42|assistant|mech answer 20: context context context context context context contex",
+    "43|user|mech question 21: detail detail detail detail detail detail detail det",
+    "44|assistant|mech answer 21: context context context context context context contex",
+    "45|user|mech question 22: detail detail detail detail detail detail detail det",
+    "46|assistant|mech answer 22: context context context context context context contex",
+    "47|user|mech question 23: detail detail detail detail detail detail detail det",
+    "48|assistant|mech answer 23: context context context context context context contex",
+    "49|user|mech question 24: detail detail detail detail detail detail detail det",
+    "50|assistant|mech answer 24: context context context context context context contex",
+    "51|user|mech question 25: detail detail detail detail detail detail detail det",
+    "52|assistant|mech answer 25: context context context context context context contex",
+    "53|user|mech question 26: detail detail detail detail detail detail detail det",
+    "54|assistant|mech answer 26: context context context context context context contex",
+    "55|user|mech question 27: detail detail detail detail detail detail detail det",
+    "56|assistant|mech answer 27: context context context context context context contex",
+    "57|user|mech question 28: detail detail detail detail detail detail detail det",
+    "58|assistant|mech answer 28: context context context context context context contex",
+    "59|user|mech question 29: detail detail detail detail detail detail detail det",
+    "60|assistant|mech answer 29: context context context context context context contex",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > nothing older than the kept tail: logs and returns false after the first ledger snapshot 1`] = `
+{
+  "result": false,
+  "rows": {
+    "compactions": [],
+    "interactions": [],
+    "usage": [],
+  },
+  "stats": {
+    "count": 0,
+    "totalSaved": 0,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 2,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "ledgerSnapshot": [
+        "steady-ivory-panda",
+      ],
+    },
+    {
+      "ctx": {
+        "force": true,
+        "historyEst": 6,
+        "keepRecentEst": 20000,
+        "messages": 2,
+      },
+      "log": "info",
+      "msg": "[compaction] nothing older than the kept tail to summarize",
+    },
+  ],
+  "view": [
+    "1|user|only request",
+    "2|assistant|only answer",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > proposer declines, and the heuristic declines when the proposer is unavailable 1`] = `
+{
+  "result": {
+    "declined": false,
+    "heuristic": false,
+  },
+  "rows": {
+    "compactions": [],
+    "interactions": [],
+    "usage": [],
+  },
+  "stats": {
+    "count": 0,
+    "totalSaved": 0,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 40,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "messages": 40,
+      "proposer": "deepseek-v4-flash",
+    },
+  ],
+  "view": [
+    "1|user|decline question 0: detail detail detail detail detail detail detail d",
+    "2|assistant|decline answer 0: context context context context context context cont",
+    "3|user|decline question 1: detail detail detail detail detail detail detail d",
+    "4|assistant|decline answer 1: context context context context context context cont",
+    "5|user|decline question 2: detail detail detail detail detail detail detail d",
+    "6|assistant|decline answer 2: context context context context context context cont",
+    "7|user|decline question 3: detail detail detail detail detail detail detail d",
+    "8|assistant|decline answer 3: context context context context context context cont",
+    "9|user|decline question 4: detail detail detail detail detail detail detail d",
+    "10|assistant|decline answer 4: context context context context context context cont",
+    "11|user|decline question 5: detail detail detail detail detail detail detail d",
+    "12|assistant|decline answer 5: context context context context context context cont",
+    "13|user|decline question 6: detail detail detail detail detail detail detail d",
+    "14|assistant|decline answer 6: context context context context context context cont",
+    "15|user|decline question 7: detail detail detail detail detail detail detail d",
+    "16|assistant|decline answer 7: context context context context context context cont",
+    "17|user|decline question 8: detail detail detail detail detail detail detail d",
+    "18|assistant|decline answer 8: context context context context context context cont",
+    "19|user|decline question 9: detail detail detail detail detail detail detail d",
+    "20|assistant|decline answer 9: context context context context context context cont",
+    "21|user|decline question 10: detail detail detail detail detail detail detail ",
+    "22|assistant|decline answer 10: context context context context context context con",
+    "23|user|decline question 11: detail detail detail detail detail detail detail ",
+    "24|assistant|decline answer 11: context context context context context context con",
+    "25|user|decline question 12: detail detail detail detail detail detail detail ",
+    "26|assistant|decline answer 12: context context context context context context con",
+    "27|user|decline question 13: detail detail detail detail detail detail detail ",
+    "28|assistant|decline answer 13: context context context context context context con",
+    "29|user|decline question 14: detail detail detail detail detail detail detail ",
+    "30|assistant|decline answer 14: context context context context context context con",
+    "31|user|decline question 15: detail detail detail detail detail detail detail ",
+    "32|assistant|decline answer 15: context context context context context context con",
+    "33|user|decline question 16: detail detail detail detail detail detail detail ",
+    "34|assistant|decline answer 16: context context context context context context con",
+    "35|user|decline question 17: detail detail detail detail detail detail detail ",
+    "36|assistant|decline answer 17: context context context context context context con",
+    "37|user|decline question 18: detail detail detail detail detail detail detail ",
+    "38|assistant|decline answer 18: context context context context context context con",
+    "39|user|decline question 19: detail detail detail detail detail detail detail ",
+    "40|assistant|decline answer 19: context context context context context context con",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > pruning-only exit writes one context_pruning row and makes no summary call 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [],
+    "interactions": [
+      {
+        "event_subtype": "context_pruning",
+        "event_type": "compaction",
+        "metadata_json": "{"contextPrunedChars":145072,"contextPrunedTurns":12,"workingContextChars":671,"mode":"working-set","canonicalHistoryUnchanged":true,"summaryCalls":0}",
+      },
+    ],
+    "usage": [],
+  },
+  "stats": {
+    "count": 0,
+    "totalSaved": 0,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "delegationsList": true,
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "canonicalHistoryUnchanged": true,
+          "contextPrunedChars": 145072,
+          "contextPrunedTurns": 12,
+          "mode": "working-set",
+          "summaryCalls": 0,
+          "workingContextChars": 671,
+        },
+        "eventSubtype": "context_pruning",
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "1|user|Closed task 0",
+    "2|assistant|STALE_TASK_0 old log old log old log old log old log old log old log o",
+    "3|user|Closed task 1",
+    "4|assistant|STALE_TASK_1 old log old log old log old log old log old log old log o",
+    "5|user|Closed task 2",
+    "6|assistant|STALE_TASK_2 old log old log old log old log old log old log old log o",
+    "7|user|Closed task 3",
+    "8|assistant|STALE_TASK_3 old log old log old log old log old log old log old log o",
+    "9|user|Closed task 4",
+    "10|assistant|STALE_TASK_4 old log old log old log old log old log old log old log o",
+    "11|user|Closed task 5",
+    "12|assistant|STALE_TASK_5 old log old log old log old log old log old log old log o",
+    "13|user|Closed task 6",
+    "14|assistant|STALE_TASK_6 old log old log old log old log old log old log old log o",
+    "15|user|Closed task 7",
+    "16|assistant|STALE_TASK_7 old log old log old log old log old log old log old log o",
+    "17|user|Closed task 8",
+    "18|assistant|STALE_TASK_8 old log old log old log old log old log old log old log o",
+    "19|user|Closed task 9",
+    "20|assistant|STALE_TASK_9 old log old log old log old log old log old log old log o",
+    "21|user|Closed task 10",
+    "22|assistant|STALE_TASK_10 old log old log old log old log old log old log old log ",
+    "23|user|Closed task 11",
+    "24|assistant|STALE_TASK_11 old log old log old log old log old log old log old log ",
+    "25|user|CURRENT_TASK",
+    "26|assistant|[{"type":"tool-call","toolName":"context_load","toolCallId":"ws","inpu",
+    "27|tool|[{"type":"tool-result","toolName":"context_load","toolCallId":"ws","ou",
+  ],
+}
+`;
+
+exports[`compactForContext golden trace > single-model chain: the compact model is the main model, so a failure goes straight to the stub 1`] = `
+{
+  "result": true,
+  "rows": {
+    "compactions": [
+      {
+        "first_kept_seq": 16,
+        "shrink_json": null,
+        "summaryHead": "[Mechanical compaction — no LLM available] 15 earlier message(s) elided after ev",
+        "summaryLength": 177,
+        "tokens_before": 25634,
+      },
+    ],
+    "interactions": [
+      {
+        "event_subtype": null,
+        "event_type": "compaction",
+        "metadata_json": "{"count":1,"tokensBefore":25634,"tokensAfter":20560,"saved":5074,"pct":"19.8","isLongSession":false,"summaryModel":null,"budgetLevel":0,"budgetStubbedToolResults":0,"budgetStrippedReasoning":0,"budgetTruncatedTexts":0,"budgetDroppedMessages":0}",
+      },
+    ],
+    "usage": [
+      {
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 400,
+        "input_tokens": 2000,
+        "model": "deepseek-v4-flash",
+        "output_tokens": 512,
+        "source": "compaction",
+      },
+    ],
+  },
+  "stats": {
+    "count": 1,
+    "totalSaved": 5074,
+  },
+  "trace": [
+    {
+      "ctx": {
+        "error": "Cannot find module '../storage/db.js'",
+        "sessionId": "<sid>",
+      },
+      "log": "debug",
+      "msg": "getCompactionSettings: sub-session lookup failed",
+    },
+    {
+      "messages": 62,
+      "proposer": "deepseek-v4-flash",
+    },
+    {
+      "messages": 62,
+      "transcriptSnapshot": "cli-compact",
+    },
+    {
+      "hasSignal": true,
+      "hook": "PreCompact",
+      "trigger": "manual",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "maxOutputTokens": 8000,
+      "transport": "deepseek-v4-flash",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 256,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "ctx": {
+        "budget": 8000,
+        "finishReason": "length",
+        "modelId": "deepseek-v4-flash",
+        "outputTokens": 256,
+        "reason": "empty",
+        "reasoningChars": 0,
+        "textChars": 0,
+      },
+      "log": "warn",
+      "msg": "[compaction] summarizer returned an unusable summary; using fallback chain",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "cacheReadTokens": 400,
+        "inputTokens": 2000,
+        "outputTokens": 512,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 2000,
+        "actualOutputTokens": 512,
+        "cachedInputTokens": 400,
+        "callsite": "orchestrator.compaction.rejected",
+        "estimatedUsd": 0.0011032,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "ctx": {
+        "error": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=length outputTokens=256 budget=8000 textChars=0 reasoningChars=0",
+      },
+      "log": "warn",
+      "msg": "Compaction summary failure (compact model)",
+    },
+    {
+      "stallNotice": "Compaction summarizer (deepseek-v4-flash) failed — used a mechanical fallback (no LLM). Context still shrank.",
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "source": "compaction",
+      "usage": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+      },
+    },
+    {
+      "costRow": {
+        "actualInputTokens": 0,
+        "actualOutputTokens": 0,
+        "callsite": "orchestrator.compaction",
+        "estimatedUsd": 0,
+        "iteration": 1,
+        "model": "deepseek-v4-flash",
+        "phase": "compaction",
+        "provider": "deepseek",
+      },
+    },
+    {
+      "db": "appendCompaction",
+      "firstKeptSeq": 16,
+      "summaryHead": "[Mechanical compaction — no LLM available] 15 earlier message(s) elided after ev",
+      "tokensBefore": 25634,
+    },
+    {
+      "ee": "extract",
+      "meta": {
+        "iteration": 1,
+        "sessionId": "<sid>",
+        "source": "cli-compact-checkpoint",
+        "tokensBefore": 25634,
+      },
+      "transcriptHead": "[Context checkpoint summary]
+[Mechanical compaction — no LLM",
+    },
+    {
+      "ee": "updateLastSurfacedState",
+      "ids": [
+        "compact-checkpoint-1",
+      ],
+    },
+    {
+      "statusBar": {
+        "compaction_summary": "1 cmp, 5.1K saved",
+        "ctx_tokens": 20560,
+      },
+    },
+    {
+      "hasSignal": true,
+      "hook": "PostCompact",
+      "trigger": "manual",
+    },
+    {
+      "db": "logInteraction",
+      "entry": {
+        "data": {
+          "budgetDroppedMessages": 0,
+          "budgetLevel": 0,
+          "budgetStrippedReasoning": 0,
+          "budgetStubbedToolResults": 0,
+          "budgetTruncatedTexts": 0,
+          "count": 1,
+          "isLongSession": false,
+          "pct": "19.8",
+          "saved": 5074,
+          "summaryModel": null,
+          "tokensAfter": 20560,
+          "tokensBefore": 25634,
+        },
+      },
+      "type": "compaction",
+    },
+  ],
+  "view": [
+    "null|system|[Context checkpoint summary] [Mechanical compaction — no LLM available",
+    "null|system|[Original user request — verbatim historical text] single question 0: ",
+    "16|assistant|single answer 6: context context context context context context conte",
+    "17|user|single question 7: detail detail detail detail detail detail detail de",
+    "18|assistant|single answer 7: context context context context context context conte",
+    "19|user|single question 8: detail detail detail detail detail detail detail de",
+    "20|assistant|single answer 8: context context context context context context conte",
+    "21|user|single question 9: detail detail detail detail detail detail detail de",
+    "22|assistant|single answer 9: context context context context context context conte",
+    "23|user|single question 10: detail detail detail detail detail detail detail d",
+    "24|assistant|single answer 10: context context context context context context cont",
+    "25|user|single question 11: detail detail detail detail detail detail detail d",
+    "26|assistant|single answer 11: context context context context context context cont",
+    "27|user|single question 12: detail detail detail detail detail detail detail d",
+    "28|assistant|single answer 12: context context context context context context cont",
+    "29|user|single question 13: detail detail detail detail detail detail detail d",
+    "30|assistant|single answer 13: context context context context context context cont",
+    "31|user|single question 14: detail detail detail detail detail detail detail d",
+    "32|assistant|single answer 14: context context context context context context cont",
+    "33|user|single question 15: detail detail detail detail detail detail detail d",
+    "34|assistant|single answer 15: context context context context context context cont",
+    "35|user|single question 16: detail detail detail detail detail detail detail d",
+    "36|assistant|single answer 16: context context context context context context cont",
+    "37|user|single question 17: detail detail detail detail detail detail detail d",
+    "38|assistant|single answer 17: context context context context context context cont",
+    "39|user|single question 18: detail detail detail detail detail detail detail d",
+    "40|assistant|single answer 18: context context context context context context cont",
+    "41|user|single question 19: detail detail detail detail detail detail detail d",
+    "42|assistant|single answer 19: context context context context context context cont",
+    "43|user|single question 20: detail detail detail detail detail detail detail d",
+    "44|assistant|single answer 20: context context context context context context cont",
+    "45|user|single question 21: detail detail detail detail detail detail detail d",
+    "46|assistant|single answer 21: context context context context context context cont",
+    "47|user|single question 22: detail detail detail detail detail detail detail d",
+    "48|assistant|single answer 22: context context context context context context cont",
+    "49|user|single question 23: detail detail detail detail detail detail detail d",
+    "50|assistant|single answer 23: context context context context context context cont",
+    "51|user|single question 24: detail detail detail detail detail detail detail d",
+    "52|assistant|single answer 24: context context context context context context cont",
+    "53|user|single question 25: detail detail detail detail detail detail detail d",
+    "54|assistant|single answer 25: context context context context context context cont",
+    "55|user|single question 26: detail detail detail detail detail detail detail d",
+    "56|assistant|single answer 26: context context context context context context cont",
+    "57|user|single question 27: detail detail detail detail detail detail detail d",
+    "58|assistant|single answer 27: context context context context context context cont",
+    "59|user|single question 28: detail detail detail detail detail detail detail d",
+    "60|assistant|single answer 28: context context context context context context cont",
+    "61|user|single question 29: detail detail detail detail detail detail detail d",
+    "62|assistant|single answer 29: context context context context context context cont",
+  ],
+}
+`;
