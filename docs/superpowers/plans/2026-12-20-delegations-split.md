@@ -115,7 +115,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 - [x] 4 delegation-result-render.ts.
 - [x] 5 delegation-artifacts.ts.
 - [x] 6 delegation-terminal.ts.
-- [ ] 7 delegation-views.ts [checkpoint: full vitest + harness subset].
+- [x] 7 delegation-views.ts [checkpoint: full vitest + harness subset].
 - [ ] 8 in place: host object + DeliveryState (`this.x` → `this.delivery.x`), no moves.
 - [ ] 9 delegation-delivery.ts.
 - [ ] 10 delegation-process.ts.
