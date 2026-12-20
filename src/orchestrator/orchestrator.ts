@@ -8,7 +8,6 @@ import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
 import { ensureFlowDir } from "../flow/scaffold.js";
 import { executeEventHooks } from "../hooks/index";
-import type { SessionEndHookInput } from "../hooks/types";
 import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
@@ -16,7 +15,6 @@ import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { apiBaseFor } from "../providers/endpoints.js";
 import { detectProviderForModel, type resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
-import { statusBarStore } from "../state/status-bar-store.js";
 import {
   loadSessionChainTranscriptState,
   logInteraction,
@@ -126,6 +124,8 @@ import { getReadPathBudgetCap, ReadPathBudget } from "./read-path-budget.js";
 import { RequestHistory } from "./request-history.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
 import { deferSessionCost, registerSessionCostOwner, resetSessionCost, seedSessionCost } from "./session-cost.js";
+import type { SessionResetHost } from "./session-reset.js";
+import * as sessionReset from "./session-reset.js";
 import { genTitle } from "./session-title.js";
 import type { SessionTranscriptHost } from "./session-transcript.js";
 import * as sessionTranscript from "./session-transcript.js";
@@ -1012,109 +1012,95 @@ export class Agent {
     this._toolApprovalHandler = fn;
   }
 
+  /** Extract the conversation, then start a new session (session-reset.ts). */
   async clearHistory(): Promise<void> {
-    // D-09: Extract messages accumulated since last clear BEFORE reset
-    try {
-      emitTranscriptToDisk(this.conversation.view(), this.getSessionId(), "cli-clear", this.bash.getCwd());
-    } catch {
-      /* fail-open */
-    }
-    await extractSession(this.conversation.view(), this.bash.getCwd(), "cli-clear", this.getSessionId()).catch(
-      () => {},
-    ); // D-05: redundant safety — extractSession already swallows
-    this.startNewSession();
+    return sessionReset.clearHistory(this.sessionResetHost());
   }
 
+  /** End this session and start a fresh one, zeroing every session-scoped accumulator (session-reset.ts). */
   startNewSession(): SessionSnapshot | null {
-    if (this.sessionStartHookFired) {
-      const endInput: SessionEndHookInput = {
-        hook_event_name: "SessionEnd",
-        session_id: this.session?.id,
-        cwd: this.bash.getCwd(),
-      };
-      this.fireHook(endInput).catch(this.hookFailed("SessionEnd"));
-      this.sessionStartHookFired = false;
-    }
+    return sessionReset.startNewSession(this.sessionResetHost());
+  }
 
-    // Reset token counters, cost, and compaction state for the new session
-    statusBarStore.setState({
-      in_tokens: 0,
-      out_tokens: 0,
-      cache_read_tokens: 0,
-      cache_creation_tokens: 0,
-      session_usd: 0,
-      spend_unknown: undefined,
-      ctx_tokens: 0,
-      compaction_summary: undefined,
-    });
-    // The new session has no prior or detached spend: its total is the run.
-    if (this.ownsSessionCost) resetSessionCost();
-
-    this.compaction.resetForNewSession();
-    this._pinnedSeqs.clear();
-    // Reactive-escalation counter (see `shouldReactivelyEscalate` /
-    // "Reactive escalation to sub-session" above) is scoped to ONE session's
-    // prior turn, not the process. Without this reset, session
-    // 697419024ec8 — a BRAND NEW session with no turn of its own yet —
-    // logged `prevTurnToolChars: 621952`, the exact value left over from a
-    // PRIOR session (1e9db4d68da0) that ran in the same long-lived Agent
-    // instance, and reactively spawned a sub-session it never needed.
-    this._lastTurnToolChars = 0;
-    // Same leak shape, sibling field: the cold-first-turn ordinal (see its
-    // field doc above) gates `coldFirstTurn: self._turnLoadOrdinal === 1` at
-    // the top-level-tool-load report site — the code's own evidence for "is
-    // this the session's first turn". Left unreset, a process serving several
-    // sessions undercounts cold-first-turns for every session after the
-    // first (ordinal keeps climbing from the PRIOR session instead of
-    // restarting at 0).
-    this._turnLoadOrdinal = 0;
-    // Same shape again: both are explicitly SESSION-scoped accumulators (see
-    // their field docs — "surfaced earlier in THIS session" / per-session EE
-    // guidance) injected into every turn's prompt
-    // ("[EE Session Guidance — avoid these patterns...]" in
-    // message-processor.ts). Left unreset, a brand-new session's first turn
-    // would see stale warning ids / guidance carried over from an unrelated
-    // prior session in the same long-lived Agent instance.
-    this._priorWarningIdsInSession.clear();
-    this._sessionEEGuidance.clear();
-    // Same shape again: CrossTurnDedup's own module doc says "One CrossTurnDedup
-    // instance lives on the Orchestrator for the lifetime of the session", but
-    // nothing enforced that — the cache, hit/stub counters, and turn ordinal all
-    // survived a session boundary on this long-lived Agent instance. Left
-    // unreset, a brand-new session's dedup stats (logged tagged with the NEW
-    // session id in message-processor.ts) would carry hits/content from an
-    // unrelated prior session, corrupting the per-session cost-leak attribution
-    // the class exists to make falsifiable. ReadPathBudget documents the same
-    // "per session" / "session-lifetime budget object" contract for the same
-    // reason (re-read cap keyed by path) and had the identical gap.
-    this._crossTurnDedup?.clear();
-    this._readBudget?.clear();
-
-    if (!this.sessionStore) {
-      this.conversation.clear();
-      return null;
-    }
-
-    this.sessionStore = new SessionStore(this.bash.getCwd());
-    this.workspace = this.sessionStore.getWorkspace();
-    // Collapse double startNewSession() calls into a single row. The current
-    // session is REUSED (not orphaned with a fresh createSession) when it is
-    // brand-new and empty — no persisted messages in memory AND no title.
-    // Root cause of ~60% orphaned session rows (1187/1966): the /clear slash
-    // path calls clearHistory() — which already starts a new session — and then
-    // resetToNewSession(), which started ANOTHER. The first session never
-    // received any work and was left title-less and empty. The first call here
-    // still sees the prior conversation in `this.conversation` (non-empty → new
-    // row, correct); the immediate second call sees the just-cleared empty
-    // session and reuses it instead of creating a twin.
-    const cur = this.session;
-    if (cur && this.conversation.length === 0 && !cur.title) {
-      this.conversation.clear();
-      return this.getSessionSnapshot();
-    }
-    this.session = this.sessionStore.createSession(this.modelId, this.mode, this.bash.getCwd());
-    this.conversation.clear();
-    return this.getSessionSnapshot();
+  /** Late-bound view of this Agent for session-reset.ts: fields as accessors, methods as closures. */
+  private sessionResetHost(): SessionResetHost {
+    const self = this;
+    return {
+      get ownsSessionCost() {
+        return self.ownsSessionCost;
+      },
+      get compaction() {
+        return self.compaction;
+      },
+      get _pinnedSeqs() {
+        return self._pinnedSeqs;
+      },
+      get _priorWarningIdsInSession() {
+        return self._priorWarningIdsInSession;
+      },
+      get _sessionEEGuidance() {
+        return self._sessionEEGuidance;
+      },
+      get _crossTurnDedup() {
+        return self._crossTurnDedup;
+      },
+      get _readBudget() {
+        return self._readBudget;
+      },
+      get conversation() {
+        return self.conversation;
+      },
+      get bash() {
+        return self.bash;
+      },
+      get modelId() {
+        return self.modelId;
+      },
+      get mode() {
+        return self.mode;
+      },
+      get sessionStartHookFired() {
+        return self.sessionStartHookFired;
+      },
+      set sessionStartHookFired(value) {
+        self.sessionStartHookFired = value;
+      },
+      get session() {
+        return self.session;
+      },
+      set session(value) {
+        self.session = value;
+      },
+      get sessionStore() {
+        return self.sessionStore;
+      },
+      set sessionStore(value) {
+        self.sessionStore = value;
+      },
+      get workspace() {
+        return self.workspace;
+      },
+      set workspace(value) {
+        self.workspace = value;
+      },
+      get _lastTurnToolChars() {
+        return self._lastTurnToolChars;
+      },
+      set _lastTurnToolChars(value) {
+        self._lastTurnToolChars = value;
+      },
+      get _turnLoadOrdinal() {
+        return self._turnLoadOrdinal;
+      },
+      set _turnLoadOrdinal(value) {
+        self._turnLoadOrdinal = value;
+      },
+      fireHook: (...args) => self.fireHook(...args),
+      hookFailed: (event) => self.hookFailed(event),
+      getSessionSnapshot: () => self.getSessionSnapshot(),
+      getSessionId: () => self.getSessionId(),
+      startNewSession: () => self.startNewSession(),
+    };
   }
 
   getSessionInfo(): SessionInfo | null {
