@@ -63,6 +63,7 @@ import {
   isHighValueToolResult,
   previewMatchesFocus,
 } from "./subagent-compactor-keep.js";
+import { stripAssistantReasoning } from "./subagent-compactor-reasoning.js";
 
 export { applyAnthropicPromptCaching, isAnthropicPromptCachingModel } from "./anthropic-prompt-caching.js";
 export {
@@ -79,6 +80,7 @@ export {
   isHighValueToolResult,
   previewMatchesFocus,
 } from "./subagent-compactor-keep.js";
+export { hasReasoningReplayMetadata } from "./subagent-compactor-reasoning.js";
 
 export interface SubAgentCompactorOptions {
   /** Cumulative message-content char count above which compaction kicks in. */
@@ -837,26 +839,6 @@ function reportElidedToolResults(
       stack: (err as Error)?.stack?.split("\n").slice(0, 3),
     });
   }
-}
-
-export function hasReasoningReplayMetadata(providerOptions: unknown): boolean {
-  if (!providerOptions || typeof providerOptions !== "object") return false;
-  // Provider adapters replay these fields even when the reasoning text is empty.
-  return Object.values(providerOptions).some((options: unknown) => {
-    if (!options || typeof options !== "object") return false;
-    const { itemId, reasoningEncryptedContent, signature, redactedData } = options as Record<string, unknown>;
-    return [itemId, reasoningEncryptedContent, signature, redactedData].some(
-      (value) => typeof value === "string" && value.length > 0,
-    );
-  });
-}
-
-function stripAssistantReasoning(msg: ModelMessage): ModelMessage {
-  if (msg.role !== "assistant" || !Array.isArray(msg.content)) return msg;
-  const content = msg.content.filter(
-    (part) => part.type !== "reasoning" || hasReasoningReplayMetadata(part.providerOptions),
-  );
-  return content.length === msg.content.length ? msg : { ...msg, content };
 }
 
 /** Marker text shared by the elided-args object and the legacy string form. */
