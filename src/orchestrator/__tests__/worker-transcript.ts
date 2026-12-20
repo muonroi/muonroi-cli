@@ -25,6 +25,7 @@ import type { TaskRequest } from "../../types/index.js";
 import * as loggerModule from "../../utils/logger.js";
 import { logger } from "../../utils/logger.js";
 import { type PreparedSubAgentCall, StreamRunner, type StreamRunnerDeps } from "../stream-runner.js";
+import * as streamDrain from "../worker-stream-drain.js";
 
 export const WORKER_REQUEST: TaskRequest = { agent: "general", description: "worker", prompt: "go" };
 
@@ -157,7 +158,7 @@ export function promptLines(call: LanguageModelV3CallOptions): string[] {
   return lines;
 }
 
-function captureRuntimeEvents(throws: boolean): { events: string[]; restore: () => void } {
+function captureRuntimeEvents(throws: boolean): { events: string[]; snapshot: () => string[]; restore: () => void } {
   const g = globalThis as Record<string, unknown>;
   const previous = g.__muonroiAgentRuntime;
   const events: string[] = [];
@@ -189,6 +190,10 @@ function captureRuntimeEvents(throws: boolean): { events: string[]; restore: () 
   };
   return {
     events,
+    snapshot: () => {
+      flushTokens();
+      return [...events];
+    },
     restore: () => {
       flushTokens();
       g.__muonroiAgentRuntime = previous;
@@ -210,7 +215,20 @@ function withEnv(vars: Record<string, string> | undefined): () => void {
   };
 }
 
-/** Runs ONE runStream call and returns its golden record. */
+const realDrainWorkerStream = streamDrain.drainWorkerStream;
+
+/**
+ * Runs ONE runStream call and returns its golden record, taken when runStream returns.
+ *
+ * The AI SDK keeps running after runStream returns from an aborted or broken-off stream call
+ * (its step loop and onFinish are not cancelled with the consumer): a failing-tool-loop worker
+ * emits llm-done (and on fast POSIX runners a refused next-step tool call) AFTER the return.
+ * Those late writes used to land in the NEXT golden's capture (ci-matrix ubuntu/macos). So the
+ * record is copied at return, then the run waits for every stream call's `finishReason` to
+ * settle — the SDK's own completion — with this run's spies still installed, and only then
+ * restores them. What happens after the return is not part of the record: its timing differs
+ * by platform.
+ */
 export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> {
   const handle = s.model ? null : createMockModel({ stream: s.rounds ?? [] });
   const model = s.model ?? handle?.model;
@@ -219,6 +237,7 @@ export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> 
   const activity: string[] = [];
   const recorded: unknown[] = [];
   const callIds: string[] = [];
+  const streams: Array<{ finishReason: PromiseLike<unknown> }> = [];
   const spies = [
     vi.spyOn(logger, "file").mockImplementation((level, ns, msg) => {
       logs.push(`${level}:${ns}:${scrub(msg)}`);
@@ -242,6 +261,11 @@ export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> 
     vi.spyOn(eeIntercept, "getDefaultEEClient").mockReturnValue({
       extract: async () => null,
     } as unknown as ReturnType<typeof eeIntercept.getDefaultEEClient>),
+    // Keeps each stream call's result so the run can wait for the SDK to finish (see below).
+    vi.spyOn(streamDrain, "drainWorkerStream").mockImplementation((env, st, stream, guards) => {
+      streams.push(stream as unknown as { finishReason: PromiseLike<unknown> });
+      return realDrainWorkerStream(env, st, stream, guards);
+    }),
   ];
   const deps = {
     resolveModelForTask: vi.fn(),
@@ -293,7 +317,7 @@ export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> 
   const capture = captureRuntimeEvents(s.runtimeThrows === true);
   const restoreEnv = withEnv(s.env);
   let undo: (() => void) | undefined;
-  let result: unknown;
+  let record: WorkerGolden;
   try {
     undo = s.before?.();
     const results: unknown[] = [];
@@ -314,30 +338,32 @@ export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> 
         results.push(`throw:${e?.name}:${scrub(String(e?.message))}`);
       }
     }
-    result = s.repeat ? results : results[0];
+    const calls = (handle?.calls ??
+      (model?.doStreamCalls as LanguageModelV3CallOptions[] | undefined) ??
+      []) as LanguageModelV3CallOptions[];
+    record = {
+      result: s.repeat ? results : results[0],
+      activity: [...activity],
+      logs: [...logs],
+      interactions: [...interactions],
+      events: capture.snapshot(),
+      prompts: calls.map((c) => ({
+        tools: c.tools?.length ?? 0,
+        ...(c.maxOutputTokens === undefined ? {} : { maxOutputTokens: c.maxOutputTokens }),
+        ...(c.temperature === undefined ? {} : { temperature: c.temperature }),
+        ...(c.providerOptions === undefined ? {} : { providerOptions: JSON.stringify(c.providerOptions) }),
+        lines: promptLines(c),
+      })),
+      usage: { recorded: [...recorded], billed: (runner as unknown as { billedUsage?: unknown }).billedUsage },
+      callIds: [...callIds],
+    };
+    // Barrier: the SDK's completion of every stream call (rejects on abort; both settle).
+    await Promise.allSettled(streams.map((r) => Promise.resolve(r.finishReason)));
   } finally {
     undo?.();
     restoreEnv();
     capture.restore();
     for (const spy of spies) spy.mockRestore();
   }
-  const calls = (handle?.calls ??
-    (model?.doStreamCalls as LanguageModelV3CallOptions[] | undefined) ??
-    []) as LanguageModelV3CallOptions[];
-  return {
-    result,
-    activity,
-    logs,
-    interactions,
-    events: capture.events,
-    prompts: calls.map((c) => ({
-      tools: c.tools?.length ?? 0,
-      ...(c.maxOutputTokens === undefined ? {} : { maxOutputTokens: c.maxOutputTokens }),
-      ...(c.temperature === undefined ? {} : { temperature: c.temperature }),
-      ...(c.providerOptions === undefined ? {} : { providerOptions: JSON.stringify(c.providerOptions) }),
-      lines: promptLines(c),
-    })),
-    usage: { recorded, billed: (runner as unknown as { billedUsage?: unknown }).billedUsage },
-    callIds,
-  };
+  return record;
 }

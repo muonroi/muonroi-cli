@@ -138,6 +138,16 @@ Line numbers are SR at 191dc340 and shift after each move: re-locate by symbol n
 
 ## Status (2026-12-20: tasks 1-14 done on `refactor/stream-runner-split`)
 
+Golden determinism fix (after the rebase onto develop 1343d1eb): ci-matrix ubuntu + macos failed
+two drain goldens ("permission refusal", "budget refusals") with an extra llm-done and a
+"Worker tool call refused" log. Neither fixture can produce those (the permission run's second
+round has no tool call; its finishReason rejects, so no onFinish): they were late writes of the
+PREVIOUS golden (failing-tool loop), which the AI SDK emits after runStream returns. A probe
+showed the same late llm-done landing in the next capture at 415dfbbe (pre-refactor) and at HEAD
+(3/3 runs each), so it is not a refactor regression. runWorkerGolden now copies the record when
+runStream returns and then waits for every stream call's `finishReason` (the SDK's completion)
+before removing its spies; the probe then saw no foreign writes (3/3). Snapshots unchanged.
+
 Commits (moved / non-moved lines from `git diff --cached --color-moved=dimmed-zebra
 --color-moved-ws=allow-indentation-change`, non-blank +/- lines):
 
@@ -187,12 +197,17 @@ Findings (flagged, not fixed in move commits):
 - Dead branch: the MUONROI_DEBUG_SUBAGENT "Sub-agent stream error" debug (now in
   worker-stream-drain.ts) never runs: every error part is thrown first (SR:1761 at 191dc340).
   Golden "logs the request and every chunk to the wire debug sink" shows the throw.
-- Worker usage is not recorded when the stream call is aborted: goldens "stops on the failing-tool
-  loop guard" (3 provider calls), "stops on a permission refusal", "returns [Cancelled]" and
-  "returns the stall failure ..." all show `recordUsage` never called and billed usage undefined
-  (onFinish does not fire on abort). After a stall with completed tool work, onFinish fires but
-  `totalUsage.inputTokens/outputTokens` arrive undefined although step 1 reported 100/10 (golden
-  "asks for a stall report after completed tool work"). Candidate cost under-count; not root-caused.
+- Worker usage of an aborted stream call is lost or late (corrected 2026-12-20 after the
+  ci-matrix golden failure, measured with a 2 s settle on Windows at 415dfbbe and HEAD alike):
+  - `[Cancelled]`, permission refusal and a stall before any tool work: `result.finishReason`
+    rejects and onFinish never fires, so `recordUsage` is never called.
+  - Failing-tool loop and a mid-stream error part: onFinish fires AFTER runStream has returned
+    (llm-done arrives late), with `totalUsage` input/output undefined; the wire-debug case
+    (error part after one tool step) records 100/10 late. run() reads `billedUsage` right after
+    runStream, so the FC3 usage it returns misses all of these.
+  - After a stall with completed tool work, onFinish fires before the return but `totalUsage`
+    input/output arrive undefined although step 1 reported 100/10.
+  Candidate cost under-count; not root-caused.
 
 Baselines: silent-catch total 485 = develop (no worker-* module has a silent catch);
 `lint:reachability --rev HEAD` green after every commit; biome lint: stream-runner.ts 7 → 6
