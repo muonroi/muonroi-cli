@@ -572,6 +572,27 @@ Agent spies (getContextProtection, fireHook, recordUsage, delegations.*) still i
 | `compaction-rebuild.ts` | appendCompaction, host head + kept tail, budget pass, durable shrink spec |
 | `compaction-notices.ts` | EE promptStale/extract, transcript snapshot, Pre/PostCompact hooks, interaction log |
 
+### compaction.ts — compaction primitives (split 2026-12-20, one job per module)
+
+`compaction.ts` keeps the cut point (`findCutPoint`, `prepareCompaction`, `relaxCompactionSettings`,
+summarize-slice dedup) and re-exports every moved name, so importers and the 8
+`vi.mock("../compaction.js")` overrides of `proposeCompaction` / `generateCompactionSummary` keep one
+specifier. Golden: `__tests__/compaction-module-golden.test.ts`. Plan + bugs:
+`docs/superpowers/plans/2026-12-20-compaction-module-split.md`.
+
+| Module | Job |
+|---|---|
+| `compaction-proposer.ts` | proposer model call: deadline + one retry, progress ping, stall notice |
+| `compaction-trigger.ts` | token estimates, `shouldCompactContext`, `isCompactionThrash`, default settings |
+| `compaction-transcript-text.ts` | `serializeConversation`, `extractUserContent`, tool-result stringify + truncation |
+| `compaction-summary-message.ts` | checkpoint summary message: create / recognise / read |
+| `compaction-checkpoint-ledger.ts` | `reconcileCheckpointSummary`, original-request retention |
+| `compaction-mechanical-stub.ts` | deterministic no-LLM checkpoint |
+| `compaction-input-budget.ts` | `exceedsModelInputBudget`, `capSummarizerInput` |
+| `compaction-summary-usage.ts` | readUsage / addUsage, billed usage of failed attempts (one WeakMap) |
+| `compaction-summary-prompts.ts` | summarizer system + instruction prompts |
+| `compaction-summary-call.ts` | one summarizer model call: budget, wider retry, rejection, split halves, ledger checkpoint |
+
 ### subagent-compactor — the in-loop (prepareStep) compactor (split 2026-12-20, one job per module)
 
 `subagent-compactor.ts` runs the compaction pass (`compactSubAgentMessages`) and its ceiling-pressure

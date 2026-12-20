@@ -1,3 +1,20 @@
+/**
+ * src/orchestrator/compaction.ts
+ *
+ * One job: split a conversation into the slices a compaction summarizes and keeps — the token cut
+ * point, the turn prefix of a split turn, the dedup of repeated tool results inside the summarized
+ * slices, and the relaxed settings for a retry.
+ *
+ * It also re-exports the compaction primitives that used to live here (split by responsibility,
+ * docs/superpowers/plans/2026-12-20-compaction-module-split.md): the proposer call
+ * (compaction-proposer.ts), token estimates + trigger (-trigger), summarizer transcript text
+ * (-transcript-text), the summary message format (-summary-message), checkpoint ledger
+ * reconciliation (-checkpoint-ledger), the mechanical stub (-mechanical-stub), the input budget
+ * (-input-budget), summary-call usage (-summary-usage) and the single-model summary call
+ * (-summary-call, prompts in -summary-prompts). Importers and `vi.mock("…/compaction.js")`
+ * overrides of proposeCompaction / generateCompactionSummary keep this one specifier.
+ */
+
 import type { ModelMessage } from "ai";
 import type { CheckpointLedger } from "./compaction-checkpoint-ledger.js";
 import { getCompactionSummaryText } from "./compaction-summary-message.js";

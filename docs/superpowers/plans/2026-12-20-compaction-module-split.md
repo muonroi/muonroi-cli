@@ -141,19 +141,19 @@ scenario: a reasoning model widens every budget to its ceiling, which hid it).
 
 ## Tasks
 
-- [ ] 1. docs: this plan.
-- [ ] 2. test: golden + mutation checks.
-- [ ] 3. `compaction-summary-message.ts`.
-- [ ] 4. `compaction-transcript-text.ts`.
-- [ ] 5. `compaction-trigger.ts`.
-- [ ] 6. `compaction-checkpoint-ledger.ts`.
-- [ ] 7. `compaction-mechanical-stub.ts`.
-- [ ] 8. `compaction-input-budget.ts`.
-- [ ] 9. `compaction-proposer.ts`.
-- [ ] 10. `compaction-summary-usage.ts`.
-- [ ] 11. `compaction-summary-prompts.ts`.
-- [ ] 12. `compaction-summary-call.ts`.
-- [ ] 13. docs: CT header, REPO_DEEP_MAP, this plan's outcome; full suite, test:bun.
+- [x] 1. docs: this plan.
+- [x] 2. test: golden + mutation checks.
+- [x] 3. `compaction-summary-message.ts`.
+- [x] 4. `compaction-transcript-text.ts`.
+- [x] 5. `compaction-trigger.ts`.
+- [x] 6. `compaction-checkpoint-ledger.ts`.
+- [x] 7. `compaction-mechanical-stub.ts`.
+- [x] 8. `compaction-input-budget.ts`.
+- [x] 9. `compaction-proposer.ts`.
+- [x] 10. `compaction-summary-usage.ts`.
+- [x] 11. `compaction-summary-prompts.ts`.
+- [x] 12. `compaction-summary-call.ts`.
+- [x] 13. docs: CT header, REPO_DEEP_MAP, this plan's outcome; full suite, test:bun.
 
 ## Bugs (recorded, NOT fixed)
 
@@ -187,3 +187,42 @@ scenario: a reasoning model widens every budget to its ceiling, which hid it).
    are moved whole; no new `await` boundary is introduced.
 
 Line numbers are CT at 78903ae3; re-locate by symbol after each move.
+
+## Outcome (2026-12-20)
+
+Commits on `refactor/subagent-compactor-split` after the subagent-compactor series (base develop
+78903ae3, not pushed). compaction.ts 1313 -> 229 lines (17 of them the new header); largest functions
+unchanged and moved whole: `proposeCompaction` 128 lines (-proposer), `summarizeConversation` 116 and
+`generateCompactionSummary` 93 (-summary-call). Every module ≤ 355 lines.
+
+| Commit | Module | Lines | dimmed-zebra moved / non-moved (+/-) |
+|---|---|---|---|
+| 164e3691 | plan | — | — |
+| 19eae2a5 | compaction-module-golden.test.ts + .snap | 15 tests | 29/29 mutations killed |
+| 284e7227 | compaction-summary-message.ts | 32 | 20/20 ; 20/1 |
+| 10e59a89 | compaction-transcript-text.ts | 197 | 180/180 ; 29/3 |
+| 6226bb99 | compaction-trigger.ts | 59 | 45/45 ; 25/1 |
+| ef1bbf0a | compaction-checkpoint-ledger.ts | 111 | 96/96 ; 27/1 |
+| ffa37419 | compaction-mechanical-stub.ts | 62 | 50/50 ; 13/1 |
+| 3738ff77 | compaction-input-budget.ts | 54 | 42/42 ; 14/1 (commit body says 41/41 ; 15/2: counted before the countTokens import drop, which the counter scores as moved) |
+| 7b7b1e85 | compaction-proposer.ts | 211 | 193/193 ; 25/8 |
+| 7f1cf5d8 | compaction-summary-usage.ts | 101 | 85/85 ; 25/5 |
+| 8df6430f | compaction-summary-prompts.ts | 110 | 96/96 ; 20/5 |
+| edbe34d1 | compaction-summary-call.ts | 355 | 337/339 ; 31/10 |
+
+Every non-moved line is a module header, an import, a re-export, an `export` keyword added on a moved
+declaration, an import narrowed or dropped because its user moved, or a blank line. Per commit: tsc 0
+errors; 50 files / 487 tests green (incl. the 8 vi.mock(compaction.js) suites and the golden, never
+edited); lint:silent-catch 477 = baseline; hardcoded-ids OK; reachability clean; biome 0 errors.
+
+End gate (both series, at edbe34d1 + this docs commit, comment/docs only):
+- `MUONROI_TEST_WORKERS=2 bunx vitest run`: Test Files 1315 passed | 7 skipped (1322); Tests 12963
+  passed | 1 expected fail | 20 skipped | 2 todo (12986); exit 0. (At c66acc8a, end of the
+  subagent-compactor series: 1314 passed | 7 skipped, 12948 passed, exit 0.)
+- `bun run test:bun`: 18 pass, 0 fail.
+- `bun run lint:silent-catch`: 477 = baseline.
+- Harness (`MUONROI_HARNESS_WORKERS=1 MUONROI_HARNESS_RETRY=0`): anti-mu-compaction, cost-leak-b3,
+  cost-leak-b4, cost-leak-b4-tui, prove-compaction-bug, compaction-reasoning-collapse: 6 files / 16
+  tests passed.
+
+Deviation: none from the move map. Bugs B1-B6 unchanged (refactor only).
