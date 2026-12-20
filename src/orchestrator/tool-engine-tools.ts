@@ -492,7 +492,11 @@ export function wrapToolExecutions(
 export async function* buildAttemptTools(
   turn: TurnState,
   attempt: AttemptState,
-  cx: Parameters<typeof assembleRawToolSet>[2] & {
+  cx: {
+    args: ToolEngineArgs;
+    planReviewBudget: ReturnType<typeof createPlanReviewBudget>;
+    taskContext: TaskContext;
+    councilConfigured: boolean;
     /** The turn's tool pipeline (composed in tool-engine.ts) over this attempt's raw tool set. */
     buildPipeline: (rawToolSet: ToolSet, contextWindow: number) => { tools: ToolSet; capState: SubAgentCapState };
     contextWindow: number;
@@ -502,22 +506,8 @@ export async function* buildAttemptTools(
   { tools: ToolSet; turnCaps: ProviderCapabilities; READ_ONLY_TOOLS: Set<string> },
   unknown
 > {
-  const {
-    args,
-    deps,
-    userMessage,
-    pilCtx,
-    planReviewBudget,
-    taskContext,
-    signal,
-    turnModelId,
-    councilConfigured,
-    isChitchat,
-    _hasResponseTools,
-    _pilResponseTools,
-    buildPipeline,
-    contextWindow,
-  } = cx;
+  const { args, planReviewBudget, taskContext, councilConfigured, buildPipeline, contextWindow } = cx;
+  const { deps, userMessage, pilCtx, signal, turnModelId, isChitchat, _hasResponseTools, _pilResponseTools } = args;
   const assembledTools = yield* assembleRawToolSet(turn, attempt, {
     args,
     deps,

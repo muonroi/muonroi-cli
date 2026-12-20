@@ -37,18 +37,15 @@ type RequestProviderOptions = ReturnType<typeof buildRequestProviderOptions>["pr
 export function logStreamStart(
   turn: TurnState,
   cx: {
-    deps: MessageProcessorDeps;
+    args: ToolEngineArgs;
     tools: ToolSet;
-    turnModelId: ToolEngineArgs["turnModelId"];
     _finalToolChoice: "auto" | "none" | undefined;
-    turnStartMs: ToolEngineArgs["turnStartMs"];
-    _hasResponseTools: ToolEngineArgs["_hasResponseTools"];
     turnCaps: ProviderCapabilities;
     _topMessagesForCall: ModelMessage[];
   },
 ): void {
-  const { deps, tools, turnModelId, _finalToolChoice, turnStartMs, _hasResponseTools, turnCaps, _topMessagesForCall } =
-    cx;
+  const { args, tools, _finalToolChoice, turnCaps, _topMessagesForCall } = cx;
+  const { deps, turnModelId, turnStartMs, _hasResponseTools } = args;
   // BUG-C telemetry — record tool availability + toolChoice at the
   // call site so future regressions show up in telemetry not in TUI.
   try {
@@ -81,9 +78,21 @@ export function logStreamStart(
 }
 
 /** Values of the stream attempt the main streamText call reads. */
-export interface MainStreamContext extends PrepareStepContext {
+export interface MainStreamContext
+  extends Omit<
+    PrepareStepContext,
+    | "deps"
+    | "signal"
+    | "userMessage"
+    | "isChitchat"
+    | "_stepCeiling"
+    | "_naturalCeiling"
+    | "_ceilingTaskType"
+    | "_ceilingSize"
+  > {
+  /** The turn's args: deps, signal, prompt, ceiling inputs and turn start are read from here. */
+  args: ToolEngineArgs;
   systemForModel: ReturnType<typeof assembleRequestSystem>["systemForModel"];
-  turnStartMs: ToolEngineArgs["turnStartMs"];
   _topCallId: string;
   _topMessagesForCall: ModelMessage[];
   _finalToolChoice: "auto" | "none" | undefined;
@@ -113,14 +122,7 @@ export function* startMainStream(
   unknown
 > {
   const {
-    deps,
-    signal,
-    userMessage,
-    isChitchat,
-    _stepCeiling,
-    _naturalCeiling,
-    _ceilingTaskType,
-    _ceilingSize,
+    args,
     _ceilingSessionId,
     taskContext,
     steerEnabled,
@@ -137,7 +139,6 @@ export function* startMainStream(
     requestHistory,
     historyScope,
     historyReplay,
-    turnStartMs,
     _topCallId,
     _topMessagesForCall,
     _finalToolChoice,
@@ -145,6 +146,17 @@ export function* startMainStream(
     turnMaxOutputTokensParam,
     providerOpts,
   } = cx;
+  const {
+    deps,
+    signal,
+    userMessage,
+    isChitchat,
+    _stepCeiling,
+    _naturalCeiling,
+    _ceilingTaskType,
+    _ceilingSize,
+    turnStartMs,
+  } = args;
   // Forward progress for the TOP-LEVEL turn watchdog (not the stall guard
   // below): a request is going out to the provider right now. Without this
   // the turn's single idle budget covers pre-stream setup + every retry

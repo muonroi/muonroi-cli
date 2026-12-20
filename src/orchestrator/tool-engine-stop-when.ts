@@ -325,34 +325,24 @@ export function buildAttemptStopPolicy(
   turn: TurnState,
   stream: StreamCallState,
   cx: {
-    deps: MessageProcessorDeps;
-    provider: ToolEngineArgs["provider"];
-    system: ToolEngineArgs["system"];
-    signal: ToolEngineArgs["signal"];
+    args: ToolEngineArgs;
     tools: ToolSet;
     planReviewBudget: ReturnType<typeof createPlanReviewBudget>;
     TOOL_LIMIT_AUTO_RECOVER_CAP: number;
-    MAX_AGENT_LOOP_DECISIONS: ToolEngineArgs["MAX_AGENT_LOOP_DECISIONS"];
-    _stepCeiling: ToolEngineArgs["_stepCeiling"];
-    _naturalCeiling: ToolEngineArgs["_naturalCeiling"];
-    _ceilingTaskType: ToolEngineArgs["_ceilingTaskType"];
-    _ceilingSize: ToolEngineArgs["_ceilingSize"];
   },
 ) {
+  const { args, tools, planReviewBudget, TOOL_LIMIT_AUTO_RECOVER_CAP } = cx;
   const {
     deps,
     provider,
     system,
     signal,
-    tools,
-    planReviewBudget,
-    TOOL_LIMIT_AUTO_RECOVER_CAP,
     MAX_AGENT_LOOP_DECISIONS,
     _stepCeiling,
     _naturalCeiling,
     _ceilingTaskType,
     _ceilingSize,
-  } = cx;
+  } = args;
   // Closure-mutable cap for the tool-loop askcard rescue.
   // Phase 1 (SAMR) skips the dynamic cap (it's a single-step path).
   // Algorithm extracted to ./tool-loop-cap.ts so it can be unit-tested.
