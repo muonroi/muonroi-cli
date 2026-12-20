@@ -608,6 +608,27 @@ This is the `runAssessor` callback passed into `assessComplexity({...})` at `mes
 6. **`_stepCeiling`/`_naturalCeiling` from `preprocessor.ts` are independent of the GSD depth gate** — they govern the Phase-4 tool-round budget matrix (task×size), a completely separate mechanism from the GSD mutation gate; don't conflate "step ceiling exceeded" with "mutation gate blocked."
 
 
+## src/storage/ — transcript store (split 2026-12-20, one job per module)
+
+`transcript.ts` is a re-export barrel (the store's public surface); `storage/index.ts` re-exports from
+it. Callers import `transcript.js` / `index.js`, never the modules below, so `vi.mock(".../storage/transcript.js")`
+and `vi.spyOn(transcript, ...)` keep intercepting. Golden: `__tests__/transcript-store-golden.test.ts`
+(per-step results + ordered logs + table rows on a real temp DB). Plan:
+`docs/superpowers/plans/2026-12-20-transcript-store-split.md`.
+
+| Module | Job |
+|---|---|
+| `transcript-fts-index.ts` | index one message row in `session_history_fts` |
+| `transcript-messages.ts` | append a turn's finished messages + tool_calls/tool_results rows; next seq |
+| `transcript-write-ahead.ts` | pending → completed / errored / aborted lifecycle of in-flight rows (fail-open) |
+| `transcript-compactions.ts` | compaction rows: append, shrink spec, revert, load newest |
+| `session-chain.ts` | session tree (root + descendants, created_at then rowid) and its node metadata |
+| `transcript-rows.ts` | message rows made safe to resume: base64 scrub, per-row parse, tool-call/result pairing |
+| `transcript-load.ts` | model-facing transcript of one session or its whole chain |
+| `transcript-chat-entries.ts` | ChatEntry timeline for the TUI and `/export` (buildChatEntries) |
+| `session-plan-state.ts` | FLOW use, last todo_write, approved plan read back from tool_calls |
+| `ideal-run-record.ts` | `/ideal` run record + autopilot state (`__ideal_run` rows) |
+
 ## src/council/ — council LLM infrastructure (detail)
 
 ### Purpose + billing (one-line)

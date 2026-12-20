@@ -114,19 +114,19 @@ The survivor (`redactSecrets` removed from `markToolCallErrored`) is an equivale
 
 ## Tasks
 
-- [ ] 1. docs: this plan.
-- [ ] 2. test: transcript-store golden + mutation checks.
-- [ ] 3. transcript-fts-index.ts.
-- [ ] 4. transcript-messages.ts.
-- [ ] 5. transcript-write-ahead.ts.
-- [ ] 6. transcript-compactions.ts.
-- [ ] 7. session-chain.ts.
-- [ ] 8. transcript-rows.ts.
-- [ ] 9. transcript-load.ts.
-- [ ] 10. transcript-chat-entries.ts.
-- [ ] 11. session-plan-state.ts (+ silent-catch baseline entry moved).
-- [ ] 12. ideal-run-record.ts; transcript.ts is the barrel.
-- [ ] 13. docs: REPO_DEEP_MAP, plan outcome. Full suites.
+- [x] 1. docs: this plan.
+- [x] 2. test: transcript-store golden + mutation checks.
+- [x] 3. transcript-fts-index.ts.
+- [x] 4. transcript-messages.ts.
+- [x] 5. transcript-write-ahead.ts.
+- [x] 6. transcript-compactions.ts.
+- [x] 7. session-chain.ts.
+- [x] 8. transcript-rows.ts.
+- [x] 9. transcript-load.ts.
+- [x] 10. transcript-chat-entries.ts.
+- [x] 11. session-plan-state.ts (+ silent-catch baseline entry moved).
+- [x] 12. ideal-run-record.ts; transcript.ts is the barrel.
+- [x] 13. docs: REPO_DEEP_MAP, plan outcome. Full suites.
 
 ## Bugs (recorded, not fixed)
 
@@ -149,6 +149,10 @@ The survivor (`redactSecrets` removed from `markToolCallErrored`) is an equivale
 7. `buildChatEntries`' session-metadata `catch` (TS:1140) is not reachable from a chain longer
    than one session whose sessions table fails (the chain walk itself needs that table); uncovered.
 
+8. Stale cross-reference: the `persistIdealRun` comment says "Stored as a synthetic tool_call row
+   like `__approved_plan` above" — true in TS, now `__approved_plan` lives in session-plan-state.ts
+   (comment moved verbatim).
+
 ## Review focus
 
 - Every non-moved line in each move commit is an import / export keyword / barrel line.
@@ -156,6 +160,48 @@ The survivor (`redactSecrets` removed from `markToolCallErrored`) is an equivale
   `Object.keys(await import(...))` before/after) and the types `SessionChainNode`,
   `PersistedIdealRun`, `AutopilotStopReason`, `AutopilotSignals`, `PersistedAutopilot`.
 
+## Outcome (2026-12-20)
+
+12 commits on `refactor/transcript-store-split` (base develop 78903ae3, not pushed).
+transcript.ts 1828 -> 46 lines (barrel). Largest function before: `buildChatEntries` 241 lines; it moved
+verbatim and is still the largest (241, in transcript-chat-entries.ts); no function exceeds 300.
+
+| Commit | Module | Lines | dimmed-zebra moved / non-moved |
+|---|---|---|---|
+| 91837f7e | plan | — | — |
+| 9a034453 | transcript-store-golden.test.ts + .snap | 548 + 4654 | 6 scenarios; 27/28 mutations killed (1 equivalent) |
+| 12c6a6e6 | transcript-fts-index.ts | 80 | -71 +71 / -3 +11 |
+| a7d088f0 | transcript-messages.ts | 153 | -144 +144 / -1 +13 |
+| 44f8d10f | transcript-write-ahead.ts | 335 | -328 +328 / -1 +18 |
+| ae77c993 | transcript-compactions.ts | 118 | -111 +111 / -2 +16 |
+| 61f04a6a | session-chain.ts | 184 | -177 +177 / -1 +9 |
+| 36d19557 | transcript-rows.ts | 243 | -231 +231 / -4 +13 |
+| 118d2d30 | transcript-load.ts | 83 | -74 +74 / -1 +16 |
+| 88aa30f1 | transcript-chat-entries.ts | 392 | -383 +383 / -1 +10 |
+| aabb56cc | session-plan-state.ts (+ silent-catch baseline entry) | 146 | -138 +137 / -1 +16 |
+| 8b8620e6 | ideal-run-record.ts; barrel | 173; 46 | -169 +168 / -0 +20 |
+| (docs) | REPO_DEEP_MAP storage section, this outcome | — | — |
+
+Every non-moved line is a module header, an import, an `export` keyword on a helper a sibling now
+imports (`indexMessageInFts`, `loadMessageRows`, `parseMessageRowsSafely`, `sanitizeToolCallPairing`)
+or a barrel re-export. Moves were made by a scratch block mover (`mut/move.py`: whole top-level
+blocks with their doc comments, original order kept); counts by `mut/moved.py` over
+`git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change`.
+
+Checks at the end: runtime export names of transcript.ts (bun import) identical before/after (29);
+5 type re-exports kept. lint:silent-catch 477 = baseline (entry moved by hand, total unchanged);
+lint:reachability --since 78903ae3: no unreachable new exports (33 new value exports, all
+reachable); lint:hardcoded-ids OK; biome --line-ending=lf on src/storage: 3 warnings, all
+pre-existing and moved with their code. Full `MUONROI_TEST_WORKERS=2 bunx vitest run` at 8b8620e6: 1314 files passed / 7 skipped, 12929 tests
+passed, 0 failed (baseline 1313 / 12923; +1 file / +6 tests = the golden). `bun run test:bun`: 18 pass,
+0 fail across 4 files (export-transcripts, transcript-fts on bun:sqlite). No src/ui change: harness not run.
+
+Deviations: none from the move map. `MessageRow` stays unexported (the plan's move list did not
+require it). Local working-tree note: the lint-staged hook (`biome check --write`) rewrites staged
+new files with CRLF in the worktree (biome.json `lineEnding: crlf`); git normalizes to LF
+(`.gitattributes eol=lf`), so commits are LF; plain `biome check` therefore reports format errors
+on every file here, `--line-ending=lf` was used for the gate.
+
 ## Status
 
-In progress.
+Done: commits 1-12 landed; docs commit 13 records the outcome.
