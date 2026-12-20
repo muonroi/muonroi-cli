@@ -217,8 +217,8 @@ export function buildUndebatedQuestion(undebated: readonly UndebatedCriterion[])
     },
     {
       label: "Drop them from the scope",
-      // No "the original spec is kept" promise here: loop-driver.ts:1022 says
-      // debate-inputs.json keeps it, but loop-driver.ts:1243 deletes that file
+      // No "the original spec is kept" promise here: loop-step-research.ts says
+      // debate-inputs.json keeps it, but loop-scoping-persist.ts deletes that file
       // once scoping completes, so the claim is false by the time it matters.
       description: `Recommended — scoping continues with ${them} removed, so no sprint is planned around an undebated goal.`,
       value: UNDEBATED_OPTION_NARROW,

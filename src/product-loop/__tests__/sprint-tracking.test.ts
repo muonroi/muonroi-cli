@@ -85,7 +85,7 @@ function makeIter(overrides: Partial<IterationState> = {}): IterationState {
   };
 }
 
-/** Seed tasks.json exactly the way loop-driver.ts does (deriveTasksFromSpec). */
+/** Seed tasks.json exactly the way loop-scoping-persist.ts does (deriveTasksFromSpec). */
 async function seedTasks(): Promise<void> {
   await writeTasks(tmpDir, runId, deriveTasksFromSpec(makeSpec()));
 }

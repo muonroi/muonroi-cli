@@ -264,7 +264,7 @@ export async function buildPriorContext(opts: {
   idea: string;
   /**
    * @deprecated P1.5 — digest synthesis via the leader LLM was removed.
-   * The parameter is kept so callers in loop-driver.ts don't need a signature
+   * The parameter is kept so callers in loop-step-discover.ts don't need a signature
    * change yet. Will be pruned in P2 cleanup.
    */
   leaderModelId: string;

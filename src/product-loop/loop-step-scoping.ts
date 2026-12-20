@@ -113,7 +113,7 @@ export async function* runScopingStep(
     yield value as StreamChunk;
   }
 
-  // Symmetry with the bail above: `loop:scoping` must reach a terminal
+  // Symmetry with the synthesis bail (loop-scoping-synthesis.ts): `loop:scoping` must reach a terminal
   // state on EVERY exit, approved or rejected, or the phase list keeps
   // showing an active synthesis after the run has moved on.
   yield phaseDone({

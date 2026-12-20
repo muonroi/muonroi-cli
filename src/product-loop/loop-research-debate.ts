@@ -38,7 +38,7 @@ export async function* runResearchDebate(
   let debateState: DebateState | undefined;
   let resolvedDebateSummary = "";
   // C-v2 — persist the minimal gather outputs so a fresh session can
-  // re-enter the debate (loop-driver resume entry above) without re-running
+  // re-enter the debate (the resume entry in loop-driver.ts) without re-running
   // the interactive discovery + interview. Written once here at debate start,
   // captures the final conversationContext (after project + BB context).
   // Deleted after scoping writes the spec. Non-fatal on failure.
@@ -117,7 +117,7 @@ export async function* runResearchDebate(
         // hasProject === false — false-empty for whole stacks.
         //
         // `audit` is only assigned in the "discover" case. The C-v2
-        // cross-session resume path above (readDebateCheckpoint) skips
+        // cross-session resume path in loop-driver.ts (readDebateCheckpoint) skips
         // discovery entirely and jumps straight here, so `audit` can be
         // `undefined`. `!audit?.hasProject` would collapse that to `true`,
         // declaring a real, populated repo "empty" purely because

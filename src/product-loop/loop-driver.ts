@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { readDebateCheckpoint, readDebateInputs } from "../council/debate-checkpoint.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "../council/leader.js";
 import { enforceMemberTierPolicy, pinnedMemberModels } from "../council/panel-select.js";
-import type { CouncilLLM, DebateState } from "../council/types.js";
+import type { DebateState } from "../council/types.js";
 import type { StreamChunk } from "../types/index.js";
 import { isCouncilMultiProviderPreferred } from "../utils/settings.js";
 import { buildReadyToSprintCard } from "./loop-driver-cards.js";
@@ -30,7 +30,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
   const runDir = path.join(ctx.flowDir, "runs", ctx.runId);
 
   // Resolve real model IDs from the session's provider. Without this, every
-  // LLM call below would receive the literal string "leader" as a model id
+  // LLM call of the stages would receive the literal string "leader" as a model id
   // and the provider would reject the request.
   const leaderResolution = await resolveLeaderModelDetailed(ctx.sessionModelId);
   const leaderModelId = leaderResolution.modelId;

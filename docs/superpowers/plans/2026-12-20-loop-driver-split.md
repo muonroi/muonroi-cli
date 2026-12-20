@@ -149,22 +149,22 @@ card — the Project section is always pushed), 518 (debug tick every 200 empty 
 
 ## Tasks
 
-- [ ] 1 coverage + this plan (doc commit).
-- [ ] 2 test: goldens (+ mutation checks).
-- [ ] 3 test: `__tests__/loop-driver-source.ts` + repoint the n4 source pin.
-- [ ] 4 `loop-driver-env.ts` types + `LoopDriverState` routed in place.
-- [ ] 5 `loop-driver-cards.ts` + `logLoopEvent` → `loop-driver-env.ts`.
-- [ ] 6 `loop-step-discover.ts` (+ `withPriorConversation`).
-- [ ] 7 `loop-step-gather.ts` (+ full suite + harness subset).
-- [ ] 8 `loop-research-panel.ts`.
-- [ ] 9 `loop-research-context.ts`.
-- [ ] 10 `loop-research-debate.ts`.
-- [ ] 11 `loop-research-record.ts`.
-- [ ] 12 `loop-step-research.ts`.
-- [ ] 13 `loop-scoping-synthesis.ts` (+ `parseProductSpec`).
-- [ ] 14 `loop-scoping-persist.ts` (+ `clampTitle`).
-- [ ] 15 `loop-step-scoping.ts`.
-- [ ] 16 cleanup (stale comments, baselines, this plan's Result) + full suite + harness subset + test:bun.
+- [x] 1 coverage + this plan (doc commit).
+- [x] 2 test: goldens (+ mutation checks).
+- [x] 3 test: `__tests__/loop-driver-source.ts` + repoint the n4 source pin.
+- [x] 4 `loop-driver-env.ts` types + `LoopDriverState` routed in place.
+- [x] 5 `loop-driver-cards.ts` + `logLoopEvent` → `loop-driver-env.ts`.
+- [x] 6 `loop-step-discover.ts` (+ `withPriorConversation`).
+- [x] 7 `loop-step-gather.ts` (+ full suite + harness subset).
+- [x] 8 `loop-research-panel.ts`.
+- [x] 9 `loop-research-context.ts`.
+- [x] 10 `loop-research-debate.ts`.
+- [x] 11 `loop-research-record.ts`.
+- [x] 12 `loop-step-research.ts`.
+- [x] 13 `loop-scoping-synthesis.ts` (+ `parseProductSpec`).
+- [x] 14 `loop-scoping-persist.ts` (+ `clampTitle`).
+- [x] 15 `loop-step-scoping.ts`.
+- [x] 16 cleanup (stale comments, baselines, this plan's Result) + full suite + harness subset + test:bun.
 
 ## Bugs found (recorded, NOT fixed — refactor phase)
 
@@ -197,6 +197,81 @@ card — the Project section is always pushed), 518 (debug tick every 200 empty 
 
 Line numbers are LD at 314c070f and shift after each move: re-locate by symbol name.
 
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/product-loop production files, tests excluded).
+Non-moved lines are the declared substitutions: module headers/imports, `export`, signatures and the
+`env` destructure, call sites, `{ kind: "end" | "next" }` returns, the `st.*` routing (4).
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 1 | 27d46671 | plan (docs only) | - | - |
+| 2 | bb04f757 | goldens 38 (test only) | - | - |
+| 3 | 16c906bc | loop-driver-source.ts + n4 pin repoint (test only) | - | - |
+| 4 | c812264d | LoopDriverState routed in place (+ loop-driver-env.ts types) | +0 -0 | +61 -23 |
+| 5 | 73975c9e | loop-driver-cards.ts + logLoopEvent -> loop-driver-env.ts | +118 -118 | +31 -11 |
+| 6 | 7832aa2e | loop-step-discover.ts (+ withPriorConversation) | +124 -124 | +32 -4 |
+| 7 | c1aaff47 | loop-step-gather.ts (full suite + harness subset) | +146 -146 | +30 -10 |
+| 8 | 0c60bbfc | loop-research-panel.ts | +95 -95 | +19 -4 |
+| 9 | e4190214 | loop-research-context.ts | +46 -46 | +12 -0 |
+| 10 | ef6b19f0 | loop-research-debate.ts | +221 -221 | +34 -6 |
+| 11 | 65457de2 | loop-research-record.ts | +73 -73 | +29 -2 |
+| 12 | 945e53b1 | loop-step-research.ts | +108 -108 | +41 -4 |
+| 13 | 1891ed20 | loop-scoping-synthesis.ts (+ parseProductSpec) | +196 -196 | +41 -5 |
+| 14 | 04a78aed | loop-scoping-persist.ts (+ clampTitle) | +105 -105 | +24 -2 |
+| 15 | 447975fa | loop-step-scoping.ts | +111 -111 | +33 -9 |
+| 16 | (this) | cleanup: cross-module positional comments, stale refs, unused import, this Result | - | - |
+
+Mutation checks (commit 2, `ld-mutate.py`, CI=1; each mutation applied to LD, the golden file must go
+red, bytes restored) — all 31 KILLED: logLoopEvent runId stamp, assumptions card title, ready card
+text, clampTitle word-boundary ratio, setup tier decision, C-v2 resume target stage, discover prefill
+precedence, initial status card stage, gather resolution threshold, gather final flush, gather
+rethrow, ecosystem lens, web degraded confidence, cheaper web model first, BB prepend order, project
+context separator, debate content suppression, retry floor (roundCount >= 1), retry default (1),
+council_summary excerpt length, delegations section name, assumptions card threshold, gate narrow
+action, gate audit pinnedTotal, synthesis raw excerpt, bail error message, milestone clamp, debate
+inputs delete, preflight findings flag, rejection reason, scoping phase-budget name.
+
+Deviations from the design, each for a measured reason:
+- `runDiscoverStep` returns `{ kind: "next"; audit }` (it never ends a run) instead of a full
+  `StepOutcome`, so the driver has no dead `end` branch for it.
+- The panel, BB context and persistence steps yield nothing, so they are plain async functions
+  (`await`), not generators; the five stage/debate/record/synthesis steps that yield use `yield*`.
+- Commits 10 and 11 initially failed tsc / module load on imports the driver had already dropped
+  (`CouncilParticipant` type; a duplicated type import); fixed before the gate ran green - no
+  behaviour involved.
+- Commit 16 removes `CouncilLLM` from loop-driver.ts's imports (unused at base 314c070f; biome
+  noUnusedImports warning), and rewords the "above"/"below" comments that crossed a module boundary
+  (loop-research-debate x2, loop-step-research, loop-step-scoping, loop-scoping-persist,
+  loop-scoping-synthesis, loop-driver setup) plus three product-loop comments naming loop-driver.ts
+  for code that moved (cross-run-memory.ts, undebated-criteria-gate.ts, sprint-tracking.test.ts).
+- Left as they are (line numbers already stale at base; outside product-loop): src/council
+  council-run-setup.ts:25 (`loop-driver.ts:761` -> now loop-research-debate.ts), debate-calls.ts:131-149
+  and council/__tests__/debate-research-web-capability.test.ts:12 (the Researcher reroute -> now
+  loop-research-panel.ts); src/orchestrator council-flows.ts:553/795 and
+  __tests__/ideal-abort-propagation.test.ts:22/98 (orchestrator is out of scope for this branch).
+
+Sizes: loop-driver.ts 1480 -> 145 (runLoopDriver 1235 -> 125 lines). Modules: loop-research-debate
+250, loop-scoping-synthesis 226, loop-step-gather 171, loop-step-discover 147, loop-step-research 144,
+loop-step-scoping 139, loop-scoping-persist 124, loop-research-panel 111, loop-driver-cards 98,
+loop-research-record 98, loop-driver-env 78, loop-research-context 56. Largest functions:
+runResearchDebate 225, runGatherStep 156, runResearchStep 122, runScopingStep 122, runDiscoverStep 116;
+none over 300.
+
+Baselines: silent-catch total 481 actual / 483 baseline throughout (loop-driver.ts 4 -> 0:
+loop-step-discover 1, loop-research-record 1, loop-scoping-persist 2; `--update-baseline`, never
+`--force`; the unrelated `src/index.ts` tightening 17 -> 15 the tool offers was left out of these
+commits). Hardcoded-ids: no change (146, OK). Reachability `--rev HEAD` clean on every commit.
+Biome: no new diagnostics (the moved `as any` in loop-research-panel.ts is the base's LD:664).
+
 ## Status
 
-Planned 2026-12-20 on `refactor/loop-driver-split` (base develop 314c070f).
+Done 2026-12-20 on `refactor/loop-driver-split` (base develop 314c070f): tasks 1-16, not pushed.
+Every move commit: tsc 0; goldens 38/38 unchanged; `src/product-loop` (MUONROI_TEST_WORKERS=2)
+192 files / 2068 tests green; silent-catch / hardcoded-ids OK; reachability `--rev HEAD` clean.
+Full `bunx vitest run` (MUONROI_TEST_WORKERS=2) at commit 7 (1260 s) and at commit 16 (1159 s):
+1296 files passed, 7 skipped / 12729 tests passed, 1 expected fail, 20 skipped, 2 todo. Harness subset
+(MUONROI_HARNESS_WORKERS=1, RETRY=0: askcard, ideal, ideal-halt, ideal-run-resume,
+undebated-gate-withdrawal, discovery-askcard, ideal-autopilot) at commits 7 and 16: 7 files / 24 tests
+green. `bun run test:bun` at 16: 15 pass / 0 fail. B1-B8 recorded, not fixed (next phase).

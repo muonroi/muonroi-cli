@@ -67,7 +67,7 @@ export async function* synthesizeProductSpec(
   // evidence sprint-runner.ts already gives the per-sprint planner
   // (scanLayoutConvention, ~sprint-runner.ts:1677). Prompt text alone
   // is not enough by itself (see spec-layout-check.ts for the
-  // deterministic post-check below), but the spec was being synthesized
+  // deterministic post-check in loop-scoping-persist.ts), but the spec was being synthesized
   // BLIND to this evidence at all — on a .NET repo whose real convention
   // is `src/src/<Name>` + `src/tests/<Name>.Tests`, a spec proposing
   // `src/<Name>` matches neither observed root.

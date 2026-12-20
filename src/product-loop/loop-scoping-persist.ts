@@ -39,7 +39,8 @@ export async function persistProductSpec(
   // alone already failed on this exact bug class (see spec-layout-
   // check.ts), so validate the model's actual
   // `folderStructure` against the same `layoutConvention` used to build
-  // the prompt above, rather than trusting the model followed it.
+  // the synthesis prompt (loop-scoping-synthesis.ts), rather than trusting
+  // the model followed it.
   // Report-only against the spec text itself — roadmap.md is never
   // rewritten. On "mismatch" the finding is persisted next to the spec
   // (spec-layout-check.json) so sprint-runner.ts can fold a correction

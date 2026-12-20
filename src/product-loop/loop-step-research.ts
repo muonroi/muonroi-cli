@@ -130,7 +130,7 @@ export async function* runResearchStep(
   }
   if (gate.action === "narrow") {
     // Drop the undebated criteria from the spec the scoping synthesis
-    // reads (`JSON.stringify(clarifiedSpec)` below), so the roadmap
+    // reads (`JSON.stringify(clarifiedSpec)` in loop-scoping-synthesis.ts), so the roadmap
     // cannot be built around a goal nobody examined. Replaced, not
     // mutated — the persisted debate-inputs.json keeps the original.
     const dropped = new Set(gate.undebated.map((u) => u.index));
