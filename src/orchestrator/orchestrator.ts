@@ -110,6 +110,7 @@ import {
   askUser,
   InteractiveHandlerRegistry,
 } from "./interactive-handlers.js";
+import { lateBound, lateBoundOn, liveFields } from "./late-bound.js";
 import type { MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
 import type { ModelBindingHost } from "./model-binding.js";
@@ -170,11 +171,6 @@ type SharedTurnRunnerDeps = Omit<
   | "verifyWorkerEvidence"
   | "deliverableReport"
 >;
-
-/** Add `extras`' members to `base` as property descriptors: getters stay getters (a spread would evaluate them). */
-function withMembers<T extends B, B extends object>(base: B, extras: Omit<T, keyof B>): T {
-  return Object.defineProperties(base, Object.getOwnPropertyDescriptors(extras)) as T;
-}
 
 // ============================================================================
 // Agent class — fields, constructor, session management, core processing loop
@@ -311,15 +307,7 @@ export class Agent {
   }
   /** Host UI/CLI only; no native/model tool exposes permission elevation. */
   async setPermissionModeFromUser(mode: PermissionMode): Promise<number> {
-    const self = this;
-    return this.permission.setPermissionModeFromUser(mode, {
-      get delegations() {
-        return self.delegations;
-      },
-      get session() {
-        return self.session;
-      },
-    });
+    return this.permission.setPermissionModeFromUser(mode, liveFields(this, { ro: ["delegations", "session"] }));
   }
   /** Open an /ideal elevation scope (permission-state.ts); pair with endAutonomousElevation in a finally. */
   private beginAutonomousElevation(): void {
@@ -521,18 +509,7 @@ export class Agent {
 
   /** Give this session its .muonroi-flow/ run and resume digest, fail-open (flow-resume.ts). */
   private async _initFlow(): Promise<void> {
-    const self = this;
-    return initSessionFlowRun({
-      get bash() {
-        return self.bash;
-      },
-      set _activeRunId(value: string | null) {
-        self._activeRunId = value;
-      },
-      set _resumeDigest(value: string | null) {
-        self._resumeDigest = value;
-      },
-    });
+    return initSessionFlowRun(liveFields(this, { ro: ["bash"], rw: ["_activeRunId", "_resumeDigest"] }));
   }
 
   getModel(): string {
@@ -604,71 +581,17 @@ export class Agent {
 
   /** Late-bound view of this Agent for model-binding.ts: fields as accessors, methods as closures. */
   private modelBindingHost(): ModelBindingHost {
-    const self = this;
-    return {
-      get executionRole() {
-        return self.executionRole;
+    return lateBound<ModelBindingHost>()(
+      this,
+      {
+        ro: ["executionRole", "sessionStore"],
+        rw: ["modelId", "providerId", "baseURL", "apiKey", "provider", "_oauthInitDone", "authMode", "mode", "session"],
       },
-      get sessionStore() {
-        return self.sessionStore;
+      {
+        _applyModelId: (model) => this._applyModelId(model),
+        setApiKey: (apiKey, baseURL) => this.setApiKey(apiKey, baseURL),
       },
-      get modelId() {
-        return self.modelId;
-      },
-      set modelId(value) {
-        self.modelId = value;
-      },
-      get providerId() {
-        return self.providerId;
-      },
-      set providerId(value) {
-        self.providerId = value;
-      },
-      get baseURL() {
-        return self.baseURL;
-      },
-      set baseURL(value) {
-        self.baseURL = value;
-      },
-      get apiKey() {
-        return self.apiKey;
-      },
-      set apiKey(value) {
-        self.apiKey = value;
-      },
-      get provider() {
-        return self.provider;
-      },
-      set provider(value) {
-        self.provider = value;
-      },
-      get _oauthInitDone() {
-        return self._oauthInitDone;
-      },
-      set _oauthInitDone(value) {
-        self._oauthInitDone = value;
-      },
-      get authMode() {
-        return self.authMode;
-      },
-      set authMode(value) {
-        self.authMode = value;
-      },
-      get mode() {
-        return self.mode;
-      },
-      set mode(value) {
-        self.mode = value;
-      },
-      get session() {
-        return self.session;
-      },
-      set session(value) {
-        self.session = value;
-      },
-      _applyModelId: (model) => self._applyModelId(model),
-      setApiKey: (apiKey, baseURL) => self.setApiKey(apiKey, baseURL),
-    };
+    );
   }
 
   getMode(): AgentMode {
@@ -928,83 +851,32 @@ export class Agent {
 
   /** Late-bound view of this Agent for session-reset.ts: fields as accessors, methods as closures. */
   private sessionResetHost(): SessionResetHost {
-    const self = this;
-    return {
-      get ownsSessionCost() {
-        return self.ownsSessionCost;
+    return lateBound<SessionResetHost>()(
+      this,
+      {
+        ro: [
+          "ownsSessionCost",
+          "compaction",
+          "_pinnedSeqs",
+          "_priorWarningIdsInSession",
+          "_sessionEEGuidance",
+          "_crossTurnDedup",
+          "_readBudget",
+          "conversation",
+          "bash",
+          "modelId",
+          "mode",
+        ],
+        rw: ["sessionStartHookFired", "session", "sessionStore", "workspace", "_lastTurnToolChars", "_turnLoadOrdinal"],
       },
-      get compaction() {
-        return self.compaction;
+      {
+        fireHook: (...args) => this.fireHook(...args),
+        hookFailed: (event) => this.hookFailed(event),
+        getSessionSnapshot: () => this.getSessionSnapshot(),
+        getSessionId: () => this.getSessionId(),
+        startNewSession: () => this.startNewSession(),
       },
-      get _pinnedSeqs() {
-        return self._pinnedSeqs;
-      },
-      get _priorWarningIdsInSession() {
-        return self._priorWarningIdsInSession;
-      },
-      get _sessionEEGuidance() {
-        return self._sessionEEGuidance;
-      },
-      get _crossTurnDedup() {
-        return self._crossTurnDedup;
-      },
-      get _readBudget() {
-        return self._readBudget;
-      },
-      get conversation() {
-        return self.conversation;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get modelId() {
-        return self.modelId;
-      },
-      get mode() {
-        return self.mode;
-      },
-      get sessionStartHookFired() {
-        return self.sessionStartHookFired;
-      },
-      set sessionStartHookFired(value) {
-        self.sessionStartHookFired = value;
-      },
-      get session() {
-        return self.session;
-      },
-      set session(value) {
-        self.session = value;
-      },
-      get sessionStore() {
-        return self.sessionStore;
-      },
-      set sessionStore(value) {
-        self.sessionStore = value;
-      },
-      get workspace() {
-        return self.workspace;
-      },
-      set workspace(value) {
-        self.workspace = value;
-      },
-      get _lastTurnToolChars() {
-        return self._lastTurnToolChars;
-      },
-      set _lastTurnToolChars(value) {
-        self._lastTurnToolChars = value;
-      },
-      get _turnLoadOrdinal() {
-        return self._turnLoadOrdinal;
-      },
-      set _turnLoadOrdinal(value) {
-        self._turnLoadOrdinal = value;
-      },
-      fireHook: (...args) => self.fireHook(...args),
-      hookFailed: (event) => self.hookFailed(event),
-      getSessionSnapshot: () => self.getSessionSnapshot(),
-      getSessionId: () => self.getSessionId(),
-      startNewSession: () => self.startNewSession(),
-    };
+    );
   }
 
   getSessionInfo(): SessionInfo | null {
@@ -1082,27 +954,11 @@ export class Agent {
 
   /** Late-bound view of this Agent for session-transcript.ts: fields as accessors. */
   private transcriptHost(): SessionTranscriptHost {
-    const self = this;
-    return {
-      get sessionStore() {
-        return self.sessionStore;
-      },
-      get workspace() {
-        return self.workspace;
-      },
-      get conversation() {
-        return self.conversation;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get session() {
-        return self.session;
-      },
-      set session(value) {
-        self.session = value;
-      },
-    };
+    return lateBound<SessionTranscriptHost>()(
+      this,
+      { ro: ["sessionStore", "workspace", "conversation", "bash"], rw: ["session"] },
+      {},
+    );
   }
 
   onSubagentStatus(listener: (status: SubagentStatus | null) => void): () => void {
@@ -1219,18 +1075,7 @@ export class Agent {
 
   /** Late-bound view of this Agent for cache-break-observer.ts: fields as accessors. */
   private cacheBreakHost(): CacheBreakHost {
-    const self = this;
-    return {
-      get _cacheBreaks() {
-        return self._cacheBreaks;
-      },
-      get session() {
-        return self.session;
-      },
-      get providerId() {
-        return self.providerId;
-      },
-    };
+    return lateBound<CacheBreakHost>()(this, { ro: ["_cacheBreaks", "session", "providerId"] }, {});
   }
 
   /** Put finished background work into main's transcript once (background-delivery.ts). */
@@ -1249,15 +1094,7 @@ export class Agent {
   /** Coalescing reader behind getBackgroundJobSnapshot; created on first use. */
   private _jobSnapshots: BackgroundJobSnapshotReader | null = null;
   private get jobSnapshots(): BackgroundJobSnapshotReader {
-    const self = this;
-    this._jobSnapshots ??= new BackgroundJobSnapshotReader({
-      get delegations() {
-        return self.delegations;
-      },
-      get bash() {
-        return self.bash;
-      },
-    });
+    this._jobSnapshots ??= new BackgroundJobSnapshotReader(liveFields(this, { ro: ["delegations", "bash"] }));
     return this._jobSnapshots;
   }
 
@@ -1358,85 +1195,48 @@ export class Agent {
 
   /** Late-bound view of this Agent for delegation-surface.ts: fields as accessors, methods as closures. */
   private delegationHost(): DelegationSurfaceHost {
-    const self = this;
-    return {
-      get mode() {
-        return self.mode;
+    return lateBound<DelegationSurfaceHost>()(
+      this,
+      {
+        ro: [
+          "mode",
+          "executionRole",
+          "provider",
+          "providerId",
+          "modelId",
+          "apiKey",
+          "maxToolRounds",
+          "maxTokens",
+          "batchApi",
+          "bash",
+          "session",
+          "delegations",
+          "_helperParentSessionId",
+          "permission",
+          "_crossTurnDedup",
+          "_readBudget",
+        ],
+        rw: ["_currentCallId", "_lastProviderOptionsShape"],
       },
-      get executionRole() {
-        return self.executionRole;
+      {
+        _initOAuthProvider: () => this._initOAuthProvider(),
+        requireProvider: () => this.requireProvider(),
+        _resolveModelForTask: (task) => this._resolveModelForTask(task),
+        recordUsage: (usage, source, model, shape) => this.recordUsage(usage, source, model, shape),
+        getPromptCacheSessionId: () => this.getPromptCacheSessionId(),
+        runTaskRequestBatch: (args) => this.runTaskRequestBatch(args),
+        runTaskRequest: (...args) => this.runTaskRequest(...args),
+        runDelegation: (...args) => this.runDelegation(...args),
+        waitForDelegation: (id, signal) => this.waitForDelegation(id, signal),
+        killDelegation: (id) => this.killDelegation(id),
+        fireHook: (input, signal) => this.fireHook(input, signal),
+        hookFailed: (event) => this.hookFailed(event),
+        emitSubagentStatus: (status) => this.emitSubagentStatus(status),
+        workerAuthFanoutRefusal: (modelId) => this.workerAuthFanoutRefusal(modelId),
+        parallelDelegationRefusal: () => this.parallelDelegationRefusal(),
+        delegationCapacityNote: () => this.delegationCapacityNote(),
       },
-      get provider() {
-        return self.provider;
-      },
-      get providerId() {
-        return self.providerId;
-      },
-      get modelId() {
-        return self.modelId;
-      },
-      get apiKey() {
-        return self.apiKey;
-      },
-      get maxToolRounds() {
-        return self.maxToolRounds;
-      },
-      get maxTokens() {
-        return self.maxTokens;
-      },
-      get batchApi() {
-        return self.batchApi;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get session() {
-        return self.session;
-      },
-      get delegations() {
-        return self.delegations;
-      },
-      get _helperParentSessionId() {
-        return self._helperParentSessionId;
-      },
-      get permission() {
-        return self.permission;
-      },
-      get _crossTurnDedup() {
-        return self._crossTurnDedup;
-      },
-      get _readBudget() {
-        return self._readBudget;
-      },
-      get _currentCallId() {
-        return self._currentCallId;
-      },
-      set _currentCallId(value) {
-        self._currentCallId = value;
-      },
-      get _lastProviderOptionsShape() {
-        return self._lastProviderOptionsShape;
-      },
-      set _lastProviderOptionsShape(value) {
-        self._lastProviderOptionsShape = value;
-      },
-      _initOAuthProvider: () => self._initOAuthProvider(),
-      requireProvider: () => self.requireProvider(),
-      _resolveModelForTask: (task) => self._resolveModelForTask(task),
-      recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
-      getPromptCacheSessionId: () => self.getPromptCacheSessionId(),
-      runTaskRequestBatch: (args) => self.runTaskRequestBatch(args),
-      runTaskRequest: (...args) => self.runTaskRequest(...args),
-      runDelegation: (...args) => self.runDelegation(...args),
-      waitForDelegation: (id, signal) => self.waitForDelegation(id, signal),
-      killDelegation: (id) => self.killDelegation(id),
-      fireHook: (input, signal) => self.fireHook(input, signal),
-      hookFailed: (event) => self.hookFailed(event),
-      emitSubagentStatus: (status) => self.emitSubagentStatus(status),
-      workerAuthFanoutRefusal: (modelId) => self.workerAuthFanoutRefusal(modelId),
-      parallelDelegationRefusal: () => self.parallelDelegationRefusal(),
-      delegationCapacityNote: () => self.delegationCapacityNote(),
-    };
+    );
   }
 
   /** Refusal when a worker on this provider already failed auth this session (delegation-guards.ts). */
@@ -1510,48 +1310,27 @@ export class Agent {
 
   /** Late-bound view of this Agent for background-delivery.ts: fields as accessors, methods as closures. */
   private deliveryHost(): BackgroundDeliveryHost {
-    const self = this;
-    return {
-      get _helperParentSessionId() {
-        return self._helperParentSessionId;
+    return lateBound<BackgroundDeliveryHost>()(
+      this,
+      {
+        ro: [
+          "_helperParentSessionId",
+          "session",
+          "conversation",
+          "delegations",
+          "ownsSessionCost",
+          "bash",
+          "ideal",
+          "executionRole",
+        ],
+        rw: ["_turnVisibleDeliverySeq", "_turnDeliveryCutoff"],
       },
-      get session() {
-        return self.session;
+      {
+        restoreDelegationLedgerIfPending: () => this.restoreDelegationLedgerIfPending(),
+        fireHook: (...args) => this.fireHook(...args),
+        consumeBackgroundNotifications: () => this.consumeBackgroundNotifications(),
       },
-      get conversation() {
-        return self.conversation;
-      },
-      get delegations() {
-        return self.delegations;
-      },
-      get ownsSessionCost() {
-        return self.ownsSessionCost;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get ideal() {
-        return self.ideal;
-      },
-      get executionRole() {
-        return self.executionRole;
-      },
-      get _turnVisibleDeliverySeq() {
-        return self._turnVisibleDeliverySeq;
-      },
-      set _turnVisibleDeliverySeq(value) {
-        self._turnVisibleDeliverySeq = value;
-      },
-      get _turnDeliveryCutoff() {
-        return self._turnDeliveryCutoff;
-      },
-      set _turnDeliveryCutoff(value) {
-        self._turnDeliveryCutoff = value;
-      },
-      restoreDelegationLedgerIfPending: () => self.restoreDelegationLedgerIfPending(),
-      fireHook: (...args) => self.fireHook(...args),
-      consumeBackgroundNotifications: () => self.consumeBackgroundNotifications(),
-    };
+    );
   }
 
   private async acceptDelegation(input: import("../types/index.js").DelegationAcceptanceInput): Promise<ToolResult> {
@@ -1594,27 +1373,11 @@ export class Agent {
 
   /** Late-bound view of this Agent for compaction-settings.ts: fields as accessors. */
   private compactionSettingsHost(): CompactionSettingsHost {
-    const self = this;
-    return {
-      get compaction() {
-        return self.compaction;
-      },
-      get session() {
-        return self.session;
-      },
-      get maxTokens() {
-        return self.maxTokens;
-      },
-      get delegations() {
-        return self.delegations;
-      },
-      get conversation() {
-        return self.conversation;
-      },
-      get _pinnedSeqs() {
-        return self._pinnedSeqs;
-      },
-    };
+    return lateBound<CompactionSettingsHost>()(
+      this,
+      { ro: ["compaction", "session", "maxTokens", "delegations", "conversation", "_pinnedSeqs"] },
+      {},
+    );
   }
 
   private _resolveCompactModel(): string {
@@ -1734,49 +1497,22 @@ export class Agent {
 
   /** Late-bound view of this Agent for council-flows.ts: fields as accessors, methods as closures. */
   private councilFlowHost(): CouncilFlowHost {
-    const self = this;
-    return {
-      get abortController() {
-        return self.abortController;
+    return lateBound<CouncilFlowHost>()(
+      this,
+      {
+        ro: ["executionRole", "bash", "mode", "session", "modelId", "conversation", "councilManager"],
+        rw: ["abortController", "_activeRunId"],
       },
-      set abortController(value) {
-        self.abortController = value;
+      {
+        _initOAuthProvider: () => this._initOAuthProvider(),
+        startCouncil: (input) => this.startCouncil(input),
+        getPromptCacheSessionId: () => this.getPromptCacheSessionId(),
+        processMessage: (...args) => this.processMessage(...args),
+        runTaskRequest: (...args) => this.runTaskRequest(...args),
+        emitSubagentStatus: (status) => this.emitSubagentStatus(status),
+        appendCompletedTurn: (userMessage, newMessages) => this.appendCompletedTurn(userMessage, newMessages),
       },
-      get _activeRunId() {
-        return self._activeRunId;
-      },
-      set _activeRunId(value) {
-        self._activeRunId = value;
-      },
-      get executionRole() {
-        return self.executionRole;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get mode() {
-        return self.mode;
-      },
-      get session() {
-        return self.session;
-      },
-      get modelId() {
-        return self.modelId;
-      },
-      get conversation() {
-        return self.conversation;
-      },
-      get councilManager() {
-        return self.councilManager;
-      },
-      _initOAuthProvider: () => self._initOAuthProvider(),
-      startCouncil: (input) => self.startCouncil(input),
-      getPromptCacheSessionId: () => self.getPromptCacheSessionId(),
-      processMessage: (...args) => self.processMessage(...args),
-      runTaskRequest: (...args) => self.runTaskRequest(...args),
-      emitSubagentStatus: (status) => self.emitSubagentStatus(status),
-      appendCompletedTurn: (userMessage, newMessages) => self.appendCompletedTurn(userMessage, newMessages),
-    };
+    );
   }
 
   // ========================================================================
@@ -1840,104 +1576,87 @@ export class Agent {
    * allocation cost is negligible against the batch polling spend.
    */
   private _buildBatchTurnRunnerDeps(): BatchTurnRunnerDeps {
-    const self = this;
-    return withMembers<BatchTurnRunnerDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase(), {
-      get maxTokens() {
-        return self.maxTokens;
+    return lateBoundOn<BatchTurnRunnerDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase())(
+      this,
+      { ro: ["maxTokens"] },
+      {
+        getSessionId: () => this.session?.id ?? null,
+        getBatchClientOptions: (signal) => this.getBatchClientOptions(signal),
+        createTools: (bash, provider, mode, opts) => {
+          const native = createTools(bash, provider, mode, {
+            ...opts,
+            executionRole: this.executionRole,
+            hasWakePoll: this.hasWakePoll,
+            credentialedProvider: this.providerId,
+            planReviewBudget: this.requestPlanReviewBudget(),
+            startPlanReview: (input, signal) => this.startPlanReview(input, signal),
+            readPlanReview: (input) => this.readPlanReview(input),
+            verifyWorkerEvidence: () => this.delegations.verifyWorkerEvidence(),
+            deliverableReport: () => this.deliverableReport(),
+          });
+          return filterExecutionTools(native, native, this.executionRole);
+        },
+        executeBatchToolCall: (tools, toolCall, messages, signal) =>
+          executeBatchToolCall(tools, toolCall, messages, signal),
       },
-      getSessionId: () => self.session?.id ?? null,
-      getBatchClientOptions: (signal) => self.getBatchClientOptions(signal),
-      createTools: (bash, provider, mode, opts) => {
-        const native = createTools(bash, provider, mode, {
-          ...opts,
-          executionRole: self.executionRole,
-          hasWakePoll: self.hasWakePoll,
-          credentialedProvider: self.providerId,
-          planReviewBudget: self.requestPlanReviewBudget(),
-          startPlanReview: (input, signal) => self.startPlanReview(input, signal),
-          readPlanReview: (input) => self.readPlanReview(input),
-          verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
-          deliverableReport: () => self.deliverableReport(),
-        });
-        return filterExecutionTools(native, native, self.executionRole);
-      },
-      executeBatchToolCall: (tools, toolCall, messages, signal) =>
-        executeBatchToolCall(tools, toolCall, messages, signal),
-    });
+    );
   }
 
   /**
    * The members both turn runners share (TurnRunnerDepsBase): getters read this Agent
    * at use time, closures delegate to it. Each builder adds its own members with
-   * withMembers() — never a spread, which would evaluate the getters (a stale
-   * `messages` after an in-turn compaction).
+   * lateBoundOn() (late-bound.ts) — never a spread, which would evaluate the getters
+   * (a stale `messages` after an in-turn compaction).
    */
   private _turnRunnerDepsBase(): SharedTurnRunnerDeps {
     const self = this;
-    return {
-      get executionRole() {
-        return self.executionRole;
+    return lateBound<SharedTurnRunnerDeps>()(
+      this,
+      { ro: ["executionRole", "bash", "mode", "maxToolRounds", "hardMaxToolRounds", "schedules", "sendTelegramFile"] },
+      {
+        get planReviewBudget() {
+          return self.requestPlanReviewBudget();
+        },
+        get reasoningEffort() {
+          return self.getReasoningEffort();
+        },
+        get messages() {
+          return self.conversation.view();
+        },
+        getCompactedThisTurn: () => self._compactedThisTurn,
+        setCompactedThisTurn: (v) => {
+          self._compactedThisTurn = v;
+        },
+        setLastProviderOptionsShape: (shape) => {
+          self._lastProviderOptionsShape = shape;
+        },
+        getCompactionStats: () => self.getCompactionStats(),
+        getContextProtection: () => self.getContextProtection(),
+        getCompactionSettings: (cw) => self.getCompactionSettings(cw),
+        compactForContext: (provider, system, cw, signal, settings, overflow) =>
+          self.compactForContext(provider, system, cw, signal, settings, overflow),
+        extendHardCeilingForAutoCompaction: () => self.extendHardCeilingForAutoCompaction(),
+        postTurnCompact: (provider, system, cw, signal) => self.postTurnCompact(provider, system, cw, signal),
+        runTask: (request, signal) => self.runTask(request, signal),
+        runDelegation: (request, signal) => self.runDelegation(request, signal),
+        readDelegation: (id, artifact) => self.readDelegation(id, artifact),
+        sendDelegation: (id, message, replyTo, toolCallId, signal, writeScope) =>
+          self.sendDelegation(id, message, replyTo, toolCallId, signal, writeScope),
+        acceptDelegation: (input) => self.acceptDelegation(input),
+        startCouncil: (input) => self.startCouncil(input),
+        startPlanReview: (input, signal) => self.startPlanReview(input, signal),
+        readPlanReview: (input) => self.readPlanReview(input),
+        listDelegations: () => self.listDelegations(),
+        killDelegation: (id) => self.killDelegation(id),
+        appendCompletedTurn: (user, asst) => {
+          self.appendCompletedTurn(user, asst);
+          self.acknowledgeProcessedResults(asst);
+        },
+        discardAbortedTurn: (user) => self.discardAbortedTurn(user),
+        recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
+        noteDeliberateCompaction: () => self.noteCacheCompaction(),
       },
-      get planReviewBudget() {
-        return self.requestPlanReviewBudget();
-      },
-      get reasoningEffort() {
-        return self.getReasoningEffort();
-      },
-      get messages() {
-        return self.conversation.view();
-      },
-      get bash() {
-        return self.bash;
-      },
-      get mode() {
-        return self.mode;
-      },
-      get maxToolRounds() {
-        return self.maxToolRounds;
-      },
-      get hardMaxToolRounds() {
-        return self.hardMaxToolRounds;
-      },
-      get schedules() {
-        return self.schedules;
-      },
-      get sendTelegramFile() {
-        return self.sendTelegramFile;
-      },
-      getCompactedThisTurn: () => self._compactedThisTurn,
-      setCompactedThisTurn: (v) => {
-        self._compactedThisTurn = v;
-      },
-      setLastProviderOptionsShape: (shape) => {
-        self._lastProviderOptionsShape = shape;
-      },
-      getCompactionStats: () => self.getCompactionStats(),
-      getContextProtection: () => self.getContextProtection(),
-      getCompactionSettings: (cw) => self.getCompactionSettings(cw),
-      compactForContext: (provider, system, cw, signal, settings, overflow) =>
-        self.compactForContext(provider, system, cw, signal, settings, overflow),
-      extendHardCeilingForAutoCompaction: () => self.extendHardCeilingForAutoCompaction(),
-      postTurnCompact: (provider, system, cw, signal) => self.postTurnCompact(provider, system, cw, signal),
-      runTask: (request, signal) => self.runTask(request, signal),
-      runDelegation: (request, signal) => self.runDelegation(request, signal),
-      readDelegation: (id, artifact) => self.readDelegation(id, artifact),
-      sendDelegation: (id, message, replyTo, toolCallId, signal, writeScope) =>
-        self.sendDelegation(id, message, replyTo, toolCallId, signal, writeScope),
-      acceptDelegation: (input) => self.acceptDelegation(input),
-      startCouncil: (input) => self.startCouncil(input),
-      startPlanReview: (input, signal) => self.startPlanReview(input, signal),
-      readPlanReview: (input) => self.readPlanReview(input),
-      listDelegations: () => self.listDelegations(),
-      killDelegation: (id) => self.killDelegation(id),
-      appendCompletedTurn: (user, asst) => {
-        self.appendCompletedTurn(user, asst);
-        self.acknowledgeProcessedResults(asst);
-      },
-      discardAbortedTurn: (user) => self.discardAbortedTurn(user),
-      recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
-      noteDeliberateCompaction: () => self.noteCacheCompaction(),
-    };
+    );
   }
 
   /** Persist mid-turn messages (steers) right away (session-transcript.ts). */
@@ -1993,95 +1712,40 @@ export class Agent {
 
   /** Late-bound view of this Agent for the user-turn modules (turn-host.ts): fields as accessors, methods as closures. */
   private turnHost(): TurnHost {
-    const self = this;
-    return {
-      get session() {
-        return self.session;
+    return lateBound<TurnHost>()(
+      this,
+      {
+        ro: [
+          "conversation",
+          "sessionStore",
+          "bash",
+          "mode",
+          "executionRole",
+          "externalAbortContext",
+          "delegations",
+          "_lastTurnToolChars",
+          "steerRestore",
+        ],
+        rw: [
+          "session",
+          "modelId",
+          "abortController",
+          "_helperParentSessionId",
+          "_helperParentCwd",
+          "_delegationLedgerRestorePending",
+          "_steersInFlight",
+          "_planReviewAllowance",
+          "_pendingEnterIdeal",
+        ],
       },
-      set session(value) {
-        self.session = value;
+      {
+        _buildMessageProcessorDeps: () => this._buildMessageProcessorDeps(),
+        _buildRecentTurnsSummary: () => this._buildRecentTurnsSummary(),
+        estimateConversationChars: () => this.estimateConversationChars(),
+        yieldIdealAutopilot: (reason) => this.yieldIdealAutopilot(reason),
+        runProductLoopV1: (payload, options) => this.runProductLoopV1(payload, options),
       },
-      get modelId() {
-        return self.modelId;
-      },
-      set modelId(value) {
-        self.modelId = value;
-      },
-      get abortController() {
-        return self.abortController;
-      },
-      set abortController(value) {
-        self.abortController = value;
-      },
-      get _helperParentSessionId() {
-        return self._helperParentSessionId;
-      },
-      set _helperParentSessionId(value) {
-        self._helperParentSessionId = value;
-      },
-      get _helperParentCwd() {
-        return self._helperParentCwd;
-      },
-      set _helperParentCwd(value) {
-        self._helperParentCwd = value;
-      },
-      get _delegationLedgerRestorePending() {
-        return self._delegationLedgerRestorePending;
-      },
-      set _delegationLedgerRestorePending(value) {
-        self._delegationLedgerRestorePending = value;
-      },
-      get _steersInFlight() {
-        return self._steersInFlight;
-      },
-      set _steersInFlight(value) {
-        self._steersInFlight = value;
-      },
-      get _planReviewAllowance() {
-        return self._planReviewAllowance;
-      },
-      set _planReviewAllowance(value) {
-        self._planReviewAllowance = value;
-      },
-      get _pendingEnterIdeal() {
-        return self._pendingEnterIdeal;
-      },
-      set _pendingEnterIdeal(value) {
-        self._pendingEnterIdeal = value;
-      },
-      get conversation() {
-        return self.conversation;
-      },
-      get sessionStore() {
-        return self.sessionStore;
-      },
-      get bash() {
-        return self.bash;
-      },
-      get mode() {
-        return self.mode;
-      },
-      get executionRole() {
-        return self.executionRole;
-      },
-      get externalAbortContext() {
-        return self.externalAbortContext;
-      },
-      get delegations() {
-        return self.delegations;
-      },
-      get _lastTurnToolChars() {
-        return self._lastTurnToolChars;
-      },
-      get steerRestore() {
-        return self.steerRestore;
-      },
-      _buildMessageProcessorDeps: () => self._buildMessageProcessorDeps(),
-      _buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
-      estimateConversationChars: () => self.estimateConversationChars(),
-      yieldIdealAutopilot: (reason) => self.yieldIdealAutopilot(reason),
-      runProductLoopV1: (payload, options) => self.runProductLoopV1(payload, options),
-    };
+    );
   }
 
   /**
@@ -2094,184 +1758,148 @@ export class Agent {
    */
   private _buildMessageProcessorDeps(): MessageProcessorDeps {
     const self = this;
-    return withMembers<MessageProcessorDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase(), {
-      requestHistory: self._requestHistory,
-      get conversation() {
-        return self.conversation;
+    return lateBoundOn<MessageProcessorDeps, SharedTurnRunnerDeps>(this._turnRunnerDepsBase())(
+      this,
+      {
+        ro: [
+          "conversation",
+          "session",
+          "sessionStore",
+          "modelId",
+          "hasWakePoll",
+          "providerId",
+          "batchApi",
+          "explicitStepLimit",
+          "permissionMode",
+          "externalAbortContext",
+          "pendingCalls",
+          "councilManager",
+        ],
       },
-      get session() {
-        return self.session;
+      {
+        requestHistory: self._requestHistory,
+        get crossTurnDedup() {
+          return self._crossTurnDedup;
+        },
+        get readBudget() {
+          return self._readBudget;
+        },
+        get priorWarningIdsInSession() {
+          return self._priorWarningIdsInSession;
+        },
+        get sessionEEGuidance() {
+          return self._sessionEEGuidance;
+        },
+        get flowReady() {
+          return self._flowReady;
+        },
+        getAbortController: () => self.abortController,
+        setAbortController: (c) => {
+          self.abortController = c;
+        },
+        getSessionStartHookFired: () => self.sessionStartHookFired,
+        setSessionStartHookFired: (v) => {
+          self.sessionStartHookFired = v;
+        },
+        getPlanContext: () => self.planContext,
+        setPlanContext: (v) => {
+          self.planContext = v;
+        },
+        getResumeDigest: () => self._resumeDigest,
+        setResumeDigest: (v) => {
+          self._resumeDigest = v;
+        },
+        getActiveRunId: () => self._activeRunId,
+        getPendingCwdNote: () => self._pendingCwdNote,
+        setPendingCwdNote: (v) => {
+          self._pendingCwdNote = v;
+        },
+        setPilActive: (v) => {
+          self._pilActive = v;
+        },
+        setPilEnrichmentDelta: (n) => {
+          self._pilEnrichmentDelta = n;
+        },
+        setCurrentCallId: (id) => {
+          self._currentCallId = id;
+        },
+        setLastPromptBreakdown: (b) => {
+          self._lastPromptBreakdown = b;
+        },
+        reportTurnToolLoad: (chars) => reportTurnToolLoad(self.turnStateHost(), chars),
+        setTurnUserGoalExcerpt: (v) => {
+          self._turnUserGoalExcerpt = v;
+        },
+        setTurnAssistantReasoning: (v) => {
+          self._turnAssistantReasoning = v;
+        },
+        appendTurnAssistantReasoning: (delta) => {
+          self._turnAssistantReasoning = (self._turnAssistantReasoning + delta).slice(-400);
+        },
+        getTurnAssistantReasoning: () => self._turnAssistantReasoning,
+        setPriorWarningIdsInSession: (s) => {
+          self._priorWarningIdsInSession = s;
+        },
+        // Vision strip/proxy (message-processor.ts) rewrites each message one-to-one. Each
+        // rewrite keeps the seq of the persisted original it stands for (ruling R6).
+        setMessages: (m) => {
+          if (m.length === self.conversation.length) {
+            self.conversation.rebuild(
+              m,
+              m.map((_, i) => i),
+            );
+            return;
+          }
+          // Unreachable today (strip and proxyVision are 1:1 maps). Nulling the seqs
+          // instead would silently break resume: the next compaction's firstKeptSeq
+          // comes from them, and the pre-turn tail would vanish on reload.
+          throw new Error(`setMessages: rewrite has ${m.length} messages, expected ${self.conversation.length}`);
+        },
+        requireProvider: () => self.requireProvider(),
+        emitSubagentStatus: (s) => self.emitSubagentStatus(s),
+        consultParentSession: (question: string) => consultParentSession(self.turnStateHost(), question),
+        fireHook: (input, signal) =>
+          self.fireHook(input as Parameters<Agent["fireHook"]>[0], signal) as ReturnType<
+            MessageProcessorDeps["fireHook"]
+          >,
+        consumeBackgroundNotifications: () => self.consumeNotificationsForTurn(),
+        initOAuthProvider: () => self._initOAuthProvider(),
+        buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
+        estimateProjectSize: () => self._estimateProjectSize(),
+        countFilesTouched: () => self._countFilesTouched(),
+        verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
+        deliverableReport: () => self.deliverableReport(),
+        drainSteerMessages: () => {
+          const drained = self.steerDrain?.() ?? [];
+          // One drain per prepareStep: a new one proves the previous request completed.
+          self._steersInFlight = drained.map((m) => m.text);
+          return drained;
+        },
+        appendMidTurnMessages: (msgs) => self.appendMidTurnMessages(msgs),
+        askToolApproval: (info, signal) => askToolApproval(self.handlers, info, signal),
+        askToolLoopContinue: (info) => askToolLoopContinue(self.handlers, info),
+        askSafetyOverride: (info) => askSafetyOverride(self.handlers, info),
+        resolveAskUserJobTitle: (id) => self.delegations.ownedJobTitle(id),
+        askUser: (info) => askUser(self.handlers, info),
+        enterIdeal: (idea: string) => {
+          // Feature B2 — record a pending product-loop request. processMessage
+          // dispatches runProductLoopV1 after the current turn's tool phase ends.
+          self._pendingEnterIdeal = { idea };
+        },
+        runCouncilV2: (msg, opts) => self.runCouncilV2(msg, opts),
+        processMessage: (msg, obs, imgs) => self.processMessage(msg, obs, imgs),
+        processMessageBatchTurn: (args) => self.processMessageBatchTurn(args),
       },
-      get sessionStore() {
-        return self.sessionStore;
-      },
-      get modelId() {
-        return self.modelId;
-      },
-      get hasWakePoll() {
-        return self.hasWakePoll;
-      },
-      get providerId() {
-        return self.providerId;
-      },
-      get batchApi() {
-        return self.batchApi;
-      },
-      get explicitStepLimit() {
-        return self.explicitStepLimit;
-      },
-      get permissionMode() {
-        return self.permissionMode;
-      },
-      get externalAbortContext() {
-        return self.externalAbortContext;
-      },
-      get pendingCalls() {
-        return self.pendingCalls;
-      },
-      get councilManager() {
-        return self.councilManager;
-      },
-      get crossTurnDedup() {
-        return self._crossTurnDedup;
-      },
-      get readBudget() {
-        return self._readBudget;
-      },
-      get priorWarningIdsInSession() {
-        return self._priorWarningIdsInSession;
-      },
-      get sessionEEGuidance() {
-        return self._sessionEEGuidance;
-      },
-      get flowReady() {
-        return self._flowReady;
-      },
-      getAbortController: () => self.abortController,
-      setAbortController: (c) => {
-        self.abortController = c;
-      },
-      getSessionStartHookFired: () => self.sessionStartHookFired,
-      setSessionStartHookFired: (v) => {
-        self.sessionStartHookFired = v;
-      },
-      getPlanContext: () => self.planContext,
-      setPlanContext: (v) => {
-        self.planContext = v;
-      },
-      getResumeDigest: () => self._resumeDigest,
-      setResumeDigest: (v) => {
-        self._resumeDigest = v;
-      },
-      getActiveRunId: () => self._activeRunId,
-      getPendingCwdNote: () => self._pendingCwdNote,
-      setPendingCwdNote: (v) => {
-        self._pendingCwdNote = v;
-      },
-      setPilActive: (v) => {
-        self._pilActive = v;
-      },
-      setPilEnrichmentDelta: (n) => {
-        self._pilEnrichmentDelta = n;
-      },
-      setCurrentCallId: (id) => {
-        self._currentCallId = id;
-      },
-      setLastPromptBreakdown: (b) => {
-        self._lastPromptBreakdown = b;
-      },
-      reportTurnToolLoad: (chars) => reportTurnToolLoad(self.turnStateHost(), chars),
-      setTurnUserGoalExcerpt: (v) => {
-        self._turnUserGoalExcerpt = v;
-      },
-      setTurnAssistantReasoning: (v) => {
-        self._turnAssistantReasoning = v;
-      },
-      appendTurnAssistantReasoning: (delta) => {
-        self._turnAssistantReasoning = (self._turnAssistantReasoning + delta).slice(-400);
-      },
-      getTurnAssistantReasoning: () => self._turnAssistantReasoning,
-      setPriorWarningIdsInSession: (s) => {
-        self._priorWarningIdsInSession = s;
-      },
-      // Vision strip/proxy (message-processor.ts) rewrites each message one-to-one. Each
-      // rewrite keeps the seq of the persisted original it stands for (ruling R6).
-      setMessages: (m) => {
-        if (m.length === self.conversation.length) {
-          self.conversation.rebuild(
-            m,
-            m.map((_, i) => i),
-          );
-          return;
-        }
-        // Unreachable today (strip and proxyVision are 1:1 maps). Nulling the seqs
-        // instead would silently break resume: the next compaction's firstKeptSeq
-        // comes from them, and the pre-turn tail would vanish on reload.
-        throw new Error(`setMessages: rewrite has ${m.length} messages, expected ${self.conversation.length}`);
-      },
-      requireProvider: () => self.requireProvider(),
-      emitSubagentStatus: (s) => self.emitSubagentStatus(s),
-      consultParentSession: (question: string) => consultParentSession(self.turnStateHost(), question),
-      fireHook: (input, signal) =>
-        self.fireHook(input as Parameters<Agent["fireHook"]>[0], signal) as ReturnType<
-          MessageProcessorDeps["fireHook"]
-        >,
-      consumeBackgroundNotifications: () => self.consumeNotificationsForTurn(),
-      initOAuthProvider: () => self._initOAuthProvider(),
-      buildRecentTurnsSummary: () => self._buildRecentTurnsSummary(),
-      estimateProjectSize: () => self._estimateProjectSize(),
-      countFilesTouched: () => self._countFilesTouched(),
-      verifyWorkerEvidence: () => self.delegations.verifyWorkerEvidence(),
-      deliverableReport: () => self.deliverableReport(),
-      drainSteerMessages: () => {
-        const drained = self.steerDrain?.() ?? [];
-        // One drain per prepareStep: a new one proves the previous request completed.
-        self._steersInFlight = drained.map((m) => m.text);
-        return drained;
-      },
-      appendMidTurnMessages: (msgs) => self.appendMidTurnMessages(msgs),
-      askToolApproval: (info, signal) => askToolApproval(self.handlers, info, signal),
-      askToolLoopContinue: (info) => askToolLoopContinue(self.handlers, info),
-      askSafetyOverride: (info) => askSafetyOverride(self.handlers, info),
-      resolveAskUserJobTitle: (id) => self.delegations.ownedJobTitle(id),
-      askUser: (info) => askUser(self.handlers, info),
-      enterIdeal: (idea: string) => {
-        // Feature B2 — record a pending product-loop request. processMessage
-        // dispatches runProductLoopV1 after the current turn's tool phase ends.
-        self._pendingEnterIdeal = { idea };
-      },
-      runCouncilV2: (msg, opts) => self.runCouncilV2(msg, opts),
-      processMessage: (msg, obs, imgs) => self.processMessage(msg, obs, imgs),
-      processMessageBatchTurn: (args) => self.processMessageBatchTurn(args),
-    });
+    );
   }
 
   /** Late-bound view of the turn state consult-parent.ts and turn-tool-load.ts read and write. */
   private turnStateHost(): ConsultParentHost & TurnToolLoadHost {
-    const self = this;
-    return {
-      get session() {
-        return self.session;
-      },
-      get sessionStore() {
-        return self.sessionStore;
-      },
-      get abortController() {
-        return self.abortController;
-      },
-      get _lastTurnToolChars() {
-        return self._lastTurnToolChars;
-      },
-      set _lastTurnToolChars(value) {
-        self._lastTurnToolChars = value;
-      },
-      get _turnLoadOrdinal() {
-        return self._turnLoadOrdinal;
-      },
-      set _turnLoadOrdinal(value) {
-        self._turnLoadOrdinal = value;
-      },
-    };
+    return lateBound<ConsultParentHost & TurnToolLoadHost>()(
+      this,
+      { ro: ["session", "sessionStore", "abortController"], rw: ["_lastTurnToolChars", "_turnLoadOrdinal"] },
+      {},
+    );
   }
 
   // ========================================================================
@@ -2321,45 +1949,14 @@ export class Agent {
 
   /** Live accessors over the auth fields, for provider-auth.ts (late-bound: reads and writes go to this Agent). */
   private authHost(): ProviderAuthHost {
-    const self = this;
-    return {
-      get providerId() {
-        return self.providerId;
+    return lateBound<ProviderAuthHost>()(
+      this,
+      {
+        ro: ["providerId", "authMode"],
+        rw: ["apiKey", "baseURL", "provider", "_oauthInitDone", "_subscriptionLoginUnloadable"],
       },
-      get apiKey() {
-        return self.apiKey;
-      },
-      set apiKey(value) {
-        self.apiKey = value;
-      },
-      get baseURL() {
-        return self.baseURL;
-      },
-      set baseURL(value) {
-        self.baseURL = value;
-      },
-      get provider() {
-        return self.provider;
-      },
-      set provider(value) {
-        self.provider = value;
-      },
-      get authMode() {
-        return self.authMode;
-      },
-      get _oauthInitDone() {
-        return self._oauthInitDone;
-      },
-      set _oauthInitDone(value) {
-        self._oauthInitDone = value;
-      },
-      get _subscriptionLoginUnloadable() {
-        return self._subscriptionLoginUnloadable;
-      },
-      set _subscriptionLoginUnloadable(value) {
-        self._subscriptionLoginUnloadable = value;
-      },
-    };
+      {},
+    );
   }
 
   private requireProvider(): LegacyProvider {
