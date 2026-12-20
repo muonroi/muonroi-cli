@@ -21,21 +21,15 @@
 // `src/ui/__tests__/strip-control-bytes.test.ts`, which also fails if a 0x00 byte
 // reappears anywhere under `src/`), so a default `rg` reads this file again.
 import { setActiveEeYield } from "../index.js";
-import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
-import type { PasteEvent } from "@opentui/core";
-import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
+import { useTerminalDimensions } from "@opentui/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CompactProgress } from "../flow/compaction/progress.js";
 import type { Agent } from "../orchestrator/orchestrator";
 
-import type { PlanQuestion } from "../types/index";
 import { MODES } from "../types/index";
 import { getCurrentModel, getSteerInjectionEnabled } from "../utils/settings";
 import type { UpdateCheckResult } from "../utils/update-checker";
-import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
-import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.js";
-import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
-import { runSlashMenuAction, type SlashMenuActionCtx } from "./app-logic/commands/slash-menu-actions.js";
 import { useAgentPrompts } from "./app-logic/hooks/use-agent-prompts.js";
 import { useBackgroundJobs } from "./app-logic/hooks/use-background-jobs.js";
 import { useCouncilRoundsState, useCouncilViewState } from "./app-logic/hooks/use-council-view-state.js";
@@ -78,22 +72,17 @@ import { useIdealAutopilot } from "./app-logic/hooks/use-ideal-autopilot.js";
 import { useScaffoldAttempt } from "./app-logic/hooks/use-scaffold-attempt.js";
 import { useSubagentStatus } from "./app-logic/hooks/use-subagent-status.js";
 import { useBackgroundWake } from "./app-logic/hooks/use-background-wake.js";
-import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
+import { useCommandDispatch } from "./app-logic/hooks/use-command-dispatch.js";
+import { useModalKeyboardOwner } from "./app-logic/hooks/use-modal-keyboard-owner.js";
+import { usePlanPanel } from "./app-logic/hooks/use-plan-panel.js";
+import { useKeyRouting } from "./app-logic/hooks/use-key-routing.js";
+import { useComposerSubmit } from "./app-logic/hooks/use-composer-submit.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
 import { useRolePalette } from "./components/role-palette.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
 import { useMcpEditor } from "./hooks/use-mcp-editor.js";
-import {
-  collectOpenModalSurfaces,
-  createModalOpenOrder,
-  type ModalSurfaceId,
-  reconcileModalOpenOrder,
-  resolveModalKeyboardOwner,
-} from "./modal-focus.js";
-import { formatPlanAnswers, initialPlanQuestionsState } from "./plan";
-import type { SlashMenuItem } from "./slash/menu-items.js";
 import { dark } from "./theme";
 import "./slash/route.js";
 import "./slash/optimize.js";
@@ -1272,804 +1261,430 @@ export function useAppLogic(props: AppLogicProps) {
     setMessages,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: getSide, resolveStyle, storeQuote are stable hooks/callbacks; adding them to deps would unnecessarily recreate handleCommand on each render
-  const handleCommand = useCallback(
-    (cmd: string): boolean => {
-      // Bindings the extracted command handlers (app-logic/commands, flows) read. Built inside the memoized
-      // callback so they are exactly the closures this render captured; the FROZEN deps array below decides.
-      const ctx: CommandCtx = {
-        agent,
-        agentRuntime,
-        applyCouncilMetaPatch,
-        applyCouncilRound,
-        btwAbortRef,
-        btwStateRef,
-        clearInterCardHeartbeat,
-        clearLiveTurnUi,
-        collapseCouncilUi,
-        councilDoneAtRef,
-        finishTurnProcessing,
-        getSide,
-        handleExit,
-        idealAutopilotStepRef,
-        isProcessingRef,
-        lastIdealIdeaRef,
-        lastProductSprintNRef,
-        makeLoopAppender,
-        maybeStripCouncilContent,
-        messages,
-        model,
-        openAgentsModal,
-        openAskUserCard,
-        openHaltCard,
-        openJobsModal,
-        openMcpModal,
-        openSandboxPicker,
-        openScheduleModal,
-        openWalletPicker,
-        originalIdealPromptRef,
-        pendingCouncilQuestionRef,
-        processMessage,
-        pushToast,
-        queuedMessagesRef,
-        refreshProvidersWithKey,
-        resetToNewSession,
-        resolveStyle,
-        runUpdateFromUi,
-        setApiKeyPrompt,
-        setBtwState,
-        setCompactRun,
-        setConnectModalIndex,
-        setCouncilCardStateSync,
-        setCouncilMessages,
-        setCouncilPhases,
-        setCouncilPlaceholders,
-        setCouncilStatuses,
-        setIsProcessing,
-        setMessages,
-        setModel,
-        setModelPickerFocus,
-        setModelPickerIndex,
-        setModelSearchQuery,
-        setPendingCouncilPreflight,
-        setPendingCouncilQuestionSync,
-        setPreflightCardStateSync,
-        setProductStatus,
-        setQueuedMessages,
-        setSessionPickerIndex,
-        setSessionPickerList,
-        setShowConnectModal,
-        setShowModelPicker,
-        setShowSessionPicker,
-        startInterCardHeartbeat,
-        storeQuote,
-        subAgents,
-        t,
-      };
-      return runCommand(cmd, ctx);
-    },
-    [
-      agent,
-      handleExit,
-      openAgentsModal,
-      openMcpModal,
-      openSandboxPicker,
-      openWalletPicker,
-      openScheduleModal,
-      openJobsModal,
-      processMessage,
-      pushToast,
-      resetToNewSession,
-      runUpdateFromUi,
-      subAgents,
-      model,
-      messages.length,
-      messages,
-      setSessionPickerList,
-      setSessionPickerIndex,
-      setShowSessionPicker,
-      openAskUserCard,
-      refreshProvidersWithKey,
-      // FROZEN (phase 2 keeps this array byte-identical; fixing it is a behaviour change, phase 3).
-      // Read but omitted, so this callback can run with a stale copy of: agentRuntime,
-      // applyCouncilMetaPatch, applyCouncilRound, clearInterCardHeartbeat, clearLiveTurnUi,
-      // collapseCouncilUi, finishTurnProcessing, getSide, makeLoopAppender, maybeStripCouncilContent,
-      // openHaltCard, resolveStyle, setCouncilCardStateSync, setPendingCouncilQuestionSync,
-      // setPreflightCardStateSync, startInterCardHeartbeat, storeQuote, t (refs and useState setters
-      // omitted too are stable).
-    ],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setConnectModalIndex, setShowConnectModal are stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  const handleSlashMenuSelect = useCallback(
-    (item: SlashMenuItem) => {
-      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-      const ctx: SlashMenuActionCtx = {
-        agent,
-        handleCommand,
-        handleExit,
-        inputRef,
-        isProcessingRef,
-        messages,
-        model,
-        openJobsModal,
-        openMcpModal,
-        openSandboxPicker,
-        openWalletPicker,
-        processMessage,
-        resetToNewSession,
-        runUpdateFromUi,
-        setCompactRun,
-        setConnectModalIndex,
-        setIsProcessing,
-        setMessages,
-        setModelPickerIndex,
-        setModelSearchQuery,
-        setSessionPickerIndex,
-        setSessionPickerList,
-        setShowConnectModal,
-        setShowModelPicker,
-        setShowSessionPicker,
-        setShowSlashMenuSync,
-      };
-      return runSlashMenuAction(item, ctx);
-    },
-    [
-      agent,
-      handleExit,
-      // `council` from the slash menu delegates to the typed-slash handler so
-      // both entry points share one implementation — it must not close over a
-      // stale one.
-      handleCommand,
-      // useCallback-stable, so listing it costs no extra re-creation — it only
-      // stops the callback from closing over a stale one. tsc does not check
-      // deps arrays, so the lint rule is the only thing watching for that drift.
-      // (`maybeStripCouncilContent` left the list with the duplicate
-      // `__COUNCIL__` branch that used to consume it.)
-      runUpdateFromUi,
-      model,
-      messages,
-      openMcpModal,
-      openSandboxPicker,
-      openWalletPicker,
-      openJobsModal,
-      processMessage,
-      resetToNewSession,
-      setShowSlashMenuSync,
-      setModelPickerIndex,
-      setModelSearchQuery,
-      setShowModelPicker,
-      setSessionPickerList,
-      setSessionPickerIndex,
-      setShowSessionPicker,
-    ],
-  );
-
-  const blockPrompt =
-    showConnectModal ||
-    showTelegramTokenModal ||
-    showTelegramPairModal ||
-    needsKeyQueue.length > 0 ||
-    eeConnectVisible ||
-    lspSetupVisible ||
-    showMcpModal ||
-    showSandboxPicker ||
-    showSessionPicker ||
-    showWalletPicker ||
-    !!pendingPaymentApproval ||
-    showScheduleModal ||
-    showJobsModal ||
-    showAgentsModal ||
-    showAgentsEditor ||
-    showUpdateModal ||
-    // Overlay forms — when these are up the composer textarea must NOT capture
-    // Enter, otherwise PromptBox.onSubmit fires first and swallows the key
-    // before the global useKeyboard handler can route it to the overlay's
-    // own Enter handler (halt-card → init-new, init-new step transitions,
-    // point-to-existing path validation).
-    activeHaltCard !== null ||
-    initNewForm !== null ||
-    pointToExistingForm !== null;
-
-  // --- Modal keyboard ownership ------------------------------------------
-  // Exactly one open modal owns the keyboard: the most recently opened one.
-  // The SAME resolution feeds (a) the `handleKey` branch guards below and
-  // (b) the `focused` prop each card renders, so the `focus` flag published in
-  // the semantic tree can never disagree with where the keys actually go.
-  // See src/ui/modal-focus.ts for the measurement this fixes.
-  const modalOpenOrderRef = useRef(createModalOpenOrder());
-  const modalKeyboardOwner = useMemo<ModalSurfaceId | null>(() => {
-    // Flags mirror the RENDER conditions in app.tsx (1787-2291) exactly: only a
-    // card that is actually rendered can carry the published `focus` flag, so a
-    // surface hidden by a sibling condition (`showMcpModal && !showMcpEditor`)
-    // must not be counted open here.
-    const open = collectOpenModalSurfaces({
-      planQuestions: !!activePlan?.questions?.length,
-      paymentApproval: pendingPaymentApproval !== null,
-      haltCard: activeHaltCard !== null,
-      initNewForm: initNewForm !== null,
-      pointToExistingForm: pointToExistingForm !== null,
-      askcard: pendingCouncilQuestion !== null,
-      preflight: pendingCouncilPreflight !== null,
-      apiKeyModal: showApiKeyModal,
-      // `setShowUpdateModal(true)` only ever runs after `setUpdateInfo(result)`
-      // in the same `.then` (:3702, :3709, :3713), so `showUpdateModal` implies
-      // the `updateInfo` half of app.tsx's render condition.
-      updateModal: showUpdateModal,
-      mcpNeedsKeyCard: needsKeyQueue.length > 0,
-      eeConnectCard: eeConnectVisible && needsKeyQueue.length === 0,
-      lspSetupCard: lspSetupVisible && needsKeyQueue.length === 0 && !eeConnectVisible,
-      mcpModal: showMcpModal && !showMcpEditor,
-      mcpEditor: showMcpEditor,
-      scheduleModal: showScheduleModal,
-      jobsModal: showJobsModal,
-      subagentsModal: showAgentsModal && !showAgentsEditor,
-      subagentEditor: showAgentsEditor,
-      modelPicker: showModelPicker,
-      sessionPicker: showSessionPicker,
-      walletPicker: showWalletPicker,
-      sandboxPicker: showSandboxPicker,
-      connectModal: showConnectModal,
-      telegramTokenModal: showTelegramTokenModal,
-      telegramPairModal: showTelegramPairModal,
-    });
-    reconcileModalOpenOrder(modalOpenOrderRef.current, open);
-    return resolveModalKeyboardOwner(modalOpenOrderRef.current, open);
-  }, [
-    activeHaltCard,
-    initNewForm,
-    pointToExistingForm,
-    pendingCouncilQuestion,
-    pendingCouncilPreflight,
-    activePlan,
-    pendingPaymentApproval,
-    showApiKeyModal,
-    showUpdateModal,
-    needsKeyQueue,
-    eeConnectVisible,
-    lspSetupVisible,
-    showMcpModal,
-    showMcpEditor,
-    showScheduleModal,
-    showJobsModal,
-    showAgentsModal,
-    showAgentsEditor,
-    showModelPicker,
-    showSessionPicker,
-    showWalletPicker,
-    showSandboxPicker,
-    showConnectModal,
-    showTelegramTokenModal,
-    showTelegramPairModal,
-  ]);
-
-  modalKeyboardOwnerRef.current = modalKeyboardOwner;
-
-  const showPlanPanel = !!activePlan?.questions?.length;
-  const planQuestions = activePlan?.questions ?? [];
-  const isSinglePlan = planQuestions.length === 1 && planQuestions[0]?.type !== "multiselect";
-  const planTabCount = isSinglePlan ? 1 : planQuestions.length + 1;
-  const isPlanConfirmTab = !isSinglePlan && pqs.tab === planQuestions.length;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const dismissPlan = useCallback(() => {
-    setActivePlan(null);
-    setPqs(initialPlanQuestionsState());
-  }, [setPqs]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const submitPlanAnswers = useCallback(() => {
-    if (!activePlan?.questions?.length) return;
-    const text = formatPlanAnswers(activePlan.questions, pqsRef.current.answers);
-    setActivePlan(null);
-    setPqs(initialPlanQuestionsState());
-    processMessage(text);
-  }, [activePlan, processMessage, pqsRef, setPqs]);
-
-  const handlePlanSelect = useCallback(
-    (q: PlanQuestion, idx: number, options: { id: string; label: string }[], showCustom: boolean) => {
-      const isCustom = showCustom && idx === options.length;
-      if (isCustom) {
-        if (q.type === "multiselect") {
-          const customVal = pqsRef.current.customInputs[q.id] ?? "";
-          if (customVal) {
-            const existing = (pqsRef.current.answers[q.id] as string[] | undefined) ?? [];
-            if (existing.includes(customVal)) {
-              setPqs((s) => ({ ...s, answers: { ...s.answers, [q.id]: existing.filter((x) => x !== customVal) } }));
-            } else {
-              setPqs((s) => ({ ...s, editing: true }));
-            }
-          } else {
-            setPqs((s) => ({ ...s, editing: true }));
-          }
-        } else {
-          setPqs((s) => ({ ...s, editing: true }));
-        }
-        return;
-      }
-      const opt = options[idx];
-      if (!opt) return;
-
-      if (q.type === "multiselect") {
-        setPqs((s) => {
-          const existing = (s.answers[q.id] as string[] | undefined) ?? [];
-          const next = existing.includes(opt.id) ? existing.filter((x) => x !== opt.id) : [...existing, opt.id];
-          return { ...s, answers: { ...s.answers, [q.id]: next } };
-        });
-      } else {
-        setPqs((s) => ({ ...s, answers: { ...s.answers, [q.id]: opt.id } }));
-        if (isSinglePlan) {
-          submitPlanAnswers();
-          return;
-        }
-        setPqs((s) => ({ ...s, tab: s.tab + 1, selected: 0 }));
-      }
-    },
-    [pqsRef, setPqs, isSinglePlan, submitPlanAnswers],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: btwAbortRef, btwAbortRef.current?.abort, btwStateRef, setBtwState: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const dismissBtw = useCallback(() => {
-    btwAbortRef.current?.abort();
-    btwAbortRef.current = null;
-    btwStateRef.current = null;
-    setBtwState(null);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setters from useMcpEditor/useModelPicker hooks are stable useState setters (stable identity across renders)
-  const handleKey = useCallback(
-    (key: KeyEvent) => {
-      // Bindings the extracted key handlers (app-logic/keys/*) read. Built inside the memoized callback so
-      // they are exactly the closures this render captured — the deps array below still decides staleness.
-      const ctx: KeyCtx = {
-        activateEeConnectAction,
-        activateNeedsKeyAction,
-        activeHaltCard,
-        activeTurnRef,
-        advanceNeedsKeyQueue,
-        agent,
-        agentRows,
-        agentRuntime,
-        agentsEditorField,
-        agentsModalIndex,
-        apiKeyPrompt,
-        applySandboxMode,
-        applySandboxSettings,
-        askUserResolversRef,
-        beginTelegramFromConnect,
-        btwState,
-        cancelProviderOAuth,
-        clearInterCardHeartbeat,
-        clearScrollLock,
-        closeApiKeyModal,
-        closeApprovalEvent,
-        configuredProviders,
-        confirmLspSetupSelection,
-        connectModalIndex,
-        copyTuiSelectionToHost,
-        councilCardStateRef,
-        councilMessagesRef,
-        councilRoundsRef,
-        councilStatusesRef,
-        councilSteerModeRef,
-        cycleMcpEditorTransport,
-        cycleMode,
-        deleteSavedMcp,
-        dismissBtw,
-        dismissEeConnectCard,
-        dismissLspSetupCard,
-        dismissPlan,
-        editingSubagent,
-        editSavedMcp,
-        eeConnectModeRef,
-        eeConnectVisibleRef,
-        engageScrollLock,
-        filteredSlashItems,
-        haltSelectedIndexRef,
-        handleCommand,
-        handleExit,
-        handlePlanSelect,
-        handleSlashMenuSelect,
-        historyDraftRef,
-        historyIndexRef,
-        initNewFormRef,
-        inputHistoryRef,
-        inputRef,
-        interruptActiveRun,
-        isPinnedExactly,
-        isProcessing,
-        isProcessingRef,
-        isSinglePlan,
-        jobRows,
-        jobsModalIndex,
-        lastIdealIdeaRef,
-        lspSetupCursorRef,
-        lspSetupModeRef,
-        lspSetupSelectedRef,
-        lspSetupVisibleRef,
-        mcpEditorField,
-        mcpEditorFields,
-        mcpModalIndex,
-        mcpRows,
-        messages,
-        modalOpenOrderRef,
-        model,
-        needsKeyModeRef,
-        needsKeyQueueRef,
-        oauthLogin,
-        oauthProviders,
-        onRelaunch,
-        openCatalogMcp,
-        openMcpEditor,
-        openSubagentEditor,
-        originalIdealPromptRef,
-        pasteBlocksRef,
-        pasteCounterRef,
-        pendingCouncilPreflight,
-        pendingCouncilQuestionRef,
-        pendingPaymentApprovalRef,
-        planQuestions,
-        planTabCount,
-        pointToExistingForm,
-        pqsRef,
-        preflightCardStateRef,
-        processMessageRef,
-        providerChipIndexRef,
-        providersWithKey,
-        pushToast,
-        queuedMessagesRef,
-        refreshBackgroundSnapshot,
-        removeEditingSubagent,
-        removeSchedule,
-        replacePasteBlocks,
-        runScaffoldAttempt,
-        runUpdateFromUi,
-        safetyOverrideResolversRef,
-        sandboxMode,
-        sandboxSettings,
-        sandboxSettingsEditBuffer,
-        sandboxSettingsEditing,
-        sandboxSettingsFocusIndexRef,
-        scheduleModalIndex,
-        scheduleRows,
-        scrollRef,
-        scrollToBottom,
-        scrollToBottomForced,
-        sessionId,
-        sessionPickerIndexRef,
-        sessionPickerList,
-        setActiveHaltCard,
-        setAgentsEditorError,
-        setAgentsEditorField,
-        setAgentsEditorModelIndex,
-        setAgentsModalIndex,
-        setAgentsSearchQuery,
-        setApiKeyPrompt,
-        setAsDefaultProvider,
-        setConnectModalIndex,
-        setCouncilCardStateSync,
-        setCouncilProgress,
-        setCouncilSteerMode,
-        setCouncilTodoExpanded,
-        setCouncilTranscriptExpanded,
-        setEditingMcpId,
-        setEditingSubagent,
-        setEeConnectError,
-        setEeConnectIndex,
-        setEeConnectMode,
-        setExpandedMessages,
-        setHaltSelectedIndex,
-        setInitNewForm,
-        setJobsExpandedId,
-        setJobsModalIndex,
-        setLspSetupCursor,
-        setLspSetupSelected,
-        setMcpEditorError,
-        setMcpEditorField,
-        setMcpModalIndex,
-        setMcpSearchQuery,
-        setMessages,
-        setModelPickerFocus,
-        setModelSearchQuery,
-        setNeedsKeyError,
-        setNeedsKeyIndex,
-        setNeedsKeyMode,
-        setPendingCouncilPreflight,
-        setPendingCouncilQuestionSync,
-        setPendingPaymentApproval,
-        setPointToExistingForm,
-        setPqs,
-        setPreflightCardStateSync,
-        setProviderChipIndex,
-        setQueuedMessages,
-        setRailVisible,
-        setSandboxSettingsEditBuffer,
-        setSandboxSettingsEditing,
-        setSandboxSettingsFocusIndex,
-        setScheduleModalIndex,
-        setScheduleSearchQuery,
-        setSelectedRound,
-        setSessionPickerIndex,
-        setShowAgentsEditor,
-        setShowAgentsModal,
-        setShowConnectModal,
-        setShowJobsModal,
-        setShowMcpEditor,
-        setShowMcpModal,
-        setShowModelPicker,
-        setShowSandboxPicker,
-        setShowScheduleModal,
-        setShowSessionPicker,
-        setShowSlashMenuSync,
-        setShowTelegramPairModal,
-        setShowTelegramTokenModal,
-        setShowUpdateModal,
-        setShowWalletPicker,
-        setSlashMenuIndex,
-        setSlashSearchQuery,
-        setStanceCell,
-        setStanceMatrixOpen,
-        setTelegramPairError,
-        setTelegramTokenError,
-        settleToolApproval,
-        setWalletFocusIndex,
-        setWalletSettings,
-        showAgentsEditorRef,
-        showAgentsModalRef,
-        showApiKeyModalRef,
-        showConnectModalRef,
-        showJobsModalRef,
-        showMcpEditorRef,
-        showMcpModalRef,
-        showModelPicker,
-        showPlanPanel,
-        showSandboxPicker,
-        showScheduleDetails,
-        showScheduleModalRef,
-        showSessionPicker,
-        showSlashMenuRef,
-        showTelegramPairModalRef,
-        showTelegramTokenModalRef,
-        showUpdateModalRef,
-        showWalletPicker,
-        slashMenuIndex,
-        slashSearchQuery,
-        stanceDimsRef,
-        stanceMatrixOpenRef,
-        startInterCardHeartbeat,
-        startProviderOAuth,
-        stopBackgroundJob,
-        submitApiKey,
-        submitEeConnectToken,
-        submitMcpEditor,
-        submitNeedsKeyKey,
-        submitPlanAnswers,
-        submitProviderKey,
-        submitSubagentEditor,
-        submitTelegramPair,
-        submitTelegramToken,
-        toggleProviderEnabled,
-        toggleSavedMcp,
-        toggleTurnExpanded,
-        toolLoopCapResolversRef,
-        typeaheadRef,
-        walletDisplayInfo,
-        walletFocusIndexRef,
-        walletSettings,
-        workerApprovalDecisionsRef,
-        workerApprovalScrollRef,
-      };
-      routeKey(key, ctx);
-    },
-    [
-      agent,
-      agentRows,
-      agentsEditorField,
-      agentsModalIndex,
-      beginTelegramFromConnect,
-      btwState,
-      closeApiKeyModal,
-      connectModalIndex,
-      cycleMode,
-      cycleMcpEditorTransport,
-      deleteSavedMcp,
-      dismissBtw,
-      dismissPlan,
-      editingSubagent,
-      editSavedMcp,
-      adjustModelReasoningEffort,
-      filteredModelIds,
-      filteredSlashItems,
-      handleExit,
-      handlePlanSelect,
-      handleSlashMenuSelect,
-      interruptActiveRun,
-      isPlanConfirmTab,
-      isProcessing,
-      isSinglePlan,
-      mcpEditorField,
-      mcpEditorFields,
-      mcpModalIndex,
-      mcpRows,
-      modelPickerIndex,
-      modelPickerFocus,
-      providerChipIndex,
-      configuredProviders,
-      toggleProviderEnabled,
-      // Model-picker credential sub-modals — MUST stay in deps. handleKey reads
-      // these directly; omitting them froze the closure on a stale `null`, which
-      // is why typing/pasting into the per-provider key prompt did nothing.
-      apiKeyPrompt,
-      oauthLogin,
-      oauthProviders,
-      submitProviderKey,
-      startProviderOAuth,
-      cancelProviderOAuth,
-      openApiKeyModal,
-      openCatalogMcp,
-      openMcpEditor,
-      replacePasteBlocks,
-      openSubagentEditor,
-      removeSchedule,
-      scheduleModalIndex,
-      jobRows,
-      jobsModalIndex,
-      stopBackgroundJob,
-      scheduleRows,
-      showScheduleDetails,
-      submitTelegramPair,
-      submitTelegramToken,
-      submitNeedsKeyKey,
-      activateNeedsKeyAction,
-      advanceNeedsKeyQueue,
-      submitEeConnectToken,
-      activateEeConnectAction,
-      dismissEeConnectCard,
-      confirmLspSetupSelection,
-      dismissLspSetupCard,
-      submitMcpEditor,
-      submitSubagentEditor,
-      planQuestions,
-      planTabCount,
-      pqs,
-      removeEditingSubagent,
-      applySandboxMode,
-      applySandboxSettings,
-      sandboxSettings,
-      sandboxSettingsEditing,
-      sandboxSettingsEditBuffer,
-      sandboxSettingsFocusIndex,
-      sandboxMode,
-      showModelPicker,
-      showPlanPanel,
-      showSandboxPicker,
-      pendingPaymentApproval,
-      processMessage,
-      showWalletPicker,
-      walletSettings,
-      walletFocusIndex,
-      walletDisplayInfo,
-      setWalletSettings,
-      slashMenuIndex,
-      submitApiKey,
-      submitPlanAnswers,
-      copyTuiSelectionToHost,
-      toggleSavedMcp,
-      messages,
-      startupConfig.version,
-      pendingCouncilPreflight,
-      slashSearchQuery.length,
-      slashSearchQuery.slice,
-      activeHaltCard,
-      haltSelectedIndex,
-      handleCommand,
-      initNewForm,
-      toggleModelDisabled,
-      pointToExistingForm,
-      setApiKeyPrompt,
-      setCouncilCardStateSync,
-      setPendingCouncilQuestionSync,
-      setShowSlashMenuSync,
-      setPreflightCardStateSync,
-      setModelSearchQuery,
-      setProviderChipIndex,
-      setModelPickerFocus,
-      setShowModelPicker,
-      setModelPickerIndex,
-      setModel,
-      showSessionPicker,
-      sessionPickerList,
-      sessionPickerIndex,
-      setShowSessionPicker,
-      setSessionPickerIndex,
-      scrollToBottomForced,
-      isPinnedExactly,
-      clearScrollLock,
-      // FROZEN (phase 2 keeps this array byte-identical; fixing it is a behaviour change, phase 3).
-      // Read via ctx but omitted, so a key press can see a stale copy of: agentRuntime,
-      // clearInterCardHeartbeat, closeApprovalEvent, engageScrollLock, model, onRelaunch, providersWithKey,
-      // pushToast, refreshBackgroundSnapshot, runScaffoldAttempt, runUpdateFromUi, scrollToBottom, sessionId,
-      // setAsDefaultProvider, settleToolApproval, startInterCardHeartbeat, toggleTurnExpanded.
-    ],
-  );
-  useKeyboard(handleKey);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyPrompt is useModelCredentials' useState setter (stable); deps kept byte-identical (hook-contract test)
-  const handlePaste = useCallback(
-    (event: PasteEvent) => {
-      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-      const ctx: PasteCtx = {
-        apiKeyPrompt,
-        getActiveModalInput,
-        inputRef,
-        pasteBlocksRef,
-        pasteCounterRef,
-        replacePasteBlocks,
-        setApiKeyPrompt,
-      };
-      handleComposerPaste(event, ctx);
-    },
-    [apiKeyPrompt, replacePasteBlocks, getActiveModalInput],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: councilSteerModeRef, setCouncilSteerMode are stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  const handleSubmit = useCallback(() => {
-    // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-    const ctx: SubmitCtx = {
-      activeRunIdRef,
-      activeTurnRef,
-      agent,
-      clearLiveTurnUi,
-      councilSteerModeRef,
-      fileMentionBlocksRef,
-      handleCommand,
-      hasApiKeyRef,
-      historyDraftRef,
-      historyIndexRef,
-      inputHistoryRef,
-      inputRef,
-      interruptedRunIdRef,
-      isProcessingRef,
-      modelRef,
-      pasteBlocksRef,
-      pendingCouncilQuestion,
-      processMessage,
-      pushToast,
-      queuedMessagesRef,
-      replacePasteBlocks,
-      scrollToBottom,
-      scrollToBottomForced,
-      setCouncilCardStateSync,
-      setCouncilSteerMode,
-      setMessages,
-      setModel,
-      setModelPickerIndex,
-      setPendingCouncilQuestionSync,
-      setQueuedMessages,
-      setShowModelPicker,
-      setShowSlashMenuSync,
-      setSlashSearchQuery,
-    };
-    submitComposer(ctx);
-  }, [
+  // Command dispatch (app-logic/hooks/use-command-dispatch.ts): same contiguous run, same spot.
+  const { handleCommand, handleSlashMenuSelect } = useCommandDispatch({
     agent,
+    agentRuntime,
+    applyCouncilMetaPatch,
+    applyCouncilRound,
+    btwAbortRef,
+    btwStateRef,
+    clearInterCardHeartbeat,
     clearLiveTurnUi,
-    handleCommand,
+    collapseCouncilUi,
+    councilDoneAtRef,
+    finishTurnProcessing,
+    getSide,
+    handleExit,
+    idealAutopilotStepRef,
+    inputRef,
+    isProcessingRef,
+    lastIdealIdeaRef,
+    lastProductSprintNRef,
+    makeLoopAppender,
+    maybeStripCouncilContent,
+    messages,
+    model,
+    openAgentsModal,
+    openAskUserCard,
+    openHaltCard,
+    openJobsModal,
+    openMcpModal,
+    openSandboxPicker,
+    openScheduleModal,
+    openWalletPicker,
+    originalIdealPromptRef,
+    pendingCouncilQuestionRef,
     processMessage,
     pushToast,
+    queuedMessagesRef,
+    refreshProvidersWithKey,
+    resetToNewSession,
+    resolveStyle,
+    runUpdateFromUi,
+    setApiKeyPrompt,
+    setBtwState,
+    setCompactRun,
+    setConnectModalIndex,
+    setCouncilCardStateSync,
+    setCouncilMessages,
+    setCouncilPhases,
+    setCouncilPlaceholders,
+    setCouncilStatuses,
+    setIsProcessing,
+    setMessages,
+    setModel,
+    setModelPickerFocus,
+    setModelPickerIndex,
+    setModelSearchQuery,
+    setPendingCouncilPreflight,
+    setPendingCouncilQuestionSync,
+    setPreflightCardStateSync,
+    setProductStatus,
+    setQueuedMessages,
+    setSessionPickerIndex,
+    setSessionPickerList,
+    setShowConnectModal,
+    setShowModelPicker,
+    setShowSessionPicker,
+    setShowSlashMenuSync,
+    startInterCardHeartbeat,
+    storeQuote,
+    subAgents,
+    t,
+  });
+  // Modal keyboard owner (app-logic/hooks/use-modal-keyboard-owner.ts): same contiguous run, same spot.
+  const { blockPrompt, modalOpenOrderRef, modalKeyboardOwner } = useModalKeyboardOwner({
+    activeHaltCard,
+    activePlan,
+    eeConnectVisible,
+    initNewForm,
+    lspSetupVisible,
+    modalKeyboardOwnerRef,
+    needsKeyQueue,
+    pendingCouncilPreflight,
+    pendingCouncilQuestion,
+    pendingPaymentApproval,
+    pointToExistingForm,
+    showAgentsEditor,
+    showAgentsModal,
+    showApiKeyModal,
+    showConnectModal,
+    showJobsModal,
+    showMcpEditor,
+    showMcpModal,
+    showModelPicker,
+    showSandboxPicker,
+    showScheduleModal,
+    showSessionPicker,
+    showTelegramPairModal,
+    showTelegramTokenModal,
+    showUpdateModal,
+    showWalletPicker,
+  });
+
+  // Plan panel + /btw dismiss (app-logic/hooks/use-plan-panel.ts): same contiguous run, same spot.
+  const {
+    showPlanPanel,
+    planQuestions,
+    isSinglePlan,
+    planTabCount,
+    isPlanConfirmTab,
+    dismissPlan,
+    submitPlanAnswers,
+    handlePlanSelect,
+    dismissBtw,
+  } = usePlanPanel({
+    activePlan,
+    btwAbortRef,
+    btwStateRef,
+    pqs,
+    pqsRef,
+    processMessage,
+    setActivePlan,
+    setBtwState,
+    setPqs,
+  });
+
+  // Key routing (app-logic/hooks/use-key-routing.ts): same contiguous run, same spot.
+  useKeyRouting({
+    activateEeConnectAction,
+    activateNeedsKeyAction,
+    activeHaltCard,
+    activeTurnRef,
+    adjustModelReasoningEffort,
+    advanceNeedsKeyQueue,
+    agent,
+    agentRows,
+    agentRuntime,
+    agentsEditorField,
+    agentsModalIndex,
+    apiKeyPrompt,
+    applySandboxMode,
+    applySandboxSettings,
+    askUserResolversRef,
+    beginTelegramFromConnect,
+    btwState,
+    cancelProviderOAuth,
+    clearInterCardHeartbeat,
+    clearScrollLock,
+    closeApiKeyModal,
+    closeApprovalEvent,
+    configuredProviders,
+    confirmLspSetupSelection,
+    connectModalIndex,
+    copyTuiSelectionToHost,
+    councilCardStateRef,
+    councilMessagesRef,
+    councilRoundsRef,
+    councilStatusesRef,
+    councilSteerModeRef,
+    cycleMcpEditorTransport,
+    cycleMode,
+    deleteSavedMcp,
+    dismissBtw,
+    dismissEeConnectCard,
+    dismissLspSetupCard,
+    dismissPlan,
+    editingSubagent,
+    editSavedMcp,
+    eeConnectModeRef,
+    eeConnectVisibleRef,
+    engageScrollLock,
+    filteredModelIds,
+    filteredSlashItems,
+    haltSelectedIndex,
+    haltSelectedIndexRef,
+    handleCommand,
+    handleExit,
+    handlePlanSelect,
+    handleSlashMenuSelect,
+    historyDraftRef,
+    historyIndexRef,
+    initNewForm,
+    initNewFormRef,
+    inputHistoryRef,
+    inputRef,
+    interruptActiveRun,
+    isPinnedExactly,
+    isPlanConfirmTab,
+    isProcessing,
+    isProcessingRef,
+    isSinglePlan,
+    jobRows,
+    jobsModalIndex,
+    lastIdealIdeaRef,
+    lspSetupCursorRef,
+    lspSetupModeRef,
+    lspSetupSelectedRef,
+    lspSetupVisibleRef,
+    mcpEditorField,
+    mcpEditorFields,
+    mcpModalIndex,
+    mcpRows,
+    messages,
+    modalOpenOrderRef,
+    model,
+    modelPickerFocus,
+    modelPickerIndex,
+    needsKeyModeRef,
+    needsKeyQueueRef,
+    oauthLogin,
+    oauthProviders,
+    onRelaunch,
+    openApiKeyModal,
+    openCatalogMcp,
+    openMcpEditor,
+    openSubagentEditor,
+    originalIdealPromptRef,
+    pasteBlocksRef,
+    pasteCounterRef,
+    pendingCouncilPreflight,
+    pendingCouncilQuestionRef,
+    pendingPaymentApproval,
+    pendingPaymentApprovalRef,
+    planQuestions,
+    planTabCount,
+    pointToExistingForm,
+    pqs,
+    pqsRef,
+    preflightCardStateRef,
+    processMessage,
+    processMessageRef,
+    providerChipIndex,
+    providerChipIndexRef,
+    providersWithKey,
+    pushToast,
+    queuedMessagesRef,
+    refreshBackgroundSnapshot,
+    removeEditingSubagent,
+    removeSchedule,
+    replacePasteBlocks,
+    runScaffoldAttempt,
+    runUpdateFromUi,
+    safetyOverrideResolversRef,
+    sandboxMode,
+    sandboxSettings,
+    sandboxSettingsEditBuffer,
+    sandboxSettingsEditing,
+    sandboxSettingsFocusIndex,
+    sandboxSettingsFocusIndexRef,
+    scheduleModalIndex,
+    scheduleRows,
+    scrollRef,
+    scrollToBottom,
+    scrollToBottomForced,
+    sessionId,
+    sessionPickerIndex,
+    sessionPickerIndexRef,
+    sessionPickerList,
+    setActiveHaltCard,
+    setAgentsEditorError,
+    setAgentsEditorField,
+    setAgentsEditorModelIndex,
+    setAgentsModalIndex,
+    setAgentsSearchQuery,
+    setApiKeyPrompt,
+    setAsDefaultProvider,
+    setConnectModalIndex,
+    setCouncilCardStateSync,
+    setCouncilProgress,
+    setCouncilSteerMode,
+    setCouncilTodoExpanded,
+    setCouncilTranscriptExpanded,
+    setEditingMcpId,
+    setEditingSubagent,
+    setEeConnectError,
+    setEeConnectIndex,
+    setEeConnectMode,
+    setExpandedMessages,
+    setHaltSelectedIndex,
+    setInitNewForm,
+    setJobsExpandedId,
+    setJobsModalIndex,
+    setLspSetupCursor,
+    setLspSetupSelected,
+    setMcpEditorError,
+    setMcpEditorField,
+    setMcpModalIndex,
+    setMcpSearchQuery,
+    setMessages,
+    setModel,
+    setModelPickerFocus,
+    setModelPickerIndex,
+    setModelSearchQuery,
+    setNeedsKeyError,
+    setNeedsKeyIndex,
+    setNeedsKeyMode,
+    setPendingCouncilPreflight,
+    setPendingCouncilQuestionSync,
+    setPendingPaymentApproval,
+    setPointToExistingForm,
+    setPqs,
+    setPreflightCardStateSync,
+    setProviderChipIndex,
+    setQueuedMessages,
+    setRailVisible,
+    setSandboxSettingsEditBuffer,
+    setSandboxSettingsEditing,
+    setSandboxSettingsFocusIndex,
+    setScheduleModalIndex,
+    setScheduleSearchQuery,
+    setSelectedRound,
+    setSessionPickerIndex,
+    setShowAgentsEditor,
+    setShowAgentsModal,
+    setShowConnectModal,
+    setShowJobsModal,
+    setShowMcpEditor,
+    setShowMcpModal,
+    setShowModelPicker,
+    setShowSandboxPicker,
+    setShowScheduleModal,
+    setShowSessionPicker,
+    setShowSlashMenuSync,
+    setShowTelegramPairModal,
+    setShowTelegramTokenModal,
+    setShowUpdateModal,
+    setShowWalletPicker,
+    setSlashMenuIndex,
+    setSlashSearchQuery,
+    setStanceCell,
+    setStanceMatrixOpen,
+    setTelegramPairError,
+    setTelegramTokenError,
+    settleToolApproval,
+    setWalletFocusIndex,
+    setWalletSettings,
+    showAgentsEditorRef,
+    showAgentsModalRef,
+    showApiKeyModalRef,
+    showConnectModalRef,
+    showJobsModalRef,
+    showMcpEditorRef,
+    showMcpModalRef,
+    showModelPicker,
+    showPlanPanel,
+    showSandboxPicker,
+    showScheduleDetails,
+    showScheduleModalRef,
+    showSessionPicker,
+    showSlashMenuRef,
+    showTelegramPairModalRef,
+    showTelegramTokenModalRef,
+    showUpdateModalRef,
+    showWalletPicker,
+    slashMenuIndex,
+    slashSearchQuery,
+    stanceDimsRef,
+    stanceMatrixOpenRef,
+    startInterCardHeartbeat,
+    startProviderOAuth,
+    startupConfig,
+    stopBackgroundJob,
+    submitApiKey,
+    submitEeConnectToken,
+    submitMcpEditor,
+    submitNeedsKeyKey,
+    submitPlanAnswers,
+    submitProviderKey,
+    submitSubagentEditor,
+    submitTelegramPair,
+    submitTelegramToken,
+    toggleModelDisabled,
+    toggleProviderEnabled,
+    toggleSavedMcp,
+    toggleTurnExpanded,
+    toolLoopCapResolversRef,
+    typeaheadRef,
+    walletDisplayInfo,
+    walletFocusIndex,
+    walletFocusIndexRef,
+    walletSettings,
+    workerApprovalDecisionsRef,
+    workerApprovalScrollRef,
+  });
+
+  // Composer paste + submit (app-logic/hooks/use-composer-submit.ts): same contiguous run, same spot.
+  const { handlePaste, handleSubmit } = useComposerSubmit({
+    activeRunIdRef,
+    activeTurnRef,
+    agent,
+    apiKeyPrompt,
+    clearLiveTurnUi,
+    councilSteerModeRef,
+    fileMentionBlocksRef,
+    getActiveModalInput,
+    handleCommand,
+    hasApiKeyRef,
+    historyDraftRef,
+    historyIndexRef,
+    inputHistoryRef,
+    inputRef,
+    interruptedRunIdRef,
+    isProcessingRef,
+    modelRef,
+    pasteBlocksRef,
+    pasteCounterRef,
+    pendingCouncilQuestion,
+    processMessage,
+    pushToast,
+    queuedMessagesRef,
     replacePasteBlocks,
     scrollToBottom,
     scrollToBottomForced,
-    pendingCouncilQuestion?.questionId,
-    pendingCouncilQuestion,
-    setShowSlashMenuSync,
-    setPendingCouncilQuestionSync,
+    setApiKeyPrompt,
     setCouncilCardStateSync,
-    setShowModelPicker,
-    setModelPickerIndex,
+    setCouncilSteerMode,
+    setMessages,
     setModel,
-  ]);
-
+    setModelPickerIndex,
+    setPendingCouncilQuestionSync,
+    setQueuedMessages,
+    setShowModelPicker,
+    setShowSlashMenuSync,
+    setSlashSearchQuery,
+  });
   // Switch to the "messages" branch (which renders log + halt-card + init-new-form +
   // point-to-existing-form + council-progress) whenever ANY of these overlays
   // is active. Previously only message-stream signals flipped this, which meant
