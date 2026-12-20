@@ -177,7 +177,7 @@ process.env.MUONROI_FLOOR_BASELINE_DIR ??= nodePath.join(
 //   src/utils/stderr-mirror.ts           (tui-stderr.log)
 //   src/council/crash-breadcrumb.ts      (council-breadcrumbs.jsonl)
 //   src/providers/auth/token-store.ts    (auth/, under its own MUONROI_AUTH_DIR)
-//   src/orchestrator/delegations.ts      (delegations/ — a sixth, found later:
+//   src/orchestrator/delegation-store.ts (delegations/ — a sixth, found later:
 //                                         its test redirected HOME, which
 //                                         win32's os.homedir() ignores)
 // Their old tests stayed green only because each mocked `os.homedir()` per file,

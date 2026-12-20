@@ -19,8 +19,10 @@ import { type ChildProcess, spawn } from "node:child_process";
  *
  * Extracted from `src/tools/bash.ts` so the verify floor's gate timeout
  * (`src/product-loop/verify-floor.ts`) uses the same kill rather than a bare
- * `child.kill()` — `src/orchestrator/delegations.ts` and
- * `src/council/plan-execution.ts` carry their own copies of the same pattern.
+ * `child.kill()`. `src/council/plan-execution.ts` carries its own copy of the pattern;
+ * `src/orchestrator/delegation-process.ts` (worker kill) uses `taskkill /T` on win32 but
+ * signals only the worker pid on POSIX, not its group (B3 in
+ * docs/superpowers/plans/2026-12-20-delegations-split.md).
  *
  * `label` prefixes the diagnostics so a failed kill names its caller.
  */

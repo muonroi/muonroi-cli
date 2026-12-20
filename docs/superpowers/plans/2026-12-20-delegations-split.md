@@ -35,6 +35,7 @@ spies (`vi.spyOn(manager, "jobPaths")`, `DelegationManager.prototype.list`, `…
 | `delegation-owner-messaging.ts` | Owner → worker messages (`sendMessage`). |
 | `delegation-owner-approvals.ts` | Owner worker-approval endpoints (`setPermissionMode`, `pollApprovals`, `decideApproval`). |
 | `delegation-queries.ts` | Read-only owner queries (`ownedJobTitle`, `list`, `verifyWorkerEvidence`, `writtenPaths`, `ledgerSnapshot`). |
+| `delegation-host.ts` | The `DelegationHost` contract the moved code calls the manager back through (types only; added, see deviations). |
 
 ## Global Constraints
 
@@ -127,7 +128,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 - [x] 16 delegation-owner-messaging.ts.
 - [x] 17 delegation-owner-approvals.ts.
 - [x] 18 delegation-queries.ts (+ the misplaced ledgerSnapshot JSDoc).
-- [ ] 19 cleanup (DL header, REPO_DEEP_MAP, process-tree.ts comment, misplaced ledgerSnapshot JSDoc,
+- [x] 19 cleanup (DL header, REPO_DEEP_MAP, process-tree.ts comment, misplaced ledgerSnapshot JSDoc,
   plan result) + `bun run test:bun` [checkpoint].
 
 Gate per commit: `bunx tsc --noEmit`; `MUONROI_TEST_WORKERS=2 bunx vitest run src/orchestrator
@@ -160,8 +161,73 @@ and name the bug, so a fix flips them deliberately.
 - **B4 reproduced** (`delegations-revalidation-golden.test.ts` "B4 probe"): startPlanRevalidation
   writes PLAN.md, sets `Plan Verified`=no and advances to phase `plan` (DL:722-725) before the attempt
   checks (DL:732-770). Measured with STATE.md at `Plan Verified | yes` / `Phase | execute`: a request
-  refused `plan_revalidation_exhausted` leaves `Plan Verified | no` / `Phase | plan`.
+  refused `plan_revalidation_exhausted` leaves `Plan Verified | no` / `Phase | plan`. The `yes` / `execute`
+  precondition was written by hand; whether a live flow reaches it with an exhausted verifier pending for
+  the same inputs was not measured.
 
-## Result
+## Result (executed 2026-12-20)
 
-PENDING
+delegations.ts 2972 → 416 lines (re-export surface + registry + host + delegates). Moved vs non-moved
++/- lines per commit (`git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change`,
+production `src/**/*.ts`). Non-moved lines are the declared substitutions: headers, imports, re-exports,
+`export` keywords, signatures (`host` / `state` parameters), the host object + one-line delegates, and
+every body line where `this.m(` became `host.m(` (git counts a substituted line as non-moved).
+
+| # | sha | module | moved | non-moved |
+|---|---|---|---|---|
+| 3 | 80cd12e7 | delegation-store.ts (+ 5 import repoints) | +249 -249 | +50 -23 |
+| 4 | f3540721 | delegation-result-render.ts | +148 -148 | +35 -17 |
+| 5 | db08d6e7 | delegation-artifacts.ts | +245 -245 | +27 -5 |
+| 6 | fb3aebbd | delegation-terminal.ts | +223 -223 | +42 -12 |
+| 7 | 0ee6d8da | delegation-views.ts | +243 -243 | +52 -12 |
+| 8 | 77aec113 | DeliveryState in place | +13 -13 | +27 -14 |
+| 9 | e6f54ae7 | delegation-delivery.ts + delegation-host.ts | +148 -148 | +135 -42 |
+| 10 | effee84d | delegation-process.ts | +74 -75 | +31 -8 |
+| 11 | 13a7a208 | delegation-dispatch.ts | +240 -240 | +68 -20 |
+| 12 | bce1f579 | delegation-plan-review.ts | +133 -131 | +99 -43 |
+| 13 | e3c1cd52 | delegation-plan-revalidation-dispatch.ts | +244 -244 | +70 -36 |
+| 14 | 10c13d3b | delegation-acceptance.ts | +137 -137 | +38 -20 |
+| 15 | 2c8b3ffe | delegation-owner-reads.ts | +219 -219 | +112 -37 |
+| 16 | 69dfbde3 | delegation-owner-messaging.ts | +55 -55 | +31 -7 |
+| 17 | beee5da4 | delegation-owner-approvals.ts | +44 -44 | +46 -22 |
+| 18 | 0aac11cc | delegation-queries.ts | +92 -92 | +50 -16 |
+
+Verbatim proof for every host-style move (commits 9-18): each module's lines, reverse-substituted
+(`host.m(` → `this.m(`, `host.approvalDigest()` → `this.approvalControllerDigest`, `state.x` →
+`this.delivery.x`), were matched against the parent commit's delegations.ts. The only unmatched lines are
+headers, imports and signatures, plus: two type-only `!` (dispatch `digest: host.approvalDigest()!`,
+decideApproval's digest argument — a call result is not narrowed the way the field read was; argument
+order and the live read are unchanged), and three biome reflows where the 1-char-shorter `host.` let two
+lines join (revalidationHasNoVerdict, readResult's canAccess refusal, consumeNotifications' guard).
+
+Deviations from the design, each for a reason:
+- `delegation-host.ts` (types only) is a 16th module: the host contract cannot live in delegations.ts
+  (new modules never import it) and is not the store's job.
+- Commit 8 routed only DeliveryState; the host object landed in commit 9 with its first user, so no
+  commit added an unused private member. The host grows per commit with the members its moved code calls.
+- `acknowledge` (DL:1551-1576, in no design module) moved with the delivery/ACK bookkeeping (commit 9).
+- The misplaced ledgerSnapshot JSDoc moved in commit 18 (with the code) instead of commit 19.
+- Module functions keep the method names (`kill`, `readResult`, …); delegations.ts imports each module
+  as a namespace (`Delivery`, `WorkerProcess`, `Dispatch`, `PlanReview`, `PlanRevalidation`,
+  `Acceptance`, `OwnerReads`, `OwnerMessaging`, `OwnerApprovals`, `Queries`) so a delegate never
+  shadows its target.
+- start / startTask / startCouncil, setApprovalController, councilBriefRunOptions and the registry
+  privates stay in delegations.ts (design: DL keeps them).
+
+Final sizes (lines): delegations 416, owner-reads 301, dispatch 291, plan-revalidation-dispatch 291,
+store 272, views 272, artifacts 265, terminal 251, delivery 231, plan-review 196, result-render 170,
+acceptance 167, queries 126, process 95, owner-messaging 81, owner-approvals 78, host 56. Largest
+functions: spawnWorker 223, startPlanRevalidation 200, accept 103, readPlanReview 103, readResult 92.
+
+Baselines: silent-catch 485 at every commit (no catch added or lost; every new module 0); hardcoded-ids
+OK at every commit; reachability clean at every commit; biome clean on every new module.
+
+Verification: per move commit tsc 0 + scoped vitest 265 files / 2651 tests (1 expected fail);
+checkpoints 7, 11, 15: full vitest 1284 files passed / 7 skipped, 12520 tests passed, 1 expected fail
+(1282 s, 1181 s, 1151 s) + harness subset 10 files / 16 tests. Final (commit 19 tree): tsc 0; full `bunx vitest run`
+(MUONROI_TEST_WORKERS=2, 1177 s) 1284 files passed / 7 skipped, 12520 tests passed, 1 expected fail,
+19 skipped, 2 todo; `bun run test:bun` 15 pass / 0 fail (3 files); full harness
+(MUONROI_HARNESS_WORKERS=1, MUONROI_HARNESS_RETRY=0, 835 s, includes the 10-spec subset) 100 files
+passed / 3 skipped, 349 tests passed, 16 skipped, 3 todo.
+
+**Status: complete** — all 20 steps (0-19) committed; nothing pushed.

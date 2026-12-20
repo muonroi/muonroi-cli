@@ -498,6 +498,31 @@ There is no enclosing try/catch around the whole L640-1000 region from an outer 
 - `createCouncilLLM` wiring: imported dynamically in 3 places — `orchestrator.ts:1945` + `:2103` (both `const { createCouncilLLM } = await import("../council/llm.js")`, used to build council/product-loop LLM instances via `createCouncilLLM(this.bash, this.mode, this.session?.id, stats)`), and `message-processor.ts:419` inside `buildLeaderAssessorRunner` (below). Definition: `src/council/llm.ts:341`.
 - `depthTier` reaching `createBuiltinTools` in `tool-engine.ts`: NOT set in `orchestrator.ts` — the resolution happens entirely inside `tool-engine.ts` (see below). `orchestrator.ts` has no `depthTier`/`modelDepthTier` references at all; it only supplies `pilCtx` through the deps chain to `tool-engine.ts`.
 
+### delegations — background jobs (split 2026-12-20, one job per module)
+
+`delegations.ts` is the public surface (re-exports every name below) + `DelegationManager`: the per-owner job
+registry, the approval-controller digest, a late-bound `host` (delegation-host.ts) the moved code calls back
+through, and one-line delegates. Goldens: `__tests__/delegations-{text,lifecycle,revalidation}-golden.test.ts`.
+
+| Module | Job |
+|---|---|
+| `delegation-store.ts` | job record schema, atomic record I/O, storage dir (`getProjectId`), id allocation |
+| `delegation-result-render.ts` | terminal `.md` (renderOutput) + version proof (resultVersion, verifyResultVersion) |
+| `delegation-artifacts.ts` | durable per-tool-call captures, manifest checks, bounded/reviewer reads |
+| `delegation-terminal.ts` | complete / fail / progress / council trace; failure classification |
+| `delegation-views.ts` | model view, inline delivery + paging, completion notice, `DelegationRun` |
+| `delegation-delivery.ts` | delivery/ACK bookkeeping (DeliveryState), stale-delivery sweep, acknowledge |
+| `delegation-process.ts` | worker liveness, reconcile, kill |
+| `delegation-dispatch.ts` | spawnWorker (persist → spawn → error listener → PID lock), worker argv |
+| `delegation-plan-review.ts` | plan-review council dispatch + completed-review read |
+| `delegation-plan-revalidation-dispatch.ts` | independent plan revalidation dispatch |
+| `delegation-acceptance.ts` | accept a reviewed result; acceptance still current |
+| `delegation-owner-reads.ts` | readResult / read / waitResult / readToolArtifact / consumeNotifications |
+| `delegation-owner-messaging.ts` | sendMessage |
+| `delegation-owner-approvals.ts` | setPermissionMode / pollApprovals / decideApproval |
+| `delegation-queries.ts` | ownedJobTitle / list / verifyWorkerEvidence / writtenPaths / ledgerSnapshot |
+| `delegation-host.ts` | the DelegationHost contract (types only) |
+
 ### buildLeaderAssessorRunner (message-processor.ts:414-427)
 
 ```ts

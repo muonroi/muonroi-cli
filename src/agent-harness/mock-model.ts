@@ -99,7 +99,7 @@ export interface MockModelFixture {
    *
    * Why: the TUI's top-level agent is the orchestrator, which has no write/shell
    * tools and dispatches workers as detached background processes
-   * (src/orchestrator/delegations.ts). Each worker process loads the SAME
+   * (src/orchestrator/delegation-dispatch.ts). Each worker process loads the SAME
    * `--mock-llm` dir with a fresh cursor, so a single shared `stream` queue
    * would replay the orchestrator's `task` round to the worker. Routing on the
    * worker role line ("You are the General sub-agent", src/orchestrator/
@@ -919,7 +919,7 @@ export const WORKER_DUMP_INFIX = ".worker-";
 
 /**
  * Where THIS process dumps its recordings. A background delegation worker
- * (MUONROI_BACKGROUND_CHILD=1, see src/orchestrator/delegations.ts) inherits the
+ * (MUONROI_BACKGROUND_CHILD=1, see src/orchestrator/delegation-dispatch.ts) inherits the
  * parent's MUONROI_MOCK_MODEL_DUMP; writing the same file would overwrite the
  * orchestrator's recording after every worker doStream. Each worker therefore
  * writes a sibling `<base>.worker-<pid>.json` the spec reads separately.

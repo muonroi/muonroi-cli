@@ -1,3 +1,10 @@
+/**
+ * Background delegations — the public surface and the per-owner job registry. Re-exports every
+ * name the delegation-*.ts modules provide and keeps DelegationManager: which job files this
+ * owner may see (jobPaths / jobPath / getById / canAccess / runningWriters), the approval
+ * controller digest, the late-bound host the moved code calls back through, and one-line
+ * delegates for every public method. Module map: docs/superpowers/plans/2026-12-20-delegations-split.md.
+ */
 import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
