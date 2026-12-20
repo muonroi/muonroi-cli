@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Semantic, SemanticProvider, useAgentInputBridge } from "@muonroi/agent-harness-opentui";
 import os from "os";
 import { useEffect, useMemo, useState } from "react";
@@ -665,7 +664,13 @@ export function App({ agent, startupConfig, initialMessage, onExit, onRelaunch }
   const scoreboardOwnsCriteria = councilActive && outcomeCriteria.length > 0;
   const councilOutcomeNode =
     councilTwoPane && outcomeCriteria.length > 0 && !scoreboardOwnsCriteria ? (
-      <Semantic id="council-outcome" role="list" name="Outcome criteria">
+      <Semantic
+        id="council-outcome"
+        // @ts-expect-error "list" is not a KnownRole (agent-harness-core protocol.ts); recorded in the
+        // 2026-12-20 split plan, kept as-is because the role is part of the harness tree.
+        role="list"
+        name="Outcome criteria"
+      >
         <box flexDirection="column" flexShrink={0}>
           {outcomeCriteria.map((c, i) => {
             const text = c.trim();

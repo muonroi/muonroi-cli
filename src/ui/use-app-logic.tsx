@@ -3170,5 +3170,8 @@ export function useAppLogic(props: AppLogicProps) {
     walletFocusIndex,
     walletSettings,
     width,
-  } as any;
+  };
 }
+
+/** What useAppLogic hands App: the inferred shape of its return object. */
+export type AppViewModel = ReturnType<typeof useAppLogic>;
