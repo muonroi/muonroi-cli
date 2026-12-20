@@ -77,7 +77,7 @@ const JSON_OUT = arg("json");
 // ---------------------------------------------------------------------------
 // Production constants the arms reproduce (cited, not invented)
 // ---------------------------------------------------------------------------
-/** getTopLevelCompactKeepLast(window >= 100K) — src/utils/settings.ts:1548-1561. */
+/** getTopLevelCompactKeepLast(window >= 100K) — src/utils/settings-compaction.ts (getTopLevelCompactKeepLast). */
 const KEEP_LAST = 5;
 /** getTopLevelCompactTailBudgetChars(1.05M) = min(50_000, window*4*0.2) — settings.ts:1571-1598 (non-/ideal). */
 const TAIL_BUDGET_CHARS = 50_000;

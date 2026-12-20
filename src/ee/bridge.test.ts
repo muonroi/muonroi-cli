@@ -348,7 +348,7 @@ describe("routeHistoryAdvice — validates the remote tier before it reaches the
   // "lower than every real tier" — silently demoting any turn to "fast". This
   // boundary must reject anything outside ["fast","balanced","premium"] BEFORE it
   // reaches the router, exactly like getRoutingPromoteMax/getRoutingDemoteMin
-  // (src/utils/settings.ts) whitelist their config-sourced tier strings.
+  // (src/utils/settings-routing.ts) whitelist their config-sourced tier strings.
   beforeEach(() => {
     mockRouteHistory.mockReset();
   });

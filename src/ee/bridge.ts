@@ -493,7 +493,7 @@ export async function routeHistoryAdvice(
     // (or a future EE server naming a new tier this client doesn't know) never
     // reaches the router as if it were a real tier. Same convention as
     // getRoutingPromoteMax/getRoutingDemoteMin whitelisting a config-sourced tier
-    // string (src/utils/settings.ts).
+    // string (src/utils/settings-routing.ts).
     const floorTier = isEETier(r.floorTier) ? r.floorTier : null;
     const suggestedTier = isEETier(r.suggestedTier) ? r.suggestedTier : null;
     if (!floorTier && !suggestedTier) return null;

@@ -29,7 +29,7 @@ export const EE_TIERS: readonly EETier[] = ["fast", "balanced", "premium"];
  * signal), never as "lower than every real tier".
  *
  * Case-sensitive by design, matching the sibling whitelist convention in
- * `getRoutingPromoteMax`/`getRoutingDemoteMin` (src/utils/settings.ts): these
+ * `getRoutingPromoteMax`/`getRoutingDemoteMin` (src/utils/settings-routing.ts): these
  * are machine-to-machine API contract values (an EE JSON response field), not
  * user-typed free text, so silently normalizing a case mismatch would hide a
  * real EE-side schema drift instead of surfacing it as "no advice".
