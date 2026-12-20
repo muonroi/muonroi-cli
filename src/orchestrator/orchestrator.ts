@@ -18,22 +18,14 @@ import { detectProviderForModel, type resolveModelRuntime } from "../providers/r
 import type { ProviderId } from "../providers/types.js";
 import { statusBarStore } from "../state/status-bar-store.js";
 import {
-  appendMessages,
-  buildChatEntries,
-  getLastTodoWriteArgs,
-  getSessionChainInfos,
-  getSessionTotalTokens,
   loadSessionChainTranscriptState,
   logInteraction,
-  markMessageCompleted,
   persistApprovedPlan,
   recordUsageEvent,
   SessionStore,
-  sessionUsedFlowWorkflow,
 } from "../storage/index.js";
 import { BashTool } from "../tools/bash";
 import { type ScheduleDaemonStatus, ScheduleManager, type StoredSchedule } from "../tools/schedule";
-import { snapshotFromTodoWriteArgs } from "../tools/todo-write-snapshot.js";
 import type {
   AgentMode,
   ChatEntry,
@@ -135,6 +127,8 @@ import { RequestHistory } from "./request-history.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
 import { deferSessionCost, registerSessionCostOwner, resetSessionCost, seedSessionCost } from "./session-cost.js";
 import { genTitle } from "./session-title.js";
+import type { SessionTranscriptHost } from "./session-transcript.js";
+import * as sessionTranscript from "./session-transcript.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
@@ -1180,62 +1174,44 @@ export class Agent {
   }
 
   getChatEntries(): ChatEntry[] {
-    if (!this.session) return [];
-    return buildChatEntries(this.session.id);
+    return sessionTranscript.getChatEntries(this.transcriptHost());
   }
 
-  /**
-   * The session tree this TUI currently hosts: the root conversation plus every
-   * rotation / sub-agent descendant, with per-session metadata. Content from
-   * these sessions is already merged into the transcript on resume; this exposes
-   * WHICH sessions produced it so the rail can show the multi-session structure.
-   */
+  /** The root conversation plus every rotation / sub-agent descendant (session-transcript.ts). */
   getSessionTree(): import("../storage/transcript.js").SessionChainNode[] {
-    if (!this.session) return [];
-    try {
-      return getSessionChainInfos(this.session.id);
-    } catch (err) {
-      logger.error("orchestrator", "getSessionTree failed", { message: (err as Error)?.message });
-      return [];
-    }
+    return sessionTranscript.getSessionTree(this.transcriptHost());
   }
 
   getLastTodoSnapshot(): TaskListSnapshot | null {
-    if (!this.session) return null;
-
-    // The FLOW checklist is parsed out of `.planning/PLAN.md` — a file owned by
-    // the CWD, not by this conversation. Restoring it unconditionally pinned a
-    // stale plan onto any resumed session opened in a repo that had ever run
-    // FLOW, including chats that never wrote a single todo. Only this session's
-    // own FLOW tool calls make that plan its checklist.
-    try {
-      if (sessionUsedFlowWorkflow(this.session.id)) {
-        const { getTaskListSnapshotFromFlow } = require("../workflow/phase-sync.js");
-        const flowSnap = getTaskListSnapshotFromFlow(this.bash?.getCwd() ?? process.cwd());
-        if (flowSnap) return flowSnap;
-      }
-    } catch (err) {
-      // Fail-open to the legacy todo_write args below — but say why, otherwise
-      // a missing checklist looks like "the todos were lost".
-      logger.error("orchestrator", "FLOW task-list restore failed; falling back to todo_write", {
-        sessionId: this.session.id,
-        message: (err as Error)?.message,
-      });
-    }
-
-    const argsJson = getLastTodoWriteArgs(this.session.id);
-    if (!argsJson) return null;
-    return snapshotFromTodoWriteArgs(argsJson);
+    return sessionTranscript.getLastTodoSnapshot(this.transcriptHost());
   }
 
   getSessionSnapshot(): SessionSnapshot | null {
-    if (!this.session || !this.workspace) return null;
+    return sessionTranscript.getSessionSnapshot(this.transcriptHost());
+  }
+
+  /** Late-bound view of this Agent for session-transcript.ts: fields as accessors. */
+  private transcriptHost(): SessionTranscriptHost {
+    const self = this;
     return {
-      workspace: this.workspace,
-      session: this.session,
-      messages: loadSessionChainTranscriptState(this.session.id).messages,
-      entries: buildChatEntries(this.session.id),
-      totalTokens: getSessionTotalTokens(this.session.id),
+      get sessionStore() {
+        return self.sessionStore;
+      },
+      get workspace() {
+        return self.workspace;
+      },
+      get conversation() {
+        return self.conversation;
+      },
+      get bash() {
+        return self.bash;
+      },
+      get session() {
+        return self.session;
+      },
+      set session(value) {
+        self.session = value;
+      },
     };
   }
 
@@ -1252,17 +1228,9 @@ export class Agent {
     }
   }
 
+  /** Keep an interrupted turn's user message valid with a stub reply (session-transcript.ts). */
   private discardAbortedTurn(userMessage: ModelMessage): void {
-    const idx = this.conversation.lastIndexOf(userMessage);
-    if (idx >= 0) {
-      // Keep the user message but add a stub assistant response so the
-      // conversation remains valid for follow-up messages after ESC.
-      const messages = this.conversation.view();
-      const alreadyHasResponse = idx < messages.length - 1 && messages[idx + 1]?.role === "assistant";
-      if (!alreadyHasResponse) {
-        this.conversation.insertAt(idx + 1, { role: "assistant", content: "[Interrupted]" }, null);
-      }
-    }
+    sessionTranscript.discardAbortedTurn(this.transcriptHost(), userMessage);
   }
 
   private recordUsage(
@@ -2245,64 +2213,14 @@ export class Agent {
     };
   }
 
-  /**
-   * Persists mid-turn messages (steers) right away. When the user write-ahead
-   * failed, the user row does not exist yet: appendCompletedTurn writes it with
-   * the reply at turn end, so the DB order is steer, user, reply while memory
-   * keeps user, steer, reply. Each seq still names its own row; only resume
-   * order differs (pinned by conversation-seq-ownership.test.ts).
-   */
+  /** Persist mid-turn messages (steers) right away (session-transcript.ts). */
   private appendMidTurnMessages(newMessages: ModelMessage[]): void {
-    if (newMessages.length === 0) return;
-    if (!this.sessionStore || !this.session) {
-      this.conversation.appendMany(newMessages);
-      return;
-    }
-    const insertedSeqs = appendMessages(this.session.id, newMessages);
-    this.conversation.appendMany(newMessages, insertedSeqs);
-    this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
-    this.session = this.sessionStore.getRequiredSession(this.session.id);
+    sessionTranscript.appendMidTurnMessages(this.transcriptHost(), newMessages);
   }
 
+  /** Persist a completed turn after its (possibly write-ahead) user row (session-transcript.ts). */
   private appendCompletedTurn(userMessage: ModelMessage, newMessages: ModelMessage[]): void {
-    if (newMessages.length === 0) return;
-
-    const userIndex = this.conversation.lastIndexOf(userMessage);
-    if (!this.sessionStore || !this.session) {
-      this.conversation.appendMany(newMessages);
-      return;
-    }
-
-    // Phase A5 — if the user message already has a persisted seq (set by
-    // the write-ahead path), skip re-inserting it. The write-ahead row
-    // will be upserted to status='completed' on the next `appendMessages`
-    // call that sees it via ON CONFLICT, but here we only need to insert
-    // the *new* assistant/tool messages so they get fresh sequence
-    // numbers contiguous with the user row.
-    const existingUserSeq = userIndex >= 0 ? this.conversation.seqAt(userIndex) : null;
-    if (typeof existingUserSeq === "number") {
-      // User row is already persisted (write-ahead). Insert only the new
-      // assistant/tool messages so they get fresh sequence numbers
-      // contiguous with the user row. Then flip the user row's status
-      // from 'pending' to 'completed' so forensics + replay tooling can
-      // tell the turn settled cleanly.
-      const insertedSeqs = appendMessages(this.session.id, newMessages);
-      markMessageCompleted(this.session.id, existingUserSeq);
-      this.conversation.appendMany(newMessages, insertedSeqs);
-      this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
-      this.session = this.sessionStore.getRequiredSession(this.session.id);
-      return;
-    }
-
-    // No write-ahead row (it failed or was refused): the user row is written now,
-    // AFTER any steer appendMidTurnMessages already persisted this turn.
-    const insertedSeqs = appendMessages(this.session.id, [userMessage, ...newMessages]);
-    if (userIndex >= 0) {
-      this.conversation.setSeqAt(userIndex, insertedSeqs[0] ?? this.conversation.seqAt(userIndex));
-    }
-    this.conversation.appendMany(newMessages, insertedSeqs.slice(1));
-    this.sessionStore.touchSession(this.session.id, this.bash.getCwd());
-    this.session = this.sessionStore.getRequiredSession(this.session.id);
+    sessionTranscript.appendCompletedTurn(this.transcriptHost(), userMessage, newMessages);
   }
 
   private fireHook(
