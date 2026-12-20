@@ -145,3 +145,82 @@ export function collectHookContract(file: string, fnName: string): string[] {
   walk(p, body, out, [`${file}#${fnName}`]);
   return out;
 }
+
+/** Hooks that call their function argument during render (a memo factory or a lazy state initialiser). */
+const RENDER_TIME_CALLBACK_HOOKS = new Set(["useMemo", "useState", "useReducer", "useLiveState", "useRef"]);
+
+function runsDuringRender(fn: ts.Node): boolean {
+  const call = fn.parent;
+  if (!call || !ts.isCallExpression(call) || !call.arguments.includes(fn as ts.Expression)) return false;
+  const name = calleeName(call);
+  return name !== null && RENDER_TIME_CALLBACK_HOOKS.has(name);
+}
+
+/**
+ * Forward references ("TDZ report") of the top-level statements of `fnName`: every read of a binding that a
+ * LATER top-level statement of the same body declares. A read inside a nested function (a callback or effect
+ * body) is `deferred` — it runs after the binding is initialised, so it is safe today, but it pins the order:
+ * moving the reader into a custom hook called before the declaration would pass the binding as an argument
+ * and throw. A read outside any nested function, or inside a memo factory / lazy state initialiser (they run
+ * during render), is `immediate` — a TDZ ReferenceError on every render.
+ * Name-based (no checker): a read whose name a nested scope of the same statement redeclares is skipped.
+ */
+export function collectForwardRefs(file: string, fnName: string): string[] {
+  const p = load(file);
+  const body = findFunctionBody(p, fnName);
+  if (!body || !ts.isBlock(body)) throw new Error(`${fnName} not found in ${file}`);
+  const line = (n: ts.Node) => p.sf.getLineAndCharacterOfPosition(n.getStart(p.sf)).line + 1;
+  const names = (b: ts.BindingName, out: string[]) => {
+    if (ts.isIdentifier(b)) out.push(b.text);
+    else for (const el of b.elements) if (!ts.isOmittedExpression(el)) names(el.name, out);
+  };
+  const stmts = body.statements;
+  const declaredAt = new Map<string, number>();
+  stmts.forEach((st, i) => {
+    const own: string[] = [];
+    if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) names(d.name, own);
+    else if (ts.isFunctionDeclaration(st) && st.name) own.push(st.name.text);
+    for (const n of own) if (!declaredAt.has(n)) declaredAt.set(n, i);
+  });
+  const out: string[] = [];
+  stmts.forEach((st, i) => {
+    const local = new Set<string>();
+    const collectLocal = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)) {
+        const own: string[] = [];
+        if (!ts.isBindingElement(n) || ts.isIdentifier(n.name)) names(n.name, own);
+        for (const x of own) local.add(x);
+      }
+      ts.forEachChild(n, collectLocal);
+    };
+    ts.forEachChild(st, (c) => {
+      // The statement's own top-level declarations are not shadows; only nested scopes are.
+      if (ts.isVariableDeclarationList(c)) for (const d of c.declarations) ts.forEachChild(d, collectLocal);
+      else collectLocal(c);
+    });
+    const seen = new Set<string>();
+    const visit = (n: ts.Node, deferred: boolean): void => {
+      const nested = deferred || (n !== st && ts.isFunctionLike(n) && !runsDuringRender(n));
+      if (ts.isIdentifier(n)) {
+        const parent = n.parent;
+        const isName =
+          (ts.isPropertyAccessExpression(parent) && parent.name === n) ||
+          (ts.isPropertyAssignment(parent) && parent.name === n) ||
+          (ts.isBindingElement(parent) && parent.propertyName === n) ||
+          ts.isJsxAttribute(parent) ||
+          (ts.isQualifiedName(parent) && parent.right === n);
+        const at = declaredAt.get(n.text);
+        if (!isName && at !== undefined && at > i && !local.has(n.text)) {
+          const key = `${n.text}:${nested}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(`L${line(st)} -> ${n.text} (declared L${line(stmts[at]!)}) ${nested ? "deferred" : "immediate"}`);
+          }
+        }
+      }
+      ts.forEachChild(n, (c) => visit(c, nested));
+    };
+    visit(st, false);
+  });
+  return out;
+}
