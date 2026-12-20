@@ -1,6 +1,7 @@
 {
   "src/chat/channel-manager.ts": 3,
   "src/chat/verdict-resolver.ts": 3,
+  "src/cli/entry/interactive.ts": 2,
   "src/cli/entry/run-config.ts": 1,
   "src/cli/entry/tui-teardown.ts": 8,
   "src/cli/keys.ts": 1,
@@ -43,7 +44,7 @@
   "src/headless/output.ts": 1,
   "src/hooks/command-runner.ts": 3,
   "src/hooks/index.ts": 11,
-  "src/index.ts": 3,
+  "src/index.ts": 1,
   "src/lsp/builtins.ts": 1,
   "src/lsp/client.ts": 4,
   "src/lsp/lsp-setup-onboarding.ts": 1,
