@@ -139,11 +139,13 @@ describe("scope-adherence: REQ-007 E2E (all 5 assertion categories)", () => {
     // `loop_cap_auto` having already auto-answered `continue`. So the wording
     // is now asserted the other way round: it must name itself a scope check
     // and must NOT use quota language.
-    // prepareStep (and its reminder text) lives in tool-engine-prepare-step.ts since the
-    // phase-2 split; read it WITH tool-engine.ts so the checks still guard both.
+    // prepareStep lives in tool-engine-prepare-step.ts since the phase-2 split and its
+    // reminder text in tool-engine-step-reminders.ts since the attempt split; read them
+    // WITH tool-engine.ts so the checks still guard all three.
     const msgProc =
       readFileSync(resolve("src/orchestrator/tool-engine.ts"), "utf8") +
-      readFileSync(resolve("src/orchestrator/tool-engine-prepare-step.ts"), "utf8");
+      readFileSync(resolve("src/orchestrator/tool-engine-prepare-step.ts"), "utf8") +
+      readFileSync(resolve("src/orchestrator/tool-engine-step-reminders.ts"), "utf8");
     // Scope the check to lines that actually BUILD a model-facing prefix
     // (a template literal opening with `[), so the explanatory comment above
     // the fix — which quotes the old wording on purpose — does not trip it.
@@ -175,11 +177,13 @@ describe("scope-adherence: REQ-007 E2E (all 5 assertion categories)", () => {
 
   // ---- Assertion 3 (wiring): soft-ceiling reminder wired ----
   it("soft ceiling: 'past natural budget' re-anchor reminder wired in orchestrator", () => {
-    // prepareStep (and its reminder text) lives in tool-engine-prepare-step.ts since the
-    // phase-2 split; read it WITH tool-engine.ts so the checks still guard both.
+    // prepareStep lives in tool-engine-prepare-step.ts since the phase-2 split and its
+    // reminder text in tool-engine-step-reminders.ts since the attempt split; read them
+    // WITH tool-engine.ts so the checks still guard all three.
     const msgProc =
       readFileSync(resolve("src/orchestrator/tool-engine.ts"), "utf8") +
-      readFileSync(resolve("src/orchestrator/tool-engine-prepare-step.ts"), "utf8");
+      readFileSync(resolve("src/orchestrator/tool-engine-prepare-step.ts"), "utf8") +
+      readFileSync(resolve("src/orchestrator/tool-engine-step-reminders.ts"), "utf8");
     // Phase 5 Fix 5 — the Phase 4 hard-halt toast was removed. The matrix
     // ceiling is now a soft signal: past _naturalCeiling the orchestrator
     // injects a strong re-anchor reminder telling the model to emit final
