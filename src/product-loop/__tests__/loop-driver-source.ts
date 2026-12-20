@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
  * concatenation and a stage can move without its pin moving. An explicit list, not a
  * glob: every listed file must exist (a missing one throws).
  */
-const LOOP_DRIVER_SOURCE_FILES = ["loop-driver.ts"] as const;
+const LOOP_DRIVER_SOURCE_FILES = ["loop-driver.ts", "loop-step-discover.ts"] as const;
 
 export function readLoopDriverSource(): string {
   return LOOP_DRIVER_SOURCE_FILES.map((file) =>
