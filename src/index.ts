@@ -17,9 +17,9 @@ import { appendCrashLog } from "./utils/crash-log.js";
 const packageJson = { version: PACKAGE_VERSION, description: PACKAGE_DESCRIPTION };
 
 import { hydrateChatEnvFromKeychain } from "./chat/chat-keychain.js";
+import { installEeRenderSink } from "./cli/entry/ee-render-sink.js";
 import { exitCleanlyOnSigterm, installProcessGuards, setTuiActive } from "./cli/entry/process-guards.js";
 import { bootstrapBackgroundWorkerEE } from "./ee/intercept.js";
-import { setRenderSink } from "./ee/render.js";
 import {
   type CouncilAnswersFile,
   type CouncilAutoAnswerer,
@@ -56,7 +56,6 @@ import type { ProviderId } from "./providers/types.js";
 import { loadConfig } from "./storage/config.js";
 import { loadUsage } from "./storage/usage-cap.js";
 import { startScheduleDaemon } from "./tools/schedule";
-import type { StreamChunk } from "./types/index.js";
 import { setCostLogAttribution } from "./usage/cost-log.js";
 import { processAtMentions } from "./utils/at-mentions.js";
 import { runScriptManagedUninstall } from "./utils/install-manager";
@@ -79,11 +78,13 @@ import { buildVerifyPrompt, getVerifyCliError } from "./verify/entrypoint";
 await hydrateChatEnvFromKeychain();
 
 installProcessGuards();
+installEeRenderSink();
 
 // Moved to src/utils/crash-log.ts so the sink can be covered by a test that
 // reads the written bytes back — importing THIS file runs `program.parse()`.
 // Re-exported so existing importers (src/ui/app.tsx, src/ui/slash/export.ts)
 // keep resolving it from here.
+export { setActiveEeYield } from "./cli/entry/ee-render-sink.js";
 export { appendCrashLog, setTuiActive };
 
 /**
@@ -164,25 +165,6 @@ async function startFreezeDiagnostics(): Promise<void> {
     appendCrashLog("FREEZE_DIAG", err instanceof Error ? (err.stack ?? err.message) : String(err));
   }
 }
-
-// ── EE render sink wiring (CQ-16a) ─────────────────────────────────────────
-// Single-orchestrator-at-a-time invariant holds (no multi-session concurrency in v1.6).
-// Sink routes experience_warning chunks into the active orchestrator's chat stream.
-// When no active stream (headless / idle): drop silently — never leak to stderr in TUI.
-let _activeEeYield: ((chunk: StreamChunk) => void) | null = null;
-
-export function setActiveEeYield(fn: ((chunk: StreamChunk) => void) | null): void {
-  _activeEeYield = fn;
-}
-
-setRenderSink((lineOrChunk) => {
-  if (!_activeEeYield) return; // drop silently when no TUI active
-  const chunk: StreamChunk =
-    typeof lineOrChunk === "string"
-      ? { type: "experience_warning" as StreamChunk["type"], content: lineOrChunk }
-      : lineOrChunk;
-  _activeEeYield(chunk);
-});
 
 /**
  * First-run wizard: prompts for API key interactively when none is configured.
