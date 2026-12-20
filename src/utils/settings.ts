@@ -555,59 +555,99 @@ function ensureDir(dir: string): void {
   }
 }
 
-function readJson<T>(filePath: string): T | null {
+/** `missing`: no file (ENOENT). `failed`: the file exists but could not be read or parsed. */
+type JsonRead<T> = { kind: "ok"; value: T } | { kind: "missing" } | { kind: "failed"; error: unknown };
+
+function readJsonFile<T>(filePath: string): JsonRead<T> {
   const RETRIES = 5;
   let lastErr: unknown;
   for (let attempt = 0; attempt < RETRIES; attempt++) {
     try {
-      if (!fs.existsSync(filePath)) return null;
-      return JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
+      if (!fs.existsSync(filePath)) return { kind: "missing" };
+      return { kind: "ok", value: JSON.parse(fs.readFileSync(filePath, "utf-8")) as T };
     } catch (err) {
       lastErr = err;
       const code = (err as any)?.code;
-      if (code === "EBUSY" || code === "EPERM" || err instanceof SyntaxError) {
-        logger.warn(
-          "cli",
-          `Lock contention or syntax error reading ${path.basename(filePath)}, retrying (attempt ${attempt + 1}/${RETRIES})`,
-          { error: err },
-        );
-        // Spin wait briefly to let the lock release or the write complete
-        const end = Date.now() + 20 * (attempt + 1);
-        while (Date.now() < end) {
-          // busy wait
-        }
-      } else {
-        return null;
+      if (code === "ENOENT") return { kind: "missing" };
+      if (code !== "EBUSY" && code !== "EPERM" && !(err instanceof SyntaxError)) break;
+      logger.warn(
+        "cli",
+        `Lock contention or syntax error reading ${path.basename(filePath)}, retrying (attempt ${attempt + 1}/${RETRIES})`,
+        { error: err },
+      );
+      // Spin wait briefly to let the lock release or the write complete
+      const end = Date.now() + 20 * (attempt + 1);
+      while (Date.now() < end) {
+        // busy wait
       }
     }
   }
-  return null;
+  logger.error("cli", `[settings] cannot read ${filePath}: ${errorMessage(lastErr)}`, { error: lastErr });
+  return { kind: "failed", error: lastErr };
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function readJson<T>(filePath: string): T | null {
+  const read = readJsonFile<T>(filePath);
+  return read.kind === "ok" ? read.value : null;
+}
+
+/**
+ * The current content a read-modify-write save merges into. A file that exists but cannot be read or
+ * parsed is never treated as empty: saving the partial update over it would drop every other setting.
+ */
+function readJsonForSave<T>(filePath: string): T | null {
+  const read = readJsonFile<T>(filePath);
+  if (read.kind === "ok") return read.value;
+  if (read.kind === "missing") return null;
+  throw new Error(
+    `Refusing to save settings: ${filePath} exists but cannot be read (${errorMessage(read.error)}). ` +
+      "Fix the file or move it aside, then retry.",
+  );
+}
+
+let tmpCounter = 0;
+
+/** Writes through a temp file in the same directory, then renames it over the target (atomic replace). */
 function writeJson(filePath: string, data: unknown): void {
   ensureDir(path.dirname(filePath));
   const serialized = JSON.stringify(data, null, 2);
+  const tmpPath = `${filePath}.${process.pid}.${++tmpCounter}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, serialized, { mode: 0o600 });
+    renameWithRetry(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (cleanupErr) {
+      logger.error("cli", `[settings] cannot remove temp file ${tmpPath}: ${errorMessage(cleanupErr)}`, {
+        error: cleanupErr,
+      });
+    }
+    throw err;
+  }
+}
+
+function renameWithRetry(from: string, to: string): void {
   const RETRIES = 5;
   let lastErr: unknown;
   for (let attempt = 0; attempt < RETRIES; attempt++) {
     try {
-      fs.writeFileSync(filePath, serialized, { mode: 0o600 });
+      fs.renameSync(from, to);
       return;
     } catch (err) {
       lastErr = err;
       const code = (err as any)?.code;
-      if (code === "EBUSY" || code === "EPERM") {
-        logger.warn(
-          "cli",
-          `Lock contention writing ${path.basename(filePath)}, retrying (attempt ${attempt + 1}/${RETRIES})`,
-          { error: err },
-        );
-        const end = Date.now() + 20 * (attempt + 1);
-        while (Date.now() < end) {
-          // busy wait
-        }
-      } else {
-        throw err;
+      if (code !== "EBUSY" && code !== "EPERM") throw err;
+      logger.warn("cli", `Lock contention writing ${path.basename(to)}, retrying (attempt ${attempt + 1}/${RETRIES})`, {
+        error: err,
+      });
+      const end = Date.now() + 20 * (attempt + 1);
+      while (Date.now() < end) {
+        // busy wait
       }
     }
   }
@@ -673,7 +713,7 @@ function normalizeDefaultModel(id: string, customProviders: UserSettings["custom
 }
 
 export function saveUserSettings(partial: Partial<UserSettings>): void {
-  const current = loadUserSettings();
+  const current = readJsonForSave<UserSettings>(getUserSettingsPath()) || {};
   const next: UserSettings = {
     ...current,
     ...partial,
@@ -747,7 +787,7 @@ export function saveProjectSettings(partial: Partial<ProjectSettings>, cwd = pro
   // Protect the footprint BEFORE the first write so the secrets-bearing file is
   // gitignored from the moment it exists.
   ensureFootprintGitignored(cwd);
-  const current = loadProjectSettings(cwd);
+  const current = readJsonForSave<ProjectSettings>(projectPath) || {};
   writeJson(projectPath, {
     ...current,
     ...partial,
