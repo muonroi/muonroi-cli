@@ -39,7 +39,7 @@ import { ownedCompletionScope } from "./completion-scope.js";
 import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
 import { createNoProgressGuard } from "./no-progress-guard.js";
 import { filterExecutionTools } from "./orchestration-policy.js";
-import { assertRequestFitsContext, createPromptMeasurer, recordPreparedRequest } from "./prompt-breakdown.js";
+import { createPromptMeasurer } from "./prompt-breakdown.js";
 import { MAX_LLM_CALLS_PER_TURN } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
@@ -54,6 +54,7 @@ import { runAttemptEpilogue } from "./tool-engine-epilogue.js";
 import { type FinalizeContext, finalizeResponse } from "./tool-engine-finalize.js";
 import { runPostDrainTransitions } from "./tool-engine-post-drain.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
+import { createPromptCapture } from "./tool-engine-prompt-capture.js";
 import { handleAttemptError } from "./tool-engine-recovery.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
 import {
@@ -266,46 +267,6 @@ export async function* runStreamAttempt(
 
     const measurePrompt = await createPromptMeasurer(systemForModel, tools);
     const turnMaxOutputTokensParam = resolveMaxOutputTokensParam(turn.runtime, resolveTurnMaxOutputTokens(pilCtx));
-    const capturePromptBreakdown = (messages: readonly ModelMessage[], stepNumber?: number) => {
-      const measured = {
-        ...measurePrompt(messages),
-        ...activeParts.components,
-        ...taskContext.measurements(messages, deps.executionRole),
-        requestHistoryReusedChars: stream.historyReplayRestored ? 0 : (historyReplay?.savedChars ?? 0),
-      };
-      deps.setLastPromptBreakdown({
-        ...measured,
-        staticPrefixChars: activeParts.staticPrefix.length,
-        dynamicSuffixChars: activeParts.dynamicSuffix.length,
-        playwrightGuidanceChars: playwrightGuidance.length,
-      });
-      const contextWindow = turn.runtime.modelInfo?.contextWindow ?? 0;
-      const blocked =
-        contextWindow > 0 &&
-        Number.isFinite(contextWindow) &&
-        measured.estimatedInputTokens + Math.max(0, turnMaxOutputTokensParam.maxOutputTokens ?? 0) > contextWindow;
-      if (stepNumber !== undefined || blocked)
-        recordPreparedRequest(
-          {
-            sessionId: deps.session?.id,
-            modelId: turn.runtime.modelId,
-            callId: _topCallId,
-            stepNumber: stepNumber ?? 0,
-            requestPhase: stepNumber === undefined ? "preflight" : "step",
-            contextWindowTokens: turn.runtime.modelInfo?.contextWindow ?? 0,
-            reservedOutputTokens: turnMaxOutputTokensParam.maxOutputTokens,
-            contextStage: taskContext.enabled ? taskContext.snapshot().stage : undefined,
-            contextStageSource: taskContext.enabled ? taskContext.selectionSource : undefined,
-          },
-          { ...measured, contextBudgetBlocked: blocked ? 1 : 0 },
-          measurePrompt.toolSchemas,
-        );
-      assertRequestFitsContext(
-        measured.estimatedInputTokens,
-        turn.runtime.modelInfo?.contextWindow ?? 0,
-        turnMaxOutputTokensParam.maxOutputTokens,
-      );
-    };
 
     // Task 2.6a — assign a fresh correlation ID for this top-level streamText call.
     const _topCallId = crypto.randomUUID();
@@ -355,6 +316,16 @@ export async function* runStreamAttempt(
       topLevelCompactThreshold,
       topLevelCompactKeepLast,
       topLevelCompactTailBudget,
+    });
+    const capturePromptBreakdown = createPromptCapture(turn, stream, {
+      deps,
+      taskContext,
+      measurePrompt,
+      activeParts,
+      playwrightGuidance,
+      turnMaxOutputTokensParam,
+      historyReplay,
+      _topCallId,
     });
     capturePromptBreakdown(
       isChitchat && !taskContext.working.active()
