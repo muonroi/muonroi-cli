@@ -13,23 +13,17 @@ import { renderResumeDigest, writeSpecLayoutCheck } from "../flow/run-artifacts.
 import { DEFAULT_TOKEN_BUDGET, truncateToBudget } from "../pil/budget.js";
 import type { StreamChunk } from "../types/index.js";
 import { isCouncilMultiProviderPreferred } from "../utils/settings.js";
-import { formatProjectContextForPrompt } from "./discovery-context-format.js";
-import { readProjectContext } from "./discovery-persistence.js";
 import { formatLayoutConvention, type LayoutConvention, scanLayoutConvention } from "./layout-convention.js";
 import { buildReadyToSprintCard } from "./loop-driver-cards.js";
 import { createLoopDriverState, type LoopDriverEnv, logLoopEvent } from "./loop-driver-env.js";
-import { injectBBContext } from "./loop-research-context.js";
-import { runResearchDebate } from "./loop-research-debate.js";
-import { selectResearchPanel } from "./loop-research-panel.js";
-import { recordResearchOutcome } from "./loop-research-record.js";
 import { runDiscoverStep } from "./loop-step-discover.js";
 import { runGatherStep } from "./loop-step-gather.js";
+import { runResearchStep } from "./loop-step-research.js";
 import { recordPhaseEnd, recordPhaseStart } from "./phase-budget.js";
 import type { RepoAudit } from "./repo-audit.js";
 import { checkSpecLayout } from "./spec-layout-check.js";
 import { deriveTasksFromSpec, writeTasks } from "./typed-artifacts.js";
 import type { DriverContext, DriverResult, ProductSpec, Stage } from "./types.js";
-import { enforceUndebatedCriteriaGate, undebatedHaltDetail } from "./undebated-criteria-gate.js";
 
 /**
  * Parse the scoping-synthesis completion into a ProductSpec.
@@ -178,111 +172,10 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
       }
 
       case "research": {
-        const clarifiedSpec = st.clarifiedSpec;
-        if (!clarifiedSpec) {
-          return { runId: ctx.runId, stage: "error", success: false, reason: "missing_spec_for_research" };
-        }
-
-        const researchPhaseStartMs = Date.now();
-        yield phaseStart({
-          phaseId: "loop:research",
-          kind: "research",
-          label: "Research & Debate",
-        });
-        const phaseMarker_research = await recordPhaseStart({
-          flowDir: ctx.flowDir,
-          runId: ctx.runId,
-          phase: "research",
-          sessionId: ctx.sessionId,
-        });
-
-        const stateMap = (await readArtifact(runDir, "state.md")) ?? { preamble: "", sections: new Map() };
-        stateMap.sections.set(
-          "Resume Digest",
-          renderResumeDigest({
-            stage: "research",
-            lastCompleted: "gather",
-            nextAction: "Run / resume the multi-expert council debate",
-            updatedAt: new Date().toISOString(),
-          }),
-        );
-        await writeArtifact(runDir, "state.md", stateMap);
-
-        // inside research phase, before building councilTopic:
-        const projectCtx = await readProjectContext(ctx.flowDir, ctx.runId);
-        if (projectCtx) {
-          st.conversationContext += `\n\nProject Context:\n${formatProjectContextForPrompt(projectCtx)}`;
-        }
-
-        const { participants, researchWebConfidence } = await selectResearchPanel(env, st);
-
-        await injectBBContext(env, st);
-
-        const debate = yield* runResearchDebate(env, st, { clarifiedSpec, participants, audit, researchPhaseStartMs });
-        debateState = debate.debateState;
-        resolvedDebateSummary = debate.resolvedDebateSummary;
-
-        yield* recordResearchOutcome(env, { debateState, resolvedDebateSummary, researchWebConfidence });
-
-        const researchWarn = await recordPhaseEnd({
-          flowDir: ctx.flowDir,
-          runId: ctx.runId,
-          marker: phaseMarker_research,
-        });
-        if (researchWarn) {
-          yield { type: "content", content: `\n> [spend] ${researchWarn}\n` } as StreamChunk;
-        }
-
-        // F8 — the undebated-criteria gate. THIS is the transition that ran 23
-        // seconds after the leader's closing verdict in run `mttwpmu8ee5b`
-        // (council_message 09:54:12 → phase_start{"phase":"scoping"} 09:54:35),
-        // carrying a criterion the leader had said in plain words nobody had
-        // discussed ("chưa có thảo luận nào về đóng gói NuGet") straight into
-        // sprint planning. Nothing may reach `state = "scoping"` without passing
-        // through here first. See src/product-loop/undebated-criteria-gate.ts for
-        // why an all-null stance row is the council's own record of silence and
-        // why the unattended default is to stop.
-        //
-        // F8b — this is no longer the ONLY gated transition, and the call also
-        // PERSISTS `finalStanceRows` against the run. A `/ideal resume` never
-        // reaches this case (measured: sprint stages with zero phase_start rows),
-        // so `runResume` consults the same gate off the same record before it
-        // enters sprint work. Passing the rows here is what puts them on disk.
-        const gate = yield* enforceUndebatedCriteriaGate({
-          runDir,
-          respondToQuestion: ctx.respondToQuestion,
-          stanceRows: debateState.finalStanceRows,
-          audit: (data) =>
-            logLoopEvent(ctx, "undebated_criteria_gate", {
-              phase: "research",
-              // `?? []` on purpose: the type says required, but specs
-              // reconstructed from an older debate-inputs.json have arrived
-              // without it, and the gate must never crash the FSM.
-              pinnedTotal: (clarifiedSpec?.successCriteria ?? []).length,
-              ...data,
-            }),
-        });
-        if (!gate.proceed) {
-          return {
-            runId: ctx.runId,
-            stage: "halted",
-            success: false,
-            reason: "undebated_criteria",
-            detail: undebatedHaltDetail(gate.undebated),
-          };
-        }
-        if (gate.action === "narrow") {
-          // Drop the undebated criteria from the spec the scoping synthesis
-          // reads (`JSON.stringify(clarifiedSpec)` below), so the roadmap
-          // cannot be built around a goal nobody examined. Replaced, not
-          // mutated — the persisted debate-inputs.json keeps the original.
-          const dropped = new Set(gate.undebated.map((u) => u.index));
-          st.clarifiedSpec = {
-            ...clarifiedSpec,
-            successCriteria: (clarifiedSpec.successCriteria ?? []).filter((_, i) => !dropped.has(i)),
-          };
-        }
-
+        const o = yield* runResearchStep(env, st, audit);
+        if (o.kind === "end") return o.result;
+        debateState = o.debateState;
+        resolvedDebateSummary = o.resolvedDebateSummary;
         state = "scoping";
         break;
       }
