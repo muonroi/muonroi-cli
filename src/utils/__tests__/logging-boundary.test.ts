@@ -13,7 +13,7 @@ const dataAppends = new Set([
   "orchestrator/pending-calls.ts", // recovery journal
   "tools/bash.ts", // user-requested process output
   "usage/product-ledger.ts", // product budget accounting
-  "utils/settings.ts", // gitignore
+  "utils/settings-store.ts", // gitignore
   "workflow/plan-review-convergence.ts", // plan artifact
 ]);
 

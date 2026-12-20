@@ -1,12 +1,4 @@
-import * as fs from "fs";
-import * as path from "path";
-import type {
-  LspBuiltInServerId,
-  LspBuiltInServerSettings,
-  LspCustomServerConfig,
-  LspSettings,
-  NormalizedLspSettings,
-} from "../lsp/types";
+import type { NormalizedLspSettings } from "../lsp/types";
 import {
   getCatalogCouncilRouting,
   getEffectiveReasoningEffort,
@@ -25,20 +17,22 @@ import { ALL_PROVIDER_IDS } from "../providers/types.js";
 import type { AgentMode, ReasoningEffort } from "../types/index";
 import { isIdealRunUnlimited } from "./ideal-run-scope.js";
 import { logger } from "./logger.js";
-import { muonroiHome } from "./muonroi-home.js";
+import { mergeLspSettings } from "./settings-lsp.js";
+import { loadProjectSettings, loadUserSettings, saveUserSettings } from "./settings-store.js";
 import type {
   CouncilExperienceMode,
   CustomSubagentConfig,
   McpServerConfig,
   ModelRole,
   PeakHourPolicy,
-  ProjectSettings,
   TelegramSettings,
   TelegramStreamingMode,
   UserSettings,
 } from "./settings-types.js";
-import { normalizeShellSettings, type ShellSettings } from "./shell";
+import type { ShellSettings } from "./shell";
 
+export * from "./settings-lsp.js";
+export * from "./settings-store.js";
 export * from "./settings-types.js";
 
 export function getCatalogDefaultModel(): string {
@@ -55,17 +49,6 @@ export function getCatalogDefaultModel(): string {
   if (m) return m.id;
   return getFirstCatalogModel(enabled).id;
 }
-
-const DEFAULT_LSP_SETTINGS: NormalizedLspSettings = {
-  enabled: true,
-  tool: true,
-  autoInstall: true,
-  startupTimeoutMs: 30_000,
-  requestTimeoutMs: 30_000,
-  diagnosticsDebounceMs: 200,
-  builtins: {},
-  servers: [],
-};
 
 const RESERVED_SUBAGENT_NAMES = new Set([
   "general",
@@ -112,262 +95,6 @@ export function parseSubAgentsRawList(raw: unknown): CustomSubagentConfig[] {
 
 export function loadValidSubAgents(): CustomSubagentConfig[] {
   return parseSubAgentsRawList(loadUserSettings().subAgents);
-}
-
-function getUserSettingsPath(): string {
-  return path.join(muonroiHome(), "user-settings.json");
-}
-
-function ensureDir(dir: string): void {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-}
-
-/** `missing`: no file (ENOENT). `failed`: the file exists but could not be read or parsed. */
-type JsonRead<T> = { kind: "ok"; value: T } | { kind: "missing" } | { kind: "failed"; error: unknown };
-
-function readJsonFile<T>(filePath: string): JsonRead<T> {
-  const RETRIES = 5;
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < RETRIES; attempt++) {
-    try {
-      if (!fs.existsSync(filePath)) return { kind: "missing" };
-      return { kind: "ok", value: JSON.parse(fs.readFileSync(filePath, "utf-8")) as T };
-    } catch (err) {
-      lastErr = err;
-      const code = (err as any)?.code;
-      if (code === "ENOENT") return { kind: "missing" };
-      if (code !== "EBUSY" && code !== "EPERM" && !(err instanceof SyntaxError)) break;
-      logger.warn(
-        "cli",
-        `Lock contention or syntax error reading ${path.basename(filePath)}, retrying (attempt ${attempt + 1}/${RETRIES})`,
-        { error: err },
-      );
-      // Spin wait briefly to let the lock release or the write complete
-      const end = Date.now() + 20 * (attempt + 1);
-      while (Date.now() < end) {
-        // busy wait
-      }
-    }
-  }
-  logger.error("cli", `[settings] cannot read ${filePath}: ${errorMessage(lastErr)}`, { error: lastErr });
-  return { kind: "failed", error: lastErr };
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function readJson<T>(filePath: string): T | null {
-  const read = readJsonFile<T>(filePath);
-  return read.kind === "ok" ? read.value : null;
-}
-
-/**
- * The current content a read-modify-write save merges into. A file that exists but cannot be read or
- * parsed is never treated as empty: saving the partial update over it would drop every other setting.
- */
-function readJsonForSave<T>(filePath: string): T | null {
-  const read = readJsonFile<T>(filePath);
-  if (read.kind === "ok") return read.value;
-  if (read.kind === "missing") return null;
-  throw new Error(
-    `Refusing to save settings: ${filePath} exists but cannot be read (${errorMessage(read.error)}). ` +
-      "Fix the file or move it aside, then retry.",
-  );
-}
-
-let tmpCounter = 0;
-
-/** Writes through a temp file in the same directory, then renames it over the target (atomic replace). */
-function writeJson(filePath: string, data: unknown): void {
-  ensureDir(path.dirname(filePath));
-  const serialized = JSON.stringify(data, null, 2);
-  const tmpPath = `${filePath}.${process.pid}.${++tmpCounter}.tmp`;
-  try {
-    fs.writeFileSync(tmpPath, serialized, { mode: 0o600 });
-    renameWithRetry(tmpPath, filePath);
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch (cleanupErr) {
-      logger.error("cli", `[settings] cannot remove temp file ${tmpPath}: ${errorMessage(cleanupErr)}`, {
-        error: cleanupErr,
-      });
-    }
-    throw err;
-  }
-}
-
-function renameWithRetry(from: string, to: string): void {
-  const RETRIES = 5;
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < RETRIES; attempt++) {
-    try {
-      fs.renameSync(from, to);
-      return;
-    } catch (err) {
-      lastErr = err;
-      const code = (err as any)?.code;
-      if (code !== "EBUSY" && code !== "EPERM") throw err;
-      logger.warn("cli", `Lock contention writing ${path.basename(to)}, retrying (attempt ${attempt + 1}/${RETRIES})`, {
-        error: err,
-      });
-      const end = Date.now() + 20 * (attempt + 1);
-      while (Date.now() < end) {
-        // busy wait
-      }
-    }
-  }
-  throw lastErr;
-}
-
-/**
- * Ensure the CLI's own project-local footprint (`.muonroi-cli/`) is gitignored
- * in `cwd`, so it is never swept into a commit by `git add -A`. The directory
- * can hold provider API keys and sandbox secrets in `settings.json` /
- * `environment.json`; a real session committed it to a public repo. We add the
- * entry only inside an actual git repo (a `.git` dir/file present) to avoid
- * littering `.gitignore` into arbitrary directories. Idempotent and silent on
- * any I/O error — protection is best-effort and must never break the workflow.
- */
-export function ensureFootprintGitignored(cwd: string = process.cwd()): void {
-  const ENTRY = ".muonroi-cli/";
-  try {
-    if (!fs.existsSync(path.join(cwd, ".git"))) return; // not a git repo — skip
-    const gitignorePath = path.join(cwd, ".gitignore");
-    let content = "";
-    if (fs.existsSync(gitignorePath)) {
-      content = fs.readFileSync(gitignorePath, "utf-8");
-      // Already covered by an exact or directory entry (`.muonroi-cli` or
-      // `.muonroi-cli/`). Avoid matching unrelated lines via line-exact test.
-      const lines = content.split(/\r?\n/).map((l) => l.trim());
-      if (lines.includes(ENTRY) || lines.includes(".muonroi-cli")) return;
-    }
-    const comment = "# muonroi-cli local state (may contain API keys) — auto-added";
-    let block: string;
-    if (content.length === 0) {
-      // Fresh file — no leading blank line.
-      block = `${comment}\n${ENTRY}\n`;
-    } else {
-      const sep = content.endsWith("\n") ? "\n" : "\n\n";
-      block = `${sep}${comment}\n${ENTRY}\n`;
-    }
-    fs.appendFileSync(gitignorePath, block);
-  } catch (err) {
-    // best-effort: permission denied / read-only fs — never break the caller.
-    // Log at debug level only (No Silent Catch Rule) so a failure is diagnosable
-    // without spamming normal runs.
-    if (process.env.MUONROI_DEBUG) {
-      console.error(
-        `[settings] ensureFootprintGitignored failed for ${cwd}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
-}
-
-export function loadUserSettings(): UserSettings {
-  return readJson<UserSettings>(getUserSettingsPath()) || {};
-}
-
-/**
- * `normalizeModelId` resolves a custom id only once its row is in the catalog. A `<name>/<model>` whose
- * `<name>` is in the customProviders being written is kept verbatim, whatever the catalog holds now.
- */
-function normalizeDefaultModel(id: string, customProviders: UserSettings["customProviders"]): string {
-  const slash = id.indexOf("/");
-  if (slash > 0 && customProviders && Object.hasOwn(customProviders, id.slice(0, slash))) return id;
-  return normalizeModelId(id);
-}
-
-export function saveUserSettings(partial: Partial<UserSettings>): void {
-  const current = readJsonForSave<UserSettings>(getUserSettingsPath()) || {};
-  const next: UserSettings = {
-    ...current,
-    ...partial,
-    ...(partial.apiKey !== undefined ? { apiKey: partial.apiKey } : {}),
-    ...(partial.defaultModel !== undefined
-      ? {
-          defaultModel: normalizeDefaultModel(partial.defaultModel, partial.customProviders ?? current.customProviders),
-        }
-      : {}),
-    ...(partial.reasoningEffortByModel !== undefined
-      ? {
-          reasoningEffortByModel: Object.fromEntries(
-            Object.entries(partial.reasoningEffortByModel).map(([modelId, effort]) => [
-              normalizeModelId(modelId),
-              effort,
-            ]),
-          ),
-        }
-      : {}),
-    ...(partial.telegram !== undefined
-      ? {
-          telegram: {
-            ...current.telegram,
-            ...partial.telegram,
-            audioInput: {
-              ...current.telegram?.audioInput,
-              ...partial.telegram?.audioInput,
-            },
-            sessionsByUserId: {
-              ...current.telegram?.sessionsByUserId,
-              ...partial.telegram?.sessionsByUserId,
-            },
-          },
-        }
-      : {}),
-    ...(partial.mcp !== undefined
-      ? {
-          mcp: {
-            ...current.mcp,
-            ...partial.mcp,
-            servers: partial.mcp.servers ?? current.mcp?.servers ?? [],
-          },
-        }
-      : {}),
-    ...(partial.subAgents !== undefined
-      ? {
-          subAgents: partial.subAgents.map((agent) => ({
-            ...agent,
-            model: normalizeModelId(agent.model),
-          })),
-        }
-      : {}),
-    ...(partial.shell !== undefined ? { shell: normalizeShellSettings({ ...current.shell, ...partial.shell }) } : {}),
-    ...(partial.lsp !== undefined
-      ? {
-          lsp: mergeLspSettings(current.lsp, partial.lsp),
-        }
-      : {}),
-  };
-
-  writeJson(getUserSettingsPath(), next);
-}
-
-export function loadProjectSettings(cwd = process.cwd()): ProjectSettings {
-  const projectPath = path.join(cwd, ".muonroi-cli", "settings.json");
-  return readJson<ProjectSettings>(projectPath) || {};
-}
-
-export function saveProjectSettings(partial: Partial<ProjectSettings>, cwd = process.cwd()): void {
-  const projectPath = path.join(cwd, ".muonroi-cli", "settings.json");
-  // Protect the footprint BEFORE the first write so the secrets-bearing file is
-  // gitignored from the moment it exists.
-  ensureFootprintGitignored(cwd);
-  const current = readJsonForSave<ProjectSettings>(projectPath) || {};
-  writeJson(projectPath, {
-    ...current,
-    ...partial,
-    ...(partial.model !== undefined ? { model: normalizeModelId(partial.model) } : {}),
-    ...(partial.shell !== undefined ? { shell: normalizeShellSettings({ ...current.shell, ...partial.shell }) } : {}),
-    ...(partial.lsp !== undefined
-      ? {
-          lsp: mergeLspSettings(current.lsp, partial.lsp),
-        }
-      : {}),
-  });
 }
 
 export function getApiKey(): string | undefined {
@@ -521,150 +248,6 @@ export function getModeSpecificModel(mode: AgentMode): string | undefined {
 
 function isNonNullObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function normalizeLspBuiltInServerSettings(raw: unknown): LspBuiltInServerSettings | undefined {
-  if (!isNonNullObject(raw)) return undefined;
-  const result: LspBuiltInServerSettings = {};
-
-  if (typeof raw.enabled === "boolean") result.enabled = raw.enabled;
-  if (typeof raw.command === "string" && raw.command.trim()) result.command = raw.command.trim();
-  if (Array.isArray(raw.args)) {
-    const args = raw.args.filter((value): value is string => typeof value === "string");
-    if (args.length > 0) result.args = args;
-  }
-  if (isNonNullObject(raw.env)) {
-    const envEntries = Object.entries(raw.env).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    );
-    const env = Object.fromEntries(envEntries);
-    if (Object.keys(env).length > 0) result.env = env;
-  }
-  if (isNonNullObject(raw.initialization)) {
-    result.initialization = raw.initialization;
-  }
-  if (Array.isArray(raw.rootMarkers)) {
-    const rootMarkers = raw.rootMarkers.filter(
-      (value): value is string => typeof value === "string" && value.trim() !== "",
-    );
-    if (rootMarkers.length > 0) result.rootMarkers = rootMarkers;
-  }
-  if (Array.isArray(raw.extensions)) {
-    const extensions = raw.extensions.filter(
-      (value): value is string => typeof value === "string" && value.trim() !== "",
-    );
-    if (extensions.length > 0) result.extensions = extensions;
-  }
-
-  return result;
-}
-
-function normalizeLspCustomServerConfig(raw: unknown): LspCustomServerConfig | null {
-  if (!isNonNullObject(raw)) return null;
-  const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  const command = typeof raw.command === "string" ? raw.command.trim() : "";
-  const extensions = Array.isArray(raw.extensions)
-    ? raw.extensions.filter((value): value is string => typeof value === "string" && value.trim() !== "")
-    : [];
-  if (!id || !command || extensions.length === 0) return null;
-
-  const result: LspCustomServerConfig = {
-    id,
-    command,
-    extensions,
-  };
-
-  if (typeof raw.enabled === "boolean") result.enabled = raw.enabled;
-  if (Array.isArray(raw.args)) {
-    result.args = raw.args.filter((value): value is string => typeof value === "string");
-  }
-  if (isNonNullObject(raw.env)) {
-    result.env = Object.fromEntries(
-      Object.entries(raw.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-    );
-  }
-  if (isNonNullObject(raw.initialization)) {
-    result.initialization = raw.initialization;
-  }
-  if (Array.isArray(raw.rootMarkers)) {
-    result.rootMarkers = raw.rootMarkers.filter(
-      (value): value is string => typeof value === "string" && value.trim() !== "",
-    );
-  }
-  if (isNonNullObject(raw.languageIds)) {
-    result.languageIds = Object.fromEntries(
-      Object.entries(raw.languageIds)
-        .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0].trim() !== "")
-        .map(([key, value]) => [key.trim(), value]),
-    );
-  }
-
-  return result;
-}
-
-export function normalizeLspSettings(raw: unknown): NormalizedLspSettings {
-  if (!isNonNullObject(raw)) return { ...DEFAULT_LSP_SETTINGS };
-
-  const builtins: Partial<Record<LspBuiltInServerId, LspBuiltInServerSettings>> = {};
-  if (isNonNullObject(raw.builtins)) {
-    for (const [key, value] of Object.entries(raw.builtins)) {
-      const normalized = normalizeLspBuiltInServerSettings(value);
-      if (!normalized) continue;
-      builtins[key as LspBuiltInServerId] = normalized;
-    }
-  }
-
-  return {
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_LSP_SETTINGS.enabled,
-    tool: typeof raw.tool === "boolean" ? raw.tool : DEFAULT_LSP_SETTINGS.tool,
-    autoInstall: typeof raw.autoInstall === "boolean" ? raw.autoInstall : DEFAULT_LSP_SETTINGS.autoInstall,
-    startupTimeoutMs:
-      typeof raw.startupTimeoutMs === "number" && raw.startupTimeoutMs > 0
-        ? raw.startupTimeoutMs
-        : DEFAULT_LSP_SETTINGS.startupTimeoutMs,
-    requestTimeoutMs:
-      typeof raw.requestTimeoutMs === "number" && raw.requestTimeoutMs > 0
-        ? raw.requestTimeoutMs
-        : DEFAULT_LSP_SETTINGS.requestTimeoutMs,
-    diagnosticsDebounceMs:
-      typeof raw.diagnosticsDebounceMs === "number" && raw.diagnosticsDebounceMs >= 0
-        ? raw.diagnosticsDebounceMs
-        : DEFAULT_LSP_SETTINGS.diagnosticsDebounceMs,
-    builtins,
-    servers: Array.isArray(raw.servers)
-      ? raw.servers
-          .map(normalizeLspCustomServerConfig)
-          .filter((value): value is LspCustomServerConfig => value !== null)
-      : [],
-  };
-}
-
-export function mergeLspSettings(
-  base: LspSettings | undefined,
-  override: LspSettings | undefined,
-): NormalizedLspSettings {
-  const baseNormalized = normalizeLspSettings(base);
-  const overrideNormalized = normalizeLspSettings(override);
-
-  return {
-    enabled: override?.enabled ?? base?.enabled ?? DEFAULT_LSP_SETTINGS.enabled,
-    tool: override?.tool ?? base?.tool ?? DEFAULT_LSP_SETTINGS.tool,
-    autoInstall: override?.autoInstall ?? base?.autoInstall ?? DEFAULT_LSP_SETTINGS.autoInstall,
-    startupTimeoutMs: override?.startupTimeoutMs ?? base?.startupTimeoutMs ?? DEFAULT_LSP_SETTINGS.startupTimeoutMs,
-    requestTimeoutMs: override?.requestTimeoutMs ?? base?.requestTimeoutMs ?? DEFAULT_LSP_SETTINGS.requestTimeoutMs,
-    diagnosticsDebounceMs:
-      override?.diagnosticsDebounceMs ?? base?.diagnosticsDebounceMs ?? DEFAULT_LSP_SETTINGS.diagnosticsDebounceMs,
-    builtins: {
-      ...baseNormalized.builtins,
-      ...overrideNormalized.builtins,
-    },
-    servers:
-      override?.servers !== undefined
-        ? overrideNormalized.servers
-        : base?.servers !== undefined
-          ? baseNormalized.servers
-          : DEFAULT_LSP_SETTINGS.servers,
-  };
 }
 
 export function getCurrentShellSettings(): ShellSettings {
