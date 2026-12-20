@@ -155,6 +155,60 @@ rail model. C15-C18 modals-layer, home-screen, transcript-log, chat-screen.
   (stale values; already listed in the phase-2 plan).
 - app.tsx:1159 `<Semantic role="list">` — "list" is not a `KnownRole` (agent-harness-core protocol.ts:60).
 
-## Status
+## Status (2026-12-20, branch refactor/ui-app-logic-split, not pushed)
 
-- [ ] C0 … C18 (updated per commit below).
+UAL 3174 -> 1904 lines (useAppLogic: hook calls, their destructures and the view model); app.tsx
+2374 -> 295 lines (App 254). 32 new hook modules under `app-logic/hooks/` (4643 lines) and 7 modules
+under `app-view/`. Both hook-contract goldens (UAL 496 lines, App
+514) and the 11 App render snapshots are byte-identical at every commit; the forward-ref report
+stays at the 5 recorded deferred reads.
+
+- [x] C0 characterization (d7e2452e): App golden, collectForwardRefs + forward-refs.test.ts, render
+      snapshots; mutations caught 8/8 (render), 2/2 (golden), 2/2 (TDZ).
+- [x] C1 dead code (43c2acbf): app.tsx helpers + 158 unused imports (module closure identical, 826
+      modules), containers/modals-layer.tsx, renderer-coverage retargeted to src/headless/output.ts.
+- [x] C2 typing (f8d47773): `as any` dropped, `@ts-nocheck` removed (1 error: role="list").
+- [x] C3-C12 hook extractions (b03f2e90, 478b44db, 669f7f21, 582a0c7b, d4dcddf2, f4fdcf05, 599c63a9,
+      d6adae0c, 43a719d3, a045dc9b); full suites green at C7 and C12.
+- [ ] C13 grouped returns + `{...groups}` contexts: NOT done. Measured reason: spreading groups into
+      each hook's params copies hundreds of keys per hook per render (~35 hooks), a hot-path cost on
+      streaming renders; passing groups as typed params instead rewrites every hook interface (35
+      files). Left for a follow-up with its own perf measurement. Consequence: UAL is still ~1.5k
+      lines of call sites/destructures and useKeyRouting is 636 lines (255-line param destructure +
+      the verbatim 375-line handleKey).
+- [x] C14 app-view state + council rail model + rail node builders (72de966b).
+- [x] C15 modals-layer (a229ec56), C16 home-screen (5b29fa96), C17 transcript-log (b9c48b49),
+      C18 chat-screen + App destructure/imports pruned (d67a991c). Final full suites: harness 101
+      files / 350 tests + the self-verify passive-log auto spec, test:bun 18/18; vitest on d67a991c
+      1309 files / 12830 tests passed (7 files, 20 tests skipped; 1 expected fail) after
+      retargeting scenario-planner.test.ts (red since C17: it probed app.tsx for the `log` node).
+
+Deviations from the design (each recorded in its commit):
+- `use-view-selectors.ts` is a hook, not a pure `view-selectors.ts`: the run holds 5 useMemo/useRef.
+- Runs split by an unrelated hook became two hooks in one module (order frozen):
+  useIdealRecoveryState/useIdealRecoveryCards, useSelfUpdate/useUpdateCheck; useCopyFlashTimer joins
+  use-clipboard-mouse.ts. The scaffold's two neighbouring effects are their own job
+  (use-subagent-status.ts).
+- `council-rail-nodes.tsx` holds element builders (buildCouncilRailNodes), not components, so the
+  element/Semantic tree is unchanged; App keeps the view model whole as `vm` and the app-view
+  components take it as a typed prop (`AppViewModel`, type-only import allowed by boundary.test.ts).
+- Statements reordered once (C14): 7 pure element builders moved below the derivation (checked: no
+  reader in between) so the pure derivation is contiguous.
+
+Remaining over 300 lines (verbatim moved bodies): useKeyRouting 636 (C13), TranscriptLog 475 (split
+into MessageList / CouncilTranscript / LiveStreamRows / InlineCards next), ModalsLayer 365,
+deriveCouncilRailModel 337. Pre-existing from phase 2b: useLiveTurnUi 421, useModalEditorActions
+369, useSetupCardsWiring 359, useAgentPrompts 303.
+
+Found while moving (recorded, not fixed):
+- C3: a moved dynamic `import("../providers/auth/registry.js")` kept its old relative path; tsc
+  caught it (TS2307). Its bare `catch {}` would have hidden it at runtime (OAuth chips silently
+  empty), and no harness spec failed: the bare catch at the old UAL:405 hides real failures.
+- C8: `require("../ee/intercept.js")` in handleExit is unchecked by tsc (require is `any`); a moved
+  copy with a stale path would fail only at exit, inside the silent catch.
+- biome cannot see setters/refs passed into a custom hook as stable: the new hook modules carry 32
+  tool-written `biome-ignore lint/correctness/useExhaustiveDependencies` comments (13 files) and
+  UAL 2; deps unchanged.
+- The per-commit gate (vitest src/ui src/pil) cannot see source-text tests elsewhere:
+  src/self-qa/__tests__/scenario-planner.test.ts read app.tsx for the `log` Semantic node and went
+  red at C17; caught by the final full suite.
