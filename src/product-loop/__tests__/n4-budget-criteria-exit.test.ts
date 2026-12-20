@@ -33,6 +33,7 @@ import { readArtifact } from "../../flow/artifact-io.js";
 import { criterionIdFromText, seedCriteriaFromPlan } from "../criteria-seed.js";
 import { writePhasePlan } from "../phase-plan.js";
 import { phaseExitSatisfied, runPhases } from "../phase-runner.js";
+import { readLoopDriverSource } from "./loop-driver-source.js";
 import { readSprintRunnerSource } from "./sprint-runner-source.js";
 
 const src = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
@@ -108,7 +109,7 @@ describe("N4(a) — phase spend reads the authoritative ledger, and never fails 
 
     // All four loop-driver phase markers must pass the session id; without it the
     // gauge is blind and the meter degrades to exactly the measured defect.
-    const driver = src("../loop-driver.ts");
+    const driver = readLoopDriverSource();
     const starts = driver.match(/recordPhaseStart\(\{[\s\S]*?\}\)/g) ?? [];
     expect(starts).toHaveLength(4);
     for (const call of starts) expect(call).toContain("sessionId: ctx.sessionId");
