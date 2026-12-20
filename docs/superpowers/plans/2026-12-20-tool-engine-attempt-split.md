@@ -83,6 +83,38 @@ snapshot `__snapshots__/engine-golden-prepare-step.test.ts.snap` (never changes 
 11. scope cadence (step 5, 10), soft warn (step 7), ceiling crossing (step 11)
 12. repetition reminder
 
+Recorded at commit 1 (three runs, identical): every scenario reaches its branch on both shapes
+(prompt view shows the defer / ask-and-compact / turn-start / pre-warning / batching / scope /
+soft-warn / crossing / repetition / compaction-note text, and the two proactive toasts).
+Scenario 1 CONFIRMS bug 1 on both shapes: step 1 after a `todo_write` call carries no
+`[step 1 mirror]` (every other step-1 request in the file carries one).
+
+Mutation checks (source mutated, goldens run, file restored with `git checkout --`):
+
+| Area | Mutation | Failed / 24 |
+|---|---|---|
+| seal | no fold before cache markers | 12 |
+| seal | no sticky re-apply on the base messages | 2 |
+| view | mirror never attached | 20 |
+| reminders | batching text | 12 |
+| reminders | soft-warn label | 2 |
+| compaction | defer does not set `compactConsultAskedThisTurn` | 4 |
+| compaction | compaction-note text | 8 |
+| compaction | proactive toast text | 2 |
+| attempt usage | `deps.recordUsage` never called | 24 |
+| attempt callbacks | `setCurrentCallId("")` dropped | 24 |
+| attempt callbacks | llm-done `totalChars` + 1 | 24 |
+| tool choice | non-empty tool set sends `"none"` | 24 |
+| request | `maxOutputTokens: 77` | 24 |
+| prompt capture | step rows not recorded | 24 |
+| stop policy | soft tool-round cap - 12 | 24 |
+| drain | text-delta parts not dispatched | 29 / 33 (with the recovery goldens) |
+
+Equivalent mutants (not detectable at the payload): toolChoice `undefined` -> `"auto"` (the SDK
+sends `auto` for undefined), temperature 0.7 -> 0.6 (both fixture models are reasoning models, the
+param is dropped), and dropping the drain's `chunksThisStep++` (the counter is reset at every
+`finish-step` and in prepareStep; only a mid-step stall after first bytes reads it).
+
 ## Global constraints
 
 - Moves are verbatim except declared substitutions (closure locals -> `s.x` / `cx.x` fields, function
@@ -114,9 +146,9 @@ snapshot `__snapshots__/engine-golden-prepare-step.test.ts.snap` (never changes 
 
 ## Tasks
 
-- [ ] 0 fix: log the swallowed MCP close failure in the attempt finally (attempt:842) at debug;
+- [x] 0 fix: log the swallowed MCP close failure in the attempt finally (attempt:842) at debug;
   silent-catch baseline -1.
-- [ ] 1 test: engine-transcript payload records + engine-golden-prepare-step.test.ts; mutation checks.
+- [x] 1 test: engine-transcript payload records + engine-golden-prepare-step.test.ts; mutation checks.
 - [ ] 2 state factories `newAttemptState()` / `newStreamCallState()` in tool-engine-state.ts.
 - [ ] 3 seal: `withSteers` -> tool-engine-step-seal.ts (`injectSteers` / `annotateStep` / `sealRequest`,
   `finalizeStep`).
