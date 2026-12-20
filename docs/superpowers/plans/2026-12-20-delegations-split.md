@@ -126,7 +126,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 - [x] 15 delegation-owner-reads.ts [checkpoint].
 - [x] 16 delegation-owner-messaging.ts.
 - [x] 17 delegation-owner-approvals.ts.
-- [ ] 18 delegation-queries.ts.
+- [x] 18 delegation-queries.ts (+ the misplaced ledgerSnapshot JSDoc).
 - [ ] 19 cleanup (DL header, REPO_DEEP_MAP, process-tree.ts comment, misplaced ledgerSnapshot JSDoc,
   plan result) + `bun run test:bun` [checkpoint].
 
