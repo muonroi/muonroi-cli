@@ -46,9 +46,7 @@ import { repairToolCallHook } from "./repair-tool-call.js";
 import { recordAssistantBurst } from "./repetition-detector.js";
 import { StickyAnnotations } from "./scope-reminder.js";
 import { getSessionExperienceCounts } from "./session-experience.js";
-import { STALL_ERROR_MESSAGE } from "./stall-watchdog.js";
 import type { SubAgentCapState } from "./sub-agent-cap.js";
-import { initCompactionHysteresisState } from "./subagent-compactor.js";
 import type { TaskContext } from "./task-context.js";
 import { projectTaskContext } from "./task-context.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
@@ -58,7 +56,13 @@ import { runPostDrainTransitions } from "./tool-engine-post-drain.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
 import { handleAttemptError } from "./tool-engine-recovery.js";
 import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
-import type { AttemptState, StreamCallState, TurnState } from "./tool-engine-state.js";
+import {
+  type AttemptState,
+  newAttemptState,
+  newStreamCallState,
+  type StreamCallState,
+  type TurnState,
+} from "./tool-engine-state.js";
 import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
 import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
 import { logTelemetryFailure } from "./tool-engine-support.js";
@@ -156,58 +160,7 @@ export async function* runStreamAttempt(
   }
 
   deps.setCompactedThisTurn(false);
-  const attempt: AttemptState = {
-    assistantText: "",
-    // Count of stream parts received in THIS attempt. Stays 0 only when the
-    // provider never sent a first byte → the safe-to-re-prompt stall case.
-    chunksThisAttempt: 0,
-    // Count of stream parts received since the last step boundary (reset in
-    // prepareStep). Distinguishes a mid-loop dead socket (a single step's
-    // request got zero bytes while every prior step completed) from a stall
-    // that interrupted text mid-generation. See shouldContinueAfterMidLoopStall.
-    chunksThisStep: 0,
-    completedStepMessages: [],
-    // SDK onStepFinish can precede consumption/persistence of fullStream tool-call chunks.
-    // Only a completed result from an exposed native Flow tool establishes ownership here.
-    currentTurnFlowUsed: false,
-    // Tracks where `assistantText` was at the previous step boundary so
-    // `onStepFinish` can compute the text emitted within the just-finished
-    // step (input to the self-repetition detector).
-    _assistantTextAtLastStep: 0,
-    reasoningPreview: "",
-    encryptedReasoningHidden: false,
-    streamOk: false,
-    retryEmptyFinal: false,
-    // Call(s) recoverable from the markup the tool-markup guard suppressed in a text-only
-    // synthesis (session 7f24048ad75d 04:04:24: a whole `task` call arrived as text).
-    suppressedMarkupIntent: "",
-    finalAnswerFailed: false,
-    closeMcp: undefined,
-    disposeProviderWatchdog: undefined,
-    stepNumber: -1,
-    activeToolCalls: [],
-    ownedToolActivities: new Set<number>(),
-    stallErrorMessage: STALL_ERROR_MESSAGE,
-    toolActivityExpired: false,
-    // Capped digest of tool outputs gathered this attempt — fuels the
-    // best-effort answer rescue if the stream stalls mid-turn (see
-    // stall-rescue.ts). Reset per attempt; only the most recent results win.
-    turnToolResults: [],
-    // SAMR: track whether Phase 1 produced tool calls
-    phase1HadToolCalls: false,
-    // A turn must surface exactly ONE final structured answer. Cheap
-    // models sometimes emit the response tool MORE THAN ONCE in a single
-    // step (session 9b1b39bf4dc6: grok emitted respond_general twice —
-    // a 278-char "I must read the code" hedge, then the 3782-char real
-    // answer — both in one step). Yielding each inline appends two
-    // stacked structured_response blocks and shows the hedge first.
-    // Instead we BUFFER the response-tool payloads and yield only the
-    // most complete one (longest serialized data) after the stream
-    // drains — robust to either ordering (hedge-then-answer or
-    // answer-then-summary).
-    _pendingStructuredResponse: null,
-    _pendingStructuredResponseLen: -1,
-  };
+  const attempt: AttemptState = newAttemptState();
   // Same owned-scope facts the per-step completion guidance shows; context_load consults them
   // before accepting root_status="complete" (session 4edc02516a92 seq 680 claimed done; its plan dir has no VERIFY.md).
   taskContext.completionFacts = () =>
@@ -286,40 +239,7 @@ export async function* runStreamAttempt(
     const { READ_ONLY_TOOLS } = wrapToolExecutions(tools, attempt, { deps, signal, pilCtx });
 
     captureToolSchemas(tools);
-    const stream: StreamCallState = {
-      responseToolCalled: false,
-      _responseToolEmitCount: 0,
-      // Capture finishReason so we can surface "round cap hit" as a visible
-      // toast — without this, the agent silently stops mid-flight when
-      // stepCountIs(maxToolRounds) fires and the user sees the TUI freeze
-      // (session 7dcf8fd7d6a4 hit exactly 100 rounds → looked like a crash).
-      _lastFinishReason: null,
-      // Output-limit handling decided once the stream drained (see the
-      // `_finalMessages` assembly below); acted on after the turn is persisted.
-      _outputLimitAction: "none",
-      // F3b — track hard cap hit for visible toast after stream ends.
-      _hardCapHit: false,
-      hysteresisState: initCompactionHysteresisState(),
-      // C3 — "ask before an automatic compaction" is a ONE-SHOT per turn.
-      // Same scope as hysteresisState above (this block runs once per
-      // streamText turn). Prior art for why this must be gated rather than
-      // fired per step: the identity contract in subagent-compactor.ts, where
-      // a no-op returning a fresh array made a note fire on every step.
-      compactConsultAskedThisTurn: false,
-      historyReplayRestored: false,
-      _noProgressHit: false,
-      // S1b (R30) — end the turn without the closing model call only when the
-      // model asked for it (endTurn:true on a dispatch-only step; see
-      // dispatch-only-turn.ts). Only where a finished job is guaranteed to
-      // wake the agent again: orchestrator role, TUI running the auto-wake
-      // poll, auto-wake on. Set by dynamicStopWhen, read by the F6 block.
-      // `hasWakePoll` is the per-agent half of that guarantee (the TUI main
-      // agent only); the same predicate gates the `endTurn` tool schema, so an
-      // agent that cannot be woken never sees the flag.
-      _dispatchEndTurn: null,
-      _topTokenIndex: 0,
-      observedStepNumber: -1,
-    };
+    const stream: StreamCallState = newStreamCallState();
 
     const { providerOpts } = buildRequestProviderOptions(turn, { deps, pilCtx });
 
