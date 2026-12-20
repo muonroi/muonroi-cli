@@ -72,6 +72,8 @@ import {
   markCompactionModelCooldown,
 } from "./compaction-model-cooldown.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
+import type { CompactionView } from "./compaction-view.js";
+import { projectCompactionSource } from "./compaction-working-set.js";
 import type { ConversationState } from "./conversation-state.js";
 import {
   createDelegationLedgerMessage,
@@ -126,7 +128,7 @@ export interface CompactionRunnerHost {
   resolveCompactModel(): string;
 }
 
-export class CompactionRunner {
+export class CompactionRunner implements CompactionView {
   constructor(private readonly host: CompactionRunnerHost) {}
 
   /** Compaction statistics tracking count and total tokens saved. */
@@ -145,13 +147,13 @@ export class CompactionRunner {
     return { ...this._compactionStats };
   }
 
-  private get session(): SessionInfo | null {
+  get session(): SessionInfo | null {
     return this.host.getSession();
   }
-  private get conversation(): ConversationState {
+  get conversation(): ConversationState {
     return this.host.getConversation();
   }
-  private get bash(): BashTool {
+  get bash(): BashTool {
     return this.host.getBash();
   }
   private get modelId(): string {
@@ -195,7 +197,7 @@ export class CompactionRunner {
   private noteCacheCompaction(): void {
     this.host.noteCacheCompaction();
   }
-  private getContextProtection(): ReturnType<CompactionRunnerHost["getContextProtection"]> {
+  getContextProtection(): ReturnType<CompactionRunnerHost["getContextProtection"]> {
     return this.host.getContextProtection();
   }
   private _resolveCompactModel(): string {
@@ -309,40 +311,9 @@ export class CompactionRunner {
   ): Promise<boolean> {
     if (!this.session) return false;
 
-    const { WorkingContext, WORKING_CONTEXT_TAG, retainWorkingContext } = await import("./working-context.js");
-    const isWorkingContextReceiptMessage = (m: ModelMessage): boolean =>
-      m.role === "system" && typeof m.content === "string" && m.content.startsWith(`${WORKING_CONTEXT_TAG}\n`);
-    const working = new WorkingContext(this.session.id, this.bash.getCwd(), this.conversation.view());
-    try {
-      working.setProtection(await this.getContextProtection());
-    } catch (err) {
-      logger.file("warn", "orchestrator", "Compaction pruning protections unavailable", { error: String(err) });
-      working.setProtection({ unavailable: true });
-    }
-    // The protection lookup above awaited: read the conversation as it is now.
-    working.setSource(this.conversation.view());
-    const pruningEnabled = process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0" && working.active();
-    const projectedHistory = pruningEnabled ? working.project(this.conversation.view()) : this.conversation.view();
-    const workingReceipt =
-      process.env.MUONROI_PROGRESSIVE_CONTEXT !== "0"
-        ? retainWorkingContext(this.conversation.view(), this.session.id, this.bash.getCwd())
-        : null;
-    const sourceMessages = workingReceipt ? [workingReceipt, ...projectedHistory] : projectedHistory;
-    // A final prepared request also includes tool schemas and output reserve.
-    // Its explicit overflow retry must not be vetoed by this history-only check.
-    if (
-      (pruningEnabled || contextWindow > 200_000) &&
-      !force &&
-      !shouldCompactContext(estimateConversationTokens(system, sourceMessages), contextWindow, settings)
-    ) {
-      const measurements = working.measurements();
-      if (measurements.contextPrunedChars > 0)
-        logInteraction(this.session.id, "compaction", {
-          eventSubtype: "context_pruning",
-          data: { ...measurements, mode: "working-set", canonicalHistoryUnchanged: true, summaryCalls: 0 },
-        });
-      return measurements.contextPrunedChars > 0;
-    }
+    const source = await projectCompactionSource(this, system, contextWindow, settings, force);
+    if (source.exit) return source.compacted;
+    const { working, pruningEnabled, workingReceipt, sourceMessages, isWorkingContextReceiptMessage } = source;
 
     // Phase 1: ask the compaction proposer model whether to compact and what to keep/drop.
     // Only compact if the model says yes. On error/skip, fall back to heuristic.
