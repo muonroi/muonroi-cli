@@ -14,6 +14,7 @@ const LOOP_DRIVER_SOURCE_FILES = [
   "loop-step-discover.ts",
   "loop-step-gather.ts",
   "loop-step-research.ts",
+  "loop-step-scoping.ts",
 ] as const;
 
 export function readLoopDriverSource(): string {
