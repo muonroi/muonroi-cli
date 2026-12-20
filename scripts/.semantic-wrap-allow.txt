@@ -22,6 +22,12 @@ src/ui/components/message-view.tsx
 src/ui/components/tool-result-views.tsx
 src/ui/components/prompt-box.tsx
 
+# App's layout layer (app-view/): stateless pieces of App's render tree. Their observable identity is the
+# Semantic nodes inside them, which keep App's ids and nesting; a new Semantic root here would add a node
+# to the harness tree.
+# Fragment dispatcher: renders child modals (each self-wraps with <Dialog isModal>).
+src/ui/app-view/modals-layer.tsx
+
 # Inline child components / primitives (no standalone observable identity needed).
 src/ui/components/council-leader-bubble.tsx
 src/ui/components/council-message-bubble.tsx
