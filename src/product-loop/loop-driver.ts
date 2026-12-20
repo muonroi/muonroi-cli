@@ -15,7 +15,7 @@ import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
 import { extractJsonObject } from "../council/planner.js";
 import { runPreflight } from "../council/preflight.js";
 import { makeStanceRecall } from "../council/stance-recall.js";
-import type { ClarifiedSpec, CouncilLLM, CouncilParticipant, DebateState } from "../council/types.js";
+import type { CouncilLLM, CouncilParticipant, DebateState } from "../council/types.js";
 import { fetchBBContext, inferBBFromPrompt, renderBBContextBlock } from "../ee/bb-retrieval.js";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { fireAndForgetWorkflowEvent } from "../ee/workflow-event.js";
@@ -32,6 +32,7 @@ import { formatProjectContextForPrompt } from "./discovery-context-format.js";
 import { readProjectContext } from "./discovery-persistence.js";
 import { clarifiedSpecFromContext, runGatherPhase } from "./gather.js";
 import { formatLayoutConvention, type LayoutConvention, scanLayoutConvention } from "./layout-convention.js";
+import { createLoopDriverState } from "./loop-driver-env.js";
 import { recordPhaseEnd, recordPhaseStart } from "./phase-budget.js";
 import { additionalPrefills, auditAsContextBlock, auditRepo, type RepoAudit } from "./repo-audit.js";
 import { SEED_DIMENSIONS } from "./seed-questions.js";
@@ -243,7 +244,6 @@ function buildReadyToSprintCard(productSpec: ProductSpec): CouncilInfoCard {
 
 export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamChunk, DriverResult, unknown> {
   let state: Stage = "idle";
-  let clarifiedSpec: ClarifiedSpec | undefined;
   let debateState: DebateState | undefined;
   // Resolved once the research debate completes (F9): runningSummary, or a
   // faithful fallback synthesized from participant positions when the debate
@@ -254,7 +254,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
   let discovery: DiscoveryResult | undefined;
   let audit: RepoAudit | undefined;
   let productSpec: ProductSpec | undefined;
-  let conversationContext = "";
+  const st = createLoopDriverState();
 
   const runDir = path.join(ctx.flowDir, "runs", ctx.runId);
 
@@ -269,7 +269,6 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
   // Apply the same member tier policy here: a flagship member needs a
   // roleModels pin; the decision is recorded on the council audit trail
   // (interaction_logs `council_panel_tier` + the `council_summary` row).
-  let panelTierPolicy: import("../council/types.js").CouncilPanelTierDecision | undefined;
   if (councilParticipants.length >= 2) {
     try {
       const applied = enforceMemberTierPolicy(
@@ -278,7 +277,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         { pinned: pinnedMemberModels(), source: "default_roster" },
       );
       councilParticipants = applied.roster;
-      panelTierPolicy = applied.decision;
+      st.panelTierPolicy = applied.decision;
       if (applied.decision) logLoopEvent(ctx, "council_panel_tier", { phase: "setup", ...applied.decision });
     } catch (err) {
       // The policy is a cost guard, not a gate: keep the resolved roster.
@@ -299,8 +298,8 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
   if (priorCheckpoint) {
     const inputs = await readDebateInputs(runDir);
     if (inputs) {
-      clarifiedSpec = inputs.clarifiedSpec;
-      conversationContext = inputs.conversationContext;
+      st.clarifiedSpec = inputs.clarifiedSpec;
+      st.conversationContext = inputs.conversationContext;
       state = "research";
       yield {
         type: "content",
@@ -349,7 +348,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
 
         // Build conversationContext for clarifier + debate so prompts are
         // grounded in real repo state, not generic boilerplate.
-        conversationContext = auditAsContextBlock(audit);
+        st.conversationContext = auditAsContextBlock(audit);
 
         // Feature A — conversation handoff. When the user discussed a topic in
         // chat and then ran `/ideal <vague reference>` (or entered via NL/tool),
@@ -357,7 +356,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         // a clear heading so the clarifier + council debate inherit the discussion
         // instead of re-interviewing from scratch. Augments — never replaces — the
         // repo audit context.
-        conversationContext = withPriorConversation(ctx.conversationContext, conversationContext);
+        st.conversationContext = withPriorConversation(ctx.conversationContext, st.conversationContext);
 
         // P5 — cross-run workspace memory. prior.runs.length is still used
         // for the discovery card below to show how many prior runs were found.
@@ -386,7 +385,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         try {
           const ctxParts = [`Prior runs on this workspace: ${prior.runs.length}`];
           if (prior.digest?.trim()) ctxParts.push("", prior.digest.trim());
-          if (audit.hasProject) ctxParts.push("", "## Repo audit", conversationContext);
+          if (audit.hasProject) ctxParts.push("", "## Repo audit", st.conversationContext);
           await writeContextDoc(ctx.flowDir, ctx.runId, ctxParts.join("\n"));
         } catch {
           /* non-critical — context.md is a review surface, never blocks the FSM */
@@ -401,7 +400,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
           );
         }
         if (audit.hasProject) {
-          stateMap.sections.set("Repo Audit", conversationContext);
+          stateMap.sections.set("Repo Audit", st.conversationContext);
         }
         await writeArtifact(runDir, "state.md", stateMap);
 
@@ -534,11 +533,11 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         await gatherTask;
         if (gatherError) throw gatherError;
         const projectContext = gatherResult as Awaited<ReturnType<typeof runGatherPhase>>;
-        clarifiedSpec = clarifiedSpecFromContext(projectContext);
+        st.clarifiedSpec = clarifiedSpecFromContext(projectContext);
 
         // Confidence metric: unresolvedDimensions.length
         const unresolvedDimensionsCount = SEED_DIMENSIONS.filter(
-          (d) => clarifiedSpec?.resolved?.[d.id] !== "answered",
+          (d) => st.clarifiedSpec?.resolved?.[d.id] !== "answered",
         ).length;
 
         yield {
@@ -552,7 +551,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         if (unresolvedDimensionsCount <= 1) {
           // Write resolved dimensions to gray-areas.md
           const grayMap = (await readArtifact(runDir, "gray-areas.md")) ?? { preamble: "", sections: new Map() };
-          for (const qa of clarifiedSpec.rawQA) {
+          for (const qa of st.clarifiedSpec.rawQA) {
             grayMap.sections.set(qa.question, qa.answer);
           }
           await writeArtifact(runDir, "gray-areas.md", grayMap);
@@ -585,6 +584,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
       }
 
       case "research": {
+        const clarifiedSpec = st.clarifiedSpec;
         if (!clarifiedSpec) {
           return { runId: ctx.runId, stage: "error", success: false, reason: "missing_spec_for_research" };
         }
@@ -620,7 +620,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
         // inside research phase, before building councilTopic:
         const projectCtx = await readProjectContext(ctx.flowDir, ctx.runId);
         if (projectCtx) {
-          conversationContext += `\n\nProject Context:\n${formatProjectContextForPrompt(projectCtx)}`;
+          st.conversationContext += `\n\nProject Context:\n${formatProjectContextForPrompt(projectCtx)}`;
         }
 
         // Build stances. When ecosystem bias is enabled (default), augment the
@@ -697,13 +697,13 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
               researchWebConfidence = { confidence: "native", model: webModel.id };
               if (webModel.tier === "premium" && !pinnedMemberModels().has(webModel.id)) {
                 const entry = { model: webModel.id, basis: "no_cheaper_candidate" as const };
-                panelTierPolicy = panelTierPolicy
-                  ? { ...panelTierPolicy, flagshipMembers: [...panelTierPolicy.flagshipMembers, entry] }
+                st.panelTierPolicy = st.panelTierPolicy
+                  ? { ...st.panelTierPolicy, flagshipMembers: [...st.panelTierPolicy.flagshipMembers, entry] }
                   : { source: "default_roster", flagshipMembers: [entry], excludedFlagship: [] };
                 logLoopEvent(ctx, "council_panel_tier", {
                   phase: "research",
                   reason: "Researcher stance: no non-flagship native web-research model is reachable",
-                  ...panelTierPolicy,
+                  ...st.panelTierPolicy,
                 });
               }
             } else {
@@ -752,7 +752,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             const bbCtx = await fetchBBContext(ctx.idea);
             const bbBlock = renderBBContextBlock(bbCtx);
             if (bbBlock) {
-              conversationContext = `${bbBlock}\n\n${conversationContext}`;
+              st.conversationContext = `${bbBlock}\n\n${st.conversationContext}`;
             }
           } catch (err) {
             logLoopEvent(ctx, "council_error", {
@@ -774,7 +774,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
           version: 1,
           problemStatement: clarifiedSpec.problemStatement,
           clarifiedSpec,
-          conversationContext,
+          conversationContext: st.conversationContext,
           savedAt: new Date().toISOString(),
         });
 
@@ -806,7 +806,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             clarifiedSpec,
             {
               topic: ctx.idea,
-              conversationContext,
+              conversationContext: st.conversationContext,
               leaderModelId,
               participants,
               runId: ctx.sessionId ?? ctx.runId,
@@ -960,7 +960,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
             roundCount: debateState.roundCount ?? 0,
             participantCount: participants.length,
             stances: stancesForLog,
-            ...(panelTierPolicy ? { panelTierPolicy } : {}),
+            ...(st.panelTierPolicy ? { panelTierPolicy: st.panelTierPolicy } : {}),
             // T-obs — the grounding-verify citation check, auditable after the run.
             ...(debateState.groundingVerify ? { groundingVerify: debateState.groundingVerify } : {}),
             // FC3 — this debate's spend, and the optional work its budget skipped.
@@ -1100,7 +1100,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
           // cannot be built around a goal nobody examined. Replaced, not
           // mutated — the persisted debate-inputs.json keeps the original.
           const dropped = new Set(gate.undebated.map((u) => u.index));
-          clarifiedSpec = {
+          st.clarifiedSpec = {
             ...clarifiedSpec,
             successCriteria: (clarifiedSpec.successCriteria ?? []).filter((_, i) => !dropped.has(i)),
           };
@@ -1111,6 +1111,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
       }
 
       case "scoping": {
+        const clarifiedSpec = st.clarifiedSpec;
         if (!clarifiedSpec || !debateState) {
           return { runId: ctx.runId, stage: "error", success: false, reason: "missing_state_for_scoping" };
         }
