@@ -48,6 +48,17 @@
  * REGRESSION. With no usable baseline it falls back to the absolute comparison
  * (fail-closed) and says so; the defence of that direction is in
  * `verify-baseline.ts`.
+ *
+ * ## Where the parts live (split 2026-12-20, plan
+ * docs/superpowers/plans/2026-12-20-verify-floor-split.md)
+ *
+ * This file keeps the floor pass (`runVerifyFloor`, `foldMeasuredCoverage`) and
+ * re-exports the public API. Contracts: `verify-floor-types.ts`; env gates:
+ * `verify-floor-config.ts`; command + ecosystem discovery: `verify-floor-commands.ts`;
+ * one gate command as a child process: `verify-floor-gate.ts`; git identity:
+ * `verify-floor-git.ts`; the detail text: `verify-floor-report.ts`; baseline
+ * capture + cost read: `verify-floor-baseline-io.ts`; folding into the sprint
+ * verdict: `verify-floor-verdict.ts`.
  */
 
 import { logger } from "../utils/logger.js";

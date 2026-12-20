@@ -119,7 +119,7 @@ in 2s: host-dependent), the silence-mode re-arm (580-581, covered by ideal-no-wa
 - [x] 8 `verify-floor-report.ts`.
 - [x] 9 `verify-floor-baseline-io.ts`.
 - [x] 10 `verify-floor-verdict.ts`.
-- [ ] 11 cleanup (stale comments, VF header map, this plan's Result / Status) + full suites.
+- [x] 11 cleanup (stale comments, VF header map, this plan's Result / Status) + full suites.
 
 ## Bugs found (recorded, NOT fixed — refactor phase)
 
@@ -149,3 +149,65 @@ in 2s: host-dependent), the silence-mode re-arm (580-581, covered by ideal-no-wa
 4. `resolveWitnessPath` is ONE definition shared by capture and load — it must stay one function.
 
 Line numbers are VF at 78903ae3 and shift after each move: re-locate by symbol name.
+
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/product-loop production files, tests excluded).
+Each move was made by one scripted extraction of whole top-level declarations (doc comment included)
+plus biome's `noUnusedImports` fix; non-moved lines are module headers, imports, `export` on a
+declaration another module now calls, and the facade import / re-export lines.
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 1 | 4912bedb | plan (docs only) | - | - |
+| 2 | 5e1f184f | goldens 32 (test only) | - | - |
+| 3 | e8f49c54 | verify-floor-types.ts | +178 -178 | +33 -8 |
+| 4 | 447e0cad | verify-floor-config.ts | +38 -38 | +23 -1 |
+| 5 | 4628c533 | verify-floor-commands.ts | +81 -81 | +16 -7 |
+| 6 | c261c878 | verify-floor-gate.ts (runFloorCommand whole) | +274 -274 | +19 -4 |
+| 7 | 6c619f33 | verify-floor-git.ts | +102 -102 | +15 -4 |
+| 8 | b8093407 | verify-floor-report.ts | +139 -139 | +15 -4 |
+| 9 | 92236d1b | verify-floor-baseline-io.ts | +269 -270 | +24 -12 |
+| 10 | b3f0a18e | verify-floor-verdict.ts | +69 -69 | +11 -2 |
+| 11 | (this) | cleanup: VF header map, this Result | - | - |
+
+Mutation checks (commit 2, `vf_mutate.py`, CI=1; each mutation applied to VF, the golden file must go
+red, bytes restored) — 33/33 KILLED after one round of additions: config x3 (timeout default,
+envDisabled "false", style "true"); commands x4 (style regex, blank-entry filter, discovery log,
+ecosystem trim); gate x6 (tail size, noTests in `ok`, couldNotRun only when failed, errorSet build-only,
+timeout wording, pre-aborted); git x3 (rename arrow, already-dirty filter, diff hash); report x5 (name
+cap, regression headline, tolerated suffix, tests-skipped note, raw evidence); baseline I/O x7 (stop on
+red build, unattributable flag, witness log, witness default path, cost > 0, witness first, no-destination
+text); verdict x1 (UNKNOWN upgrade); floor pass x4 (early stop, ecosystem only with tests, coverage fold
+max, disabled log). The first round's 6 survivors each got a scenario before the goldens were committed.
+
+Deviations from the plan, each for a measured reason:
+- The extraction script's first block-end rule stopped at a `} {` line (readGitIdentity's return-type
+  object); caught by tsc on commit 7's first attempt, reset, rule fixed to an exact `}` / `};` line and
+  re-run. The earlier moves had no such line (tsc 0, goldens green, moved counts symmetric).
+- `foldMeasuredCoverage` stayed in verify-floor.ts (only `runVerifyFloor` folds the checks), as planned.
+- Stale `verify-floor.ts:<line>` citations in test comments (goal-*, plan-adherence-artifact,
+  sprint-*-integration: "verify-floor.ts:842-857"; floor-gate-could-not-run, test-command-derivation,
+  done-gate, sprint-verify-pass, test-command-signal, verify-budget-scaling, sprint-verify-budget,
+  scripts/__tests__/export-reachability) were already stale at base and are left; they cite the
+  pre-split file in prose only.
+
+Sizes: verify-floor.ts 1365 -> 232 (runVerifyFloor 116, unchanged). Modules: verify-floor-gate 290
+(runFloorCommand 234), verify-floor-baseline-io 288 (captureVerifyFloorBaseline 150), verify-floor-types
+191, verify-floor-report 153 (formatFloorDetail 76), verify-floor-git 115, verify-floor-commands 93,
+verify-floor-verdict 79, verify-floor-config 48. None over 300 per function or 1000 per file.
+
+Baselines: silent-catch 477 = baseline throughout (VF had no entries). Hardcoded-ids: no change.
+Reachability `--rev HEAD` clean on every commit. Biome (`--line-ending=lf`) clean on every touched file.
+
+## Status
+
+Done 2026-12-20 on `refactor/verify-loop-split` (after the verify-fix-loop series): tasks 1-11, not
+pushed. Every move commit: tsc 0; the verify-floor gate set (CI=1, workers 2) 48 files / 613 tests
+green, goldens 32/32 unchanged. Final, on the commit-11 tree: full `bunx vitest run`
+(MUONROI_TEST_WORKERS=2) 1315 files passed, 7 skipped / 13001 tests passed, 1 expected fail,
+20 skipped, 2 todo (876 s); `bun run test:bun` 18 pass / 0 fail; tsc 0; silent-catch / hardcoded-ids OK.
+F1-F3 recorded, not fixed. Goldens recorded on Windows only; the scrub covers the measured host differences (temp paths,
+slashes, fs-error wording, a killed gate's exit code) but no POSIX run was made from this worktree.
+
