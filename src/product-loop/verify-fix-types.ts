@@ -10,6 +10,7 @@
 import type { StreamChunk, TaskRequest, ToolResult, VerifyRecipe } from "../types/index.js";
 import type { ProjectRegistrationCheckResult } from "./project-registration-check.js";
 import type { FloorDelta } from "./verify-baseline.js";
+import type { FailureIdentity } from "./verify-fix-identity.js";
 import type { VerifyFixSkipReason } from "./verify-fix-trigger.js";
 import type { FloorCheck } from "./verify-floor.js";
 import type { VerifyVerdict } from "./verify-result.js";
@@ -195,3 +196,27 @@ export interface VerifyFixLoopState {
   previousKey: string;
   stopReason: VerifyFixStopReason;
 }
+
+/** `RunVerifyFixLoopArgs` once the driver has checked a fixer can be dispatched. */
+export type FixCapableArgs = RunVerifyFixLoopArgs & Required<Pick<RunVerifyFixLoopArgs, "runIsolatedTask">>;
+
+/** The run inputs every round step reads, built once by `runVerifyFixLoop` (read-only). */
+export interface VerifyFixLoopEnv {
+  args: FixCapableArgs;
+  limit: number;
+  fixerDeadlineMs: number;
+  now: () => number;
+  /** The driver's own closure: reads the clock on every call. */
+  deadlineExceeded: () => boolean;
+}
+
+/** One round's fixed inputs, taken by the driver before the fixer runs. */
+export interface VerifyFixRoundContext {
+  round: number;
+  roundClockStart: number;
+  identityBefore: FailureIdentity;
+  keyBefore: string;
+}
+
+/** `dispatchFixRound`: the fixer's result, or stop (the round is already recorded). */
+export type FixDispatchOutcome = { kind: "stop" } | { kind: "dispatched"; fixResult: ToolResult };
