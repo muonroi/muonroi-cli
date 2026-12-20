@@ -20,6 +20,8 @@ import {
   getCatalogDefaultModel,
   getCurrentModel,
   getExplicitModelPreference,
+  getProjectSubAgentModel,
+  getRoleModel,
   type ModelPinSource,
   takeSkippedModelPin,
 } from "./settings.js";
@@ -230,5 +232,30 @@ describe("getExplicitModelPreference skips disabled ambient pins", () => {
 
     expect(getExplicitModelPreference("agent")).toEqual({ modelId: wanted, source: "user" });
     expect(takeSkippedModelPin()).toBeUndefined();
+  });
+});
+
+describe("role and sub-agent model pins skip disabled models", () => {
+  it("getRoleModel drops a disabled role model so the caller falls back, and keeps an enabled one", () => {
+    const { enabled, culprit, culpritModel } = pickProviders();
+    const wanted = MODELS.find((m) => m.provider === enabled)!.id;
+    writeUserSettings({ disabledProviders: [culprit], roleModels: { leader: culpritModel, verify: wanted } });
+
+    expect(getRoleModel("leader")).toBeUndefined();
+    expect(getRoleModel("verify")).toBe(wanted);
+  });
+
+  it("getProjectSubAgentModel drops a disabled sub-agent pin", () => {
+    const { culpritModel } = pickProviders();
+    writeUserSettings({ disabledModels: [culpritModel] });
+    fs.mkdirSync(path.join(bbCwd, ".muonroi-cli"));
+    fs.writeFileSync(
+      path.join(bbCwd, ".muonroi-cli", "settings.json"),
+      JSON.stringify({ subAgentModel: culpritModel }),
+    );
+
+    expect(getProjectSubAgentModel()).toBeUndefined();
+    writeUserSettings({});
+    expect(getProjectSubAgentModel()).toBe(culpritModel);
   });
 });

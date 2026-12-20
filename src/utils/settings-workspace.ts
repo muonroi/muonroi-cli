@@ -4,7 +4,10 @@
  * for shell and LSP (project keys win).
  */
 import type { NormalizedLspSettings } from "../lsp/types";
+import { normalizeModelId } from "../models/registry.js";
+import { logger } from "./logger.js";
 import { mergeLspSettings } from "./settings-lsp.js";
+import { isModelDisabled } from "./settings-provider-toggles.js";
 import { loadProjectSettings, loadUserSettings } from "./settings-store.js";
 import type { ShellSettings } from "./shell";
 
@@ -40,7 +43,14 @@ export function getProjectSubAgentModel(): string | undefined {
   const raw = loadProjectSettings().subAgentModel;
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  if (!trimmed) return undefined;
+  // A disabled sub-agent pin is skipped (the fork keeps the session's model) instead of forking a child
+  // onto a model the user switched off.
+  if (isModelDisabled(normalizeModelId(trimmed))) {
+    logger.file("warn", "cli", `subAgentModel "${trimmed}" is disabled; sub-agents keep the session model.`);
+    return undefined;
+  }
+  return trimmed;
 }
 
 /**

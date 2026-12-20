@@ -209,7 +209,13 @@ export function getRoleModel(role: ModelRole): string | undefined {
   // back to its own default instead of crashing.
   const normalized = normalizeModelId(configured);
   if (MODELS.length === 0) return normalized;
-  if (getModelInfo(normalized)) return normalized;
+  if (getModelInfo(normalized)) {
+    // A disabled role model is stale config like a disabled default pin: the caller falls back.
+    const reason = disabledReason(normalized);
+    if (!reason) return normalized;
+    logger.file("warn", "cli", `roleModels.${role} = "${normalized}" is skipped (${reason}); the caller falls back.`);
+    return undefined;
+  }
   logger.warn(
     "cli",
     `roleModels.${role} = "${configured}" is not in the catalog (renamed or removed); ignoring so the caller falls back to its default. Update it via /config.`,

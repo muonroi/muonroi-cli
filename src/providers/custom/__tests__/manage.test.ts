@@ -467,10 +467,11 @@ describe("removeCustomProvider", () => {
       saveUserSettings({
         roleModels: { research: "kimi/gpt-5.4", verify: "gpt-5.4" },
         modeModels: { plan: "kimi/gpt-5.4" },
-        disabledModels: ["kimi/gpt-5.4", "other"],
         reasoningEffortByModel: { "kimi/gpt-5.4": "high" },
       });
       expect(getRoleModel("research")).toBe("kimi/gpt-5.4");
+      // Saved after the check above: getRoleModel skips a disabled role model by design.
+      saveUserSettings({ disabledModels: ["kimi/gpt-5.4", "other"] });
 
       const result = await manage.removeCustomProvider("kimi", cwd);
 
