@@ -33,8 +33,6 @@
 
 import { basename } from "node:path";
 import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
-import { acquireMcpTools } from "../mcp/client-pool";
-import { mcpToolPrefix } from "../mcp/runtime.js";
 import {
   cheapModelShellLine,
   injectCheapModelPlaybook,
@@ -48,7 +46,6 @@ import {
 } from "../pil/cheap-model-workbooks.js";
 import { getProviderCapabilities } from "../providers/capabilities.js";
 import { getVisionGuidanceForTextOnly } from "../providers/mcp-vision-bridge.js";
-import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import { getProviderErrorDetails } from "../providers/rate-limit-backoff.js";
 import { requireRuntimeProvider, resolveMaxOutputTokensParam, resolveTemperatureParam } from "../providers/runtime.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
@@ -57,12 +54,10 @@ import { createBuiltinTools } from "../tools/registry.js";
 import { filterScopedWorkerTools } from "../tools/worker-write-scope.js";
 import type { TaskRequest, ToolResult } from "../types/index";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
-import { openUrl } from "../utils/open-url.js";
 import {
   getSubAgentBudgetChars,
   getSubAgentCompactKeepLast,
   getSubAgentCompactThresholdChars,
-  loadMcpServers,
 } from "../utils/settings";
 import { resolveShell } from "../utils/shell.js";
 import { isFlowHardGateEnabled } from "../workflow/flags.js";
@@ -92,6 +87,7 @@ import {
 import { createWorkerContextFit } from "./worker-context-fit.js";
 import { createWorkerFollowUps, runForcedSynthesis, runLengthContinuation } from "./worker-follow-up.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
+import { mergeWorkerMcpTools } from "./worker-mcp-grant.js";
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
 import { workerPromptSchemaIssues } from "./worker-prompt-issues.js";
 import { bindReviewArtifactTool, bindReviewEvidenceTools } from "./worker-review-tools.js";
@@ -372,50 +368,16 @@ export class StreamRunner {
     onActivity?.(initialDetail);
 
     if (!scoped && !request.reviewOf && childMode === "agent" && taskCaps.supportsClientTools(childRuntime.modelInfo)) {
-      const mcpServers = loadMcpServers();
-      // Detached workers cannot pick up a cold required server on a later turn.
-      const criticalServerIds = mcpServers
-        .filter(
-          (server) =>
-            server.enabled && request.allowedMcpTools?.some((name) => name.startsWith(`${mcpToolPrefix(server)}__`)),
-        )
-        .map((server) => server.id);
-      const mcpBundle = await acquireMcpTools(mcpServers, {
-        criticalServerIds,
-        onOAuthRequired: (_serverId, url) => {
-          // Server-supplied URL is untrusted — openUrl validates the scheme
-          // and spawns via execFile (no shell), closing the command-injection
-          // vector the old exec() opener had.
-          openUrl(url);
-        },
-      });
-      closeMcp = mcpBundle.close;
-      // Re-wrap merged tools through the same cumulative-cap state so MCP
-      // tools (which aren't part of childBaseTools) also count against and
-      // honor the sub-agent budget.
-      const mcpCandidates = Object.fromEntries(
-        Object.entries(mcpBundle.tools).filter(([, tool]) => !originalNativeObjects.has(tool)),
-      );
-      const missing = (request.allowedMcpTools ?? []).filter((name) => !mcpCandidates[name]);
-      if (missing.length)
-        throw new Error(
-          `required_capability_unavailable: ${missing.join(", ")}. Worker model was not called; required capability initialization did not complete. ${mcpBundle.errors.join(" | ").replaceAll(" — available next turn", "")}`,
-        );
-      const permitted = filterExecutionTools(
-        { ...childBaseTools, ...mcpCandidates },
+      const merged = await mergeWorkerMcpTools(request, {
         childBaseTools,
-        "worker",
-        request.allowedMcpTools,
-      );
-      const permittedMcp = Object.fromEntries(
-        Object.entries(permitted).filter(([name, tool]) => mcpBundle.tools[name] === tool),
-      );
-      childTools = subAgentCap.rewrap({ ...permitted, ...captureTools(permittedMcp) });
-      captureToolSchemas(childTools);
-      if (mcpBundle.errors.length > 0) {
-        lastActivity = `MCP unavailable: ${mcpBundle.errors.join(" | ")}`;
-        onActivity?.(lastActivity);
-      }
+        originalNativeObjects,
+        subAgentCap,
+        captureTools,
+        onActivity,
+      });
+      closeMcp = merged.closeMcp;
+      childTools = merged.childTools;
+      if (merged.lastActivity !== undefined) lastActivity = merged.lastActivity;
     }
 
     if (scoped) childTools = filterScopedWorkerTools(childTools, childBaseTools);
