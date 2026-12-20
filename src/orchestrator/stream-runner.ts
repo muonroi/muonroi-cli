@@ -50,33 +50,20 @@ import { getProviderErrorDetails } from "../providers/rate-limit-backoff.js";
 import { requireRuntimeProvider, resolveMaxOutputTokensParam, resolveTemperatureParam } from "../providers/runtime.js";
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
-import { createBuiltinTools } from "../tools/registry.js";
 import { filterScopedWorkerTools } from "../tools/worker-write-scope.js";
 import type { TaskRequest, ToolResult } from "../types/index";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
-import {
-  getSubAgentBudgetChars,
-  getSubAgentCompactKeepLast,
-  getSubAgentCompactThresholdChars,
-} from "../utils/settings";
+import { getSubAgentCompactKeepLast, getSubAgentCompactThresholdChars } from "../utils/settings";
 import { resolveShell } from "../utils/shell.js";
-import { isFlowHardGateEnabled } from "../workflow/flags.js";
-import { evaluateMutationGate } from "../workflow/mutation-gate.js";
-import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
-import { appendWorkerMessage, waitForWorkerReply } from "./delegation-mailbox.js";
-import { loadDelegation } from "./delegations.js";
 import { filterExecutionTools } from "./orchestration-policy.js";
 import { applyModelConstraints, buildSubagentPrompt } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
-import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
-import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { classifyStreamError } from "./retry-classifier.js";
 import type { PreparedSubAgentCall, SetupOutcome, StreamRunnerDeps } from "./stream-runner-types.js";
-import { workerToolBudgetExhausted, wrapToolSetWithCap, wrapWorkerToolBudget } from "./sub-agent-cap.js";
+import { workerToolBudgetExhausted } from "./sub-agent-cap.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
 import { combineAbortSignals, firstLine } from "./tool-utils";
-import { gateWorkerTools } from "./worker-approval.js";
 import {
   type BilledUsage,
   createWorkerCallState,
@@ -86,7 +73,7 @@ import {
 } from "./worker-call-state.js";
 import { createWorkerContextFit } from "./worker-context-fit.js";
 import { createWorkerFollowUps, runForcedSynthesis, runLengthContinuation } from "./worker-follow-up.js";
-import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
+import { applyWorkerGrounding, assessWorkerAnswer } from "./worker-grounding.js";
 import { mergeWorkerMcpTools } from "./worker-mcp-grant.js";
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
 import { workerPromptSchemaIssues } from "./worker-prompt-issues.js";
@@ -105,9 +92,14 @@ import { drainWorkerStream } from "./worker-stream-drain.js";
 import { withTransientProviderRetry, wrapToolsWithActivity } from "./worker-stream-recovery.js";
 import { assembleWorkerResult, planTerminalReply, workerDrainExit } from "./worker-terminal-reply.js";
 import { createWorkerToolCapture } from "./worker-tool-capture.js";
+import {
+  createWorkerNativeTools,
+  finalizeWorkerTools,
+  gateExploreShell,
+  layerWorkerToolWrappers,
+} from "./worker-toolset.js";
 import { WORKER_USAGE_SETTLE_MS, withWorkerUsageTap } from "./worker-usage-tap.js";
 import { armWorkerWatchdog } from "./worker-watchdog.js";
-import { readScopedDelegationScope, runScopedDelegationWrite } from "./worker-write-authorization.js";
 
 export type {
   PreparedSubAgentCall,
@@ -216,48 +208,16 @@ export class StreamRunner {
 
     const { taskContext, artifactFailure, gateObservations, reviewEvidence, captureTools, retainWorkerBashOutput } =
       createWorkerToolCapture(request, { childCwd, isExplore, isVerify });
-    const nativeChildTools = createBuiltinTools(childBash, childMode, {
-      executionRole: "worker",
+    const nativeChildTools = createWorkerNativeTools(request, this.deps, {
+      childBash,
+      childMode,
+      scoped,
       retainWorkerBashOutput,
-      writeScope: request.writeScope,
-      boundWriteScope: scoped,
-      runScopedWrite:
-        scoped && request.artifactJobPath
-          ? (operation) => runScopedDelegationWrite(request.artifactJobPath!, operation)
-          : undefined,
-      currentWriteScope:
-        scoped && request.artifactJobPath ? () => readScopedDelegationScope(request.artifactJobPath!) : undefined,
-      onGateViolation: (observation) => gateObservations.push(observation),
+      gateObservations,
       getToolSet: () => childTools,
       taskContext,
-      modelId: childModelId,
-      sessionId: this.deps.getSessionId(),
-      workerMessage: request.artifactJobPath
-        ? async (kind, message, toolCallId, waitForReply, timeoutMs, abortSignal) => {
-            try {
-              const sent = await appendWorkerMessage(request.artifactJobPath!, kind, message, toolCallId, timeoutMs);
-              if (kind === "question" && waitForReply)
-                return await waitForWorkerReply(
-                  request.artifactJobPath!,
-                  sent.id,
-                  combineAbortSignals(signal, abortSignal),
-                );
-              return {
-                success: true,
-                output: `messageId=${sent.id} sequence=${sent.sequence} status=running sentTo=main`,
-              };
-            } catch (err) {
-              logger.file("warn", "orchestrator", "Worker message failed", {
-                jobPath: request.artifactJobPath,
-                error: String(err),
-              });
-              return {
-                success: false,
-                output: `worker_message_refused: ${err instanceof Error ? err.message : String(err)}`,
-              };
-            }
-          }
-        : undefined,
+      childModelId,
+      signal,
     });
     const originalNativeObjects = new Set(Object.values(nativeChildTools));
     const reviewArtifactManifest = await bindReviewArtifactTool(nativeChildTools, request, {
@@ -265,46 +225,8 @@ export class StreamRunner {
       reviewEvidence,
     });
     const childBaseToolsRaw = captureTools(nativeChildTools);
-    // Explore mode still has a shell. Research cannot use it to route around
-    // the originating main session's locked plan gate (ea7378aab8f8).
-    const shellTool = childBaseToolsRaw.bash;
-    if (isExplore && shellTool?.execute) {
-      const executeShell = shellTool.execute;
-      shellTool.execute = async (input, context) => {
-        const gate = evaluateMutationGate(topBash.getCwd(), {
-          toolName: "bash",
-          hardGateEnabled: isFlowHardGateEnabled(),
-        });
-        if (gate.blocked) return gate.reason;
-        return executeShell(input, context);
-      };
-    }
-    // Wrap with the cumulative cap so the sub-agent's tool loop cannot
-    // accumulate unbounded tool_result tokens. See sub-agent-cap.ts for the
-    // tiered compression schedule. The cap is per-invocation; each sub-agent
-    // gets a fresh budget.
-    const subAgentCapBudget = getSubAgentBudgetChars();
-    const subAgentCap = wrapToolSetWithCap(childBaseToolsRaw, {
-      maxCumulativeChars: subAgentCapBudget,
-      maxHardRefusals: 5,
-      // Opt-out toggle (default ON). The cap dedups identical tool outputs by
-      // content hash; set MUONROI_SUBAGENT_CAP_DEDUP=0 to disable. Used by the
-      // B3 compaction E2E, where the harness re-processes each tool result and
-      // the self-dedup would otherwise collapse distinct reads into pointer
-      // stubs before cumulative history can grow enough to trigger compaction.
-      dedupRepeatOutputs: process.env.MUONROI_SUBAGENT_CAP_DEDUP !== "0",
-    });
-    // Phase C3: layer cross-turn dedup ON TOP of the per-invocation cap. The
-    // cap sees raw output (for accurate cumulative accounting); dedup sees
-    // the already-trimmed output that will actually reach the model.
-    // Outermost: an identical repeat of a call that just failed is refused
-    // before it runs (repeat-failure-refusal.ts), state per invocation.
-    const childBaseTools = wrapToolSetWithRepeatRefusal(
-      wrapToolSetWithReadBudget(
-        wrapToolSetWithDedup(subAgentCap.tools, this.deps.getCrossTurnDedup()),
-        this.deps.getReadBudget(),
-      ),
-    );
+    gateExploreShell(childBaseToolsRaw, { isExplore, topBash });
+    const { subAgentCap, childBaseTools } = layerWorkerToolWrappers(childBaseToolsRaw, this.deps);
     const initialDetail = workerInitialDetail(agent);
     let lastActivity = initialDetail;
     let childTools: ToolSet = filterExecutionTools(childBaseTools, childBaseTools, "worker");
@@ -383,26 +305,16 @@ export class StreamRunner {
     if (scoped) childTools = filterScopedWorkerTools(childTools, childBaseTools);
     if (request.reviewOf)
       childTools = bindReviewEvidenceTools(childBaseTools, childBaseToolsRaw, { childCwd, reviewEvidence });
-    if (request.artifactJobPath) delete childTools.ask_user;
-    if (!taskCaps.supportsClientTools(childRuntime.modelInfo)) childTools = {};
-    childTools = gateWorkerTools(
-      childTools,
-      request.artifactJobPath
-        ? async () => {
-            const record = await loadDelegation(request.artifactJobPath!);
-            if (record.status !== "running")
-              throw new Error("permission_required: worker is terminal; tool did not execute.");
-            return record.permissionMode ?? permissionMode;
-          }
-        : async () => this.deps.getPermissionMode?.(),
+    const finalTools = finalizeWorkerTools(childTools, request, this.deps, {
+      taskCaps,
+      childRuntime,
+      permissionMode,
       approve,
       signal,
-    );
-    // Observe what the worker's tools actually returned (outermost wrapper, so
-    // only calls that really executed are recorded) to ground its final answer.
-    const workerEvidence = request.artifactJobPath && !request.reviewOf ? new WorkerEvidence() : undefined;
-    if (workerEvidence) childTools = workerEvidence.wrap(childTools);
-    childTools = wrapWorkerToolBudget(childTools, subAgentCap.state);
+      subAgentCap,
+    });
+    childTools = finalTools.childTools;
+    const { workerEvidence } = finalTools;
 
     const childPrompt =
       isVerify && verifyPreparedRecipe
