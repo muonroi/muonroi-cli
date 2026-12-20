@@ -287,4 +287,8 @@ Every move commit: tsc 0; `src/product-loop` + 3 orchestrator tests 194 files / 
 (goldens 62/62 unchanged). Full `bunx vitest run` (MUONROI_TEST_WORKERS=2) at commits 10 and 17:
 1283 files passed, 7 skipped / 12552 tests passed, 1 expected fail, 19 skipped, 2 todo. Harness
 subset (MUONROI_HARNESS_WORKERS=1, RETRY=0) at commits 13, 16, 17: 10 files / 98 tests green.
-Pending: B1 fix, final full verification.
+B1 fixed test-first in 4248bfdd (src/product-loop 194 files / 2050 tests green).
+Final verification at 4248bfdd: tsc 0; `bunx vitest run` (MUONROI_TEST_WORKERS=2) 1283 files
+passed, 7 skipped / 12553 tests passed, 1 expected fail, 19 skipped, 2 todo (1210 s);
+`bun run test:bun` 15 pass / 0 fail; `bun run test:harness` (MUONROI_HARNESS_WORKERS=1) 100 files
+passed, 3 skipped / 349 tests passed, 16 skipped, 3 todo (774 s). B2-B7 recorded, not fixed.
