@@ -30,7 +30,6 @@ import { getDefaultEEClient } from "../ee/intercept.js";
 import type { CompactProgress } from "../flow/compaction/progress.js";
 import { setActiveEeYield } from "../index.js";
 import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
-import type { ToolApprovalAskInfo } from "../orchestrator/tool-approval.js";
 import type { Agent } from "../orchestrator/orchestrator";
 import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
@@ -38,15 +37,7 @@ import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js
 import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
 import type { ProviderId } from "../providers/types.js";
 import { logUIInteraction } from "../storage/index.js";
-import type {
-  AgentMode,
-  ChatEntry,
-  Plan,
-  PlanQuestion,
-  SubagentStatus,
-  TaskListSnapshot,
-  ToolCall,
-} from "../types/index";
+import type { AgentMode, Plan, PlanQuestion, SubagentStatus, TaskListSnapshot, ToolCall } from "../types/index";
 import { MODES } from "../types/index";
 import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
@@ -95,6 +86,9 @@ import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scrol
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
 import { useRuntimeWiring } from "./app-logic/hooks/use-runtime-wiring.js";
 import { useModelCredentials } from "./app-logic/hooks/use-model-credentials.js";
+import { useTranscriptState } from "./app-logic/hooks/use-transcript-state.js";
+import { useSandboxWalletState } from "./app-logic/hooks/use-sandbox-wallet-state.js";
+import { useApprovalQueue } from "./app-logic/hooks/use-approval-queue.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -146,14 +140,7 @@ import "./slash/status.js";
 import "./slash/ponytail.js";
 import "./slash/skills.js";
 import { MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS } from "./constants.js";
-import type {
-  ActiveTurnState,
-  FileMentionBlock,
-  PasteBlock,
-  PaymentApprovalCard,
-  QueuedMessage,
-  WalletDisplayInfo,
-} from "./types.js";
+import type { ActiveTurnState, FileMentionBlock, PasteBlock, QueuedMessage } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
@@ -276,55 +263,66 @@ export function useAppLogic(props: AppLogicProps) {
     oauthAbortRef,
     cancelProviderOAuth,
   } = useModelCredentials({ agent });
-  const initialHasApiKey = agent.hasApiKey();
-  const [hasApiKey, setHasApiKey] = useState(initialHasApiKey);
-  const [messages, setMessages] = useState<ChatEntry[]>(() => groupToolEntries(agent.getChatEntries()));
-  const [streamContent, setStreamContent] = useState("");
-  // Reasoning state: track activity + last-elapsed for a "💭 Thought for Ns"
-  // pill instead of dumping CoT into the chat (saves 80–120 setState/sec on
-  // DeepSeek Flash's verbose reasoning stream — was a freeze contributor).
-  const [reasoningActive, setReasoningActive] = useState(false);
-  const [lastReasoningElapsedMs, setLastReasoningElapsedMs] = useState(0);
-  const reasoningStartRef = useRef<number | null>(null);
-  const [streamReasoning, setStreamReasoning] = useState("");
-  const reasoningAccRef = useRef("");
-  const lastReasoningRenderTimeRef = useRef(0);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [liveTurnSourceLabel, setLiveTurnSourceLabel] = useState<string | null>(null);
+  // Transcript + live-stream state (app-logic/hooks/use-transcript-state.ts): same contiguous run, same spot.
+  const {
+    initialHasApiKey,
+    hasApiKey,
+    setHasApiKey,
+    messages,
+    setMessages,
+    streamContent,
+    setStreamContent,
+    reasoningActive,
+    setReasoningActive,
+    lastReasoningElapsedMs,
+    setLastReasoningElapsedMs,
+    reasoningStartRef,
+    streamReasoning,
+    setStreamReasoning,
+    reasoningAccRef,
+    lastReasoningRenderTimeRef,
+    isProcessing,
+    setIsProcessing,
+    liveTurnSourceLabel,
+    setLiveTurnSourceLabel,
+  } = useTranscriptState({ agent });
   modelRef.current = model;
-  const [sandboxMode, setSandboxModeState] = useState<SandboxMode>(agent.getSandboxMode());
-  const [mode, setModeState] = useState<AgentMode>(agent.getMode());
-  const [showSandboxPicker, setShowSandboxPicker] = useState(false);
-  const [sandboxSettings, setSandboxSettingsState] = useState<SandboxSettings>(() => agent.getSandboxSettings());
-  // Live (see live-state.ts): Enter/←/→ change the row the cursor is on.
-  const [sandboxSettingsFocusIndex, setSandboxSettingsFocusIndex, sandboxSettingsFocusIndexRef] = useLiveState(0);
-  const [sandboxSettingsEditing, setSandboxSettingsEditing] = useState<string | null>(null);
-  const [sandboxSettingsEditBuffer, setSandboxSettingsEditBuffer] = useState("");
-  const [showWalletPicker, setShowWalletPicker] = useState(false);
-  const [walletSettings, setWalletSettings] = useState<Record<string, unknown>>({});
-  const [walletFocusIndex, setWalletFocusIndex, walletFocusIndexRef] = useLiveState(0);
-  const [walletDisplayInfo, setWalletDisplayInfo] = useState<WalletDisplayInfo>({
-    address: null,
-    ethBalance: null,
-    usdcBalance: null,
-  });
-  // Live mirror read by handleKey: the approve/deny decision must follow the
-  // row the user moved to, never the last render (Down+Enter in one stdin
-  // chunk approved before this — see live-state.ts). Every writer goes through
-  // the live setter, so the ref is never behind React state.
-  const [pendingPaymentApproval, setPendingPaymentApproval, pendingPaymentApprovalRef] =
-    useLiveState<PaymentApprovalCard | null>(null);
-  // Main-agent tool approvals awaiting a decision, FIFO. The card shows the head;
-  // each entry's resolve() unblocks the tool's execute inside the live turn.
-  const toolApprovalQueueRef = useRef<
-    Array<{ info: ToolApprovalAskInfo; resolve: (verdict: "allow" | "deny") => void }>
-  >([]);
-  const workerApprovalDecisionsRef = useRef(new Set<string>());
-  const workerApprovalScrollRef = useRef<ScrollBoxRenderable>(null);
-  useEffect(() => {
-    agent.setWorkerApprovalController(true);
-    return () => agent.setWorkerApprovalController(false);
-  }, [agent]);
+  // Sandbox/mode + wallet picker state (app-logic/hooks/use-sandbox-wallet-state.ts): same run, same spot.
+  const {
+    sandboxMode,
+    setSandboxModeState,
+    mode,
+    setModeState,
+    showSandboxPicker,
+    setShowSandboxPicker,
+    sandboxSettings,
+    setSandboxSettingsState,
+    sandboxSettingsFocusIndex,
+    setSandboxSettingsFocusIndex,
+    sandboxSettingsFocusIndexRef,
+    sandboxSettingsEditing,
+    setSandboxSettingsEditing,
+    sandboxSettingsEditBuffer,
+    setSandboxSettingsEditBuffer,
+    showWalletPicker,
+    setShowWalletPicker,
+    walletSettings,
+    setWalletSettings,
+    walletFocusIndex,
+    setWalletFocusIndex,
+    walletFocusIndexRef,
+    walletDisplayInfo,
+    setWalletDisplayInfo,
+  } = useSandboxWalletState({ agent });
+  // Approval card + main-agent approval queue (app-logic/hooks/use-approval-queue.ts): same run, same spot.
+  const {
+    pendingPaymentApproval,
+    setPendingPaymentApproval,
+    pendingPaymentApprovalRef,
+    toolApprovalQueueRef,
+    workerApprovalDecisionsRef,
+    workerApprovalScrollRef,
+  } = useApprovalQueue({ agent });
   // Council view state (app-logic/hooks/use-council-view-state.ts): the same contiguous run of hooks, same spot.
   const {
     councilStatuses,
@@ -929,6 +927,7 @@ export function useAppLogic(props: AppLogicProps) {
   const typeaheadRef = useRef(typeahead);
   typeaheadRef.current = typeahead;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const setMode = useCallback(
     (m: AgentMode) => {
       if (m === "agent" && mode === "plan" && activePlan) {
@@ -1051,6 +1050,7 @@ export function useAppLogic(props: AppLogicProps) {
     [agent],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const openSandboxPicker = useCallback(() => {
     setSandboxSettingsFocusIndex(0);
     setSandboxSettingsEditing(null);
@@ -1058,6 +1058,7 @@ export function useAppLogic(props: AppLogicProps) {
     setShowSandboxPicker(true);
   }, [setSandboxSettingsFocusIndex]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const openWalletPicker = useCallback(() => {
     setWalletFocusIndex(0);
     setWalletSettings({});
@@ -1464,6 +1465,7 @@ export function useAppLogic(props: AppLogicProps) {
   // the startup UpdateModal's Enter, and a click on the "Update available"
   // banner. Guarded against a double-trigger while one is already running.
   const isUpdatingRef = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const runUpdateFromUi = useCallback(() => {
     if (isUpdatingRef.current) return;
     isUpdatingRef.current = true;
@@ -1502,6 +1504,7 @@ export function useAppLogic(props: AppLogicProps) {
     setShowApiKeyModal(false);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const submitApiKey = useCallback(() => {
     const apiKey = (apiKeyInputRef.current?.plainText || "").trim();
     if (!apiKey) {
@@ -1759,6 +1762,7 @@ export function useAppLogic(props: AppLogicProps) {
     };
   }, [interruptActiveRun, renderer]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   const resetToNewSession = useCallback(() => {
     const snapshot = agent.startNewSession();
     setMessages(groupToolEntries(snapshot?.entries ?? []));
@@ -1945,6 +1949,7 @@ export function useAppLogic(props: AppLogicProps) {
     [],
   );
   const lastProgressWakeRef = useRef<Map<string, number>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical (hook-contract test); the setters/refs it reads now come from an extracted app-logic hook (stable)
   useEffect(() => {
     let active = true;
     // A consume can outlast the 2s tick (every job lock that never frees costs a
