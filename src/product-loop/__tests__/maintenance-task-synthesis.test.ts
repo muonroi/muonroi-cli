@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDefaultAcceptanceCriteria, detectMaintenanceKind } from "../index.js";
+import { buildDefaultAcceptanceCriteria, detectMaintenanceKind } from "../maintenance-task.js";
 
 describe("detectMaintenanceKind", () => {
   it("detects bug from 'fix' / 'bug' / 'crash' keywords", () => {
