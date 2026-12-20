@@ -449,8 +449,8 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         "events": [],
         "interactions": [],
         "logs": [
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker stream request failed",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {
@@ -487,8 +487,8 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {
@@ -536,9 +536,9 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
           "info:orchestrator:Worker terminal reply boundary",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {
@@ -633,11 +633,11 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
           "info:orchestrator:Worker terminal reply boundary",
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "error:orchestrator:[stream-runner] final synthesis failed",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {
@@ -821,8 +821,8 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         "events": [],
         "interactions": [],
         "logs": [
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker stream request failed",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {

@@ -257,9 +257,9 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         "interactions": [],
         "logs": [
           "info:orchestrator:Worker terminal reply boundary",
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker synthesis request failed",
           "error:orchestrator:[stream-runner] length continuation failed",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {
@@ -675,9 +675,9 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         "interactions": [],
         "logs": [
           "info:orchestrator:Worker terminal reply boundary",
-          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker synthesis request failed",
           "error:orchestrator:[stream-runner] final synthesis failed",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
         ],
         "prompts": [
           {

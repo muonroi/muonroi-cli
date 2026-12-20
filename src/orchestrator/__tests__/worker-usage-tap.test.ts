@@ -87,4 +87,37 @@ describe("withWorkerUsageTap fallbacks", () => {
     );
     holder.releaseLock();
   });
+
+  it("emits no-usage warnings from settle(), after the caller's own logs; later ends warn at once", async () => {
+    const warnings: string[] = [];
+    vi.spyOn(logger, "file").mockImplementation((_level, _ns, msg, ctx) => {
+      warnings.push(`${msg}:${(ctx as { reason?: string } | undefined)?.reason ?? ""}`);
+    });
+    let release: (() => void) | undefined;
+    const calls = [
+      textStream(),
+      new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          release = () => controller.error(new Error("late cut"));
+        },
+      }),
+    ];
+    const model = { ...modelReturning(calls[0] as ReadableStream<LanguageModelV3StreamPart>) };
+    model.doStream = async () => ({ stream: calls.shift() as ReadableStream<LanguageModelV3StreamPart> });
+    const tap = withWorkerUsageTap(model, vi.fn(), { callId: "call-3", label: "mock-model" });
+    const first = await tap.model.doStream({ prompt: [] });
+    expect(await readOutcome(first.stream)).toBe("closed");
+    const second = await tap.model.doStream({ prompt: [] });
+    // The first stream has ended (no finish), but nothing is logged until the caller settles.
+    expect(warnings).toEqual([]);
+    await tap.settle(50); // the second stream is still open: bounded wait, then flush
+    expect(warnings).toEqual([
+      "Worker provider stream ended without a usage report:",
+      "Worker provider stream still open after the call returned:",
+    ]);
+    release?.();
+    expect(await readOutcome(second.stream)).toBe("errored:late cut");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warnings.at(-1)).toBe("Worker provider stream ended without a usage report:late cut");
+  });
 });

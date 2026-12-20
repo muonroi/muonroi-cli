@@ -27,14 +27,15 @@ export interface WorkerUsageTap {
   /**
    * Resolves once every tapped stream reported `finish` or ended, or after `timeoutMs`
    * (warned). Await it before reading the accumulated usage so a call's billed figures are
-   * complete when it returns, not after.
+   * complete when it returns, not after. Emits the no-usage warnings of streams that ended
+   * so far (in stream order); later ones are emitted as they end.
    */
   settle(timeoutMs: number): Promise<void>;
 }
 
 /**
  * Wrap `model` so `onUsage` runs once per provider stream that sends a `finish` part. A stream
- * that ends (closes, errors, is cancelled) without one logs a warning naming `callId`: that
+ * that ends (closes, errors, is cancelled) without one logs a warning naming `callId` (from settle()): that
  * call's cost is unknown — forensics joins it to the pre-call estimate in call_accounting —
  * and nothing is billed for it. Apply OUTSIDE any retry wrapper so only the stream the caller
  * actually consumes is tapped. Returns a NEW model; the input is not mutated.
@@ -46,6 +47,15 @@ export function withWorkerUsageTap(
   ctx: { callId: string; label: string },
 ): WorkerUsageTap {
   const open = new Set<Promise<void>>();
+  // No-usage warnings wait for settle(): a stream's end is observed from a pipeTo microtask that
+  // races the caller's own error logging (ci-matrix windows-latest logged them in the other
+  // order), so they are emitted in stream order once the caller settles. After settle() they
+  // are emitted as each stream ends (a stream still open at the settle timeout).
+  const unreported: Array<() => void> = [];
+  let settledByCaller = false;
+  const flushUnreported = () => {
+    for (const warn of unreported.splice(0)) warn();
+  };
   if (!model || typeof model !== "object") return { model, settle: async () => undefined };
 
   const tap = (stream: ReadableStream<LanguageModelV3StreamPart>): ReadableStream<LanguageModelV3StreamPart> => {
@@ -78,12 +88,16 @@ export function withWorkerUsageTap(
       },
     });
     const ended = (err?: unknown) => {
-      if (!reported)
-        logger.file("warn", "orchestrator", "Worker provider stream ended without a usage report", {
-          callId: ctx.callId,
-          model: ctx.label,
-          ...(err === undefined ? {} : { reason: err instanceof Error ? err.message : String(err) }),
-        });
+      if (!reported) {
+        unreported.push(() =>
+          logger.file("warn", "orchestrator", "Worker provider stream ended without a usage report", {
+            callId: ctx.callId,
+            model: ctx.label,
+            ...(err === undefined ? {} : { reason: err instanceof Error ? err.message : String(err) }),
+          }),
+        );
+        if (settledByCaller) flushUnreported();
+      }
       markSettled();
     };
     const pipeFailed = (err: unknown) =>
@@ -138,7 +152,11 @@ export function withWorkerUsageTap(
       },
     }),
     settle: async (timeoutMs) => {
-      if (open.size === 0) return;
+      if (open.size === 0) {
+        settledByCaller = true;
+        flushUnreported();
+        return;
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = await Promise.race([
         Promise.all([...open]).then(() => false),
@@ -147,6 +165,8 @@ export function withWorkerUsageTap(
         }),
       ]);
       clearTimeout(timer);
+      settledByCaller = true;
+      flushUnreported();
       if (timedOut)
         logger.file("warn", "orchestrator", "Worker provider stream still open after the call returned", {
           callId: ctx.callId,
