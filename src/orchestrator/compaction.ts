@@ -16,9 +16,17 @@ import { logger } from "../utils/logger.js";
 import { parseCompactionProposal } from "./compaction-proposal.js";
 import { COMPACT_PROPOSER_SYSTEM_PROMPT } from "./compaction-proposer-prompt.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
+import { getCompactionSummaryText, isCompactionSummaryMessage } from "./compaction-summary-message.js";
 import { containsEncryptedReasoning } from "./reasoning";
 import { countTokens } from "./token-counter.js";
 import { pingTurnProgress } from "./turn-progress.js";
+
+export {
+  COMPACTION_SUMMARY_HEADER,
+  createCompactionSummaryMessage,
+  getCompactionSummaryText,
+  isCompactionSummaryMessage,
+} from "./compaction-summary-message.js";
 
 /**
  * A single action the compaction proposer model wants to take on one message.
@@ -349,7 +357,6 @@ export function metaCompactionMaxTokens(): number {
   return COMPACTION_META_MAX_OUTPUT_TOKENS;
 }
 export const TOOL_RESULT_MAX_CHARS_CONFIGURABLE = 8000;
-export const COMPACTION_SUMMARY_HEADER = "[Context checkpoint summary]";
 
 const SUMMARIZATION_SYSTEM_PROMPT = `You are a context summarization assistant.
 
@@ -598,26 +605,6 @@ function extractToolResultText(content: unknown): string[] {
     toolResults.push(truncateForSummary(stringifyForSummary(part.output)));
   }
   return toolResults;
-}
-
-export function createCompactionSummaryMessage(summary: string): ModelMessage {
-  return {
-    role: "system",
-    content: `${COMPACTION_SUMMARY_HEADER}\n${summary.trim()}`,
-  };
-}
-
-export function isCompactionSummaryMessage(message: ModelMessage | undefined): boolean {
-  return message?.role === "system" && typeof message.content === "string"
-    ? message.content.startsWith(COMPACTION_SUMMARY_HEADER)
-    : false;
-}
-
-export function getCompactionSummaryText(message: ModelMessage | undefined): string | null {
-  if (!isCompactionSummaryMessage(message) || typeof message?.content !== "string") {
-    return null;
-  }
-  return message.content.slice(COMPACTION_SUMMARY_HEADER.length).trim();
 }
 
 /**
