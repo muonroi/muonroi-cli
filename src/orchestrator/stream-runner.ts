@@ -64,24 +64,20 @@ import {
 import { needsVisionProxy } from "../providers/vision-proxy.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { statusBarStore } from "../state/status-bar-store.js";
-import { BashTool } from "../tools/bash";
 import { createBuiltinTools } from "../tools/registry.js";
-import { filterScopedWorkerTools, WorkerWriteScope } from "../tools/worker-write-scope.js";
-import type { TaskRequest, ToolResult, VerifyRecipe } from "../types/index";
+import { filterScopedWorkerTools } from "../tools/worker-write-scope.js";
+import type { TaskRequest, ToolResult } from "../types/index";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { observeShellReadiness } from "../utils/integration-health.js";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
 import { openUrl } from "../utils/open-url.js";
 import {
-  getCurrentShellSettings,
   getSubAgentBudgetChars,
   getSubAgentCompactKeepLast,
   getSubAgentCompactThresholdChars,
   loadMcpServers,
-  type SandboxSettings,
 } from "../utils/settings";
 import { resolveShell } from "../utils/shell.js";
-import { prepareVerifySandbox } from "../verify/entrypoint";
 import { isFlowHardGateEnabled } from "../workflow/flags.js";
 import { evaluateMutationGate } from "../workflow/mutation-gate.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
@@ -98,7 +94,7 @@ import type { PreparedSubAgentCall, SetupOutcome, StreamRunnerDeps } from "./str
 import { workerToolBudgetExhausted, wrapToolSetWithCap, wrapWorkerToolBudget } from "./sub-agent-cap.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
 import { combineAbortSignals, firstLine } from "./tool-utils";
-import { gateWorkerTools, requestWorkerApproval, WORKER_APPROVAL_LIMITS } from "./worker-approval.js";
+import { gateWorkerTools } from "./worker-approval.js";
 import {
   type BilledUsage,
   createWorkerCallState,
@@ -117,6 +113,7 @@ import {
   workerChildMode,
   workerInitialDetail,
 } from "./worker-setup-admission.js";
+import { prepareWorkerWorkspace, workerApproveChannel } from "./worker-setup-workspace.js";
 import { createWorkerStepTelemetry, recordWorkerCallUsage } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
 import { drainWorkerStream } from "./worker-stream-drain.js";
@@ -213,74 +210,22 @@ export class StreamRunner {
     const refused = refuseWorkerRequest(request, this.deps);
     if (refused) return refused;
     const permissionMode = this.deps.getPermissionMode?.();
-    const approve = request.artifactJobPath
-      ? (name: string, input: unknown, toolCallId: string, abortSignal?: AbortSignal, policyRequired?: boolean) =>
-          requestWorkerApproval(
-            request.artifactJobPath!,
-            name,
-            input,
-            toolCallId,
-            abortSignal,
-            WORKER_APPROVAL_LIMITS.waitMs,
-            policyRequired,
-          )
-      : undefined;
+    const approve = workerApproveChannel(request);
     const agent = resolveWorkerAgent(request);
     if (agent.kind === "short-circuit") return agent;
     const { agentKey, isExplore, isVision, isVerify, isVerifyDetect, isVerifyManifest, isComputer, subagents, custom } =
       agent;
 
     const childMode = workerChildMode(agentKey);
-    const verifySandboxOverrides: SandboxSettings = isVerify
-      ? { allowNet: true, allowedHosts: undefined, allowEphemeralInstall: true, hostBrowserCommandsOnHost: true }
-      : {};
-    let verifyPreparedSettings: SandboxSettings | null = null;
-    let verifyPreparedRecipe: VerifyRecipe | null = null;
-    const topBash = this.deps.getBash();
-    const childCwd = request.cwd ? resolve(topBash.getCwd(), request.cwd) : topBash.getCwd();
-    let scoped: WorkerWriteScope | undefined;
-    if (request.writeScope !== undefined) {
-      try {
-        scoped = new WorkerWriteScope(childCwd, request.writeScope);
-      } catch (err) {
-        logger.file("warn", "orchestrator", "Worker file scope setup refused", { error: String(err) });
-        return {
-          kind: "short-circuit",
-          result: {
-            success: false,
-            output: `worker_write_scope_refused: ${err instanceof Error ? err.message : String(err)}`,
-          },
-        };
-      }
-    }
-    if (isVerify && !request.reviewOf) {
-      const prepared = await prepareVerifySandbox(
-        childCwd,
-        { ...topBash.getSandboxSettings(), ...verifySandboxOverrides },
-        undefined,
-        onActivity,
-        topBash.getSandboxMode(),
-        permissionMode && permissionMode !== "yolo"
-          ? async (operation) => {
-              if (!approve)
-                throw new Error(
-                  "permission_required: verification bootstrap needs a live owner approval UI; no bootstrap command executed.",
-                );
-              await approve("verification_bootstrap", operation, `bootstrap-${crypto.randomUUID()}`, signal);
-            }
-          : undefined,
-      );
-      verifyPreparedSettings = prepared.sandboxSettings;
-      verifyPreparedRecipe = prepared.profile.recipe;
-    }
-    const childBash = new BashTool(childCwd, {
-      workerScope: true,
-      sandboxMode: topBash.getSandboxMode(),
-      sandboxSettings: isVerify
-        ? (verifyPreparedSettings ?? { ...topBash.getSandboxSettings(), ...verifySandboxOverrides })
-        : topBash.getSandboxSettings(),
-      shellSettings: getCurrentShellSettings(),
+    const workspace = await prepareWorkerWorkspace(request, this.deps, {
+      isVerify,
+      permissionMode,
+      approve,
+      onActivity,
+      signal,
     });
+    if (workspace.kind === "short-circuit") return workspace;
+    const { topBash, childCwd, scoped, verifyPreparedRecipe, childBash } = workspace;
 
     // Resolve child model early so we can pass modelId to createBuiltinTools
     // (needed for vision-proxy tools: analyze_image / ask_vision_proxy).
