@@ -2,7 +2,7 @@
 // Install diagnostics before loading any CLI feature.
 import "./utils/logging-bootstrap.js";
 
-import { InvalidArgumentError, program } from "commander";
+import { program } from "commander";
 import { createInterface } from "readline";
 
 // Version is generated at build time by scripts/sync-version.cjs from
@@ -26,6 +26,14 @@ import { loadMainCatalog } from "./cli/entry/catalog-boot.js";
 import { installEeRenderSink } from "./cli/entry/ee-render-sink.js";
 import { startFreezeDiagnostics } from "./cli/entry/freeze-diagnostics.js";
 import { exitCleanlyOnSigterm, installProcessGuards, setTuiActive } from "./cli/entry/process-guards.js";
+import {
+  applyStartupApiKey,
+  type CliOptions,
+  exitIfModelUnavailable,
+  parseHeadlessOutputFormat,
+  resolveConfig,
+  stringOption,
+} from "./cli/entry/run-config.js";
 import { bootstrapBackgroundWorkerEE } from "./ee/intercept.js";
 import {
   type CouncilAutoAnswerer,
@@ -36,7 +44,6 @@ import {
   createHeadlessJsonlEmitter,
   createHeadlessTextEmitter,
   type HeadlessOutputFormat,
-  isHeadlessOutputFormat,
   renderHeadlessPrelude,
 } from "./headless/output";
 import { executeEventHooks } from "./hooks/index.js";
@@ -54,8 +61,8 @@ import { Agent } from "./orchestrator/orchestrator";
 import { createPendingCallsLog } from "./orchestrator/pending-calls.js";
 import { withStreamRetry } from "./orchestrator/retry-stream.js";
 import { resolveWorkerCacheSeedMode, workerPromptCacheSeed } from "./orchestrator/worker-cache-seed.js";
-import { loadKeyForProvider, setKeyForProvider } from "./providers/keychain.js";
-import { hasOAuthForModel, resolveKeyForModel, resolveStartupApiKey } from "./providers/model-auth.js";
+import { loadKeyForProvider } from "./providers/keychain.js";
+import { hasOAuthForModel, resolveKeyForModel } from "./providers/model-auth.js";
 import { detectProviderForModel } from "./providers/runtime.js";
 import type { ProviderId } from "./providers/types.js";
 import { loadConfig } from "./storage/config.js";
@@ -67,14 +74,7 @@ import { runScriptManagedUninstall } from "./utils/install-manager";
 import { setLogHostContext } from "./utils/log-context.js";
 import { logger } from "./utils/logger.js";
 import { type PermissionMode, parsePermissionMode } from "./utils/permission-mode.js";
-import {
-  formatSkippedModelPinNotice,
-  getApiKey,
-  getBaseURL,
-  getCurrentModel,
-  loadUserSettings,
-  takeSkippedModelPin,
-} from "./utils/settings";
+import { formatSkippedModelPinNotice, getCurrentModel, loadUserSettings, takeSkippedModelPin } from "./utils/settings";
 import { runUpdate } from "./utils/update-checker";
 import { reportRetryNotice, setRetryReporter } from "./utils/visible-retry.js";
 import { buildVerifyPrompt, getVerifyCliError } from "./verify/entrypoint";
@@ -586,16 +586,6 @@ async function runHeadless(
   }
 }
 
-type CliOptions = Record<string, string | boolean | undefined>;
-
-function stringOption(value: string | boolean | undefined): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-function collect(value: string, prev: string[]): string[] {
-  return [...prev, value];
-}
-
 function logEEConfigLoadFailure(where: string, err: unknown): void {
   logger.warn("ee", `EE config load failed (${where}); EE calls use the default endpoint`, {
     error: err instanceof Error ? err.message : String(err),
@@ -850,56 +840,6 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
   }
 }
 
-async function persistApiKeyToKeychain(rawKey: string, modelHint?: string): Promise<boolean> {
-  const provider = detectProviderForModel(modelHint ?? getCurrentModel("agent"));
-  try {
-    return await setKeyForProvider(provider, rawKey);
-  } catch {
-    return false;
-  }
-}
-
-function resolveConfig(options: CliOptions) {
-  const apiKey = stringOption(options.apiKey) || getApiKey();
-  const baseURL = stringOption(options.baseUrl) || getBaseURL();
-  const explicitModel = stringOption(options.model);
-  const model = explicitModel ? normalizeModelId(explicitModel) : undefined;
-  // PIL-L6 v2 — default cap lowered 400 → 100 after session 127140a47b56
-  // (a single debug turn ran 275 LLM calls over 21 min, $0.63 cost, never
-  // converged). 100 rounds still covers legitimate multi-file refactor/debug
-  // work; runaway loops abort with the "Reached max tool rounds" error
-  // surface so the user can adjust scope. Override via --max-tool-rounds CLI
-  // flag or MUONROI_MAX_TOOL_ROUNDS env.
-  const maxToolRounds = parseInt(stringOption(options.maxToolRounds) || "100", 10) || 100;
-
-  if (typeof options.apiKey === "string" && process.env.MUONROI_TEST_NO_PERSIST !== "1") {
-    // Persist to the env-store (per-provider) instead of plaintext settings.json.
-    // Fire-and-forget: env-store write is sync; the key is also set in process.env so it
-    // works for this run via `apiKey` above and the user can re-supply it next invocation.
-    void persistApiKeyToKeychain(options.apiKey, stringOption(options.model)).catch((err: unknown) => {
-      logger.warn("cli", "persisting the --api-key to the env-store failed; it still applies to this run", {
-        operation: "persistApiKeyToKeychain",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-  // `-m/--model` applies to THIS run only. It used to be written to the user's
-  // defaultModel, so a one-off probe (`-p ... -m <model>`, 2026-11-09) silently
-  // switched the default to a model on a disabled provider and every later start
-  // in a repo without a project pin crashed. The persistent default is changed
-  // with /model in the TUI.
-
-  return { apiKey, baseURL, model, maxToolRounds };
-}
-
-function parseHeadlessOutputFormat(value: string): HeadlessOutputFormat {
-  if (isHeadlessOutputFormat(value)) {
-    return value;
-  }
-
-  throw new InvalidArgumentError(`Invalid headless format "${value}". Expected "text" or "json".`);
-}
-
 program
   .name("muonroi-cli")
   .description("AI coding agent — built with Bun and OpenTUI")
@@ -1108,22 +1048,7 @@ program
     await loadMainCatalog().catch(exitBootError);
     const config = resolveConfig(options);
 
-    // One auth mode per provider (OAuth XOR API key): if the resolved model's
-    // provider has an OAuth token, OAuth wins OUTRIGHT — a stored API key
-    // (env/flag/settings) is ignored, never blended. Only when there is no
-    // OAuth token do we fall back to the provider's env API key. The "oauth"
-    // sentinel satisfies downstream gating (which only checks for a truthy
-    // apiKey); the runtime injects Bearer headers.
-    {
-      let modelForResolve: string;
-      try {
-        modelForResolve = config.model ?? getCurrentModel("agent");
-      } catch (err) {
-        exitBootError(err);
-      }
-      const startupKey = await resolveStartupApiKey(modelForResolve, config.apiKey);
-      if (startupKey) config.apiKey = startupKey;
-    }
+    await applyStartupApiKey(config);
 
     // First run with no credentials does NOT block: boot straight into the TUI.
     // The in-chat provider picker (/providers) handles auth on demand.
@@ -1202,31 +1127,7 @@ program
     const { patchZodToJsonSchema } = await import("./providers/patch-zod-schema.js");
     patchZodToJsonSchema();
 
-    // Validate the configured model against the populated registry.
-    const { MODELS: loadedModels, getModelInfo: lookupModel } = await import("./models/registry.js");
-    if (loadedModels.length > 0) {
-      const { getCurrentModel } = await import("./utils/settings.js");
-      const effectiveModel = config.model || getCurrentModel();
-      if (effectiveModel && !lookupModel(effectiveModel)) {
-        console.error(
-          `\x1b[31mModel "${effectiveModel}" is not available (may be retired or not in your plan).\x1b[0m\n`,
-        );
-        console.error("Available models:\n");
-        for (const m of loadedModels.slice(0, 15)) {
-          console.error(`  \x1b[36m${m.id}\x1b[0m — ${m.name}`);
-        }
-        if (loadedModels.length > 15) {
-          console.error(`  ... and ${loadedModels.length - 15} more (run \`muonroi-cli models\` to see all)`);
-        }
-        console.error(
-          "\n\x1b[33mSet your model:\x1b[0m\n" +
-            "  muonroi-cli -m MODEL_ID\n" +
-            "  # or add to ~/.muonroi-cli/user-settings.json:\n" +
-            '  # { "defaultModel": "MODEL_ID" }\n',
-        );
-        process.exit(1);
-      }
-    }
+    await exitIfModelUnavailable(config);
 
     const councilAnswersFile =
       typeof options.councilAnswers === "string" ? loadCouncilAnswersOrExit(options.councilAnswers) : undefined;
