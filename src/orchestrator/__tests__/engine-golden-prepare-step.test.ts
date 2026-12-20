@@ -21,7 +21,7 @@ import { type StreamChunks, textOnlyStream, toolCallStream } from "../../agent-h
 import { MODELS } from "../../models/registry.js";
 import type { Harness } from "./conversation-alignment-harness.js";
 import { pickCatalogModel } from "./conversation-alignment-harness.js";
-import { type GoldenRun, runGolden } from "./engine-transcript.js";
+import { runGolden } from "./engine-transcript.js";
 
 const flags = vi.hoisted(() => ({ forceAskAndCompact: false }));
 
@@ -41,6 +41,14 @@ vi.mock("../../providers/vision-proxy.js", async (original) => ({
     throw new Error("[engine-golden-prepare-step] proxyVision must not run in tests: it calls real providers");
   },
 }));
+// The front-loaded "[ENV] OS=…; the bash tool runs …" line of a non-orchestrator request
+// (tool-engine-request.ts A2) is built from process.platform and the resolved shell; its
+// length also shifts where the claude-shaped second system message starts. Pin both
+// inputs (POSIX bash on Linux) so every OS sends the same bytes.
+vi.mock("../../pil/cheap-model-playbook.js", async (original) => {
+  const real = await original<typeof import("../../pil/cheap-model-playbook.js")>();
+  return { ...real, cheapModelShellLine: () => real.cheapModelShellLine("bash", "linux") };
+});
 // The consult's headroom line is 60% of a >=128K-token window, which a test turn
 // cannot reach; with the flag set the policy runs with no headroom (maxFillRatio 0)
 // so its ask-and-compact branch is reachable. Inert otherwise.
@@ -116,20 +124,36 @@ const COMPACTION_KNOBS = { MUONROI_TOP_LEVEL_COMPACT_KEEP_LAST: "1", MUONROI_TOP
 const LOW_THRESHOLD = { ...COMPACTION_KNOBS, MUONROI_TOP_LEVEL_COMPACT_THRESHOLD_CHARS: "10000" };
 const MID_THRESHOLD = { ...COMPACTION_KNOBS, MUONROI_TOP_LEVEL_COMPACT_THRESHOLD_CHARS: "34000" };
 
-async function golden(
-  shape: Shape,
-  opts: Omit<Parameters<typeof runGolden>[0], "modelId" | "payload">,
-): Promise<GoldenRun> {
-  return runGolden({ ...opts, modelId: await modelFor(shape), payload: true });
+/** Scenarios whose first request's system + user text is also kept as a readable text snapshot. */
+const TEXT_SNAPSHOT = new Set(["1", "10"]);
+
+async function golden(shape: Shape, opts: Omit<Parameters<typeof runGolden>[0], "modelId" | "payload">): Promise<void> {
+  const name = expect.getState().currentTestName ?? "";
+  const scenario = /> (\d+) /.exec(name)?.[1] ?? "";
+  let text = "";
+  const run = await runGolden({
+    ...opts,
+    modelId: await modelFor(shape),
+    payload: true,
+    dumpName: `${shape}-${scenario}`,
+    onPayloadText: (t) => {
+      text = t;
+    },
+  });
+  expect(run).toMatchSnapshot();
+  // The environment-bearing part of the request as text: on a mismatch this file diff
+  // shows exactly what differs (the request sha alone cannot).
+  if (TEXT_SNAPSHOT.has(scenario))
+    await expect(text).toMatchFileSnapshot(`__snapshots__/engine-golden-prepare-step/${shape}-${scenario}.context.txt`);
 }
 
 describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped request", (shape) => {
   it("1 unchanged step: a non-read-only call, no reminder, no compaction", async () => {
-    expect(await golden(shape, { streams: [todo("u1"), textOnlyStream("UNCHANGED_DONE")] })).toMatchSnapshot();
+    await golden(shape, { streams: [todo("u1"), textOnlyStream("UNCHANGED_DONE")] });
   }, 60_000);
 
   it("2 preserve: PRESERVE_FULL_CONTEXT returns the stripped history before compaction", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       extraEnv: LOW_THRESHOLD,
       before: writeBigFiles,
       streams: [
@@ -139,11 +163,10 @@ describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped req
         textOnlyStream("PRESERVE_DONE"),
       ],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("3 proactive compact: the compact tool forces a compaction on the next step", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       extraEnv: LOW_THRESHOLD,
       before: writeBigFiles,
       streams: [
@@ -154,18 +177,16 @@ describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped req
         textOnlyStream("PROACTIVE_DONE"),
       ],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("4 proactive compact with nothing to compact", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       streams: [compactCall("n1"), todo("n2"), textOnlyStream("NOTHING_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("5 consult defers, then compacts; hysteresis holds the boundary; compaction note", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       extraEnv: MID_THRESHOLD,
       before: writeBigFiles,
       streams: [
@@ -177,25 +198,23 @@ describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped req
         textOnlyStream("CONSULT_DONE"),
       ],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("6 consult with no headroom: ask-and-compact", async () => {
     flags.forceAskAndCompact = true;
     try {
-      const run = await golden(shape, {
+      await golden(shape, {
         extraEnv: MID_THRESHOLD,
         before: writeBigFiles,
         streams: [read("a1", "big1.txt"), read("a2", "big2.txt"), todo("a3"), textOnlyStream("ASK_DONE")],
       });
-      expect(run).toMatchSnapshot();
     } finally {
       flags.forceAskAndCompact = false;
     }
   }, 60_000);
 
   it("7 second turn over the threshold: compact at turn start", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       extraEnv: MID_THRESHOLD,
       before: writeBigFiles,
       messages: ["please read big1.txt and big2.txt", "now summarize what you read"],
@@ -207,41 +226,36 @@ describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped req
         textOnlyStream("TURN_TWO_DONE"),
       ],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("8 pre-compaction warning: over the warning line with nothing to elide", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       extraEnv: MID_THRESHOLD,
       before: writeBigFiles,
       streams: [todo("w1"), todo("w2"), textOnlyStream("PREWARN_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("9 batching reminder: orchestrator text", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       streams: [read("b1"), read("b2"), textOnlyStream("BATCH_ORCH_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("10 batching reminder: worker text", async () => {
-    const run = await golden(shape, {
+    await golden(shape, {
       agentOptions: { executionRole: "worker" },
       streams: [read("w1"), read("w2"), textOnlyStream("BATCH_WORKER_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("11 scope: cadence reminder, soft warn and ceiling crossing", async () => {
     const steps = Array.from({ length: 13 }, (_, i) => todo(`k${i + 1}`));
-    const run = await golden(shape, {
+    await golden(shape, {
       maxToolRounds: 16,
       message: "please track the work",
       streams: [...steps, textOnlyStream("SCOPE_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 
   it("12 repetition: three steps opening with the same phrase", async () => {
@@ -249,9 +263,8 @@ describe.each<Shape>(["openai", "claude"])("prepareStep golden — %s-shaped req
       textThenTool("Still working on it now, checking the list.", id, "todo_write", {
         todos: [{ id: "1", subject: `golden step ${id}`, status: "in_progress" }],
       });
-    const run = await golden(shape, {
+    await golden(shape, {
       streams: [say("r1"), say("r2"), say("r3"), todo("r4"), textOnlyStream("REPEAT_DONE")],
     });
-    expect(run).toMatchSnapshot();
   }, 60_000);
 });

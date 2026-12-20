@@ -19,15 +19,25 @@
  *   - `llmDone`: the `llm-done` runtime events, correlation ids numbered;
  *   - `callIds`: the prepared-request rows' call ids (numbered in order of first
  *     appearance, shared with `llmDone`) and the agent's current call id after the turn.
+ * Every promptLines entry ends with ` #<sha8>` of that one scrubbed message, so a
+ * mismatching request sha names the message that changed. `payloadText(calls, scrub)`
+ * renders the full scrubbed system + user text for a text snapshot, and
+ * MUONROI_GOLDEN_DUMP_DIR=<dir> writes every run's full scrubbed payload there.
+ *
+ * Environment-dependent request content (see payloadScrubber) is normalized, so the
+ * records match on every OS / temp dir / timezone / checkout path.
  *
  * The phase-2 split of executeToolEngine moves this code between modules; these
  * records must stay byte-identical across every move commit.
  */
 import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { LanguageModelV3CallOptions } from "@ai-sdk/provider";
 import type { StreamChunks } from "../../agent-harness/mock-model.js";
 import { getDatabase } from "../../storage/db.js";
 import type { StreamChunk as EngineChunk } from "../../types/index.js";
+import { MODE_PROMPTS } from "../prompts.js";
 import { createHarness, type Harness, interactionEvents } from "./conversation-alignment-harness.js";
 
 export interface GoldenRun {
@@ -114,24 +124,76 @@ function captureRuntimeEvents(): {
   };
 }
 
-/** Replaces every value that differs between two runs of the same scenario. */
+/** `text` raw and JSON-escaped up to three levels (a string inside a message inside the request). */
+function escapedForms(text: string): string[] {
+  const forms = [text];
+  for (let escaped = text, i = 0; i < 3; i++) forms.push((escaped = JSON.stringify(escaped).slice(1, -1)));
+  return forms;
+}
+
+/**
+ * The agent-mode ENVIRONMENT block (prompts.ts buildEnvironmentBlock), with and without
+ * its shell rules, exactly as this process built it: OS + platform, shell kind, the
+ * checkout directory (process.cwd() when prompts.ts loaded), the project stack detected
+ * there, and the platform / shell specific rules. Read back from MODE_PROMPTS.plan,
+ * which embeds the full block between its header line and "TOOLS:".
+ */
+function environmentBlocks(): string[] {
+  const plan = MODE_PROMPTS.plan;
+  const start = plan.indexOf("ENVIRONMENT:\n");
+  const end = plan.indexOf("\n\nTOOLS:", start);
+  if (start < 0 || end < 0) throw new Error("[engine-transcript] ENVIRONMENT block not found in MODE_PROMPTS.plan");
+  const full = plan.slice(start, end);
+  const rules = full.indexOf("\n\nShell rules for the bash tool:");
+  return rules < 0 ? [full] : [full, full.slice(0, rules)];
+}
+
+/**
+ * Replaces every value that differs between two runs of the same scenario, or between
+ * machines: the ENVIRONMENT block (<ENVIRONMENT>), the temp HOME in every spelling the
+ * OS hands out (as created, `/` separators, realpath — macOS /private/var, Windows
+ * 8.3 vs long names — and JSON-escaped), the model id, the temp-run dir, ISO times,
+ * UUIDs, 32-hex keys (promptCacheKey) and the token estimates in compaction notes
+ * (`~N of W tokens`, `~N estimated prompt tokens`: N counts the raw chars of those
+ * paths and of the ENVIRONMENT block, so it differs by machine).
+ */
 export function payloadScrubber(home: string, modelId: string): (s: string) => string {
-  // The home path appears raw, with forward slashes, and JSON-escaped up to three
-  // levels deep (a string inside a message inside the serialized request).
-  const homes = [home, home.replace(/\\/g, "/")];
-  for (let escaped = home, i = 0; i < 3; i++) homes.push((escaped = JSON.stringify(escaped).slice(1, -1)));
+  const spellings = new Set([home, home.replace(/\\/g, "/")]);
+  for (const resolve of [realpathSync, realpathSync.native]) {
+    try {
+      const real = resolve(home);
+      spellings.add(real);
+      spellings.add(real.replace(/\\/g, "/"));
+    } catch (err) {
+      console.error(`[engine-transcript] realpath of the golden HOME failed: ${(err as Error)?.message}`);
+    }
+  }
+  const homes = [...new Set([...spellings].flatMap(escapedForms))].sort((a, b) => b.length - a.length);
+  const environments = environmentBlocks()
+    .flatMap(escapedForms)
+    .sort((a, b) => b.length - a.length);
   return (s: string) => {
     let out = s;
-    for (const h of [...new Set(homes)].sort((a, b) => b.length - a.length)) out = out.split(h).join("<HOME>");
+    for (const env of environments) out = out.split(env).join("<ENVIRONMENT>");
+    for (const h of homes) out = out.split(h).join("<HOME>");
     return out
       .split(modelId)
       .join("<MODEL>")
       .replace(/muonroi-test-run-[A-Za-z0-9]+/g, "<RUN>")
       .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<TIME>")
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<UUID>")
-      .replace(/\b[0-9a-f]{32}\b/g, "<HEX32>");
+      .replace(/\b[0-9a-f]{32}\b/g, "<HEX32>")
+      .replace(/~\d+ of (\d+) tokens/g, "~<EST> of $1 tokens")
+      .replace(/~\d+ estimated prompt tokens/g, "~<EST> estimated prompt tokens");
   };
 }
+
+/** Short sha of one scrubbed value. */
+const sha8 = (value: unknown, scrub: (s: string) => string) =>
+  createHash("sha256")
+    .update(scrub(JSON.stringify(value)))
+    .digest("hex")
+    .slice(0, 8);
 
 const clip = (s: string, head: number, tail: number) =>
   s.length <= head + tail + 1 ? s : `${s.slice(0, head)}…(${s.length})…${s.slice(-tail)}`;
@@ -140,7 +202,8 @@ const clip = (s: string, head: number, tail: number) =>
 function promptLines(prompt: LanguageModelV3CallOptions["prompt"], scrub: (s: string) => string): string[] {
   return prompt.map((m, i) => {
     const marker = m.providerOptions ? ` providerOptions=${JSON.stringify(m.providerOptions)}` : "";
-    if (m.role === "system") return `${i} system(${scrub(m.content).length} chars)${marker}`;
+    const id = ` #${sha8(m, scrub)}`;
+    if (m.role === "system") return `${i} system(${scrub(m.content).length} chars)${marker}${id}`;
     const parts = (m.content as unknown as Array<Record<string, unknown>>).map((p) => {
       const pm = p.providerOptions ? ` providerOptions=${JSON.stringify(p.providerOptions)}` : "";
       if (p.type === "text" || p.type === "reasoning")
@@ -152,7 +215,7 @@ function promptLines(prompt: LanguageModelV3CallOptions["prompt"], scrub: (s: st
       }
       return `${String(p.type)}${pm}`;
     });
-    return `${i} ${m.role}${marker}: ${parts.join(" | ")}`;
+    return `${i} ${m.role}${marker}: ${parts.join(" | ")}${id}`;
   });
 }
 
@@ -180,6 +243,41 @@ export function requestRecords(
     });
 }
 
+/**
+ * The full scrubbed system messages and user text of the FIRST agent round: the part of a
+ * request that carries the session / environment context. Snapshotted as text so an
+ * environment leak shows up as a readable diff, not only as a different sha.
+ */
+export function payloadText(calls: ReadonlyArray<LanguageModelV3CallOptions>, scrub: (s: string) => string): string {
+  const first = calls.find((c) => (c.tools?.length ?? 0) > 0);
+  if (!first) return "";
+  const out: string[] = [];
+  first.prompt.forEach((m, i) => {
+    if (m.role === "system") out.push(`=== ${i} system`, scrub(m.content));
+    else if (m.role === "user")
+      for (const p of m.content) if (p.type === "text") out.push(`=== ${i} user text`, scrub(p.text));
+  });
+  return `${out.join("\n")}\n`;
+}
+
+/** MUONROI_GOLDEN_DUMP_DIR=<dir>: every run's full scrubbed request payloads, for diffing two machines. */
+function dumpPayloads(calls: ReadonlyArray<LanguageModelV3CallOptions>, scrub: (s: string) => string, name: string) {
+  const dir = process.env.MUONROI_GOLDEN_DUMP_DIR;
+  if (!dir) return;
+  const payloads = calls
+    .filter((c) => (c.tools?.length ?? 0) > 0)
+    .map((c) => ({
+      prompt: c.prompt,
+      tools: (c.tools ?? []).map((t) => t.name),
+      toolChoice: c.toolChoice,
+      providerOptions: c.providerOptions,
+      maxOutputTokens: c.maxOutputTokens,
+      temperature: c.temperature,
+    }));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${name.replace(/[^a-z0-9.-]+/gi, "_")}.json`), scrub(JSON.stringify(payloads, null, 1)));
+}
+
 /** Interaction rows worth pinning (call accounting and usage rows vary with timing). */
 const PINNED_INTERACTIONS = new Set([
   "stream_retry",
@@ -202,6 +300,10 @@ export async function runGolden(
     message?: string;
     messages?: string[];
     payload?: boolean;
+    /** With `payload`: receives the payloadText of the run (see payloadText). */
+    onPayloadText?: (text: string) => void;
+    /** With `payload` and MUONROI_GOLDEN_DUMP_DIR: the dump file name. */
+    dumpName?: string;
     before?: (h: Harness) => (() => void) | undefined;
   },
 ): Promise<GoldenRun> {
@@ -226,6 +328,8 @@ export async function runGolden(
     };
     if (!opts.payload) return run;
     const scrub = payloadScrubber(h.env.home, h.modelId);
+    opts.onPayloadText?.(payloadText(h.mock.calls, scrub));
+    dumpPayloads(h.mock.calls, scrub, opts.dumpName ?? h.modelId);
     const ids = new Map<string, string>();
     const callId = (id: unknown) => {
       const key = String(id ?? "");
