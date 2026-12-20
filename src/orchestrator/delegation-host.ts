@@ -43,4 +43,14 @@ export interface DelegationHost {
   rejectedWorkerModels(): Promise<Map<string, string>>;
   list(): Promise<DelegationRun[]>;
   revalidationHasNoVerdict(job: StoredDelegation): boolean;
+  readResult(
+    id: string,
+    deliverToOwner?: boolean,
+    page?: { offset?: number; maxChars?: number },
+    deliveryVia?: "notice" | "read",
+  ): Promise<ToolResult>;
+  kill(id: string): Promise<ToolResult>;
+  acceptanceIsCurrent(record: StoredDelegation): Promise<boolean>;
+  trackDelivered(id: string): void;
+  noteFullDelivery(id: string, resultVersion: string, via: "notice" | "read"): void;
 }

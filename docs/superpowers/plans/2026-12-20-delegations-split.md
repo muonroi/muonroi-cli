@@ -123,7 +123,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 - [x] 12 delegation-plan-review.ts.
 - [x] 13 delegation-plan-revalidation-dispatch.ts.
 - [x] 14 delegation-acceptance.ts.
-- [ ] 15 delegation-owner-reads.ts [checkpoint].
+- [x] 15 delegation-owner-reads.ts [checkpoint].
 - [ ] 16 delegation-owner-messaging.ts.
 - [ ] 17 delegation-owner-approvals.ts.
 - [ ] 18 delegation-queries.ts.
