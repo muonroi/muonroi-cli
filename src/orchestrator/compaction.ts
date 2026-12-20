@@ -17,6 +17,7 @@ import {
   LEDGER_CHECKPOINT_MAX_TOKENS,
   reconcileCheckpointSummary,
 } from "./compaction-checkpoint-ledger.js";
+import { capSummarizerInput, exceedsModelInputBudget } from "./compaction-input-budget.js";
 import { parseCompactionProposal } from "./compaction-proposal.js";
 import { COMPACT_PROPOSER_SYSTEM_PROMPT } from "./compaction-proposer-prompt.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
@@ -28,7 +29,6 @@ import {
   stringifyForSummary,
 } from "./compaction-transcript-text.js";
 import { type CompactionSettings, estimateConversationTokens, estimateMessageTokens } from "./compaction-trigger.js";
-import { countTokens } from "./token-counter.js";
 import { pingTurnProgress } from "./turn-progress.js";
 
 export {
@@ -38,6 +38,7 @@ export {
   reconcileCheckpointSummary,
   retainOriginalUserRequest,
 } from "./compaction-checkpoint-ledger.js";
+export { capSummarizerInput, exceedsModelInputBudget } from "./compaction-input-budget.js";
 export { buildMechanicalCompactionStub } from "./compaction-mechanical-stub.js";
 export {
   COMPACTION_SUMMARY_HEADER,
@@ -790,48 +791,6 @@ async function summarizeConversation(
     }
     return { summary: second.text.trim(), usage };
   }
-}
-
-/** Fraction of a model's window its compaction INPUT may occupy (the rest is output + framing). */
-const SUMMARIZER_INPUT_WINDOW_FRACTION = 0.6;
-
-/**
- * True when `text` cannot fit `contextWindowTokens` as compaction input. Cheap
- * exit first (BPE never yields more tokens than characters), so a short prompt
- * never pays for tokenization. Unknown window (0) = no bound known = false.
- */
-export function exceedsModelInputBudget(text: string, contextWindowTokens: number): boolean {
-  if (!(contextWindowTokens > 0)) return false;
-  const budget = Math.floor(contextWindowTokens * SUMMARIZER_INPUT_WINDOW_FRACTION);
-  if (text.length <= budget) return false;
-  return countTokens(text) > budget;
-}
-
-/**
- * Bound the summarizer prompt to the summarizer model's own window: keep the
- * head (task setup, prior summary) and the tail (recent work, the summary
- * instructions — which are appended last) and mark the elided middle.
- */
-export function capSummarizerInput(text: string, contextWindowTokens: number): string {
-  if (!exceedsModelInputBudget(text, contextWindowTokens)) return text;
-  const budgetTokens = Math.floor(contextWindowTokens * SUMMARIZER_INPUT_WINDOW_FRACTION);
-  const tokens = countTokens(text);
-  // Scale chars by the measured chars/token ratio, with 10% slack for the marker
-  // and for the uneven density of the head vs the tail.
-  const keepChars = Math.max(1, Math.floor(text.length * (budgetTokens / tokens) * 0.9));
-  const headChars = Math.floor(keepChars * 0.4);
-  const tailChars = keepChars - headChars;
-  const elided = text.length - headChars - tailChars;
-  logger.warn("orchestrator", "[compaction] summarizer input capped to the summarizer's context window", {
-    contextWindow: contextWindowTokens,
-    inputTokens: tokens,
-    budgetTokens,
-    elidedChars: elided,
-  });
-  return (
-    `${text.slice(0, headChars)}\n\n[... ${elided} characters of the middle of the conversation elided to fit ` +
-    `the summarizer's context window ...]\n\n${text.slice(text.length - tailChars)}`
-  );
 }
 
 /**
