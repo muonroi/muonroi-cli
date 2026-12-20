@@ -58,7 +58,6 @@ import {
   isCompactionThrash,
   isOriginalRequestMessage,
   POST_TURN_MIN_TOKENS,
-  prepareCompaction,
   proposeCompaction,
   reconcileCheckpointSummary,
   retainOriginalUserRequest,
@@ -71,6 +70,7 @@ import {
   isCompactionModelCoolingDown,
   markCompactionModelCooldown,
 } from "./compaction-model-cooldown.js";
+import { prepareCompactionCut } from "./compaction-preparation.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
 import type { CompactionView } from "./compaction-view.js";
 import { projectCompactionSource } from "./compaction-working-set.js";
@@ -313,7 +313,7 @@ export class CompactionRunner implements CompactionView {
 
     const source = await projectCompactionSource(this, system, contextWindow, settings, force);
     if (source.exit) return source.compacted;
-    const { working, pruningEnabled, workingReceipt, sourceMessages, isWorkingContextReceiptMessage } = source;
+    const { workingReceipt, sourceMessages } = source;
 
     // Phase 1: ask the compaction proposer model whether to compact and what to keep/drop.
     // Only compact if the model says yes. On error/skip, fall back to heuristic.
@@ -338,60 +338,9 @@ export class CompactionRunner implements CompactionView {
     }
 
     const delegationEntries = await this.loadCompactionDelegations();
-    const acknowledged = new Set(
-      delegationEntries
-        .filter((entry) => entry.acknowledged && entry.resultVersion)
-        .map((entry) => `${entry.id}:${entry.resultVersion}`),
-    );
-    const keepCheckpointInput = (message: ModelMessage) =>
-      !isOriginalRequestMessage(message) &&
-      !(message.role === "system" && acknowledged.has(delegationNoticeIdentity(message.content) ?? ""));
-    const compactableMessages = sourceMessages.filter(keepCheckpointInput);
-    const preparation = prepareCompaction(compactableMessages, system, settings);
-    if (!preparation) {
-      logger.file("info", "orchestrator", "[compaction] nothing older than the kept tail to summarize", {
-        // Key names avoid "token": the file logger redacts any key matching it.
-        messages: sourceMessages.length,
-        historyEst: estimateConversationTokens("", sourceMessages),
-        keepRecentEst: settings.keepRecentTokens,
-        force,
-      });
-      return false;
-    }
-    // The contiguous suffix the cut point chose — anything kept beyond it is
-    // kept only by a protection, and is what enforceCompactionBudget shrinks first.
-    const verbatimTail = new Set<ModelMessage>(preparation.keptMessages);
-    if (pruningEnabled) {
-      const protectedEvidence = working.retainedMessages(sourceMessages);
-      const kept = new Set([...preparation.keptMessages, ...protectedEvidence]);
-      preparation.messagesToSummarize = preparation.messagesToSummarize.filter((m) => !protectedEvidence.has(m));
-      preparation.turnPrefixMessages = preparation.turnPrefixMessages.filter((m) => !protectedEvidence.has(m));
-      preparation.keptMessages = compactableMessages.filter((m) => kept.has(m));
-    }
-    // A ledger from an earlier compaction is a stale registry snapshot: never
-    // feed it to the summarizer (it would launder old job state into the new
-    // summary) and never keep it — a fresh one is re-emitted below.
-    preparation.messagesToSummarize = preparation.messagesToSummarize.filter((m) => !isDelegationLedgerMessage(m));
-    preparation.turnPrefixMessages = preparation.turnPrefixMessages.filter((m) => !isDelegationLedgerMessage(m));
-    preparation.keptMessages = preparation.keptMessages.filter((m) => !isDelegationLedgerMessage(m));
-    // Same for working-set receipts: only the newest (`workingReceipt`, re-inserted
-    // below) is authoritative. Session c2fda568be6b carried 41 stale receipts
-    // (117,528 tokens) because each compaction added one and none was dropped.
-    if (workingReceipt) {
-      preparation.keptMessages = preparation.keptMessages.filter(
-        (m) => m === workingReceipt || !isWorkingContextReceiptMessage(m),
-      );
-    }
-    if (workingReceipt || delegationEntries.length) {
-      const ledger = {
-        workingRevision: workingReceipt ? working.snapshot().revision : undefined,
-        hasDelegationLedger: delegationEntries.length > 0,
-      };
-      preparation.checkpointLedger = ledger;
-      if (preparation.previousSummary)
-        preparation.previousSummary = reconcileCheckpointSummary(preparation.previousSummary, ledger);
-    }
-    const originalRequest = retainOriginalUserRequest(this.conversation.view(), preparation.keptMessages);
+    const cut = prepareCompactionCut(this, source, delegationEntries, system, settings, force);
+    if (!cut) return false;
+    const { preparation, verbatimTail, originalRequest } = cut;
 
     const trigger = force ? "manual" : "auto";
 
