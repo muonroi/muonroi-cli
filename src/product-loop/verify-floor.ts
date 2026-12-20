@@ -77,6 +77,12 @@ import {
   verifyBaselinePath,
   writeVerifyBaseline,
 } from "./verify-baseline.js";
+import {
+  areFloorTestsEnabled,
+  areStyleGatesBlocking,
+  getFloorTimeoutMs,
+  isFloorEnabled,
+} from "./verify-floor-config.js";
 import type {
   CaptureBaselineOpts,
   CaptureBaselineResult,
@@ -86,6 +92,13 @@ import type {
   VerifyFloorResult,
 } from "./verify-floor-types.js";
 import { detectGateCouldNotRun, detectNoTestsExecuted, type VerifyVerdict } from "./verify-result.js";
+
+export {
+  areFloorTestsEnabled,
+  areStyleGatesBlocking,
+  getFloorTimeoutMs,
+  isFloorEnabled,
+} from "./verify-floor-config.js";
 
 export type {
   CaptureBaselineOpts,
@@ -97,9 +110,6 @@ export type {
   RunVerifyFloorOpts,
   VerifyFloorResult,
 } from "./verify-floor-types.js";
-
-/** Per-command wall-clock budget. Mirrors the verify watchdog's 10-minute default. */
-const DEFAULT_COMMAND_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Cap captured output so a chatty runner cannot blow up the sprint feedback. */
 const OUTPUT_TAIL_CHARS = 4000;
@@ -113,11 +123,6 @@ const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
  */
 const POST_KILL_SETTLE_MS = 2_000;
 
-function envDisabled(name: string): boolean {
-  const v = process.env[name];
-  return v === "0" || (typeof v === "string" && v.toLowerCase() === "false");
-}
-
 /**
  * One definition of "which out-of-tree witness applies", shared by the capture
  * and the load so the two can never look in different places. An explicit value
@@ -127,32 +132,6 @@ function envDisabled(name: string): boolean {
 function resolveWitnessPath(explicit: string | null | undefined, runId: string | undefined): string | null {
   if (explicit !== undefined) return explicit;
   return runId ? floorBaselineWitnessPath(runId) : null;
-}
-
-/**
- * Whole-floor gate. Default ON — the floor is the point, so it must not be
- * opt-in. `MUONROI_SPRINT_VERIFY_FLOOR=0` disables it for an emergency bypass.
- */
-export function isFloorEnabled(forceEnable?: boolean): boolean {
-  if (forceEnable === true) return true;
-  return !envDisabled("MUONROI_SPRINT_VERIFY_FLOOR");
-}
-
-/**
- * Test-tier gate. Default ON. `MUONROI_SPRINT_FLOOR_TESTS=0` drops the floor to
- * build/typecheck only — much faster, but a resulting PASS then rests on zero
- * executed tests, which `formatFloorDetail` states explicitly so the weaker
- * guarantee is never invisible.
- */
-export function areFloorTestsEnabled(): boolean {
-  return !envDisabled("MUONROI_SPRINT_FLOOR_TESTS");
-}
-
-export function getFloorTimeoutMs(): number {
-  const raw = process.env.MUONROI_SPRINT_FLOOR_TIMEOUT_MS;
-  const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
-  if (Number.isFinite(n) && n > 0) return n;
-  return DEFAULT_COMMAND_TIMEOUT_MS;
 }
 
 /**
@@ -174,11 +153,6 @@ const STYLE_SCRIPT_SUFFIX = /(?:^|\s)(?:lint|check)$/;
 
 export function isStyleGate(command: string): boolean {
   return STYLE_SCRIPT_SUFFIX.test(command.trim());
-}
-
-export function areStyleGatesBlocking(): boolean {
-  const v = process.env.MUONROI_SPRINT_FLOOR_STYLE_GATES;
-  return v === "1" || (typeof v === "string" && v.toLowerCase() === "true");
 }
 
 /**
