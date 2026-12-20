@@ -139,18 +139,96 @@ into today's local names, the `let childTools` / `lastActivity` / `closeMcp` it 
 
 ## Tasks
 
-- [ ] 1 docs: this plan + confirmed coverage.
-- [ ] 2 test: worker-setup-golden.ts helper + 22 setup goldens; mutation (wrapper swap) → red.
-- [ ] 3 worker-setup-admission.ts (S1, S3, childMode, initialDetail).
-- [ ] 4 worker-setup-workspace.ts (S2, S4).
-- [ ] 5 worker-setup-runtime.ts (S5, routed status, S13, S20).
-- [ ] 6 worker-tool-capture.ts (S6, S7, retainWorkerBashOutput). Full suites.
-- [ ] 7 worker-review-tools.ts (S9, review half of S17).
-- [ ] 8 worker-mcp-grant.ts (S16).
-- [ ] 9 worker-toolset.ts (S8, S10, S11, filters, S18). Harness subset.
-- [ ] 10 worker-system-prompt.ts (S14, S19, S21 tail).
-- [ ] 11 docs: SR header, REPO_DEEP_MAP, this plan's Status. Full suites + harness subset.
+- [x] 1 docs: this plan + confirmed coverage.
+- [x] 2 test: worker-setup-golden.ts helper + 22 setup goldens; mutation (wrapper swap) → red.
+- [x] 3 worker-setup-admission.ts (S1, S3, childMode, initialDetail).
+- [x] 4 worker-setup-workspace.ts (S2, S4).
+- [x] 5 worker-setup-runtime.ts (S5, routed status, S13, S20).
+- [x] 6 worker-tool-capture.ts (S6, S7, retainWorkerBashOutput). Full suites.
+- [x] 7 worker-review-tools.ts (S9, review half of S17).
+- [x] 8 worker-mcp-grant.ts (S16).
+- [x] 9 worker-toolset.ts (S8, S10, S11, filters, S18). Harness subset.
+- [x] 10 worker-system-prompt.ts (S14, S19, S21 tail).
+- [x] 11 docs: SR header, REPO_DEEP_MAP, this plan's Status. Full suites + harness subset.
 
-## Status
+## Status (2026-12-20: tasks 1-11 done on `refactor/stream-runner-setup-split`, base 87ab4bf0)
 
-Not started.
+Commits (moved / non-moved non-blank +/- lines from `git diff --cached --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change -- src`):
+
+| # | Commit | Moved +/- | Non-moved +/- |
+|---|---|---|---|
+| 1 | a37ce712 docs(plan) | — | plan |
+| 2 | cf034c41 setup goldens (mutation: dedup ↔ read-budget swap → 17/22 red) | — | tests |
+| 3 | ebac403a worker-setup-admission (+ SetupShortCircuit/SetupOutcome → stream-runner-types) | 68/68 | 90/17 |
+| 4 | 14b7a27e worker-setup-workspace | 61/61 | 63/7 |
+| 5 | 19039ab2 worker-setup-runtime | 64/64 | 65/17 |
+| 6 | c43a5c70 worker-tool-capture | 78/83 | 24/5 |
+| 7 | 3b161209 worker-review-tools | 133/133 | 41/6 |
+| 8 | 739b1b7a worker-mcp-grant | 45/45 | 43/3 |
+| 9 | 8a151647 worker-toolset | 97/97 | 127/17 |
+| 10 | 08e121e0 worker-system-prompt (+ background-jobs.test.ts source pin repointed) | 87/87 | 81/3 |
+| 11 | docs: SR header + setup doc, REPO_DEEP_MAP, this Status | 0/0 | 18/9 (SR comments) |
+
+Non-moved lines are the module headers, signatures + option types, returns, setup's
+destructuring/calls and import lines. Commit 6's 5 unmatched removals are the inline
+`retainWorkerBashOutput: (id, output) => {` closure header/footer (now a named const, same key).
+
+Sizes: stream-runner.ts 1323 → 728 lines; setup 682 → 128 lines. Modules (largest function):
+worker-toolset 203 (createWorkerNativeTools 69), worker-review-tools 167 (bindReviewEvidenceTools 92),
+worker-system-prompt 156 (createChildSystemBuilder 73), worker-setup-runtime 126
+(resolveWorkerRuntime 47), worker-setup-admission 121 (resolveWorkerAgent 53),
+worker-setup-workspace 116 (prepareWorkerWorkspace 69), worker-tool-capture 99
+(createWorkerToolCapture 85), worker-mcp-grant 80 (mergeWorkerMcpTools 63). No module imports
+stream-runner.ts; every new function ≤ 92 lines.
+
+Deviations from the design, with reasons:
+- SetupShortCircuit / SetupOutcome move to stream-runner-types.ts (re-exported from SR): the
+  modules return short-circuits and may not import SR.
+- The execution filter (`let childTools = filterExecutionTools(...)`) and the scoped filter stay
+  in setup: both are one-line assignments of setup's own `let childTools`.
+- The routed status (SR:585-588) moved together with the runtime resolution it precedes
+  (resolveWorkerRuntime); the MCP guard condition stays in setup, the merge body moved.
+- setup now awaits prepareWorkerWorkspace and bindReviewArtifactTool on every path (before: an
+  await only for a verify sandbox / a bound review). The sole caller, runUnbilled
+  (`const outcome = await this.setup(...)`, SR:725 at 08e121e0), awaits at once, so the extra
+  microtask is not observable; no golden or suite changed.
+- closeMcp is assigned when mergeWorkerMcpTools returns (before: just before the
+  required_capability_unavailable throw). On that throw setup rethrows and nothing read it; the
+  recorded leak is unchanged.
+
+Findings (flagged, not fixed):
+- The per-commit subset misses source-text pins outside src/orchestrator: background-jobs.test.ts
+  reads the worker_message sentence from the file that builds the grant tail, so only the full
+  suite caught commit 10. A later split should grep tests for `readFileSync(` of a moved file.
+- The four design bugs above (Bugs) are still present; the goldens pin the vision throw order.
+- Coverage run at 87ab4bf0 (src/orchestrator, coverage-v8, 2 workers) reported 1 unhandled error
+  `ERR_INVALID_STATE` (`controller.close()` from a timer) attributed to
+  worker-usage-accounting.test.ts; 3 standalone runs of that file without coverage were clean,
+  and both full suites below were clean. Not root-caused (usage-tap area, not this split).
+- The comment "Mirror the file-local `createTools` wrapper ..." heads the TaskContext creation
+  (now in worker-tool-capture.ts), not createBuiltinTools; moved verbatim.
+- worker-setup-runtime.ts uses VISION_MODEL / COMPUTER_MODEL, hardcoded model ids in prompts.ts
+  (pre-existing, moved verbatim).
+- Golden portability is verified on Windows only (3 identical runs); paths, separators,
+  workspace hashes, UUIDs, digests and times are scrubbed, the base prompt and [ENV] shell line
+  are markers. ci-matrix (ubuntu/macos) has not run on this branch (not pushed).
+
+Baselines: silent-catch 478 = base after every commit (new modules 0); `lint:reachability --rev
+HEAD` green after every commit; biome lint: stream-runner.ts 6 → 0 noExplicitAny warnings
+(2 moved to worker-tool-capture.ts, 4 to worker-review-tools.ts), no other diagnostics.
+
+Suites (MUONROI_TEST_WORKERS=2, MUONROI_HARNESS_WORKERS=1, MUONROI_HARNESS_RETRY=0):
+- per commit: tsc 0 errors; goldens + stream-runner* + worker-* + subagent-* + independent-review
+  + worker-write-scope + async-flow-plan-review + ideal-no-limits: 37 files / 615 tests passed.
+- commit 6: `bunx vitest run` 1307 files passed / 7 skipped, 12834 tests passed (1 expected fail,
+  20 skipped, 2 todo), 0 errors.
+- commit 9: harness cost-leak-f1, cost-leak-f1-tui, cost-leak-c3, cost-leak-b3, cost-leak-b3-tui,
+  worker-recovery-tui, worker-rail, worker-grounding-tui, flow-hard-gate, native-delegation-guards:
+  9 files / 18 tests passed, 1 file skipped (cost-leak-f1-tui is `describe.skip` at base).
+- end (docs tree on 08e121e0): `bunx vitest run` first run 1306 files passed, 1 failed:
+  background-jobs.test.ts "tells workers blocked means kind=question" read stream-runner.ts for
+  the worker_message sentence that commit 10 moved; the pin now reads worker-system-prompt.ts
+  (folded into commit 10). Re-run on the final tree: tsc 0; 1307 files passed / 7 skipped,
+  12834 tests passed (1 expected fail, 20 skipped, 2 todo), 0 errors. `bun run test:bun` 18 pass / 0 fail. Harness
+  subset: 9 files / 18 tests passed, 1 file skipped (cost-leak-f1-tui).

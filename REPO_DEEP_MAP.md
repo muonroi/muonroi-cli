@@ -431,6 +431,15 @@ All three check truthiness via exact string `"0"` or case-insensitive `"false"` 
 
 One-line purpose: `src/orchestrator/` owns the per-turn lifecycle — PIL enrichment → GSD depth sync → per-turn model routing → tool-set assembly (with the mutation gate) → `streamText` — for both the interactive TUI (`MessageProcessor.run`) and non-interactive batch runs (`batch-turn-runner.ts`).
 
+Worker (sub-agent) runs: `stream-runner.ts` `StreamRunner` = `setup()` driver + `runStream()` driver + `run()`.
+setup phases: `worker-setup-admission.ts`, `worker-setup-workspace.ts`, `worker-setup-runtime.ts`,
+`worker-tool-capture.ts`, `worker-toolset.ts`, `worker-review-tools.ts`, `worker-mcp-grant.ts`,
+`worker-system-prompt.ts` (goldens: `__tests__/worker-setup-golden.test.ts`). runStream phases:
+`worker-call-state.ts`, `worker-context-fit.ts`, `worker-stop-when.ts`, `worker-watchdog.ts`,
+`worker-prepare-step.ts`, `worker-step-telemetry.ts`, `worker-stream-drain.ts`,
+`worker-terminal-reply.ts`, `worker-follow-up.ts` (goldens: `worker-golden-*.test.ts`). The worker-*
+modules never import `stream-runner.ts`; shared types live in `stream-runner-types.ts`.
+
 ### Turn lifecycle (top-level flow)
 
 1. `MessageProcessor.run()` (`message-processor.ts:488`, a generator method) is the entry point per user message.

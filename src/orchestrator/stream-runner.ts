@@ -1,10 +1,17 @@
 // StreamRunner — one job: run one delegated sub-agent (worker) for `Agent.runTaskRequest`.
 //
-//   1. setup()      — resolve agent kind, prepare verify sandbox, spawn child
-//                     BashTool, wire cumulative-cap + read-budget + cross-turn
-//                     dedup tool wrappers, resolve child model runtime, build
-//                     childSystem + childMessages, merge MCP tools (agent mode).
-//                     (~680 lines; the next split target.)
+//   1. setup()      — the driver that prepares ONE worker call: the phases in
+//                     today's call order, each in its own module:
+//                       worker-setup-admission.ts refusals, agent kind, mode, first activity
+//                       worker-setup-workspace.ts approval channel, cwd, write scope,
+//                                                 verify sandbox, child shell
+//                       worker-setup-runtime.ts   model id, routed status, runtime
+//                                                 (computer refusal), steps, options
+//                       worker-tool-capture.ts    durable tool-evidence persistence
+//                       worker-toolset.ts         builtins, explore gate, wrappers, final grant
+//                       worker-review-tools.ts    review target binding + evidence
+//                       worker-mcp-grant.ts       MCP merge under the same budget
+//                       worker-system-prompt.ts   system prompt, grant tail, first message
 //   2. runStream()  — the driver of ONE worker stream call: call setup + request
 //                     wiring here, then the phases, each in its own module:
 //                       worker-call-state.ts     per-call state, env, billing types
@@ -27,8 +34,8 @@
 //   - G1 (OAuth `maxOutputTokens` drop)  — resolveMaxOutputTokensParam (runStream)
 //   - B3 (sub-agent prepareStep compaction) — compactSubAgentMessages (worker-prepare-step.ts)
 //   - C1 (DeepSeek cache split read)        — onFinish (worker-step-telemetry.ts)
-//   - C3 (cross-turn dedup wrap)            — wrapToolSetWithDedup (setup)
-//   - F1 (sub-agent cumulative cap)         — wrapToolSetWithCap (setup)
+//   - C3 (cross-turn dedup wrap)            — wrapToolSetWithDedup (worker-toolset.ts)
+//   - F1 (sub-agent cumulative cap)         — wrapToolSetWithCap (worker-toolset.ts)
 //   - reasoning-strip (provider quirk)       — taskCaps.sanitizeHistory
 
 import { basename } from "node:path";
@@ -162,8 +169,10 @@ export class StreamRunner {
   private billedUsage?: BilledUsage;
 
   /**
-   * Phase 1 — resolve agent kind, prepare verify sandbox, spawn child Bash,
-   * wrap tools, resolve runtime, build prompt + messages, merge MCP tools.
+   * Phase 1 — prepare ONE worker call: admission, workspace, model, tool capture, native tools,
+   * review binding, wrappers, runtime, MCP merge, final grant, prompt + messages. The phases live
+   * in worker-setup-* / worker-* modules; this driver keeps their call order, owns the final
+   * `childTools` (read lazily by the builtins' getToolSet), lastActivity and closeMcp.
    * Returns either a prepared call or a short-circuit ToolResult.
    */
   async setup(
