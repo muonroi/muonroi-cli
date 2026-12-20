@@ -113,7 +113,7 @@ in 2s: host-dependent), the silence-mode re-arm (580-581, covered by ideal-no-wa
 - [x] 2 test: goldens (+ mutation checks).
 - [x] 3 `verify-floor-types.ts`.
 - [x] 4 `verify-floor-config.ts`.
-- [ ] 5 `verify-floor-commands.ts`.
+- [x] 5 `verify-floor-commands.ts`.
 - [ ] 6 `verify-floor-gate.ts`.
 - [ ] 7 `verify-floor-git.ts`.
 - [ ] 8 `verify-floor-report.ts`.
