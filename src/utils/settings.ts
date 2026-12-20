@@ -948,10 +948,6 @@ export function getCurrentSandboxMode(): SandboxMode {
   return "off";
 }
 
-export function getCurrentSandboxSettings(): SandboxSettings {
-  return {};
-}
-
 function normalizeSecretConfig(raw: unknown): SandboxSecretConfig | null {
   if (!isNonNullObject(raw)) return null;
   const name = typeof raw.name === "string" ? raw.name.trim() : "";

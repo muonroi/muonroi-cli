@@ -40,7 +40,6 @@ const EXPORT_SURFACE = [
   "getCurrentLspSettings",
   "getCurrentModel",
   "getCurrentSandboxMode",
-  "getCurrentSandboxSettings",
   "getCurrentShellSettings",
   "getDefaultProvider",
   "getDisabledModels",
