@@ -130,7 +130,11 @@ export async function* runPhasesPath(args: {
       break;
     }
     const chunk = step.value as StreamChunk;
-    await broadcastPhaseChunk({ chunk, chatClient, slug, manifest });
+    // Same guard as the original inline block: only push notifications await the bridge, so other
+    // chunks reach `yield` without extra microtask hops.
+    if (chunk.type === "push_notification" && chatClient && slug) {
+      await broadcastPhaseChunk({ chunk, chatClient, slug, manifest });
+    }
     yield chunk;
   }
 
