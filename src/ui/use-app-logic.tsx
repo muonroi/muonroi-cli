@@ -24,17 +24,15 @@ import * as path from "node:path";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import { type PasteEvent, parseKeypress } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useLiveState } from "./live-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import type { CompactProgress } from "../flow/compaction/progress.js";
 import { setActiveEeYield } from "../index.js";
 import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { Agent } from "../orchestrator/orchestrator";
-import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
 import type { ProviderId } from "../providers/types.js";
-import type { AgentMode, Plan, PlanQuestion, SubagentStatus, TaskListSnapshot, ToolCall } from "../types/index";
+import type { AgentMode, PlanQuestion } from "../types/index";
 import { MODES } from "../types/index";
 import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
@@ -88,13 +86,14 @@ import { useApprovalQueue } from "./app-logic/hooks/use-approval-queue.js";
 import { useIdealRecoveryState, useIdealRecoveryCards } from "./app-logic/hooks/use-ideal-recovery.js";
 import { useInterCardHeartbeat } from "./app-logic/hooks/use-inter-card-heartbeat.js";
 import { useCouncilStatusReaper } from "./app-logic/hooks/use-council-status-reaper.js";
+import { useTurnSessionState } from "./app-logic/hooks/use-turn-session-state.js";
+import { useComposerState } from "./app-logic/hooks/use-composer-state.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
 import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import { runTurn } from "./app-logic/turn/run-turn.js";
 import type { RunTurnCtx } from "./app-logic/turn/run-turn-ctx.js";
-import type { BtwState } from "./components/btw-overlay.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
 import type { InitNewFormState } from "./components/init-new-form-card.js";
 import { groupToolEntries } from "./utils/group-tool-entries.js";
@@ -111,7 +110,7 @@ import {
   reconcileModalOpenOrder,
   resolveModalKeyboardOwner,
 } from "./modal-focus.js";
-import { formatPlanAnswers, initialPlanQuestionsState, type PlanQuestionsState } from "./plan";
+import { formatPlanAnswers, initialPlanQuestionsState } from "./plan";
 import { buildScheduleBrowseRows } from "./schedule-modal";
 import { filterSlashMenuItems, SLASH_MENU_ITEMS, type SlashMenuItem } from "./slash/menu-items.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
@@ -418,90 +417,61 @@ export function useAppLogic(props: AppLogicProps) {
     });
   // Council status reaper (app-logic/hooks/use-council-status-reaper.ts): same contiguous run, same spot.
   useCouncilStatusReaper({ councilDoneAtRef, councilStatuses, setCouncilStatuses });
-  const [activeToolCalls, setActiveToolCalls] = useState<ToolCall[]>([]);
-  // ID of the in-progress ToolGroup entry (Claude-style grouping). Non-null while
-  // the assistant is in a tool-calling streak; cleared when text arrives or the
-  // stream ends so the next streak opens a fresh group.
-  const currentToolGroupIdRef = useRef<string | null>(null);
-  // Pending resolvers for tool-loop-cap askcards. Keyed by questionId; populated
-  // by setToolLoopCapHandler, drained by the askcard answer/cancel branches.
-  const toolLoopCapResolversRef = useRef<Map<string, (verdict: "continue" | "stop") => void>>(new Map());
-
-  // Pending resolvers for safety-override askcards. Keyed by questionId; populated
-  // by setSafetyOverrideHandler, drained by the askcard answer/cancel branches.
-  const safetyOverrideResolversRef = useRef<Map<string, (verdict: SafetyOverrideVerdict) => void>>(new Map());
-  // Pending resolvers for ask_user askcards (the model-callable ask_user tool).
-  // Keyed by questionId; populated by setAskUserHandler, drained by the askcard
-  // answer/cancel branches. Resolve value = the human's answer string.
-  const askUserResolversRef = useRef<Map<string, (answer: string) => void>>(new Map());
-  // Current todo snapshot (Claude-style sticky checklist). Updated by
-  // `task_list_update` chunks emitted after every `todo_write` tool call.
-  // Auto-hides ~2s after 100% completion so the panel doesn't linger.
-  const [taskListSnapshot, setTaskListSnapshot] = useState<TaskListSnapshot | null>(() => agent.getLastTodoSnapshot());
-  const taskListClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [sessionTitle, setSessionTitle] = useState<string | null>(() => agent.getSessionTitle());
-  const [sessionId, setSessionId] = useState<string | null>(() => agent.getSessionId());
-  // Session tree (root + rotation/sub-agent descendants) for the rail's
-  // "Sessions" block. Recomputed when the visible transcript or session id
-  // changes — sub-sessions are spawned/absorbed across turns, so message.length
-  // is the cheapest signal that the tree may have grown. getSessionTree() never
-  // throws (internal try/catch → []).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sessionId + messages.length are intentional recompute signals (getSessionTree reads the current session internally)
-  const sessionTree = useMemo(() => agent.getSessionTree(), [agent, sessionId, messages.length]);
-  // Boot straight to chat: no forced API-key modal on start. Auth is on-demand
-  // via the provider picker (opens on a no-auth send, or via /providers).
-  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
-  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
-  const [showSlashMenu, setShowSlashMenu] = useState(false);
-  // Ref stays current synchronously so keyboard-burst handlers read the right value
-  const showSlashMenuRef = useRef(false);
-  const setShowSlashMenuSync = useCallback((v: boolean | ((prev: boolean) => boolean)) => {
-    setShowSlashMenu((prev) => {
-      const next = typeof v === "function" ? (v as (p: boolean) => boolean)(prev) : v;
-      showSlashMenuRef.current = next;
-      return next;
-    });
-  }, []);
-  // Diagnostic tap (MUONROI_DEBUG_TAB=1): log every showSlashMenu state
-  // transition so live runs can see if Tab autocomplete's close actually
-  // commits, or if a subsequent effect re-opens the menu.
-  useEffect(() => {
-    if (process.env.MUONROI_DEBUG_TAB === "1") {
-      process.stderr.write(
-        `[tab-debug] showSlashMenu-state-change: ${JSON.stringify({
-          showSlashMenu,
-          ref: showSlashMenuRef.current,
-          plainText: inputRef.current?.plainText ?? null,
-        })}\n`,
-      );
-    }
-  }, [showSlashMenu]);
-  const [slashMenuIndex, setSlashMenuIndex] = useState(0);
-  const [slashSearchQuery, setSlashSearchQuery] = useState("");
-  const [btwState, setBtwState] = useState<BtwState | null>(null);
-  const btwAbortRef = useRef<AbortController | null>(null);
-  const btwStateRef = useRef<BtwState | null>(null);
-  const [pasteBlocks, setPasteBlocks] = useState<PasteBlock[]>([]);
-  const [activePlan, setActivePlan] = useState<Plan | null>(null);
-  /** Incremented on each successful TUI copy; drives a brief "Copied" banner. */
-  const [copyFlashId, setCopyFlashId] = useState(0);
-  const [expandedMessages, setExpandedMessages] = useState<Set<number>>(() => new Set());
-  const [activeSubagent, setActiveSubagent] = useState<SubagentStatus | null>(null);
-  // Live: handleKey and submitPlanAnswers read pqsRef. A single-question plan
-  // sets the answer and submits in the SAME handler call, so a closure read
-  // submitted the plan without the answer just picked; a Tab/Down+Enter burst
-  // acted on the previous tab/row (see live-state.ts).
-  const [pqs, setPqs, pqsRef] = useLiveState<PlanQuestionsState>(initialPlanQuestionsState());
-  const pasteCounterRef = useRef(0);
-  const pasteBlocksRef = useRef<PasteBlock[]>([]);
-  const apiKeyInputRef = useRef<TextareaRenderable>(null);
-  const inputRef = useRef<TextareaRenderable>(null);
-  // Per-session input history: ArrowUp recalls earlier submitted prompts when
-  // the prompt buffer is empty. Lives only in component state, so each session
-  // (process) starts with a clean slate — no rác history bleeding between sessions.
-  const inputHistoryRef = useRef<string[]>([]);
-  const historyIndexRef = useRef<number>(-1);
-  const historyDraftRef = useRef<string>("");
+  // Turn + session state (app-logic/hooks/use-turn-session-state.ts): same contiguous run, same spot.
+  const {
+    activeToolCalls,
+    setActiveToolCalls,
+    currentToolGroupIdRef,
+    toolLoopCapResolversRef,
+    safetyOverrideResolversRef,
+    askUserResolversRef,
+    taskListSnapshot,
+    setTaskListSnapshot,
+    taskListClearTimerRef,
+    sessionTitle,
+    setSessionTitle,
+    sessionId,
+    setSessionId,
+    sessionTree,
+  } = useTurnSessionState({ agent, messages });
+  // Composer state (app-logic/hooks/use-composer-state.ts): same contiguous run, same spot.
+  const {
+    showApiKeyModal,
+    setShowApiKeyModal,
+    apiKeyError,
+    setApiKeyError,
+    showSlashMenu,
+    showSlashMenuRef,
+    setShowSlashMenuSync,
+    slashMenuIndex,
+    setSlashMenuIndex,
+    slashSearchQuery,
+    setSlashSearchQuery,
+    btwState,
+    setBtwState,
+    btwAbortRef,
+    btwStateRef,
+    pasteBlocks,
+    setPasteBlocks,
+    activePlan,
+    setActivePlan,
+    copyFlashId,
+    setCopyFlashId,
+    expandedMessages,
+    setExpandedMessages,
+    activeSubagent,
+    setActiveSubagent,
+    pqs,
+    setPqs,
+    pqsRef,
+    pasteCounterRef,
+    pasteBlocksRef,
+    apiKeyInputRef,
+    inputRef,
+    inputHistoryRef,
+    historyIndexRef,
+    historyDraftRef,
+  } = useComposerState();
   const scrollRef = useRef<ScrollBoxRenderable>(null);
   // Scroll-lock state (app-logic/hooks/use-scroll-lock.ts): the same contiguous run of hooks, same spot.
   const {
@@ -764,6 +734,7 @@ export function useAppLogic(props: AppLogicProps) {
   const fileMentionCounterRef = useRef(0);
   const fileMentionBlocksRef = useRef<FileMentionBlock[]>([]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const handleFileAccept = useCallback((filePath: string, tokenInfo: { startPos: number; endPos: number }) => {
     const ta = inputRef.current;
     if (!ta) return;
@@ -785,7 +756,7 @@ export function useAppLogic(props: AppLogicProps) {
   const typeaheadRef = useRef(typeahead);
   typeaheadRef.current = typeahead;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setModeState come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setModeState: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const setMode = useCallback(
     (m: AgentMode) => {
       if (m === "agent" && mode === "plan" && activePlan) {
@@ -908,7 +879,7 @@ export function useAppLogic(props: AppLogicProps) {
     [agent],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setSandboxSettingsEditBuffer, setSandboxSettingsEditing, setShowSandboxPicker come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setSandboxSettingsEditBuffer, setSandboxSettingsEditing, setShowSandboxPicker: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const openSandboxPicker = useCallback(() => {
     setSandboxSettingsFocusIndex(0);
     setSandboxSettingsEditing(null);
@@ -916,7 +887,7 @@ export function useAppLogic(props: AppLogicProps) {
     setShowSandboxPicker(true);
   }, [setSandboxSettingsFocusIndex]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setShowWalletPicker, setWalletDisplayInfo, setWalletSettings come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setShowWalletPicker, setWalletDisplayInfo, setWalletSettings: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const openWalletPicker = useCallback(() => {
     setWalletFocusIndex(0);
     setWalletSettings({});
@@ -950,6 +921,7 @@ export function useAppLogic(props: AppLogicProps) {
     setReasoningEffortByModel,
   });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pasteBlocksRef, setPasteBlocks: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const replacePasteBlocks = useCallback((next: PasteBlock[]) => {
     pasteBlocksRef.current = next;
     setPasteBlocks(next);
@@ -1222,6 +1194,7 @@ export function useAppLogic(props: AppLogicProps) {
     onExit?.();
   }, [onExit, agent]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setCopyFlashId: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const showCopyBanner = useCallback(() => {
     setCopyFlashId((n) => n + 1);
   }, []);
@@ -1259,6 +1232,7 @@ export function useAppLogic(props: AppLogicProps) {
     return null;
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const handleRootMouseUp = useCallback(
     (event?: { button?: number; type?: string; x?: number; y?: number }) => {
       // Right-click semantics:
@@ -1315,6 +1289,7 @@ export function useAppLogic(props: AppLogicProps) {
     [copyTuiSelectionToHost, getActiveModalInput],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const handleRootMouseDown = useCallback(() => {
     setTimeout(() => (getActiveModalInput() ?? inputRef.current)?.focus(), 0);
   }, [getActiveModalInput]);
@@ -1323,7 +1298,7 @@ export function useAppLogic(props: AppLogicProps) {
   // the startup UpdateModal's Enter, and a click on the "Update available"
   // banner. Guarded against a double-trigger while one is already running.
   const isUpdatingRef = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const runUpdateFromUi = useCallback(() => {
     if (isUpdatingRef.current) return;
     isUpdatingRef.current = true;
@@ -1344,25 +1319,28 @@ export function useAppLogic(props: AppLogicProps) {
     });
   }, [startupConfig.version]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setCopyFlashId: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   useEffect(() => {
     if (copyFlashId === 0) return;
     const id = setTimeout(() => setCopyFlashId(0), 2000);
     return () => clearTimeout(id);
   }, [copyFlashId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyError, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const openApiKeyModal = useCallback(() => {
     showApiKeyModalRef.current = true;
     setApiKeyError(null);
     setShowApiKeyModal(true);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyError, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const closeApiKeyModal = useCallback(() => {
     showApiKeyModalRef.current = false;
     setApiKeyError(null);
     setShowApiKeyModal(false);
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setHasApiKey come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: apiKeyInputRef.current?.clear, apiKeyInputRef.current?.plainText, setApiKeyError, setHasApiKey, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const submitApiKey = useCallback(() => {
     const apiKey = (apiKeyInputRef.current?.plainText || "").trim();
     if (!apiKey) {
@@ -1620,7 +1598,7 @@ export function useAppLogic(props: AppLogicProps) {
     };
   }, [interruptActiveRun, renderer]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan, setExpandedMessages, setMessages, setSessionId, setSessionTitle: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const resetToNewSession = useCallback(() => {
     const snapshot = agent.startNewSession();
     setMessages(groupToolEntries(snapshot?.entries ?? []));
@@ -1788,6 +1766,7 @@ export function useAppLogic(props: AppLogicProps) {
     },
     [agent, setInitNewForm],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setActiveSubagent: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   useEffect(
     () =>
       agent.onSubagentStatus((status) => {
@@ -1807,7 +1786,7 @@ export function useAppLogic(props: AppLogicProps) {
     [],
   );
   const lastProgressWakeRef = useRef<Map<string, number>>(new Map());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages come from extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   useEffect(() => {
     let active = true;
     // A consume can outlast the 2s tick (every job lock that never frees costs a
@@ -2154,11 +2133,13 @@ export function useAppLogic(props: AppLogicProps) {
   const planTabCount = isSinglePlan ? 1 : planQuestions.length + 1;
   const isPlanConfirmTab = !isSinglePlan && pqs.tab === planQuestions.length;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const dismissPlan = useCallback(() => {
     setActivePlan(null);
     setPqs(initialPlanQuestionsState());
   }, [setPqs]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const submitPlanAnswers = useCallback(() => {
     if (!activePlan?.questions?.length) return;
     const text = formatPlanAnswers(activePlan.questions, pqsRef.current.answers);
@@ -2209,6 +2190,7 @@ export function useAppLogic(props: AppLogicProps) {
     [pqsRef, setPqs, isSinglePlan, submitPlanAnswers],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: btwAbortRef, btwAbortRef.current?.abort, btwStateRef, setBtwState: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const dismissBtw = useCallback(() => {
     btwAbortRef.current?.abort();
     btwAbortRef.current = null;
