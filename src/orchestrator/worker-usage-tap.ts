@@ -86,10 +86,43 @@ export function withWorkerUsageTap(
         });
       markSettled();
     };
+    const pipeFailed = (err: unknown) =>
+      logger.error("orchestrator", "Worker usage tap could not pipe the provider stream", {
+        callId: ctx.callId,
+        model: ctx.label,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    // A stream that cannot be piped is returned untouched (as model-gate.ts does when it cannot
+    // wrap): its usage goes unrecorded, but the model's output is never corrupted or stranded.
+    if (stream.locked) {
+      pipeFailed(new Error("provider stream is already locked"));
+      markSettled();
+      return stream;
+    }
     // Observe the pipe itself: a source error does not flush a transformer, and readable
     // cancellation does not invoke transformer.cancel in Bun (same as model-gate.ts). No abort
-    // signal on the pipe: a provider that finishes after the caller aborted still billed it.
-    void stream.pipeTo(forwarding.writable).then(() => ended(), ended);
+    // signal on the pipe, so a `finish` sent after the caller aborted is still recorded — but
+    // only when nothing below aborts first: model-gate.ts pipes a slot-holding stream with the
+    // call's abortSignal, which cuts it before a late `finish` (worker-usage-accounting.test.ts).
+    let pipe: Promise<void>;
+    try {
+      pipe = stream.pipeTo(forwarding.writable);
+    } catch (err) {
+      pipeFailed(err);
+      markSettled();
+      return stream;
+    }
+    void pipe.then(
+      () => ended(),
+      (err: unknown) => {
+        ended(err); // logs the unbilled call with its callId and the pipe's error as `reason`
+        // A pipe that failed without touching the destination (a foreign stream implementation)
+        // would leave the consumer reading a stream that never closes; error it instead. After an
+        // ordinary source error or consumer cancel the destination is already errored: no-op.
+        if (!forwarding.writable.locked)
+          forwarding.writable.abort(err).catch((abortErr: unknown) => pipeFailed(abortErr));
+      },
+    );
     return forwarding.readable;
   };
 

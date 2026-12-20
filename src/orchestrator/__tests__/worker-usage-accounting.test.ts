@@ -11,6 +11,8 @@ import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from "@ai-
 import { tool } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { wrapModelWithGate } from "../../providers/model-gate.js";
+import { __resetRateLimiterForTests } from "../../providers/rate-limiter.js";
 import * as settings from "../../utils/settings.js";
 import {
   errorPartRound,
@@ -186,58 +188,94 @@ describe("worker usage accounting — one row per provider call", () => {
     expectOneRowPerCall(run, 2);
   });
 
-  it("has the billed usage of a late `finish` (provider ignoring the abort) complete when runStream returns", async () => {
+  it("has the billed usage of a late `finish` (no gate slot, transport ignoring the abort) complete at return", async () => {
     // Call 1: failing tool, finish at once. Call 2: failing tool at once, `finish` only 150 ms
-    // later and regardless of the abort the failing-tool-loop guard sends — a provider that
-    // ignores the abort and bills the step anyway.
-    const doStreamCalls: LanguageModelV3CallOptions[] = [];
-    const finish: LanguageModelV3StreamPart = {
-      type: "finish",
-      finishReason: { unified: "tool-calls", raw: undefined },
-      usage: GOLDEN_USAGE,
-    };
-    const model = {
-      specificationVersion: "v3",
-      provider: "mock",
-      modelId: "mock-model",
-      supportedUrls: {},
-      doStreamCalls,
-      doGenerate: async () => {
-        throw new Error("doGenerate is not used by workers");
-      },
-      doStream: async (options: LanguageModelV3CallOptions) => {
-        const n = doStreamCalls.push(options);
-        const late = n >= 2;
-        return {
-          stream: new ReadableStream<LanguageModelV3StreamPart>({
-            start(controller) {
-              controller.enqueue({ type: "stream-start", warnings: [] });
-              controller.enqueue({
-                type: "tool-call",
-                toolCallId: `c${n}`,
-                toolName: "read_file",
-                input: JSON.stringify({ file_path: `f${n}.ts` }),
-              });
-              if (!late) {
-                controller.enqueue(finish);
-                controller.close();
-                return;
-              }
-              setTimeout(() => {
-                controller.enqueue(finish);
-                controller.close();
-              }, 150);
-            },
-          }),
-        };
-      },
-    };
+    // later and regardless of the abort the failing-tool-loop guard sends — a transport that
+    // ignores the abort and bills the step anyway, with no model-gate slot held.
+    const late = lateFinishModel();
     const run = await runWorkerGolden({
-      model,
+      model: late.model,
       tools: { read_file: failingRead("ENOENT: no such file") },
       env: { MUONROI_TOOL_FAILURE_LOOP_N: "2" },
     });
     expect((run.result as { failureLoop?: string }).failureLoop).toContain("tool-failure-loop");
     expectOneRowPerCall(run, 2);
   });
+
+  it("bills nothing for a late `finish` when a model-gate slot is held: the gate pipe aborts first", async () => {
+    // model-gate.ts releaseOnStreamEnd pipes a slot-holding stream with the call's abortSignal —
+    // the same signal the failing-tool-loop guard aborts — so the gate cuts the stream before the
+    // late `finish` and the tap only sees its source error. The gate's abort is intended (it
+    // frees the slot); this pins that the tap then logs the unbilled call instead of guessing.
+    const late = lateFinishModel();
+    const gated = wrapModelWithGate(late.model, {
+      stage: "subagent",
+      modelId: "mock-model",
+      providerId: "wu-gate-fixture",
+      rateLimits: { concurrency: 1 },
+    });
+    const log = warningsCollector();
+    try {
+      const run = await runWorkerGolden({
+        model: gated,
+        tools: { read_file: failingRead("ENOENT: no such file") },
+        env: { MUONROI_TOOL_FAILURE_LOOP_N: "2", MUONROI_RATE_LEDGER: "0" },
+        onLog: log.onLog,
+      });
+      expect((run.result as { failureLoop?: string }).failureLoop).toContain("tool-failure-loop");
+      expect(late.calls).toHaveLength(2);
+      expect(run.usage.recorded).toEqual(rows(1));
+      expect(run.usage.billed).toEqual(billedFor(1));
+      expect(log.warnings).toHaveLength(1);
+      expect(log.warnings[0]?.ctx.reason).toBeDefined();
+    } finally {
+      __resetRateLimiterForTests();
+    }
+  });
 });
+
+/**
+ * Call 1 sends a tool call and `finish` at once; every later call sends its tool call at once
+ * and `finish` 150 ms later, ignoring the request's abort signal.
+ */
+function lateFinishModel() {
+  const calls: LanguageModelV3CallOptions[] = [];
+  const finish: LanguageModelV3StreamPart = {
+    type: "finish",
+    finishReason: { unified: "tool-calls", raw: undefined },
+    usage: GOLDEN_USAGE,
+  };
+  const model = {
+    specificationVersion: "v3",
+    provider: "mock",
+    modelId: "mock-model",
+    supportedUrls: {},
+    doStreamCalls: calls,
+    doGenerate: async () => {
+      throw new Error("doGenerate is not used by workers");
+    },
+    doStream: async (options: LanguageModelV3CallOptions) => {
+      const n = calls.push(options);
+      return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({
+              type: "tool-call",
+              toolCallId: `c${n}`,
+              toolName: "read_file",
+              input: JSON.stringify({ file_path: `f${n}.ts` }),
+            });
+            const send = () => {
+              controller.enqueue(finish);
+              controller.close();
+            };
+            if (n < 2) send();
+            else setTimeout(send, 150);
+          },
+        }),
+      };
+    },
+  };
+  return { model, calls };
+}

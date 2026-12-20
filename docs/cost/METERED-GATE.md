@@ -75,9 +75,13 @@ from the provider's own `finish` usage:
   failing-tool loop / permission refusal / cancel broke off, and every tool-free follow-up
   (stall report, length continuation, forced synthesis, schema recovery). Before, the only sink
   was streamText `onFinish` (one aggregate row; none at all for a broken-off call; undefined
-  tokens after a stall; follow-ups never billed). runStream waits (≤ 2 s) for streams still
-  open so `ToolResult.usage` is complete when `run()` returns. A call that ended without
-  `finish` (stall, abort, mid-stream error) bills nothing and logs
+  tokens after a stall; follow-ups never billed). A `finish` that arrives after the drain broke
+  off is recorded only when no model-gate concurrency slot is held and the transport ignores the
+  abort: a slot-holding stream is piped by `releaseOnStreamEnd` (`src/providers/model-gate.ts`)
+  with the call's abortSignal, which cuts it first. runStream waits (≤ 2 s) for streams still
+  open so `ToolResult.usage` includes such a late `finish`; one arriving after that is still
+  recorded, but after `run()` returned (attributed to the then-current session). A call that
+  ended without `finish` (stall, abort, mid-stream error, gate-cut stream) bills nothing and logs
   `Worker provider stream ended without a usage report` with its `callId` — join it to the
   `subagent` `call_accounting` estimate (×2 calibration above) to bound the missing cost.
 - **Known gap, same shape, NOT fixed yet — main turn:** `src/orchestrator/tool-engine-attempt.ts`
