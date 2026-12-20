@@ -15,7 +15,6 @@ import { extractJsonObject } from "../council/planner.js";
 import { runPreflight } from "../council/preflight.js";
 import { makeStanceRecall } from "../council/stance-recall.js";
 import type { CouncilLLM, DebateState } from "../council/types.js";
-import { fetchBBContext, inferBBFromPrompt, renderBBContextBlock } from "../ee/bb-retrieval.js";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import { fireAndForgetWorkflowEvent } from "../ee/workflow-event.js";
 import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
@@ -30,6 +29,7 @@ import { readProjectContext } from "./discovery-persistence.js";
 import { formatLayoutConvention, type LayoutConvention, scanLayoutConvention } from "./layout-convention.js";
 import { buildAssumptionsCard, buildReadyToSprintCard, buildResearchSummaryCard } from "./loop-driver-cards.js";
 import { createLoopDriverState, type LoopDriverEnv, logLoopEvent } from "./loop-driver-env.js";
+import { injectBBContext } from "./loop-research-context.js";
 import { selectResearchPanel } from "./loop-research-panel.js";
 import { runDiscoverStep } from "./loop-step-discover.js";
 import { runGatherStep } from "./loop-step-gather.js";
@@ -233,51 +233,7 @@ export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamC
 
         const { participants, researchWebConfidence } = await selectResearchPanel(env, st);
 
-        // CB-1 — BB-aware context injection. Runs before council debate fires so
-        // the research stances have access to relevant BB recipes and rules.
-        //
-        // Two activation paths:
-        //   1. Filesystem-based: IntentDetectionTrace.targetFramework set by
-        //      detectBBFramework() (point-to-existing on an existing BB tree).
-        //   2. Prompt-based fallback: when targetFramework is undefined (empty
-        //      cwd / fresh init-new), infer from the user's idea against the
-        //      bb-recipes collection. Threshold 0.60 catches canonical BB
-        //      intents ("fraud detection", "loan approval", "multi-tenant",
-        //      "decision table FEEL") while rejecting generic prompts.
-        let bbActive = ctx._intentTrace?.targetFramework === "muonroi-building-block";
-        if (!bbActive) {
-          try {
-            bbActive = await inferBBFromPrompt(ctx.idea);
-            if (bbActive && ctx._intentTrace) {
-              ctx._intentTrace.targetFramework = "muonroi-building-block";
-            }
-          } catch (err) {
-            logLoopEvent(ctx, "council_error", {
-              phase: "research",
-              stage: "bb-infer",
-              error: err instanceof Error ? err.message : String(err),
-              severity: "warn",
-            });
-            /* graceful degrade — never block the research phase */
-          }
-        }
-        if (bbActive) {
-          try {
-            const bbCtx = await fetchBBContext(ctx.idea);
-            const bbBlock = renderBBContextBlock(bbCtx);
-            if (bbBlock) {
-              st.conversationContext = `${bbBlock}\n\n${st.conversationContext}`;
-            }
-          } catch (err) {
-            logLoopEvent(ctx, "council_error", {
-              phase: "research",
-              stage: "bb-context",
-              error: err instanceof Error ? err.message : String(err),
-              severity: "warn",
-            });
-            /* graceful degrade — never block the research phase */
-          }
-        }
+        await injectBBContext(env, st);
 
         // C-v2 — persist the minimal gather outputs so a fresh session can
         // re-enter the debate (loop-driver resume entry above) without re-running
