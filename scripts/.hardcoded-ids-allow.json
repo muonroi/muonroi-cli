@@ -161,7 +161,7 @@
     "opencode-go": 1,
     "xai": 1
   },
-  "src/utils/settings.ts": {
+  "src/utils/settings-types.ts": {
     "opencode-go": 1,
     "anthropic": 1
   }
