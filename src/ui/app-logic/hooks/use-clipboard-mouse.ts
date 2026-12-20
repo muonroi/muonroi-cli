@@ -5,7 +5,7 @@
  * A contiguous run of useAppLogic's hooks, called at the same spot; params keep their original names so
  * every deps array reads as before.
  */
-import { useCallback, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { getCompactTuiSelectionText } from "../../terminal-selection-text";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../../../utils/host-clipboard";
 import type { CliRenderer, TextareaRenderable } from "@opentui/core";
@@ -142,4 +142,19 @@ export function useClipboardMouse(params: ClipboardMouseParams) {
     setTimeout(() => (getActiveModalInput() ?? inputRef.current)?.focus(), 0);
   }, [getActiveModalInput]);
   return { showCopyBanner, copyTuiSelectionToHost, getActiveModalInput, handleRootMouseUp, handleRootMouseDown };
+}
+
+export interface CopyFlashTimerParams {
+  copyFlashId: number;
+  setCopyFlashId: Dispatch<SetStateAction<number>>;
+}
+
+export function useCopyFlashTimer(params: CopyFlashTimerParams) {
+  const { copyFlashId, setCopyFlashId } = params;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps kept byte-identical to useAppLogic (hook-contract test); the setters/refs/callbacks it reads are params from useAppLogic
+  useEffect(() => {
+    if (copyFlashId === 0) return;
+    const id = setTimeout(() => setCopyFlashId(0), 2000);
+    return () => clearTimeout(id);
+  }, [copyFlashId]);
 }

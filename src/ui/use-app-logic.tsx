@@ -40,14 +40,8 @@ import {
   shouldWakeForNotices,
 } from "../utils/background-jobs.js";
 import { logger } from "../utils/logger.js";
-import {
-  getCurrentModel,
-  getSteerInjectionEnabled,
-  getTelegramBotToken,
-  loadUserSettings,
-  saveUserSettings,
-} from "../utils/settings";
-import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
+import { getCurrentModel, getSteerInjectionEnabled } from "../utils/settings";
+import type { UpdateCheckResult } from "../utils/update-checker";
 import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
 import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.js";
 import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
@@ -83,7 +77,10 @@ import { useModeActions } from "./app-logic/hooks/use-mode-actions.js";
 import { useViewSelectors } from "./app-logic/hooks/use-view-selectors.js";
 import { useSandboxWalletActions } from "./app-logic/hooks/use-sandbox-wallet-actions.js";
 import { useExit } from "./app-logic/hooks/use-exit.js";
-import { useClipboardMouse } from "./app-logic/hooks/use-clipboard-mouse.js";
+import { useClipboardMouse, useCopyFlashTimer } from "./app-logic/hooks/use-clipboard-mouse.js";
+import { useSelfUpdate, useUpdateCheck } from "./app-logic/hooks/use-self-update.js";
+import { useApiKeyModal } from "./app-logic/hooks/use-api-key-modal.js";
+import { useModalVisibilityRefs } from "./app-logic/hooks/use-modal-visibility-refs.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -129,7 +126,6 @@ import type { ActiveTurnState, PasteBlock, QueuedMessage } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
-import { buildAssistantEntry } from "./utils/format.js";
 import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
@@ -1064,148 +1060,58 @@ export function useAppLogic(props: AppLogicProps) {
       showApiKeyModalRef,
     });
 
-  // Single entry point for running a self-update, shared by the /update command,
-  // the startup UpdateModal's Enter, and a click on the "Update available"
-  // banner. Guarded against a double-trigger while one is already running.
-  const isUpdatingRef = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMessages: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const runUpdateFromUi = useCallback(() => {
-    if (isUpdatingRef.current) return;
-    isUpdatingRef.current = true;
-    setIsUpdating(true);
-    setUpdateOutput(null);
-    setShowUpdateModal(false);
-    // Echo into the log too — the home-screen updateOutput banner only renders
-    // on the splash screen, so an update from an active chat needs a log entry.
-    // Not "checking" — on a linked source build this pulls, installs and
-    // rebuilds, which takes a while and the old wording made it look hung.
-    setMessages((prev) => [...prev, buildAssistantEntry("🔄 Updating — this can take a minute if a rebuild runs…")]);
-    runUpdate(startupConfig.version).then((result) => {
-      isUpdatingRef.current = false;
-      setIsUpdating(false);
-      const text = result.success ? result.output : `Update failed: ${result.output}`;
-      setUpdateOutput(text);
-      setMessages((prev) => [...prev, buildAssistantEntry(text)]);
-    });
-  }, [startupConfig.version]);
+  // Self-update runner (app-logic/hooks/use-self-update.ts): same contiguous run, same spot.
+  const { runUpdateFromUi } = useSelfUpdate({
+    setIsUpdating,
+    setMessages,
+    setShowUpdateModal,
+    setUpdateOutput,
+    startupConfig,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setCopyFlashId: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    if (copyFlashId === 0) return;
-    const id = setTimeout(() => setCopyFlashId(0), 2000);
-    return () => clearTimeout(id);
-  }, [copyFlashId]);
+  // Copy-flash banner timer (app-logic/hooks/use-clipboard-mouse.ts): same contiguous run, same spot.
+  useCopyFlashTimer({ copyFlashId, setCopyFlashId });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyError, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const openApiKeyModal = useCallback(() => {
-    showApiKeyModalRef.current = true;
-    setApiKeyError(null);
-    setShowApiKeyModal(true);
-  }, []);
+  // API-key modal actions (app-logic/hooks/use-api-key-modal.ts): same contiguous run, same spot.
+  const { openApiKeyModal, closeApiKeyModal, submitApiKey } = useApiKeyModal({
+    agent,
+    apiKeyInputRef,
+    hasApiKeyRef,
+    setApiKeyError,
+    setHasApiKey,
+    setShowApiKeyModal,
+    showApiKeyModalRef,
+    startTelegramBridge,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyError, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const closeApiKeyModal = useCallback(() => {
-    showApiKeyModalRef.current = false;
-    setApiKeyError(null);
-    setShowApiKeyModal(false);
-  }, []);
+  // Modal visibility ref mirrors (app-logic/hooks/use-modal-visibility-refs.ts): same run, same spot.
+  useModalVisibilityRefs({
+    hasApiKey,
+    hasApiKeyRef,
+    showAgentsEditor,
+    showAgentsEditorRef,
+    showAgentsModal,
+    showAgentsModalRef,
+    showApiKeyModal,
+    showApiKeyModalRef,
+    showConnectModal,
+    showConnectModalRef,
+    showMcpEditor,
+    showMcpEditorRef,
+    showMcpModal,
+    showMcpModalRef,
+    showScheduleModal,
+    showScheduleModalRef,
+    showTelegramPairModal,
+    showTelegramPairModalRef,
+    showTelegramTokenModal,
+    showTelegramTokenModalRef,
+    showUpdateModal,
+    showUpdateModalRef,
+  });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: apiKeyInputRef.current?.clear, apiKeyInputRef.current?.plainText, setApiKeyError, setHasApiKey, setShowApiKeyModal: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const submitApiKey = useCallback(() => {
-    const apiKey = (apiKeyInputRef.current?.plainText || "").trim();
-    if (!apiKey) {
-      setApiKeyError("Enter an API key to continue.");
-      return;
-    }
-    if (!apiKey.startsWith("xai-")) {
-      setApiKeyError("API keys should start with xai-.");
-      return;
-    }
-
-    saveUserSettings({ apiKey });
-    agent.setApiKey(apiKey);
-    hasApiKeyRef.current = true;
-    showApiKeyModalRef.current = false;
-    setHasApiKey(true);
-    setApiKeyError(null);
-    setShowApiKeyModal(false);
-    apiKeyInputRef.current?.clear();
-    if (getTelegramBotToken()) {
-      startTelegramBridge();
-    }
-  }, [agent, startTelegramBridge]);
-
-  useEffect(() => {
-    hasApiKeyRef.current = hasApiKey;
-  }, [hasApiKey]);
-
-  useEffect(() => {
-    showApiKeyModalRef.current = showApiKeyModal;
-  }, [showApiKeyModal]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showConnectModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    showConnectModalRef.current = showConnectModal;
-  }, [showConnectModal]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showTelegramTokenModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    showTelegramTokenModalRef.current = showTelegramTokenModal;
-  }, [showTelegramTokenModal]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showTelegramPairModalRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    showTelegramPairModalRef.current = showTelegramPairModal;
-  }, [showTelegramPairModal]);
-  useEffect(() => {
-    showMcpModalRef.current = showMcpModal;
-  }, [showMcpModal]);
-  useEffect(() => {
-    showMcpEditorRef.current = showMcpEditor;
-  }, [showMcpEditor]);
-  useEffect(() => {
-    showAgentsModalRef.current = showAgentsModal;
-  }, [showAgentsModal]);
-  useEffect(() => {
-    showAgentsEditorRef.current = showAgentsEditor;
-  }, [showAgentsEditor]);
-  useEffect(() => {
-    showScheduleModalRef.current = showScheduleModal;
-  }, [showScheduleModal]);
-  useEffect(() => {
-    showUpdateModalRef.current = showUpdateModal;
-  }, [showUpdateModal]);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Throttle the npm-registry check to once per day so we don't hammer it
-    // every launch (and stay nice to free-tier registries / corporate proxies).
-    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-    const settings = loadUserSettings();
-    const lastCheck = settings.lastUpdateCheck ?? 0;
-    if (Date.now() - lastCheck < ONE_DAY_MS) return;
-
-    checkForUpdate(startupConfig.version).then(async (result) => {
-      if (cancelled) return;
-      // Persist the attempt timestamp regardless of outcome (don't retry a
-      // failed fetch dozens of times in one day).
-      saveUserSettings({ lastUpdateCheck: Date.now() });
-      if (!result?.hasUpdate) return;
-      setUpdateInfo(result);
-      // autoUpdate: skip the modal and just run the update silently.
-      if (settings.autoUpdate === true) {
-        try {
-          await runUpdate(startupConfig.version);
-        } catch {
-          // Silent — surface in the modal as fallback.
-          setShowUpdateModal(true);
-        }
-        return;
-      }
-      setShowUpdateModal(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [startupConfig.version]);
+  // Boot update check (app-logic/hooks/use-self-update.ts): same contiguous run, same spot.
+  useUpdateCheck({ setShowUpdateModal, setUpdateInfo, startupConfig });
 
   // Telegram remnant connect actions (app-logic/hooks/use-telegram-remnant.ts): same contiguous run, same spot.
   const { beginTelegramFromConnect, submitTelegramPair, submitTelegramToken } = useTelegramConnectActions({
