@@ -2,7 +2,9 @@
  * The DelegationManager surface that delegation code moved out of the class calls back through.
  * The manager builds ONE host of late-bound arrow closures (`jobPaths: () => this.jobPaths()`), so
  * prototype and instance spies on the manager keep intercepting every internal call, and
- * `approvalDigest()` / `getOwnerId()` are live reads (never cache them across an await).
+ * `approvalDigest()` / `getOwnerId()` are live reads at each call. Two moved call sites keep the
+ * original behaviour of reading the owner once and using it after an await (ownedJobTitle in
+ * delegation-queries.ts and startPlanRevalidation in delegation-plan-revalidation-dispatch.ts).
  */
 import type { DelegationRun, TaskRequest, ToolResult } from "../types/index";
 import type { PlanReviewBinding, PlanReviewDispatch } from "../workflow/async-plan-review.js";
