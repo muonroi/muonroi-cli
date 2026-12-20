@@ -17,7 +17,7 @@ import { listCachedImages } from "../providers/mcp-vision-bridge.js";
 import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import { requireRuntimeProvider } from "../providers/runtime.js";
 import { logInteraction } from "../storage/index.js";
-import { createBuiltinTools } from "../tools/registry.js";
+import { createBuiltinTools, setLiveToolSet } from "../tools/registry.js";
 import { visionToolsNeeded } from "../tools/vision-gate.js";
 import type { StreamChunk } from "../types/index";
 import { isBackgroundAutoWakeEnabled } from "../utils/background-jobs.js";
@@ -30,7 +30,8 @@ import { isFlowHardGateEnabled } from "../workflow/flags.js";
 import { evaluateMutationGate, WORKFLOW_READ_ONLY_TOOLS } from "../workflow/mutation-gate.js";
 import type { createPlanReviewBudget } from "../workflow/review-budget.js";
 import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
-import { liveWorkerModelIds } from "./orchestration-policy.js";
+import { filterExecutionTools, liveWorkerModelIds } from "./orchestration-policy.js";
+import type { SubAgentCapState } from "./sub-agent-cap.js";
 import type { TaskContext } from "./task-context.js";
 import { beginToolActivity, endToolActivity, withToolActivity } from "./tool-activity.js";
 import { buildToolApprovalInfo, type ToolApprovalVerdict, toolApprovalDeniedResult } from "./tool-approval.js";
@@ -481,4 +482,74 @@ export function wrapToolExecutions(
     };
   }
   return { READ_ONLY_TOOLS };
+}
+
+/**
+ * The attempt's tool set (attempt split, docs/superpowers/plans/2026-12-20-tool-engine-attempt-split.md):
+ * raw set, execution-role filter, the live set `list_tools` reads, the turn pipeline, the
+ * execute wrappers and the schema capture. Moved verbatim from runStreamAttempt.
+ */
+export async function* buildAttemptTools(
+  turn: TurnState,
+  attempt: AttemptState,
+  cx: Parameters<typeof assembleRawToolSet>[2] & {
+    /** The turn's tool pipeline (composed in tool-engine.ts) over this attempt's raw tool set. */
+    buildPipeline: (rawToolSet: ToolSet, contextWindow: number) => { tools: ToolSet; capState: SubAgentCapState };
+    contextWindow: number;
+  },
+): AsyncGenerator<
+  StreamChunk,
+  { tools: ToolSet; turnCaps: ProviderCapabilities; READ_ONLY_TOOLS: Set<string> },
+  unknown
+> {
+  const {
+    args,
+    deps,
+    userMessage,
+    pilCtx,
+    planReviewBudget,
+    taskContext,
+    signal,
+    turnModelId,
+    councilConfigured,
+    isChitchat,
+    _hasResponseTools,
+    _pilResponseTools,
+    buildPipeline,
+    contextWindow,
+  } = cx;
+  const assembledTools = yield* assembleRawToolSet(turn, attempt, {
+    args,
+    deps,
+    userMessage,
+    pilCtx,
+    planReviewBudget,
+    taskContext,
+    signal,
+    turnModelId,
+    councilConfigured,
+    isChitchat,
+    _hasResponseTools,
+    _pilResponseTools,
+  });
+  const { baseToolsRaw, turnCaps } = assembledTools;
+  let rawToolSet: ToolSet = assembledTools.rawToolSet;
+
+  // Publish the assembled set so `list_tools` / `describe_tool` can see the
+  // MCP tools too. They close over createBuiltinTools' local object, which
+  // is built before any MCP server connects and is REPLACED (not mutated)
+  // by the spread merges above - so without this both answered as if no
+  // mcp_* tool existed. See setLiveToolSet in src/tools/builtin-introspection.ts.
+  rawToolSet = filterExecutionTools(rawToolSet, baseToolsRaw, deps.executionRole ?? "worker");
+  setLiveToolSet(rawToolSet);
+  const pipeline = buildPipeline(rawToolSet, contextWindow);
+  // Expose the cap state so the reactive-delegation signal can read this
+  // turn's cumulative tool load at turn end (see report at success exit).
+  turn._topLevelCapState = pipeline.capState;
+  const tools: ToolSet = pipeline.tools;
+
+  const { READ_ONLY_TOOLS } = wrapToolExecutions(tools, attempt, { deps, signal, pilCtx });
+
+  captureToolSchemas(tools);
+  return { tools, turnCaps, READ_ONLY_TOOLS };
 }

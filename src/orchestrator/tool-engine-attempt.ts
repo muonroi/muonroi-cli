@@ -13,32 +13,25 @@
 import type { ToolSet } from "ai";
 import { type ModelMessage, stepCountIs, streamText } from "ai";
 import { breadcrumb } from "../council/crash-breadcrumb.js";
-import { takeNoAutoCompactionNotice } from "../providers/custom/context-notice.js";
-import { captureToolSchemas } from "../providers/patch-zod-schema.js";
 import { resolveMaxOutputTokensParam, resolveTemperatureParam } from "../providers/runtime.js";
 import { wireDebug } from "../providers/wire-debug.js";
 import { logInteraction } from "../storage/index.js";
 import { persistSessionExperience } from "../storage/session-experience-store.js";
-import { setLiveToolSet } from "../tools/registry.js";
 import type { StreamChunk } from "../types/index";
 import { isBackgroundAutoWakeEnabled } from "../utils/background-jobs.js";
 import { setLoopBreadcrumb } from "../utils/event-loop-monitor.js";
 import { abortableStream } from "../utils/llm-deadline.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import {
-  effectiveCompactionWindowTokens,
   getTopLevelCompactHysteresis,
   getTopLevelCompactKeepLast,
   getTopLevelCompactTailBudgetChars,
   getTopLevelCompactThresholdChars,
 } from "../utils/settings";
 import type { createPlanReviewBudget } from "../workflow/review-budget.js";
-import { relaxCompactionSettings } from "./compaction";
-import { takeProposerStallNotice } from "./compaction-stall-notice.js";
 import { ownedCompletionScope } from "./completion-scope.js";
 import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
 import { createNoProgressGuard } from "./no-progress-guard.js";
-import { filterExecutionTools } from "./orchestration-policy.js";
 import { createPromptMeasurer } from "./prompt-breakdown.js";
 import { MAX_LLM_CALLS_PER_TURN } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
@@ -49,6 +42,7 @@ import { getSessionExperienceCounts } from "./session-experience.js";
 import type { SubAgentCapState } from "./sub-agent-cap.js";
 import type { TaskContext } from "./task-context.js";
 import { projectTaskContext } from "./task-context.js";
+import { compactBeforeAttempt } from "./tool-engine-attempt-setup.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
 import { runAttemptEpilogue } from "./tool-engine-epilogue.js";
 import { type FinalizeContext, finalizeResponse } from "./tool-engine-finalize.js";
@@ -67,7 +61,7 @@ import {
 import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
 import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
 import { logTelemetryFailure } from "./tool-engine-support.js";
-import { assembleRawToolSet, wrapToolExecutions } from "./tool-engine-tools.js";
+import { buildAttemptTools } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
 import { armProviderWatchdog, createPlanStallReprompt } from "./tool-engine-watchdog.js";
 import { createToolLoopCapPredicate, resolveTurnStepLimits } from "./tool-loop-cap.js";
@@ -171,43 +165,9 @@ export async function* runStreamAttempt(
   const planStallReprompt = createPlanStallReprompt(turn, attempt, { deps, signal, maxStallRetries });
 
   try {
-    const { getDatabase } = await import("../storage/db.js");
-    const db = getDatabase();
-    // Session-less turns throw here, as before deps were typed (known; stability backlog).
-    const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(deps.session!.id) as
-      | { parent_session_id: string | null }
-      | undefined;
-    const isSubSession = !!row?.parent_session_id;
+    const contextWindow = yield* compactBeforeAttempt(turn, { deps, provider, system, signal });
 
-    // A sub-session compacts against a 45K-token window regardless of the real
-    // one — a budget, not a window guard. Inside `/ideal` the real window is
-    // used (see effectiveCompactionWindowTokens); normal chat is unchanged.
-    const contextWindow = effectiveCompactionWindowTokens(turn.modelInfo?.contextWindow || 0, isSubSession);
-
-    const settings = turn.attemptedOverflowRecovery
-      ? relaxCompactionSettings(deps.getCompactionSettings(contextWindow))
-      : deps.getCompactionSettings(contextWindow);
-    if (contextWindow) {
-      await deps.compactForContext(provider, system, contextWindow, signal, settings, turn.attemptedOverflowRecovery);
-      // Round 4 (G8 HIGH): `compactForContext`'s proposer call is bounded
-      // and pings the turn watchdog now (compaction.ts), but a genuine
-      // stall/timeout still falls back "gracefully" (no compaction this
-      // turn) with no user-visible signal on its own — it's a plain
-      // `async function`, not a generator, so it cannot yield a toast
-      // itself. Surface it here instead of leaving the user to wonder
-      // why the turn paused for a while with nothing on screen.
-      const stallNotice = takeProposerStallNotice();
-      if (stallNotice) {
-        yield { type: "toast", toastLevel: "warn", content: stallNotice };
-      }
-    } else {
-      // A custom model without a declared window is never compacted: say so once, or a long
-      // session ends in the endpoint's context-overflow error with no hint why.
-      const noWindowNotice = takeNoAutoCompactionNotice(turn.modelInfo);
-      if (noWindowNotice) yield { type: "toast", toastLevel: "warn", content: noWindowNotice };
-    }
-
-    const assembledTools = yield* assembleRawToolSet(turn, attempt, {
+    const { tools, turnCaps, READ_ONLY_TOOLS } = yield* buildAttemptTools(turn, attempt, {
       args,
       deps,
       userMessage,
@@ -220,26 +180,9 @@ export async function* runStreamAttempt(
       isChitchat,
       _hasResponseTools,
       _pilResponseTools,
+      buildPipeline,
+      contextWindow,
     });
-    const { baseToolsRaw, turnCaps } = assembledTools;
-    let rawToolSet: ToolSet = assembledTools.rawToolSet;
-
-    // Publish the assembled set so `list_tools` / `describe_tool` can see the
-    // MCP tools too. They close over createBuiltinTools' local object, which
-    // is built before any MCP server connects and is REPLACED (not mutated)
-    // by the spread merges above - so without this both answered as if no
-    // mcp_* tool existed. See setLiveToolSet in src/tools/builtin-introspection.ts.
-    rawToolSet = filterExecutionTools(rawToolSet, baseToolsRaw, deps.executionRole ?? "worker");
-    setLiveToolSet(rawToolSet);
-    const pipeline = buildPipeline(rawToolSet, contextWindow);
-    // Expose the cap state so the reactive-delegation signal can read this
-    // turn's cumulative tool load at turn end (see report at success exit).
-    turn._topLevelCapState = pipeline.capState;
-    const tools: ToolSet = pipeline.tools;
-
-    const { READ_ONLY_TOOLS } = wrapToolExecutions(tools, attempt, { deps, signal, pilCtx });
-
-    captureToolSchemas(tools);
     const stream: StreamCallState = newStreamCallState();
 
     const { providerOpts } = buildRequestProviderOptions(turn, { deps, pilCtx });
