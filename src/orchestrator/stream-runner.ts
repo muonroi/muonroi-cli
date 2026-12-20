@@ -35,7 +35,6 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { type ModelMessage, stepCountIs, streamText, type ToolSet } from "ai";
-import { MAX_TOOL_ARTIFACT_CHARS, recordArtifact } from "../ee/artifact-cache.js";
 import { acquireMcpTools } from "../mcp/client-pool";
 import { mcpToolPrefix } from "../mcp/runtime.js";
 import {
@@ -59,7 +58,6 @@ import { wireDebug } from "../providers/wire-debug.js";
 import { createBuiltinTools } from "../tools/registry.js";
 import { filterScopedWorkerTools } from "../tools/worker-write-scope.js";
 import type { TaskRequest, ToolResult } from "../types/index";
-import { observeShellReadiness } from "../utils/integration-health.js";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
 import { openUrl } from "../utils/open-url.js";
 import {
@@ -73,7 +71,7 @@ import { isFlowHardGateEnabled } from "../workflow/flags.js";
 import { evaluateMutationGate } from "../workflow/mutation-gate.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, waitForWorkerReply } from "./delegation-mailbox.js";
-import { loadDelegation, readReviewArtifact, saveDelegationToolResult } from "./delegations.js";
+import { loadDelegation, readReviewArtifact } from "./delegations.js";
 import { filterExecutionTools, filterReviewTools } from "./orchestration-policy.js";
 import { applyModelConstraints, buildSubagentPrompt } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
@@ -111,6 +109,7 @@ import { createWorkerStopWhen } from "./worker-stop-when.js";
 import { drainWorkerStream } from "./worker-stream-drain.js";
 import { withTransientProviderRetry, wrapToolsWithActivity } from "./worker-stream-recovery.js";
 import { assembleWorkerResult, planTerminalReply, workerDrainExit } from "./worker-terminal-reply.js";
+import { createWorkerToolCapture } from "./worker-tool-capture.js";
 import { WORKER_USAGE_SETTLE_MS, withWorkerUsageTap } from "./worker-usage-tap.js";
 import { armWorkerWatchdog } from "./worker-watchdog.js";
 import { readScopedDelegationScope, runScopedDelegationWrite } from "./worker-write-authorization.js";
@@ -220,94 +219,12 @@ export class StreamRunner {
 
     const childModelId = resolveWorkerModelId(request, this.deps, agent);
 
-    // Mirror the file-local `createTools` wrapper from orchestrator.ts —
-    // pass modelId so registry can inject analyze_image/ask_vision_proxy for
-    // text-only child models (needsVisionProxy).
-    const taskContext = new TaskContext(
-      crypto.randomUUID(),
-      childCwd,
-      [],
-      false,
-      isExplore ? "research" : isVerify ? "verify" : "orient",
-    );
-    const artifactFailure: { error?: string } = {};
-    const fullBashArtifacts = new Map<string, string>();
-    // run_gate host observations (out-of-scope effects); folded into the job result.
-    const gateObservations: string[] = [];
-    const reviewEvidence: import("../types/index.js").ReviewToolEvidence[] = [];
+    const { taskContext, artifactFailure, gateObservations, reviewEvidence, captureTools, retainWorkerBashOutput } =
+      createWorkerToolCapture(request, { childCwd, isExplore, isVerify });
     let reviewArtifactManifest = "No host-bound raw artifacts available. Report missing evidence explicitly.";
-    const captureTools = (tools: ToolSet): ToolSet =>
-      !request.artifactJobPath
-        ? tools
-        : Object.fromEntries(
-            Object.entries(tools).map(([name, tool]) => {
-              if (!tool.execute) return [name, tool];
-              const execute = tool.execute;
-              return [
-                name,
-                {
-                  ...tool,
-                  execute: async (input: any, context: any) => {
-                    let result: unknown;
-                    try {
-                      result = await execute(input, context);
-                    } catch (err) {
-                      fullBashArtifacts.delete(context.toolCallId);
-                      logger.file("warn", "orchestrator", "Background tool execution failed", {
-                        tool: name,
-                        error: String(err),
-                      });
-                      result = { success: false, error: err instanceof Error ? err.message : String(err) };
-                      try {
-                        await saveDelegationToolResult(
-                          request.artifactJobPath!,
-                          context.toolCallId,
-                          name,
-                          input,
-                          result,
-                        );
-                      } catch (persistError) {
-                        artifactFailure.error = String(persistError);
-                        logger.file("error", "orchestrator", "Background error artifact persistence failed", {
-                          error: String(persistError),
-                          tool: name,
-                        });
-                      }
-                      throw err;
-                    }
-                    if (name === "bash") observeShellReadiness(input, result, childCwd);
-                    const fullBash = fullBashArtifacts.get(context.toolCallId);
-                    fullBashArtifacts.delete(context.toolCallId);
-                    try {
-                      await saveDelegationToolResult(
-                        request.artifactJobPath!,
-                        context.toolCallId,
-                        name,
-                        input,
-                        fullBash ?? result,
-                      );
-                    } catch (err) {
-                      artifactFailure.error = String(err);
-                      logger.file("error", "orchestrator", "Background tool artifact persistence failed", {
-                        tool: name,
-                        error: String(err),
-                      });
-                      throw err;
-                    }
-                    return result;
-                  },
-                },
-              ];
-            }),
-          );
     const nativeChildTools = createBuiltinTools(childBash, childMode, {
       executionRole: "worker",
-      retainWorkerBashOutput: (id, output) => {
-        if (output.length > MAX_TOOL_ARTIFACT_CHARS) return false;
-        if (request.artifactJobPath) fullBashArtifacts.set(id, output);
-        recordArtifact(id, "bash", output);
-        return true;
-      },
+      retainWorkerBashOutput,
       writeScope: request.writeScope,
       boundWriteScope: scoped,
       runScopedWrite:
