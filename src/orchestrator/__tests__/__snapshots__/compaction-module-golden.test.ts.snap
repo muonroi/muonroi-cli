@@ -1,0 +1,2027 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`compaction golden: checkpoint ledger, original request, mechanical stub > mechanical stub 1`] = `
+"[
+ "[Mechanical compaction — no LLM available] 7 earlier message(s) elided after every summarizer model …<len=208 sha=c940ae721798648a>",
+ "[Mechanical compaction — no LLM available] 13 earlier message(s) elided after every summarizer model…<len=284 sha=fa72e169c6c4c26b>",
+ "[Mechanical compaction — no LLM available] 0 earlier message(s) elided after every summarizer model …<len=176 sha=9fe548b81a7786a3>"
+]"
+`;
+
+exports[`compaction golden: checkpoint ledger, original request, mechanical stub > original request retention 1`] = `
+"[
+ true,
+ false,
+ {
+  "role": "system",
+  "content": "[Original user request — verbatim historical text]\\nkept"
+ },
+ {
+  "role": "system",
+  "content": "[Original user request — verbatim historical text]\\nthe real first request"
+ },
+ null,
+ null,
+ {
+  "role": "system",
+  "content": "[Original user request — verbatim historical text]\\narray request\\n[Image]"
+ }
+]"
+`;
+
+exports[`compaction golden: checkpoint ledger, original request, mechanical stub > reconcileCheckpointSummary: header, status sections, fences, preserved blocks, trimming 1`] = `
+"[
+ "[Historical checkpoint. stale header from a previous pass]\\n## Goal\\nship retries\\n## Current State\\n###…<len=350 sha=0607ff7eea893971>",
+ "[Historical checkpoint. Use working-set revision 7 for current progress and the host job ledger or d…<len=265 sha=6a9d898515e3247e>",
+ "[Historical checkpoint. Use the host job ledger or delegation_list for current worker status.]\\n\\n## G…<len=376 sha=9c25e51b73217f69>",
+ "[Historical checkpoint. Use working-set revision 3 for current progress and the host job ledger or d…<len=12869 sha=4d9c36d8e613adb3>",
+ "[Historical checkpoint. Use working-set revision 1 for current progress and the host job ledger or d…<len=238 sha=9b8702278760e3ed>"
+]"
+`;
+
+exports[`compaction golden: generateCompactionSummary > plain, update, custom focus, meta budget, usage with steps and cache 1`] = `
+"[
+ {
+  "out": {
+   "summary": "## Goal\\nplain summary",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nupdated",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=3642 sha=10de8af54c25e1a3>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nmeta",
+   "usage": {
+    "promptTokens": 900,
+    "completionTokens": 50,
+    "cacheReadTokens": 300,
+    "cacheWriteTokens": 17
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: please evaluate the cli and debug it\\n\\n[User]: first request: add retries to the http client\\n…<len=4630 sha=d95d3431a18a7bc9>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nsmall reserve",
+   "usage": {
+    "promptTokens": 11,
+    "completionTokens": 3
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nno usage",
+   "usage": {
+    "promptTokens": 0,
+    "completionTokens": 0
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nmeta, small reserve",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: please evaluate the cli and debug it\\n\\n[User]: first request: add retries to the http client\\n…<len=4630 sha=d95d3431a18a7bc9>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 1000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Goal\\nsmall",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 1600
+    }
+   }
+  ]
+ }
+]"
+`;
+
+exports[`compaction golden: generateCompactionSummary > split turn halves, empty history half, one half failing, checkpoint ledger 1`] = `
+"[
+ {
+  "out": {
+   "summary": "## Goal\\nhistory half\\n\\n---\\n\\n## Original Request\\nprefix half",
+   "usage": {
+    "promptTokens": 180,
+    "completionTokens": 30,
+    "cacheReadTokens": 70,
+    "cacheWriteTokens": 5
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: second request: write tests\\n\\n[Tool call]: read_file(file_path=\\"src/http.ts\\")\\n\\n[Tool result f…<len=1142 sha=952636cd048661e7>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "rejected": false,
+   "billed": {
+    "promptTokens": 0,
+    "completionTokens": 0
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: second request: write tests\\n\\n[Tool call]: read_file(file_path=\\"src/http.ts\\")\\n\\n[Tool result f…<len=1142 sha=952636cd048661e7>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "prior\\n\\n---\\n\\n## Original Request\\nonly prefix",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: second request: write tests\\n\\n[Tool call]: read_file(file_path=\\"src/http.ts\\")\\n\\n[Tool result f…<len=1142 sha=952636cd048661e7>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "## Original Request\\nonly prefix, no prior",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: second request: write tests\\n\\n[Tool call]: read_file(file_path=\\"src/http.ts\\")\\n\\n[Tool result f…<len=1142 sha=952636cd048661e7>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=stop outputTokens=20 budget=8000 textChars=0 reasoningChars=0",
+   "rejected": true,
+   "billed": {
+    "promptTokens": 170,
+    "completionTokens": 29
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: second request: write tests\\n\\n[Tool call]: read_file(file_path=\\"src/http.ts\\")\\n\\n[Tool result f…<len=1142 sha=952636cd048661e7>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "deepseek-v4-flash",
+      "finishReason": "stop",
+      "outputTokens": 20,
+      "budget": 8000,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "[Historical checkpoint. Use working-set revision 4 for current progress and the host job ledger or delegation_list for worker status.]\\n\\n## Goal\\nledger",
+   "usage": {
+    "promptTokens": 100,
+    "completionTokens": 20
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=5073 sha=f09fa8cab3149325>",
+     "maxRetries": 0,
+     "maxOutputTokens": 4024
+    }
+   }
+  ]
+ }
+]"
+`;
+
+exports[`compaction golden: generateCompactionSummary > wider retry, its rejection, its provider throw, first rejection without retry 1`] = `
+"[
+ {
+  "out": {
+   "summary": "## Goal\\nwider worked",
+   "usage": {
+    "promptTokens": 220,
+    "completionTokens": 4996
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 4096
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "grok-composer-2.5-fast",
+      "finishReason": "length",
+      "outputTokens": 4096,
+      "budget": 4096,
+      "textChars": 0,
+      "reasoningChars": 500
+     }
+    ]
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summary hit its output cap with no usable text; retrying once wider",
+     {
+      "modelId": "grok-composer-2.5-fast",
+      "budget": 4096,
+      "retryBudget": 16384,
+      "reasoningChars": 500
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 16384
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "compaction summary rejected (truncated-short): model=grok-composer-2.5-fast finishReason=length outputTokens=8192 budget=16384 textChars=5 reasoningChars=0",
+   "rejected": true,
+   "billed": {
+    "promptTokens": 200,
+    "completionTokens": 12288
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 4096
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "grok-composer-2.5-fast",
+      "finishReason": "length",
+      "outputTokens": 4096,
+      "budget": 4096,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summary hit its output cap with no usable text; retrying once wider",
+     {
+      "modelId": "grok-composer-2.5-fast",
+      "budget": 4096,
+      "retryBudget": 16384,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 16384
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "truncated-short",
+      "modelId": "grok-composer-2.5-fast",
+      "finishReason": "length",
+      "outputTokens": 8192,
+      "budget": 16384,
+      "textChars": 5,
+      "reasoningChars": 0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "provider down on retry",
+   "rejected": false,
+   "billed": {
+    "promptTokens": 100,
+    "completionTokens": 4096
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 4096
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "grok-composer-2.5-fast",
+      "finishReason": "length",
+      "outputTokens": 4096,
+      "budget": 4096,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summary hit its output cap with no usable text; retrying once wider",
+     {
+      "modelId": "grok-composer-2.5-fast",
+      "budget": 4096,
+      "retryBudget": 16384,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 16384
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "summary": "[Historical checkpoint. Use working-set revision 2 for current progress and the host job ledger or delegation_list for worker status.]\\n\\n## Goal\\ndefault summary",
+   "usage": {
+    "promptTokens": 200,
+    "completionTokens": 4044
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4882 sha=441d55e9695c8304>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 3000
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "grok-composer-2.5-fast",
+      "finishReason": "length",
+      "outputTokens": 4024,
+      "budget": 3000,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summary hit its output cap with no usable text; retrying once wider",
+     {
+      "modelId": "grok-composer-2.5-fast",
+      "budget": 3000,
+      "retryBudget": 4024,
+      "reasoningChars": 0
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "grok-composer-2.5-fast",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4882 sha=441d55e9695c8304>",
+     "maxRetries": 0,
+     "temperature": 0.2,
+     "maxOutputTokens": 4024
+    }
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=length outputTokens=8000 budget=8000 textChars=0 reasoningChars=0",
+   "rejected": true,
+   "billed": {
+    "promptTokens": 100,
+    "completionTokens": 8000
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "deepseek-v4-flash",
+      "finishReason": "length",
+      "outputTokens": 8000,
+      "budget": 8000,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=stop outputTokens=7 budget=8000 textChars=0 reasoningChars=0",
+   "rejected": true,
+   "billed": {
+    "promptTokens": 100,
+    "completionTokens": 7
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "[compaction] summarizer returned an unusable summary; using fallback chain",
+     {
+      "reason": "empty",
+      "modelId": "deepseek-v4-flash",
+      "finishReason": "stop",
+      "outputTokens": 7,
+      "budget": 8000,
+      "textChars": 0,
+      "reasoningChars": 0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "provider down",
+   "rejected": false,
+   "billed": {
+    "promptTokens": 0,
+    "completionTokens": 0
+   }
+  },
+  "unconsumedReplies": 0,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "none",
+     "system": "You are a context summarization assistant.\\n\\nDo not continue the conversation. Do not answer any ques…<len=332 sha=a0ea38e6068d7b24>",
+     "prompt": "[User]: first request: add retries to the http client\\n\\n[Assistant response]: reading\\n\\n[Tool call]: r…<len=4584 sha=98e861db62044476>",
+     "maxRetries": 0,
+     "maxOutputTokens": 8000
+    }
+   }
+  ]
+ }
+]"
+`;
+
+exports[`compaction golden: proposeCompaction > valid, rejected, empty, length, retry on deadline, stall, failure, abort, oversized 1`] = `
+"[
+ {
+  "out": {
+   "shouldCompact": true,
+   "reason": "long",
+   "actions": [
+    {
+     "messageIndex": 0,
+     "action": "keep",
+     "reason": "goal"
+    }
+   ]
+  },
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.file": [
+     "warn",
+     "orchestrator",
+     "Compaction proposer rejected; using heuristic fallback",
+     {
+      "reason": "invalid-or-ambiguous-proposal",
+      "textChars": 8,
+      "reasoningChars": 3,
+      "finishReason": "stop",
+      "outputTokens": 20,
+      "attempt": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.file": [
+     "warn",
+     "orchestrator",
+     "Compaction proposer rejected; using heuristic fallback",
+     {
+      "reason": "empty-output",
+      "textChars": 0,
+      "reasoningChars": 0,
+      "finishReason": "stop",
+      "outputTokens": 20,
+      "attempt": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.file": [
+     "warn",
+     "orchestrator",
+     "Compaction proposer rejected; using heuristic fallback",
+     {
+      "reason": "output-limit",
+      "textChars": 20,
+      "reasoningChars": 0,
+      "finishReason": "length",
+      "outputTokens": 2048,
+      "attempt": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "shouldCompact": true,
+   "reason": "long",
+   "actions": [
+    {
+     "messageIndex": 0,
+     "action": "keep",
+     "reason": "goal"
+    }
+   ]
+  },
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "Compaction proposer stalled — bounded retry",
+     {
+      "attempt": 1,
+      "deadlineMs": 30000
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "Compaction proposer stalled — bounded retry",
+     {
+      "attempt": 1,
+      "deadlineMs": 30000
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "stallNotice": "Compaction check timed out after 2 attempt(s) (30s each) — continuing without it."
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "Proposer failure",
+     {
+      "error": "Deadline hit again",
+      "stack": "<stack>"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "Proposer failure",
+     {
+      "error": "provider 500",
+      "stack": "<stack>"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.warn": [
+     "orchestrator",
+     "Compaction proposer stalled — bounded retry",
+     {
+      "attempt": 1,
+      "deadlineMs": 5000
+     }
+    ]
+   },
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.file": [
+     "warn",
+     "orchestrator",
+     "Compaction proposer rejected; using heuristic fallback",
+     {
+      "reason": "invalid-or-ambiguous-proposal",
+      "textChars": 2,
+      "reasoningChars": 0,
+      "finishReason": "stop",
+      "outputTokens": 20,
+      "attempt": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "cancelled mid-attempt"
+  },
+  "trace": [
+   {
+    "generate": {
+     "model": "deepseek-v4-flash",
+     "signal": "set",
+     "system": "You are a conversation-compaction proposer. Your job is to decide:\\n1. Whether compaction is NEEDED r…<len=2026 sha=c285df2300d32c1c>",
+     "prompt": "Current conversation messages:\\n\\n[User]: add retries\\n\\n[Assistant response]: ok\\n\\n[User]: and tests\\n\\nDe…<len=181 sha=8abc0ac5bdaa7e76>",
+     "maxRetries": 1,
+     "maxOutputTokens": 2048
+    }
+   },
+   {
+    "logger.debug": [
+     "orchestrator",
+     "Compaction proposer cancelled",
+     {
+      "error": "socket closed",
+      "attempt": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "out": {
+   "threw": "caller aborted"
+  },
+  "trace": []
+ },
+ {
+  "out": null,
+  "trace": [
+   {
+    "logger.file": [
+     "warn",
+     "orchestrator",
+     "Compaction proposer skipped: transcript exceeds the proposer window",
+     {
+      "modelId": "deepseek-v4-flash",
+      "contextWindow": 128000,
+      "serializedChars": 520008
+     }
+    ]
+   }
+  ]
+ }
+]"
+`;
+
+exports[`compaction golden: summarizer budgets and rejection > assertUsableCompactionSummary and billed usage 1`] = `
+"{
+ "outcomes": [
+  "ok",
+  {
+   "name": "CompactionSummaryRejectedError",
+   "message": "compaction summary rejected (empty): model=deepseek-v4-flash finishReason=stop outputTokens=42 budget=1536 textChars=0 reasoningChars=8",
+   "isRejected": true,
+   "fields": {
+    "reason": "empty",
+    "modelId": "deepseek-v4-flash",
+    "finishReason": "stop",
+    "outputTokens": 42,
+    "budget": 1536,
+    "textChars": 0,
+    "reasoningChars": 8,
+    "name": "CompactionSummaryRejectedError"
+   }
+  },
+  {
+   "name": "CompactionSummaryRejectedError",
+   "message": "compaction summary rejected (truncated-short): model=deepseek-v4-flash finishReason=length outputTokens=42 budget=1536 textChars=3 reasoningChars=0",
+   "isRejected": true,
+   "fields": {
+    "reason": "truncated-short",
+    "modelId": "deepseek-v4-flash",
+    "finishReason": "length",
+    "outputTokens": 42,
+    "budget": 1536,
+    "textChars": 3,
+    "reasoningChars": 0,
+    "name": "CompactionSummaryRejectedError"
+   }
+  },
+  "ok"
+ ],
+ "billed": [
+  {
+   "promptTokens": 0,
+   "completionTokens": 0
+  },
+  {
+   "promptTokens": 0,
+   "completionTokens": 0
+  },
+  {
+   "promptTokens": 0,
+   "completionTokens": 0
+  }
+ ],
+ "trace": [
+  {
+   "logger.warn": [
+    "orchestrator",
+    "[compaction] summarizer returned an unusable summary; using fallback chain",
+    {
+     "reason": "empty",
+     "modelId": "deepseek-v4-flash",
+     "finishReason": "stop",
+     "outputTokens": 42,
+     "budget": 1536,
+     "textChars": 0,
+     "reasoningChars": 8
+    }
+   ]
+  },
+  {
+   "logger.warn": [
+    "orchestrator",
+    "[compaction] summarizer returned an unusable summary; using fallback chain",
+    {
+     "reason": "truncated-short",
+     "modelId": "deepseek-v4-flash",
+     "finishReason": "length",
+     "outputTokens": 42,
+     "budget": 1536,
+     "textChars": 3,
+     "reasoningChars": 0
+    }
+   ]
+  }
+ ]
+}"
+`;
+
+exports[`compaction golden: summarizer budgets and rejection > meta max tokens, wider budget, input budget and cap 1`] = `
+"{
+ "meta": [
+  1536,
+  2048,
+  1536,
+  1536,
+  1536,
+  1000
+ ],
+ "wider": [
+  400,
+  null,
+  null,
+  null,
+  8192,
+  4096
+ ],
+ "exceeds": [
+  false,
+  false,
+  true,
+  false
+ ],
+ "capped": [
+  "line 0 x lorem ipsum dolor sit amet l\\nline 1 x lorem ipsum dolor sit amet l\\nline 2 x lorem ipsum dol…<len=15889 sha=90d9b040bec4d7a4>",
+  "line 0 x lorem ipsum dolor sit amet l\\nline 1 x lorem ipsum dolor sit amet l\\nline 2 x lorem ipsum dol…<len=2060 sha=d98a2659e03e4745>"
+ ],
+ "trace": [
+  {
+   "logger.warn": [
+    "orchestrator",
+    "[compaction] summarizer input capped to the summarizer's context window",
+    {
+     "contextWindow": 1000,
+     "inputTokens": 4399,
+     "budgetTokens": 600,
+     "elidedChars": 13939
+    }
+   ]
+  }
+ ]
+}"
+`;
+
+exports[`compaction golden: tokens, trigger and cut point > findCutPoint: no cut points, user cut, split turn 1`] = `
+"[
+ {
+  "firstKeptIndex": 0,
+  "turnStartIndex": -1,
+  "isSplitTurn": false
+ },
+ {
+  "firstKeptIndex": 12,
+  "turnStartIndex": 9,
+  "isSplitTurn": true
+ },
+ {
+  "firstKeptIndex": 3,
+  "turnStartIndex": 0,
+  "isSplitTurn": true
+ },
+ {
+  "firstKeptIndex": 0,
+  "turnStartIndex": -1,
+  "isSplitTurn": false
+ },
+ {
+  "firstKeptIndex": 14,
+  "turnStartIndex": 9,
+  "isSplitTurn": true
+ },
+ {
+  "firstKeptIndex": 2,
+  "turnStartIndex": -1,
+  "isSplitTurn": false
+ }
+]"
+`;
+
+exports[`compaction golden: tokens, trigger and cut point > prepareCompaction: split turn with dedup across history and prefix, previous summary, nulls 1`] = `
+"{
+ "split": {
+  "messagesToSummarize": [
+   {
+    "role": "user",
+    "content": "first request: add retries to the http client"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "reading"
+     },
+     {
+      "type": "tool-call",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "noted"
+   }
+  ],
+  "turnPrefixMessages": [
+   {
+    "role": "user",
+    "content": "second request: write tests"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "input": {
+       "file_path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "output": "[Identical to earlier read_file result; 2035 chars elided]"
+     }
+    ]
+   }
+  ],
+  "keptMessages": [
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "input": {
+       "filePath": "test/http.test.ts",
+       "content": "test lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum do…<len=3000 sha=26c7b29fb4882c92>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "output": "ok"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "third request: run them"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "input": {
+       "command": "bun test",
+       "file": "test/http.test.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "output": {
+       "type": "text",
+       "value": "bash run lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=4000 sha=7b6ff0a3e4ef77df>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "done"
+   }
+  ],
+  "firstKeptIndex": 7,
+  "isSplitTurn": true,
+  "tokensBefore": 2742,
+  "settings": {
+   "reserveTokens": 16384,
+   "keepRecentTokens": 1500
+  }
+ },
+ "atUserBoundary": {
+  "messagesToSummarize": [
+   {
+    "role": "user",
+    "content": "first request: add retries to the http client"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "reading"
+     },
+     {
+      "type": "tool-call",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "noted"
+   }
+  ],
+  "turnPrefixMessages": [
+   {
+    "role": "user",
+    "content": "second request: write tests"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "input": {
+       "file_path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "output": "[Identical to earlier read_file result; 2035 chars elided]"
+     }
+    ]
+   }
+  ],
+  "keptMessages": [
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "input": {
+       "filePath": "test/http.test.ts",
+       "content": "test lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum do…<len=3000 sha=26c7b29fb4882c92>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "output": "ok"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "third request: run them"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "input": {
+       "command": "bun test",
+       "file": "test/http.test.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "output": {
+       "type": "text",
+       "value": "bash run lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=4000 sha=7b6ff0a3e4ef77df>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "done"
+   }
+  ],
+  "firstKeptIndex": 7,
+  "isSplitTurn": true,
+  "tokensBefore": 2742,
+  "settings": {
+   "reserveTokens": 100,
+   "keepRecentTokens": 2200
+  }
+ },
+ "withPrevious": {
+  "previousSummary": "old",
+  "messagesToSummarize": [
+   {
+    "role": "user",
+    "content": "first request: add retries to the http client"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "reading"
+     },
+     {
+      "type": "tool-call",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "noted"
+   }
+  ],
+  "turnPrefixMessages": [
+   {
+    "role": "user",
+    "content": "second request: write tests"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "input": {
+       "file_path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "output": "[Identical to earlier read_file result; 2035 chars elided]"
+     }
+    ]
+   }
+  ],
+  "keptMessages": [
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "input": {
+       "filePath": "test/http.test.ts",
+       "content": "test lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum do…<len=3000 sha=26c7b29fb4882c92>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "output": "ok"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "third request: run them"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "input": {
+       "command": "bun test",
+       "file": "test/http.test.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "output": {
+       "type": "text",
+       "value": "bash run lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=4000 sha=7b6ff0a3e4ef77df>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "dup body lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=2000 sha=06d67bea7f257812>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "done"
+   }
+  ],
+  "firstKeptIndex": 8,
+  "isSplitTurn": true,
+  "tokensBefore": 2748,
+  "settings": {
+   "reserveTokens": 16384,
+   "keepRecentTokens": 1500
+  }
+ },
+ "onlySummary": null,
+ "keepEverything": null,
+ "smallDup": {
+  "messagesToSummarize": [
+   {
+    "role": "user",
+    "content": "first request: add retries to the http client"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "reading"
+     },
+     {
+      "type": "tool-call",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "tiny"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "noted"
+   }
+  ],
+  "turnPrefixMessages": [
+   {
+    "role": "user",
+    "content": "second request: write tests"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "input": {
+       "file_path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h2",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "tiny"
+      }
+     }
+    ]
+   }
+  ],
+  "keptMessages": [
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "input": {
+       "filePath": "test/http.test.ts",
+       "content": "test lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum do…<len=3000 sha=26c7b29fb4882c92>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h3",
+      "toolName": "write_file",
+      "output": "ok"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "third request: run them"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "input": {
+       "command": "bun test",
+       "file": "test/http.test.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h4",
+      "toolName": "bash",
+      "output": {
+       "type": "text",
+       "value": "bash run lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsu…<len=4000 sha=7b6ff0a3e4ef77df>"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool-call",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "input": {
+       "path": "src/http.ts"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": [
+     {
+      "type": "tool-result",
+      "toolCallId": "h5",
+      "toolName": "read_file",
+      "output": {
+       "type": "text",
+       "value": "tiny"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "done"
+   }
+  ],
+  "firstKeptIndex": 7,
+  "isSplitTurn": true,
+  "tokensBefore": 1632,
+  "settings": {
+   "reserveTokens": 16384,
+   "keepRecentTokens": 1500
+  }
+ },
+ "oddToolParts": null
+}"
+`;
+
+exports[`compaction golden: tokens, trigger and cut point > token estimates, trigger and thrash guard 1`] = `
+"{
+ "perMessage": [
+  8,
+  2,
+  13,
+  23,
+  138,
+  1746,
+  4,
+  3,
+  0,
+  2
+ ],
+ "conversation": 1942,
+ "withInFlight": 1945,
+ "trigger": [
+  false,
+  true,
+  false
+ ],
+ "thrash": [
+  false,
+  true,
+  false
+ ],
+ "constants": {
+  "DEFAULT_RESERVE_TOKENS": 16384,
+  "DEFAULT_KEEP_RECENT_TOKENS": 20000,
+  "POST_TURN_MIN_TOKENS": 2000,
+  "COMPACTION_MAX_OUTPUT_TOKENS": 4096,
+  "COMPACTION_META_MAX_OUTPUT_TOKENS": 1536,
+  "COMPACTION_SUMMARY_HEADER": "[Context checkpoint summary]",
+  "COMPACTION_TRUNCATED_MIN_CHARS": 400,
+  "LEDGER_CHECKPOINT_MAX_TOKENS": 3000,
+  "TOOL_RESULT_MAX_CHARS_CONFIGURABLE": 8000
+ },
+ "relaxed": [
+  {
+   "reserveTokens": 16384,
+   "keepRecentTokens": 4000
+  },
+  {
+   "reserveTokens": 1,
+   "keepRecentTokens": 20000
+  }
+ ]
+}"
+`;
+
+exports[`compaction golden: transcript text and the summary message > extractUserContent and the summary message 1`] = `
+"{
+ "user": [
+  "plain",
+  "",
+  "",
+  "please refactor the parser\\n[Image]\\n[File: notes.md]\\n[File]"
+ ],
+ "summary": {
+  "role": "system",
+  "content": "[Context checkpoint summary]\\nbody text"
+ },
+ "isSummary": [
+  true,
+  false,
+  false,
+  false
+ ],
+ "text": [
+  "body text",
+  null
+ ]
+}"
+`;
+
+exports[`compaction golden: transcript text and the summary message > serializeConversation over every branch 1`] = `""[Previous summary]: previous checkpoint body\\n\\n[System]: system note\\n\\n[System]: array system text\\n\\n[U…<len=8538 sha=76785fd6330e9222>""`;
+
+exports[`compaction golden: transcript text and the summary message > serializeConversation: unserializable output, non-record parts, object system content 1`] = `""[Assistant response]: after a bare part\\n\\n[Tool result from big]: [object Object]""`;
