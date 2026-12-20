@@ -2,7 +2,6 @@
 // Install diagnostics before loading any CLI feature.
 import "./utils/logging-bootstrap.js";
 
-import { readFileSync } from "node:fs";
 import { InvalidArgumentError, program } from "commander";
 import { createInterface } from "readline";
 
@@ -17,16 +16,21 @@ import { appendCrashLog } from "./utils/crash-log.js";
 const packageJson = { version: PACKAGE_VERSION, description: PACKAGE_DESCRIPTION };
 
 import { hydrateChatEnvFromKeychain } from "./chat/chat-keychain.js";
+import {
+  changeDirectoryOrExit,
+  exitBootError,
+  loadCouncilAnswersOrExit,
+  requireApiKey,
+} from "./cli/entry/boot-exit.js";
+import { loadMainCatalog } from "./cli/entry/catalog-boot.js";
 import { installEeRenderSink } from "./cli/entry/ee-render-sink.js";
 import { startFreezeDiagnostics } from "./cli/entry/freeze-diagnostics.js";
 import { exitCleanlyOnSigterm, installProcessGuards, setTuiActive } from "./cli/entry/process-guards.js";
 import { bootstrapBackgroundWorkerEE } from "./ee/intercept.js";
 import {
-  type CouncilAnswersFile,
   type CouncilAutoAnswerer,
   createHeadlessCouncilAutoAnswerer,
   handleCouncilChunk,
-  parseCouncilAnswersFile,
 } from "./headless/council-answers";
 import {
   createHeadlessJsonlEmitter,
@@ -582,31 +586,6 @@ async function runHeadless(
   }
 }
 
-function loadCouncilAnswersOrExit(filePath: string): CouncilAnswersFile {
-  try {
-    const raw = readFileSync(filePath, "utf8");
-    return parseCouncilAnswersFile(raw);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`Cannot load --council-answers file "${filePath}": ${msg}`);
-    process.exit(1);
-  }
-}
-
-function changeDirectoryOrExit(directory: string | undefined) {
-  if (!directory) {
-    return;
-  }
-
-  try {
-    process.chdir(directory);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`Cannot change to directory ${directory}: ${msg}`);
-    process.exit(1);
-  }
-}
-
 type CliOptions = Record<string, string | boolean | undefined>;
 
 function stringOption(value: string | boolean | undefined): string | undefined {
@@ -615,28 +594,6 @@ function stringOption(value: string | boolean | undefined): string | undefined {
 
 function collect(value: string, prev: string[]): string[] {
   return [...prev, value];
-}
-
-function exitBootError(error: unknown): never {
-  // The console gets one line; the crash log keeps the full stack, which the boot wraps took away from
-  // the unhandledRejection handler (any Agent-constructor failure: SQLite, openSession, MCP setup).
-  appendCrashLog("BOOT", error instanceof Error ? (error.stack ?? error.message) : String(error));
-  console.error(`[muonroi-cli] ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-}
-
-// The catalog loads the env-store and resolves aliases before provider selection.
-async function loadMainCatalog(): Promise<void> {
-  // Custom providers declared with `models: "discover"` need their rows before the catalog is built.
-  // Never throws: a failing provider only logs a warning and contributes no rows.
-  const { discoverThenLoadCatalog } = await import("./providers/custom/discover.js");
-  await discoverThenLoadCatalog();
-  try {
-    const { migrateLegacyKeysToEnv } = await import("./providers/keychain.js");
-    await migrateLegacyKeysToEnv();
-  } catch (err) {
-    console.error(`[muonroi-cli] env-store migration failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
 }
 
 function logEEConfigLoadFailure(where: string, err: unknown): void {
@@ -933,17 +890,6 @@ function resolveConfig(options: CliOptions) {
   // with /model in the TUI.
 
   return { apiKey, baseURL, model, maxToolRounds };
-}
-
-function requireApiKey(apiKey: string | undefined): string {
-  if (!apiKey) {
-    console.error(
-      "Error: API key required. Set MUONROI_API_KEY env var, use --api-key, or save to ~/.muonroi-cli/user-settings.json",
-    );
-    process.exit(1);
-  }
-
-  return apiKey;
 }
 
 function parseHeadlessOutputFormat(value: string): HeadlessOutputFormat {
