@@ -23,6 +23,7 @@ import {
   serializeConversation,
   stringifyForSummary,
 } from "./compaction-transcript-text.js";
+import { type CompactionSettings, estimateConversationTokens, estimateMessageTokens } from "./compaction-trigger.js";
 import { countTokens } from "./token-counter.js";
 import { pingTurnProgress } from "./turn-progress.js";
 
@@ -37,6 +38,16 @@ export {
   serializeConversation,
   TOOL_RESULT_MAX_CHARS_CONFIGURABLE,
 } from "./compaction-transcript-text.js";
+export {
+  type CompactionSettings,
+  DEFAULT_KEEP_RECENT_TOKENS,
+  DEFAULT_RESERVE_TOKENS,
+  estimateConversationTokens,
+  estimateMessageTokens,
+  isCompactionThrash,
+  POST_TURN_MIN_TOKENS,
+  shouldCompactContext,
+} from "./compaction-trigger.js";
 
 /**
  * A single action the compaction proposer model wants to take on one message.
@@ -227,11 +238,6 @@ export async function proposeCompaction(
   return null;
 }
 
-export interface CompactionSettings {
-  reserveTokens: number;
-  keepRecentTokens: number;
-}
-
 export interface CutPointResult {
   firstKeptIndex: number;
   turnStartIndex: number;
@@ -348,9 +354,6 @@ export function reconcileCheckpointSummary(summary: string, ledger: CheckpointLe
 
 const MIN_KEPT_TOKENS_ON_RETRY = 4000;
 
-export const DEFAULT_RESERVE_TOKENS = 16_384;
-export const DEFAULT_KEEP_RECENT_TOKENS = 20_000;
-export const POST_TURN_MIN_TOKENS = 2_000;
 export const COMPACTION_MAX_OUTPUT_TOKENS = 4_096;
 // Meta-analysis (agent/PIL self-eval) summaries are capped tighter than normal
 // to prevent runaway summaries (session df2dbb878984: 73k input → 14k-char
@@ -557,44 +560,6 @@ export function buildMechanicalCompactionStub(preparation: PreparedCompaction): 
     `[Mechanical compaction — no LLM available] ${dropped.length} earlier message(s) elided after every ` +
     `summarizer model failed.${filesLine} Re-read any file above if its current contents matter for this turn.`
   );
-}
-
-export function estimateMessageTokens(message: ModelMessage): number {
-  if (typeof message.content === "string") return countTokens(message.content);
-  // Sizing must use full structured text, never the shortened summarizer view.
-  // Binary media uses provider-specific accounting; do not tokenize base64 as text.
-  const parts = message.content.filter((part) => part.type !== "image" && part.type !== "file");
-  return countTokens(JSON.stringify(parts));
-}
-
-export function estimateConversationTokens(
-  systemPrompt: string,
-  messages: readonly ModelMessage[],
-  inFlightText = "",
-): number {
-  const systemTokens = countTokens(systemPrompt) + (inFlightText ? countTokens(inFlightText) : 0);
-  return systemTokens + messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
-}
-
-export function shouldCompactContext(
-  contextTokens: number,
-  contextWindow: number,
-  settings: CompactionSettings,
-): boolean {
-  return contextTokens > contextWindow - settings.reserveTokens;
-}
-
-/**
- * Cross-turn anti-thrash guard: true when a post-turn compaction should be
- * SKIPPED because too few new tokens have accumulated since the last
- * compaction's `tokensAfter` — i.e. the cache-reset cost would not be
- * amortized (observed: session ff932f8568e8 re-compacted after only ~14K
- * new tokens against a 20K floor).
- *
- * `lastAfter === null` means no prior compaction this session — never skip.
- */
-export function isCompactionThrash(tokens: number, lastAfter: number | null, minNew: number): boolean {
-  return lastAfter !== null && tokens - lastAfter < minNew;
 }
 
 function isValidCutPoint(message: ModelMessage): boolean {
