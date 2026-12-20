@@ -149,18 +149,19 @@ param is dropped), and dropping the drain's `chunksThisStep++` (the counter is r
 - [x] 0 fix: log the swallowed MCP close failure in the attempt finally (attempt:842) at debug;
   silent-catch baseline -1.
 - [x] 1 test: engine-transcript payload records + engine-golden-prepare-step.test.ts; mutation checks.
-- [ ] 2 state factories `newAttemptState()` / `newStreamCallState()` in tool-engine-state.ts.
-- [ ] 3 seal: `withSteers` -> tool-engine-step-seal.ts (`injectSteers` / `annotateStep` / `sealRequest`,
+- [x] 2 state factories `newAttemptState()` / `newStreamCallState()` in tool-engine-state.ts.
+- [x] 3 seal: `withSteers` -> tool-engine-step-seal.ts (`injectSteers` / `annotateStep` / `sealRequest`,
   `finalizeStep`).
-- [ ] 4 reminders -> tool-engine-step-reminders.ts (+ scope-adherence-tui pins).
-- [ ] 5 compaction -> tool-engine-step-compaction.ts (+ compaction-consult / compaction-focus pins).
-- [ ] 6 view -> tool-engine-step-view.ts + pipeline driver in tool-engine-prepare-step.ts.
-- [ ] 7 prompt capture -> tool-engine-prompt-capture.ts (built after `historyReplay` / `_topCallId` exist).
-- [ ] 8 setup -> tool-engine-attempt-setup.ts; tools -> `buildAttemptTools` in tool-engine-tools.ts.
-- [ ] 9 stop policy -> tool-engine-stop-when.ts; tool choice -> tool-engine-request.ts.
-- [ ] 10 stream call -> tool-engine-stream-call.ts.
-- [ ] 11 drain -> tool-engine-drain.ts.
-- [ ] 12 docs: this plan's Status, REPO_DEEP_MAP.md.
+- [x] 4 reminders -> tool-engine-step-reminders.ts (+ scope-adherence-tui pins).
+- [x] 5 compaction -> tool-engine-step-compaction.ts (+ compaction-consult / compaction-focus pins).
+- [x] 6 view -> tool-engine-step-view.ts + pipeline driver in tool-engine-prepare-step.ts.
+- [x] 7 prompt capture -> tool-engine-prompt-capture.ts (built after `historyReplay` / `_topCallId` exist).
+- [x] 8 setup -> tool-engine-attempt-setup.ts; tools -> `buildAttemptTools` in tool-engine-tools.ts.
+- [x] 9 stop policy -> tool-engine-stop-when.ts; tool choice -> tool-engine-request.ts.
+- [x] 10 stream call -> tool-engine-stream-call.ts.
+- [x] 11 drain -> tool-engine-drain.ts.
+- [x] 11b attempt phases read ToolEngineArgs fields from `args` (runStreamAttempt 338 -> 299 lines).
+- [x] 12 docs: this plan's Status, REPO_DEEP_MAP.md.
 
 ## Bugs found by the design (recorded, NOT fixed in this refactor)
 
@@ -180,6 +181,70 @@ param is dropped), and dropping the drain's `chunksThisStep++` (the counter is r
 8. Sub-session flag: DB query at attempt:223 vs `deps.isSubSession` at prepare-step:160.
 9. The phase-2 plan says the epilogue lives in -finalize, but attempt:55 imports tool-engine-epilogue.js.
 
-## Status
+## Status (2026-12-20: all tasks done)
 
-Not started.
+Done on `refactor/tool-engine-attempt-split` (base develop 314c070f), not pushed.
+
+| # | Commit | Subject | dimmed-zebra moved / non-moved (+ / -) |
+|---|---|---|---|
+| plan | 33235ae1 | plan | docs only |
+| 0 | 54e3071b | log the MCP close failure in the attempt finally | 0 / +6 -1 (+ baseline -1) |
+| 1 | 327ce3b2 | pin prepareStep branches and the request payload per step | tests only |
+| 2 | 380b4366 | AttemptState / StreamCallState factories | 85 / +22 -5 |
+| 3 | e0a83a53 | seal -> tool-engine-step-seal | 96 / +98 -8 |
+| 4 | c633ea20 | reminders -> tool-engine-step-reminders (+ scope-adherence-tui pins) | 164 / +94 -27 |
+| 5 | 6028bbaf | compaction -> tool-engine-step-compaction (+ consult / focus pins) | 305 / +82 -13 |
+| 6 | 0a36274d | step view + pipeline driver | 78 / +63 -15 |
+| 7 | a392535d | prompt capture -> tool-engine-prompt-capture | 39 / +58 -2 |
+| 8 | 3b61173b | setup -> tool-engine-attempt-setup, tools -> buildAttemptTools | 57 / +84 -8 |
+| 9 | dd2f0a0e | stop policy + tool choice | 62 / +66 -7 |
+| 10 | 14deaf16 | stream call -> tool-engine-stream-call | 197 / +143 -4 |
+| 11 | c312a981 | drain -> tool-engine-drain | 70 / +45 -1 |
+| 11b | 05b62ea1 | phases read turn args from `args` | 0 / +26 -89 |
+| 12 | (this) | docs + deep map | docs only |
+
+Shape now. prepareStep (tool-engine-prepare-step.ts, 71 lines):
+`beginStep` -> `finalizeStep(s, preserved ?? compactStep ?? preWarn ?? batchingReminder ?? scopeReminder ??
+compactNoteOrPlain)`. runStreamAttempt (299 lines): explicit-limit / SAMR, `newAttemptState`,
+completion facts, then in the try: `compactBeforeAttempt`, `buildAttemptTools`, `newStreamCallState`,
+request assembly, prompt measurer, call id, B4 knobs, `assembleRequestMessages`, `createPromptCapture` +
+preflight, `buildAttemptStopPolicy`, `resolveToolChoice`, `logStreamStart`, `startMainStream`, partCx,
+`drainMainStream`, post-drain / finalize / epilogue; catch `handleAttemptError`; finally.
+
+Sizes (lines): -attempt 844 -> 380, -prepare-step 724 -> 71; new: -step-compaction 373, -step-reminders 230,
+-step-seal 169, -step-view 120, -stream-call 354, -drain 102, -prompt-capture 85, -attempt-setup 62;
+grown: -state 90 -> 206, -tools 484 -> 545, -stop-when 315 -> 393, -request 288 -> 320. Longest function in
+the touched modules: runStreamAttempt 299; prepareCompaction 158, startMainStream 148, compactStep 130,
+createStepCallbacks 97, scopeReminder 91.
+
+Deviations from the design, with reasons:
+- Commit 11b (not in the design): after commit 11 runStreamAttempt was 338 lines, over the 300 rule; the
+  phases now take `args` and destructure the ToolEngineArgs fields they read. Safe: nothing writes an
+  `args` field during a turn (`grep "args\.[a-z_]+ =" src/orchestrator/tool-engine*.ts`: no hit).
+- compactStep is split into `prepareCompaction` (envelope, persistArtifact, focus, options,
+  runCompaction) + `compactStep` (proactive / consult / hysteresis / coalesce) to stay near the
+  design's function size; both verbatim.
+- StepCx also carries `stickyAttach` and `hasPreserve`; `envelopeChars` / `compacted` / `coalesced`
+  start as `0 / stripped / stripped` in beginStep and are set by compactStep before any reader runs
+  (only compactStep's own early returns skip them, and nothing reads them on those paths).
+- partCx stays in the attempt (drainCx spreads it); `_wireProviderIdTop` moved into the drain.
+- startMainStream is a sync generator (no await inside): the LLM-call-cap path still yields the error
+  and `done` and ends the attempt; otherwise it returns `started` without yielding.
+- The silent-catch baseline entry was removed by hand (attempt 1 -> 0) instead of `--update-baseline`,
+  which would also have captured an unrelated src/index.ts 17 -> 15 improvement already on develop.
+
+Baselines: silent-catch 480 handlers (baseline 482 after commit 0; was 483); hardcoded-ids OK every
+commit; lint:reachability --rev HEAD clean every commit; biome lint diagnostics travel with their code
+(prepare-step 2 noExplicitAny -> -step-reminders 2; -tools 4 and -request 2 unchanged; every new module
+otherwise clean; the format diagnostics are the repo-wide CRLF config).
+
+Verification: every commit tsc 0, the engine goldens + attempt / prepareStep specs (up to 42 files /
+366 tests), and `git diff --exit-code 327ce3b2 -- __snapshots__ engine-golden-*.test.ts
+engine-transcript.ts` empty. Commit 6: full `bunx vitest run` 1296 files passed, 7 skipped / 12715 tests
+passed, 1 expected fail (2 workers, 1249 s); harness b4, b4-tui, c1-tui, g1, g1-tui, cache-turnstart-prefix,
+steer-inject, scope-adherence-tui 8 files / 19 tests (1 worker, retry 0). Commit 11b: the same harness
+subset + watchdog-recovery + error-states 10 files / 24 tests. Final tree: full `bunx vitest run` 1296 files passed, 7 skipped / 12715 tests passed, 1 expected fail (2 workers, 973 s); `bun run test:bun` 15 pass / 0 fail; harness subset (10 files incl. watchdog-recovery, error-states) 10 files / 24 tests, retry 0.
+
+Findings (recorded, not fixed):
+- Golden scenario 1 CONFIRMS bug 1 on both request shapes (no `[step 1 mirror]` on an unchanged step).
+- Bugs 2-9 above stand as recorded; no move changed them (the goldens would show it).

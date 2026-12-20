@@ -523,6 +523,28 @@ through, and one-line delegates. Goldens: `__tests__/delegations-{text,lifecycle
 | `delegation-queries.ts` | ownedJobTitle / list / verifyWorkerEvidence / writtenPaths / ledgerSnapshot |
 | `delegation-host.ts` | the DelegationHost contract (types only) |
 
+### tool-engine — one stream attempt and its prepareStep (split 2026-12-20, one job per module)
+
+`tool-engine.ts` runs the attempt loop; `tool-engine-attempt.ts` `runStreamAttempt` sequences one attempt.
+Plan + bug list: `docs/superpowers/plans/2026-12-20-tool-engine-attempt-split.md`. Payload goldens:
+`__tests__/engine-golden-prepare-step.test.ts` (sha256 of every request, both request shapes).
+
+| Module | Job |
+|---|---|
+| `tool-engine-attempt-setup.ts` | compaction before the attempt (window, summarizing compaction, toasts) |
+| `tool-engine-tools.ts` | raw tool set, wrappers, `buildAttemptTools` |
+| `tool-engine-request.ts` | system / messages / providerOptions, `resolveToolChoice` |
+| `tool-engine-prompt-capture.ts` | measure, record and assert every prepared request |
+| `tool-engine-stop-when.ts` | loop-cap ask, dynamic stopWhen, `buildAttemptStopPolicy` |
+| `tool-engine-stream-call.ts` | stream_start row, watchdog + LLM-call cap + streamText, step callbacks |
+| `tool-engine-drain.ts` | the fullStream for-await (stall pet, chunk counters, part dispatch) |
+| `tool-engine-prepare-step.ts` | prepareStep pipeline driver |
+| `tool-engine-step-view.ts` | open a step (history view, mirror, sanitize, ids); PRESERVE return |
+| `tool-engine-step-compaction.ts` | B4 compaction: envelope, proactive, consult, hysteresis, coalesce |
+| `tool-engine-step-reminders.ts` | pre-warning, batching, scope / soft-warn / crossing / repetition, compaction note |
+| `tool-engine-step-seal.ts` | `finalizeStep`, once per step: steers, annotations, capture + assert, fold + cache markers |
+| `tool-engine-state.ts` | TurnState / AttemptState / StreamCallState (+ factories) and StepCx |
+
 ### buildLeaderAssessorRunner (message-processor.ts:414-427)
 
 ```ts
