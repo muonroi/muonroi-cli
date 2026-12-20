@@ -1,13 +1,14 @@
-// One stream attempt of executeToolEngine (phase-2 split,
-// docs/superpowers/plans/2026-12-19-tool-engine-phase2.md): compaction, tool-set
-// assembly, request assembly, the streamText call and its fullStream loop, the
-// post-drain phases, the thrown-error path and the attempt's finally (watchdog
-// dispose, MCP close), so the finally still runs before the next attempt.
+// One stream attempt of executeToolEngine: the driver that sequences its phases — setup
+// compaction (tool-engine-attempt-setup), tool-set assembly (buildAttemptTools), request
+// assembly + prompt capture (tool-engine-prompt-capture), the stop policy, the streamText
+// call (tool-engine-stream-call), the fullStream drain (tool-engine-drain), the post-drain
+// phases, the thrown-error path and the attempt's finally (watchdog dispose, MCP close),
+// so the finally still runs before the next attempt. Split plans:
+// docs/superpowers/plans/2026-12-19-tool-engine-phase2.md and 2026-12-20-tool-engine-attempt-split.md.
 // tool-engine.ts keeps the attempt loop:
 //   while (true) { if ((yield* runStreamAttempt(...)).kind === "restart") continue; return; }
-// Body moved verbatim: `continue streamAttempt` / `continue` -> `return { kind: "restart" }`,
-// `return` -> `return { kind: "done" }`. The tool pipeline is composed in tool-engine.ts
-// (`buildPipeline`, tool-pipeline-arg-guard pin) and called here per attempt.
+// The tool pipeline is composed in tool-engine.ts (`buildPipeline`, tool-pipeline-arg-guard
+// pin) and called here per attempt.
 // Must not import tool-engine.ts or message-processor.ts.
 
 import type { ToolSet } from "ai";
