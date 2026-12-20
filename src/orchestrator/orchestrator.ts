@@ -12,7 +12,6 @@ import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
-import { apiBaseFor } from "../providers/endpoints.js";
 import { detectProviderForModel, type resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import {
@@ -48,7 +47,6 @@ import {
   getCurrentModel,
   getCurrentShellSettings,
   getExplicitModelPreference,
-  getModeSpecificModel,
   getProjectSubAgentModel,
   isModelPinnedByProject,
   loadUserSettings,
@@ -65,7 +63,6 @@ import type {
   ProcessMessageObserver,
   ResolvedModelRuntime,
 } from "./agent-options";
-import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
 import type { AskUserAskInfo } from "./ask-user.js";
 import type { BackgroundDeliveryHost } from "./background-delivery.js";
 import * as backgroundDelivery from "./background-delivery.js";
@@ -110,6 +107,8 @@ import {
 } from "./interactive-handlers.js";
 import type { MessageProcessorDeps } from "./message-processor.js";
 import { lastPersistedSeq } from "./message-seq.js";
+import type { ModelBindingHost } from "./model-binding.js";
+import * as modelBinding from "./model-binding.js";
 import {
   type ExecutionRole,
   filterExecutionTools,
@@ -619,75 +618,82 @@ export class Agent {
     return this._activeRunId;
   }
 
-  /**
-   * Point the agent at `model`, re-resolving the provider when the new model
-   * belongs to a different one.
-   *
-   * EVERY path that changes `this.modelId` must go through here. Changing the
-   * id alone leaves `providerId` / `provider` / `baseURL` / `apiKey` describing
-   * the PREVIOUS provider, so the next turn POSTs the new model to the old
-   * provider's endpoint — which rejects it as unknown (session 0c6728ba1a25:
-   * `gpt-5.4` sent to api.x.ai → 404 "The model gpt-5.4 does not exist", a
-   * wiring bug that reads like a bad model name). `setMode` used to do exactly
-   * that; it now calls this too.
-   *
-   * Session persistence is NOT done here — callers own that, because setMode
-   * writes mode+model together.
-   */
+  /** Point the agent at `model`, re-resolving the provider on a provider change (model-binding.ts). */
   private _applyModelId(model: string): void {
-    const requestedModel = normalizeModelId(model);
-    if (this.executionRole === "orchestrator" && !getModelInfo(requestedModel)) {
-      throw new Error(
-        `Unknown orchestrator model "${requestedModel}". Select a catalog model/provider; no implicit model substitution is allowed.${discoveryFailureHint(requestedModel)}`,
-      );
-    }
-    this.modelId =
-      this.executionRole === "orchestrator"
-        ? selectOrchestratorModel(detectProviderForModel(requestedModel), undefined, undefined, requestedModel).id
-        : requestedModel;
-    const newProviderId = detectProviderForModel(this.modelId);
-    if (newProviderId !== this.providerId) {
-      this.providerId = newProviderId;
-      setProviderHint(this.providerId);
-      // Drop this.baseURL when it points at a DIFFERENT provider's default
-      // apiBase — otherwise the rebuilt factory binds the new provider's
-      // strategy to the OLD provider's URL, sending requests to the wrong
-      // host. Evidence: session 2492d6579b1d — user switched defaultProvider
-      // (via UI), this.baseURL was still the old provider's apiBase from
-      // startup, the rebuilt strategy factory was created with that stale
-      // baseURL, and requests landed at the wrong host which rejected the
-      // model id.
-      // A custom (non-default) URL is dropped too: a base URL always belongs to
-      // ONE provider, so a third-party gateway configured for anthropic is not
-      // a valid endpoint for deepseek. Keeping it sent every post-switch request
-      // to the gateway with the new provider's key. The new provider's own URL
-      // is re-resolved when the factory is rebuilt — `resolveFactoryBaseURL`
-      // reads `providers.<id>.baseURL`, and each strategy falls back to its
-      // default apiBase — so clearing here loses nothing.
-      this.baseURL = null;
-      // Provider changed — DEFER factory construction. The current this.apiKey
-      // belongs to the PREVIOUS provider (or is the "oauth" OAuth sentinel) and
-      // is invalid for the new one. Rebuilding here with it sent provider A's
-      // key to provider B → 401 "Authentication Fails, your api key … is
-      // invalid" on the next chat, for EVERY TUI provider switch (evidence:
-      // routing log routed to "deepseek-v4-flash via deepseek" with a
-      // non-deepseek key; and the "oauth" leak in session ff932f8568e8). Clear
-      // the stale key, null the provider, and re-arm _initOAuthProvider, which
-      // resolves the NEW provider's own key (or OAuth tokens) before the next
-      // turn (message-processor calls initOAuthProvider at turn start).
-      this.apiKey = null;
-      this.provider = null;
-      this._oauthInitDone = false;
-      this.authMode = undefined;
-    }
+    modelBinding.applyModelId(this.modelBindingHost(), model);
   }
 
   setModel(model: string): void {
-    this._applyModelId(model);
-    if (this.sessionStore && this.session) {
-      this.sessionStore.setModel(this.session.id, this.modelId);
-      this.session = this.sessionStore.getRequiredSession(this.session.id);
-    }
+    modelBinding.setModel(this.modelBindingHost(), model);
+  }
+
+  /** Late-bound view of this Agent for model-binding.ts: fields as accessors, methods as closures. */
+  private modelBindingHost(): ModelBindingHost {
+    const self = this;
+    return {
+      get executionRole() {
+        return self.executionRole;
+      },
+      get sessionStore() {
+        return self.sessionStore;
+      },
+      get modelId() {
+        return self.modelId;
+      },
+      set modelId(value) {
+        self.modelId = value;
+      },
+      get providerId() {
+        return self.providerId;
+      },
+      set providerId(value) {
+        self.providerId = value;
+      },
+      get baseURL() {
+        return self.baseURL;
+      },
+      set baseURL(value) {
+        self.baseURL = value;
+      },
+      get apiKey() {
+        return self.apiKey;
+      },
+      set apiKey(value) {
+        self.apiKey = value;
+      },
+      get provider() {
+        return self.provider;
+      },
+      set provider(value) {
+        self.provider = value;
+      },
+      get _oauthInitDone() {
+        return self._oauthInitDone;
+      },
+      set _oauthInitDone(value) {
+        self._oauthInitDone = value;
+      },
+      get authMode() {
+        return self.authMode;
+      },
+      set authMode(value) {
+        self.authMode = value;
+      },
+      get mode() {
+        return self.mode;
+      },
+      set mode(value) {
+        self.mode = value;
+      },
+      get session() {
+        return self.session;
+      },
+      set session(value) {
+        self.session = value;
+      },
+      _applyModelId: (model) => self._applyModelId(model),
+      setApiKey: (apiKey, baseURL) => self.setApiKey(apiKey, baseURL),
+    };
   }
 
   getMode(): AgentMode {
@@ -713,23 +719,7 @@ export class Agent {
   }
 
   setMode(mode: AgentMode): void {
-    if (mode !== this.mode) {
-      this.mode = mode;
-      const modeModel =
-        this.executionRole === "orchestrator" ? getExplicitModelPreference(mode)?.modelId : getModeSpecificModel(mode);
-      if (modeModel) {
-        // Via _applyModelId, NOT a bare `this.modelId = ...`: a mode-specific
-        // model can belong to a different provider than the session's, and
-        // assigning the id alone would leave provider/baseURL/apiKey pointing at
-        // the old one — the cross-wire class in _applyModelId's docstring.
-        this._applyModelId(modeModel);
-      }
-      if (this.sessionStore && this.session) {
-        this.sessionStore.setMode(this.session.id, mode);
-        this.sessionStore.setModel(this.session.id, this.modelId);
-        this.session = this.sessionStore.getRequiredSession(this.session.id);
-      }
-    }
+    modelBinding.setMode(this.modelBindingHost(), mode);
   }
 
   setPlanContext(ctx: string | null): void {
@@ -760,24 +750,11 @@ export class Agent {
   }
 
   setApiKey(apiKey: string, baseURL?: string): void {
-    this.apiKey = apiKey;
-    // Drop baseURL when it points at a DIFFERENT provider's default apiBase
-    // (e.g. caller passed the legacy anthropic URL while providerId is
-    // deepseek — without this we'd send deepseek requests to
-    // api.anthropic.com or similar). User-supplied custom URLs that don't
-    // match any known provider's apiBase are preserved as real overrides.
-    const stale = isAnyProviderApiBase(baseURL) && baseURL !== apiBaseFor(this.providerId);
-    const effectiveBaseURL = stale ? undefined : baseURL;
-    this.baseURL = stale ? null : baseURL || null;
-    this.provider = createProvider(this.providerId, apiKey, effectiveBaseURL, this.authMode);
+    modelBinding.setApiKey(this.modelBindingHost(), apiKey, baseURL);
   }
 
   setProviderAndKey(providerId: ProviderId, apiKey: string, baseURL?: string): void {
-    if (this.executionRole === "orchestrator") this._applyModelId(selectOrchestratorModel(providerId).id);
-    this.providerId = providerId;
-    setProviderHint(this.providerId);
-    this.setApiKey(apiKey, baseURL);
-    if (this.sessionStore && this.session) this.sessionStore.setModel(this.session.id, this.modelId);
+    modelBinding.setProviderAndKey(this.modelBindingHost(), providerId, apiKey, baseURL);
   }
 
   getProviderId(): ProviderId {
