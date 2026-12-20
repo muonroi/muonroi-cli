@@ -8,10 +8,14 @@ const entry = process.env.MUONROI_ASKCARD_FIXTURE_ENTRY;
 if (!entry) throw new Error("Askcard fixture requires its explicit source entry");
 const trace = resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "askcard-fixture-bootstrap.log");
 appendFileSync(trace, "fixture entry started\n");
-// The interactive session's Agent is constructed in src/cli/entry/interactive.ts (moved out of the entry by
-// the cli-entry split); the entry itself is still what gets imported.
-const agentModule = resolve(dirname(resolve(entry)), "cli/entry/interactive.ts");
-const entryFilter = new RegExp(`^${agentModule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+// The entry's single Agent binding was split by the cli-entry split into the three modules that construct
+// Agents: the interactive session, the headless run and the background worker (a worker spawned from this
+// fixture re-runs it via process.argv[1]). Rewrite all three, as the base entry's one import covered all three
+// paths; the entry itself is still what gets imported.
+const agentModules = ["interactive.ts", "headless.ts", "background-delegation.ts"].map((f) =>
+  resolve(dirname(resolve(entry)), "cli/entry", f),
+);
+const entryFilter = new RegExp(`^(?:${agentModules.map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`);
 Bun.plugin({
   name: "askcard-infrastructure-role-fixture",
   setup(build) {
