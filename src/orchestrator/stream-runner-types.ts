@@ -129,3 +129,16 @@ export interface PreparedSubAgentCall {
   /** Delegated (non-review) workers: tool evidence the final answer is grounded against. */
   workerEvidence?: WorkerEvidence;
 }
+
+/**
+ * Failure or short-circuit detected during setup (unknown agent, computer
+ * agent on tool-less runtime). When present, the caller returns this directly
+ * without running the stream.
+ */
+export interface SetupShortCircuit {
+  kind: "short-circuit";
+  result: ToolResult;
+  closeMcp?: () => Promise<void>;
+}
+
+export type SetupOutcome = { kind: "prepared"; prepared: PreparedSubAgentCall } | SetupShortCircuit;

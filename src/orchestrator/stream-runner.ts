@@ -66,9 +66,8 @@ import { wireDebug } from "../providers/wire-debug.js";
 import { statusBarStore } from "../state/status-bar-store.js";
 import { BashTool } from "../tools/bash";
 import { createBuiltinTools } from "../tools/registry.js";
-import { resolveGateCatalog } from "../tools/run-gate.js";
 import { filterScopedWorkerTools, WorkerWriteScope } from "../tools/worker-write-scope.js";
-import type { AgentMode, TaskRequest, ToolResult, VerifyRecipe } from "../types/index";
+import type { TaskRequest, ToolResult, VerifyRecipe } from "../types/index";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { observeShellReadiness } from "../utils/integration-health.js";
 import { appendDiagnostic, logger, redactSecrets } from "../utils/logger.js";
@@ -79,7 +78,6 @@ import {
   getSubAgentCompactKeepLast,
   getSubAgentCompactThresholdChars,
   loadMcpServers,
-  loadValidSubAgents,
   type SandboxSettings,
 } from "../utils/settings";
 import { resolveShell } from "../utils/shell.js";
@@ -89,20 +87,14 @@ import { evaluateMutationGate } from "../workflow/mutation-gate.js";
 import { wrapToolSetWithDedup } from "./cross-turn-dedup.js";
 import { appendWorkerMessage, waitForWorkerReply } from "./delegation-mailbox.js";
 import { loadDelegation, readReviewArtifact, saveDelegationToolResult } from "./delegations.js";
-import { filterExecutionTools, filterReviewTools, workerMcpGrantError } from "./orchestration-policy.js";
-import {
-  applyModelConstraints,
-  buildSubagentPrompt,
-  COMPUTER_MODEL,
-  findCustomSubagent,
-  VISION_MODEL,
-} from "./prompts";
+import { filterExecutionTools, filterReviewTools } from "./orchestration-policy.js";
+import { applyModelConstraints, buildSubagentPrompt, COMPUTER_MODEL, VISION_MODEL } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import { wrapToolSetWithReadBudget } from "./read-path-budget.js";
 import { repairToolCallHook } from "./repair-tool-call.js";
 import { wrapToolSetWithRepeatRefusal } from "./repeat-failure-refusal.js";
 import { classifyStreamError } from "./retry-classifier.js";
-import type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
+import type { PreparedSubAgentCall, SetupOutcome, StreamRunnerDeps } from "./stream-runner-types.js";
 import { workerToolBudgetExhausted, wrapToolSetWithCap, wrapWorkerToolBudget } from "./sub-agent-cap.js";
 import { projectTaskContext, TaskContext } from "./task-context.js";
 import { combineAbortSignals, firstLine } from "./tool-utils";
@@ -115,11 +107,16 @@ import {
   type WorkerRunResult,
 } from "./worker-call-state.js";
 import { createWorkerContextFit } from "./worker-context-fit.js";
-import { ASK_MODE_WORKER_AGENTS, workerCommandCapabilityError } from "./worker-dispatch-guard.js";
 import { createWorkerFollowUps, runForcedSynthesis, runLengthContinuation } from "./worker-follow-up.js";
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
 import { workerPromptSchemaIssues } from "./worker-prompt-issues.js";
+import {
+  refuseWorkerRequest,
+  resolveWorkerAgent,
+  workerChildMode,
+  workerInitialDetail,
+} from "./worker-setup-admission.js";
 import { createWorkerStepTelemetry, recordWorkerCallUsage } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
 import { drainWorkerStream } from "./worker-stream-drain.js";
@@ -129,7 +126,12 @@ import { WORKER_USAGE_SETTLE_MS, withWorkerUsageTap } from "./worker-usage-tap.j
 import { armWorkerWatchdog } from "./worker-watchdog.js";
 import { readScopedDelegationScope, runScopedDelegationWrite } from "./worker-write-authorization.js";
 
-export type { PreparedSubAgentCall, StreamRunnerDeps } from "./stream-runner-types.js";
+export type {
+  PreparedSubAgentCall,
+  SetupOutcome,
+  SetupShortCircuit,
+  StreamRunnerDeps,
+} from "./stream-runner-types.js";
 export { prepareSubAgentPromptMessages } from "./worker-prepare-step.js";
 
 /**
@@ -177,19 +179,6 @@ export function groundWorkerResult(
   return applyWorkerGrounding(result, report, evidence.verifications(), `worker ${jobId}`);
 }
 
-/**
- * Failure or short-circuit detected during setup (unknown agent, computer
- * agent on tool-less runtime). When present, the caller returns this directly
- * without running the stream.
- */
-export interface SetupShortCircuit {
-  kind: "short-circuit";
-  result: ToolResult;
-  closeMcp?: () => Promise<void>;
-}
-
-export type SetupOutcome = { kind: "prepared"; prepared: PreparedSubAgentCall } | SetupShortCircuit;
-
 /** MUONROI_DEBUG_SUBAGENT=1 enables metrics in the shared CLI log. */
 export function writeSubagentDebug(enabled: boolean, message: string, context?: Record<string, unknown>): void {
   if (enabled) appendDiagnostic("debug", "orchestrator.subagent", message, context);
@@ -221,17 +210,8 @@ export class StreamRunner {
     onActivity?: (detail: string) => void,
     signal?: AbortSignal,
   ): Promise<SetupOutcome> {
-    const grantError = workerMcpGrantError(request);
-    if (grantError) return { kind: "short-circuit", result: { success: false, output: grantError } };
-    // Durable jobs (artifactJobPath) were already checked at dispatch by DelegationManager.
-    const capabilityError = request.artifactJobPath
-      ? undefined
-      : workerCommandCapabilityError(request, () =>
-          resolveGateCatalog(
-            request.cwd ? resolve(this.deps.getBash().getCwd(), request.cwd) : this.deps.getBash().getCwd(),
-          ),
-        );
-    if (capabilityError) return { kind: "short-circuit", result: { success: false, output: capabilityError } };
+    const refused = refuseWorkerRequest(request, this.deps);
+    if (refused) return refused;
     const permissionMode = this.deps.getPermissionMode?.();
     const approve = request.artifactJobPath
       ? (name: string, input: unknown, toolCallId: string, abortSignal?: AbortSignal, policyRequired?: boolean) =>
@@ -245,46 +225,12 @@ export class StreamRunner {
             policyRequired,
           )
       : undefined;
-    const agentKey = String(request.agent);
-    const isExplore = agentKey === "explore";
-    const isGeneral = agentKey === "general";
-    const isVision = agentKey === "vision";
-    const isVerify = agentKey === "verify";
-    const isVerifyDetect = agentKey === "verify-detect";
-    const isVerifyManifest = agentKey === "verify-manifest";
-    const isComputer = agentKey === "computer";
-    const subagents = loadValidSubAgents();
-    const custom =
-      !isExplore && !isGeneral && !isVision && !isVerify && !isVerifyDetect && !isVerifyManifest && !isComputer
-        ? findCustomSubagent(agentKey, subagents)
-        : undefined;
+    const agent = resolveWorkerAgent(request);
+    if (agent.kind === "short-circuit") return agent;
+    const { agentKey, isExplore, isVision, isVerify, isVerifyDetect, isVerifyManifest, isComputer, subagents, custom } =
+      agent;
 
-    if (
-      !isExplore &&
-      !isGeneral &&
-      !isVision &&
-      !isVerify &&
-      !isVerifyDetect &&
-      !isVerifyManifest &&
-      !isComputer &&
-      !custom
-    ) {
-      const message = `Unknown sub-agent "${agentKey}". Use general, explore, vision, verify, verify-detect, verify-manifest, computer, or a configured name from ~/.muonroi-cli/user-settings.json.`;
-      return {
-        kind: "short-circuit",
-        result: {
-          success: false,
-          output: message,
-          task: {
-            agent: agentKey,
-            description: request.description,
-            summary: message,
-          },
-        },
-      };
-    }
-
-    const childMode: AgentMode = ASK_MODE_WORKER_AGENTS.has(agentKey) ? "ask" : "agent";
+    const childMode = workerChildMode(agentKey);
     const verifySandboxOverrides: SandboxSettings = isVerify
       ? { allowNet: true, allowedHosts: undefined, allowEphemeralInstall: true, hostBrowserCommandsOnHost: true }
       : {};
@@ -568,17 +514,7 @@ export class StreamRunner {
         this.deps.getReadBudget(),
       ),
     );
-    const initialDetail = isExplore
-      ? "Scanning the codebase"
-      : isVerifyDetect
-        ? "Detecting verification recipe"
-        : isVerifyManifest
-          ? "Creating verification manifest"
-          : isVerify
-            ? "Preparing verification pass"
-            : isComputer
-              ? "Preparing computer control pass"
-              : "Planning delegated work";
+    const initialDetail = workerInitialDetail(agent);
     let lastActivity = initialDetail;
     let childTools: ToolSet = filterExecutionTools(childBaseTools, childBaseTools, "worker");
     let closeMcp: (() => Promise<void>) | undefined;
