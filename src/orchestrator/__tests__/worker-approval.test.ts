@@ -314,7 +314,9 @@ describe("host-only exact worker approval", () => {
       effectTools(effect),
       "safe",
       (name, args, call, signal) =>
-        requestWorkerApproval(f.jobPath, name, args, call, signal, scenario === "timeout" ? 200 : 5000),
+        // "timeout": long enough that pending() (a locked read, slow on a loaded Windows runner) sees
+        // the request before it expires; at 200 ms CI windows-latest read it after expiry (run 50595899899).
+        requestWorkerApproval(f.jobPath, name, args, call, signal, scenario === "timeout" ? 2000 : 5000),
       controller.signal,
     );
     const execution = Promise.resolve(
