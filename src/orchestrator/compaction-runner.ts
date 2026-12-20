@@ -20,7 +20,6 @@ import { getTenantId } from "../ee/tenant.js";
 import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import type { executeEventHooks } from "../hooks/index";
 import type { PostCompactHookInput, PreCompactHookInput } from "../hooks/types";
-import { detectProviderForModel } from "../providers/runtime.js";
 import { statusBarStore } from "../state/status-bar-store.js";
 import {
   appendCompaction,
@@ -31,9 +30,7 @@ import {
 } from "../storage/index.js";
 import type { BashTool } from "../tools/bash";
 import type { SessionInfo, UsageSource } from "../types/index";
-import { appendCostLog } from "../usage/cost-log.js";
 import { appendDecisionLog } from "../usage/decision-log.js";
-import { projectCostUSD } from "../usage/estimator.js";
 import { delegationNoticeIdentity } from "../utils/background-jobs.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -43,16 +40,11 @@ import {
   isAutoCompactAfterTurnEnabled,
 } from "../utils/settings";
 import type { LegacyProvider } from "./agent-options";
-import { getCompactionFocus } from "./compact-request.js";
 import {
-  buildMechanicalCompactionStub,
   type CompactionSettings,
-  type CompactionUsage,
   createCompactionSummaryMessage,
   estimateConversationTokens,
   extractUserContent,
-  generateCompactionSummary,
-  getBilledCompactionUsage,
   getCompactionSummaryText,
   isCompactionSummaryMessage,
   isCompactionThrash,
@@ -64,14 +56,8 @@ import {
   shouldCompactContext,
 } from "./compaction";
 import { enforceCompactionBudget, type PersistedShrinkSpec, toSeqRanges } from "./compaction-budget.js";
-import { buildCompactionCustomInstructions } from "./compaction-consult.js";
-import {
-  clearCompactionModelCooldown,
-  isCompactionModelCoolingDown,
-  markCompactionModelCooldown,
-} from "./compaction-model-cooldown.js";
 import { prepareCompactionCut } from "./compaction-preparation.js";
-import { markProposerStalled } from "./compaction-stall-notice.js";
+import { billCompactionSummary, summarizeCompaction } from "./compaction-summarizer.js";
 import type { CompactionView } from "./compaction-view.js";
 import { projectCompactionSource } from "./compaction-working-set.js";
 import type { ConversationState } from "./conversation-state.js";
@@ -147,6 +133,11 @@ export class CompactionRunner implements CompactionView {
     return { ...this._compactionStats };
   }
 
+  /** This compaction's 1-based number, read at use time (resetForNewSession replaces the stats). */
+  get compactionIteration(): number {
+    return this._compactionStats.count + 1;
+  }
+
   get session(): SessionInfo | null {
     return this.host.getSession();
   }
@@ -156,7 +147,7 @@ export class CompactionRunner implements CompactionView {
   get bash(): BashTool {
     return this.host.getBash();
   }
-  private get modelId(): string {
+  get modelId(): string {
     return this.host.getModelId();
   }
   private get _pinnedSeqs(): Set<number> {
@@ -180,10 +171,10 @@ export class CompactionRunner implements CompactionView {
   private set _compactedThisTurn(compacted: boolean) {
     this.host.setCompactedThisTurn(compacted);
   }
-  private recordUsage(...args: Parameters<CompactionRunnerHost["recordUsage"]>): void {
+  recordUsage(...args: Parameters<CompactionRunnerHost["recordUsage"]>): void {
     this.host.recordUsage(...args);
   }
-  private getPromptCacheSessionId(): string | undefined {
+  getPromptCacheSessionId(): string | undefined {
     return this.host.getPromptCacheSessionId();
   }
   private getCompactionSettings(contextWindow?: number): CompactionSettings {
@@ -387,228 +378,9 @@ export class CompactionRunner implements CompactionView {
 
     const keptSeqs = preparation.keptMessages.map((m) => this.conversation.seqAt(this.conversation.indexOf(m)));
     const firstKeptSeq = keptSeqs.find((seq): seq is number => seq !== null) ?? getNextMessageSequence(this.session.id);
-    const compactStartedAt = Date.now();
-    const isSubSession = await (async () => {
-      try {
-        if (!this.session) return false;
-        const { getDatabase } = await import("../storage/db.js");
-        const db = getDatabase();
-        const row = db.prepare("SELECT parent_session_id FROM sessions WHERE id = ?").get(this.session.id) as
-          | { parent_session_id: string | null }
-          | undefined;
-        return !!row?.parent_session_id;
-      } catch (err) {
-        // Unknown parentage is treated as a top-level session.
-        logger.warn("orchestrator", "[compactForContext] sub-session lookup failed; treating as top-level", {
-          sessionId: this.session?.id,
-          error: (err as Error)?.message,
-        });
-        return false;
-      }
-    })();
-
-    // C2 — the summarizing compaction is performed by a DIFFERENT model
-    // (`proposeCompaction` / `generateCompactionSummary`) that only sees a
-    // serialized transcript; it cannot know which files the working agent still
-    // needs open. When the main-context agent HAS said what must survive (the
-    // `focus` argument of the `compact` tool), hand that to the summarizer as a
-    // hard requirement, MERGED with (never replacing) the sub-session
-    // instruction. Measured harm without it: interaction_logs id=6313
-    // (session e28336959a62, 2026-09-09T02:30:54.991Z, 61472 -> 24470 tokens),
-    // after which the agent re-read the files it was working on.
-    let customInstructions: string | undefined;
-    try {
-      customInstructions = buildCompactionCustomInstructions({ isSubSession, agentFocus: getCompactionFocus() });
-    } catch (err) {
-      // Fail open — a fault in the consult path must never block a compaction.
-      logger.warn("orchestrator", "[compactForContext] agent focus lookup failed", {
-        error: (err as Error)?.message,
-      });
-      customInstructions = buildCompactionCustomInstructions({ isSubSession, agentFocus: null });
-    }
-
-    // Round 9 (G11a): `generateCompactionSummary` (via `summarizeConversation`)
-    // makes a tool-less auxiliary LLM call — the SAME quirk-prone shape as
-    // `proposeCompaction` above (which already treats ANY failure as
-    // non-fatal). This call had NO caller-side catch at all: measured live,
-    // step-3.5-flash's `ToolCallMarkupLeakError` (the tool-markup guard fires
-    // on every tool-less call, not just proposeCompaction's) propagated
-    // straight out of this `await`, uncaught, all the way through
-    // `compactForContext` and the sub-session's own turn — ending it
-    // completely empty ("No assistant messages found to absorb"), raw
-    // `<tool_call>` markup left on screen.
-    //
-    // Round 10 (G8 HIGH A): round 9's fix skipped compaction entirely on ANY
-    // failure — safe for one bad turn, but the compact model is resolved
-    // DETERMINISTICALLY (same tier lookup every time), so a PERSISTENT quirk
-    // (this exact model always leaking markup on this exact session's
-    // transcript shape) meant compaction would never succeed again for the
-    // rest of that session: unbounded context growth toward a real provider
-    // overflow, plus one wasted doomed network call every single turn. Fixed
-    // with a bounded retry chain that always eventually succeeds:
-    //   1. the compact model (unless already cooling down from a prior
-    //      failure this session — see compaction-model-cooldown.ts);
-    //   2. ONE retry with the session's OWN main model (`this.modelId`) —
-    //      skipped when it IS the compact model already, since retrying the
-    //      identical model/prompt would just reproduce the same failure;
-    //   3. a deterministic, NO-LLM mechanical stub
-    //      (`buildMechanicalCompactionStub`) that always succeeds and always
-    //      shrinks the kept window exactly like a real summary would.
-    // Whichever model fails is put on a per-session cooldown so a further
-    // compaction attempt THIS session does not re-attempt a model already
-    // known to be doomed — it goes straight to the next step in the chain.
-    let summary: string;
-    let compactUsage: CompactionUsage;
-    let summaryModelId = compactModelId;
-    let usedMechanicalSummary = false;
-    const sessionIdForCooldown = this.session.id;
-
-    const tryGenerateSummary = async (modelId: string) => {
-      if (isCompactionModelCoolingDown(sessionIdForCooldown, modelId)) {
-        throw new Error(`compaction model ${modelId} is cooling down after a recent failure this session`);
-      }
-      try {
-        const result = await generateCompactionSummary(
-          modelId,
-          preparation,
-          customInstructions,
-          signal,
-          this.getPromptCacheSessionId(),
-        );
-        // A success resets the backoff: the next failure starts at the base cooldown again.
-        clearCompactionModelCooldown(sessionIdForCooldown, modelId);
-        return result;
-      } catch (err) {
-        markCompactionModelCooldown(sessionIdForCooldown, modelId);
-        // A summary REJECTED as empty/truncated was still billed (session
-        // 4edc02516a92: 15 empty summaries, each at its output cap). Attribute
-        // that waste to the model that spent it under the same `compaction`
-        // source, so usage_events shows it instead of hiding it behind the
-        // fallback that eventually succeeded. Provider throws carry zero.
-        const billed = getBilledCompactionUsage(err);
-        if (billed.promptTokens > 0 || billed.completionTokens > 0) {
-          this.recordUsage(
-            {
-              inputTokens: billed.promptTokens,
-              outputTokens: billed.completionTokens,
-              cacheReadTokens: billed.cacheReadTokens,
-              cacheCreationTokens: billed.cacheWriteTokens,
-            },
-            "compaction",
-            modelId,
-          );
-          const failedProvider = detectProviderForModel(modelId);
-          appendCostLog({
-            ts: compactStartedAt,
-            provider: failedProvider,
-            model: modelId,
-            estimatedUsd: projectCostUSD(failedProvider, modelId, billed.promptTokens, billed.completionTokens),
-            callsite: "orchestrator.compaction.rejected",
-            phase: "compaction",
-            iteration: this._compactionStats.count + 1,
-            actualInputTokens: billed.promptTokens,
-            actualOutputTokens: billed.completionTokens,
-            cachedInputTokens: billed.cacheReadTokens,
-            cacheCreationTokens: billed.cacheWriteTokens,
-            durationMs: Date.now() - compactStartedAt,
-          }).catch((logErr: unknown) => {
-            logger.warn("orchestrator", "[compactForContext] cost-log append for rejected summary failed", {
-              modelId,
-              error: (logErr as Error)?.message,
-            });
-          });
-        }
-        throw err;
-      }
-    };
-
-    const logSummaryFailure = (stage: string, err: unknown): void => {
-      const errMessage = err instanceof Error ? err.message : String(err);
-      const errStack = err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined;
-      logger.warn("orchestrator", `Compaction summary failure (${stage})`, { error: errMessage, stack: errStack });
-    };
-
-    try {
-      const result = await tryGenerateSummary(compactModelId);
-      summary = result.summary;
-      compactUsage = result.usage;
-    } catch (firstErr) {
-      logSummaryFailure("compact model", firstErr);
-      if (this.modelId !== compactModelId) {
-        try {
-          const result = await tryGenerateSummary(this.modelId);
-          summary = result.summary;
-          compactUsage = result.usage;
-          summaryModelId = this.modelId;
-          markProposerStalled(
-            `Compaction fell back to the main model (${this.modelId}) after ${compactModelId} failed.`,
-          );
-        } catch (secondErr) {
-          logSummaryFailure("main model fallback", secondErr);
-          summary = buildMechanicalCompactionStub(preparation);
-          compactUsage = { promptTokens: 0, completionTokens: 0 };
-          usedMechanicalSummary = true;
-          markProposerStalled(
-            `Compaction summarizers failed (${compactModelId} and ${this.modelId}) — used a mechanical fallback (no LLM). Context still shrank.`,
-          );
-        }
-      } else {
-        summary = buildMechanicalCompactionStub(preparation);
-        compactUsage = { promptTokens: 0, completionTokens: 0 };
-        usedMechanicalSummary = true;
-        markProposerStalled(
-          `Compaction summarizer (${compactModelId}) failed — used a mechanical fallback (no LLM). Context still shrank.`,
-        );
-      }
-    }
-
-    // Record compaction usage in usage_events under a dedicated `compaction`
-    // source. Previously this was cost-log-ONLY ("overhead, not user spend"),
-    // which made compaction cost INVISIBLE to `usage forensics` — you could not
-    // tell how much a bloated context (e.g. redundant reads) cost to compact.
-    // Measurement-first: overhead must be attributable, not hidden. It has its
-    // own source so it never inflates the `message` bucket.
-    // Round 10: attribute usage/cost to whichever model actually produced the
-    // summary (`summaryModelId` — the compact model, the main-model fallback,
-    // or unchanged from `compactModelId` when the mechanical stub was used,
-    // where `compactUsage` is zero anyway so the id barely matters).
-    this.recordUsage(
-      {
-        inputTokens: compactUsage.promptTokens,
-        outputTokens: compactUsage.completionTokens,
-        cacheReadTokens: compactUsage.cacheReadTokens,
-        cacheCreationTokens: compactUsage.cacheWriteTokens,
-      },
-      "compaction",
-      summaryModelId,
-    );
-    const compactProvider = detectProviderForModel(summaryModelId);
-    appendCostLog({
-      ts: compactStartedAt,
-      provider: compactProvider,
-      model: summaryModelId,
-      estimatedUsd: projectCostUSD(
-        compactProvider,
-        summaryModelId,
-        compactUsage.promptTokens,
-        compactUsage.completionTokens,
-      ),
-      callsite: "orchestrator.compaction",
-      phase: "compaction",
-      iteration: this._compactionStats.count + 1,
-      actualInputTokens: compactUsage.promptTokens,
-      actualOutputTokens: compactUsage.completionTokens,
-      cachedInputTokens: compactUsage.cacheReadTokens,
-      cacheCreationTokens: compactUsage.cacheWriteTokens,
-      durationMs: Date.now() - compactStartedAt,
-    }).catch((logErr: unknown) => {
-      logger.warn("orchestrator", "[compactForContext] cost-log append for compaction failed", {
-        modelId: summaryModelId,
-        error: (logErr as Error)?.message,
-      });
-    });
-
-    if (preparation.checkpointLedger) summary = reconcileCheckpointSummary(summary, preparation.checkpointLedger);
+    const summarized = await summarizeCompaction(this, preparation, compactModelId, signal);
+    const { summaryModelId, usedMechanicalSummary } = summarized;
+    const summary = billCompactionSummary(this, preparation, summarized);
 
     // Highest seq the live view knew about; rows appended later (the working
     // receipt below, the next turns) are outside the persisted shrink spec.

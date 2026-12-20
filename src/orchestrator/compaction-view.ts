@@ -17,5 +17,10 @@ export interface CompactionView {
   readonly session: SessionInfo | null;
   readonly conversation: ConversationState;
   readonly bash: BashTool;
+  readonly modelId: string;
+  /** This compaction's 1-based number: completed compactions + 1, read at use time. */
+  readonly compactionIteration: number;
+  recordUsage(...args: Parameters<CompactionRunnerHost["recordUsage"]>): void;
+  getPromptCacheSessionId(): string | undefined;
   getContextProtection(): ReturnType<CompactionRunnerHost["getContextProtection"]>;
 }
