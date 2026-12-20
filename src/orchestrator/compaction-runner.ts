@@ -13,13 +13,9 @@
  * so they still go through the Agent's methods.
  */
 
-import { getDefaultEEClient, getLastSurfacedState, updateLastSurfacedState } from "../ee/intercept.js";
-import { getTenantId } from "../ee/tenant.js";
-import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import type { executeEventHooks } from "../hooks/index";
-import type { PostCompactHookInput, PreCompactHookInput } from "../hooks/types";
 import { statusBarStore } from "../state/status-bar-store.js";
-import { getNextMessageSequence, loadRawTranscript, logInteraction } from "../storage/index.js";
+import { getNextMessageSequence, loadRawTranscript } from "../storage/index.js";
 import type { BashTool } from "../tools/bash";
 import type { SessionInfo, UsageSource } from "../types/index";
 import { appendDecisionLog } from "../usage/decision-log.js";
@@ -46,6 +42,12 @@ import {
   retainOriginalUserRequest,
   shouldCompactContext,
 } from "./compaction";
+import {
+  announceCompaction,
+  extractCompactionCheckpoint,
+  firePostCompactHook,
+  logCompactionInteraction,
+} from "./compaction-notices.js";
 import { prepareCompactionCut } from "./compaction-preparation.js";
 import { rebuildCompactedView } from "./compaction-rebuild.js";
 import { billCompactionSummary, summarizeCompaction } from "./compaction-summarizer.js";
@@ -170,9 +172,7 @@ export class CompactionRunner implements CompactionView {
   private getCompactionSettings(contextWindow?: number): CompactionSettings {
     return this.host.getCompactionSettings(contextWindow);
   }
-  private fireHook(
-    ...args: Parameters<CompactionRunnerHost["fireHook"]>
-  ): ReturnType<CompactionRunnerHost["fireHook"]> {
+  fireHook(...args: Parameters<CompactionRunnerHost["fireHook"]>): ReturnType<CompactionRunnerHost["fireHook"]> {
     return this.host.fireHook(...args);
   }
   private noteCacheCompaction(): void {
@@ -325,46 +325,7 @@ export class CompactionRunner implements CompactionView {
 
     const trigger = force ? "manual" : "auto";
 
-    // Fire-and-forget: notify EE of stale suggestions before compaction
-    const { surfacedIds, timestamp } = getLastSurfacedState();
-    if (surfacedIds.length > 0) {
-      getDefaultEEClient()
-        .promptStale({
-          state: { surfacedIds, timestamp },
-          nextPromptMeta: { trigger: "auto-compact", cwd: this.bash.getCwd(), tenantId: getTenantId() },
-        })
-        .catch((err: unknown) => {
-          // Fire-and-forget: a stale-suggestion notice must not block compaction.
-          logger.debug("orchestrator", "[compactForContext] EE promptStale failed", {
-            sessionId: this.session?.id,
-            error: (err as Error)?.message,
-          });
-        });
-    }
-
-    // Emit pre-compact transcript snapshot so lessons survive the rewrite.
-    try {
-      emitTranscriptToDisk(this.conversation.view(), this.session?.id ?? null, "cli-compact", this.bash.getCwd());
-    } catch (err) {
-      // Fail-open: the snapshot is for lesson extraction; compaction proceeds without it.
-      logger.warn("orchestrator", "[compactForContext] pre-compact transcript snapshot failed", {
-        sessionId: this.session?.id,
-        error: (err as Error)?.message,
-      });
-    }
-
-    const preCompactInput: PreCompactHookInput = {
-      hook_event_name: "PreCompact",
-      trigger,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
-    };
-    await this.fireHook(preCompactInput, signal).catch((err: unknown) => {
-      logger.warn("orchestrator", "[compactForContext] PreCompact hook failed", {
-        sessionId: this.session?.id,
-        error: (err as Error)?.message,
-      });
-    });
+    await announceCompaction(this, trigger, signal);
 
     const keptSeqs = preparation.keptMessages.map((m) => this.conversation.seqAt(this.conversation.indexOf(m)));
     const firstKeptSeq = keptSeqs.find((seq): seq is number => seq !== null) ?? getNextMessageSequence(this.session.id);
@@ -385,34 +346,7 @@ export class CompactionRunner implements CompactionView {
       settings,
     });
 
-    // EE anti-mù (Phase 1 of docs/ee-anti-mu-compaction-plan.md): immediately extract the fresh structured checkpoint summary
-    // so pilContext / layer3 search / ee.query can recall exact prior ✔ DONE items + progress for the rest of this long session
-    // (and sub-agents) even after further B3/B4 rewrites. Uses same client + fail-open pattern as promptStale above (1449).
-    // Transcript is the summary itself (not full history) to keep it small and focused on task state.
-    getDefaultEEClient()
-      .extract(
-        {
-          transcript: `[Context checkpoint summary]\n${summary}`,
-          projectPath: this.bash.getCwd(),
-          meta: {
-            source: "cli-compact-checkpoint",
-            sessionId: this.session?.id ?? undefined,
-            iteration: this._compactionStats.count + 1,
-            tokensBefore: preparation.tokensBefore,
-          },
-        },
-        AbortSignal.timeout(1500),
-      )
-      .catch((err: unknown) => {
-        // Fail-open: the checkpoint is already persisted locally; EE recall is a bonus.
-        logger.debug("orchestrator", "[compactForContext] EE checkpoint extract failed", {
-          sessionId: this.session?.id,
-          error: (err as Error)?.message,
-        });
-      });
-
-    // Mark as surfaced for prompt-stale reconciliation (per plan Phase 1).
-    updateLastSurfacedState([`compact-checkpoint-${this._compactionStats.count + 1}`]);
+    extractCompactionCheckpoint(this, summary, preparation);
 
     // Track compaction stats — report the GROSS context reduction, NOT net-after-compact-cost.
     // Rationale: the compaction call's own prompt/completion tokens ARE already counted in
@@ -438,46 +372,19 @@ export class CompactionRunner implements CompactionView {
     const compactLabel = `${this._compactionStats.count} cmp, ${fmtCompact(this._compactionStats.totalSaved)} saved${modelSuffix}${sessionHint}`;
     statusBarStore.setState({ ctx_tokens: tokensAfter, compaction_summary: compactLabel });
 
-    const postCompactInput: PostCompactHookInput = {
-      hook_event_name: "PostCompact",
-      trigger,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
-    };
-    await this.fireHook(postCompactInput, signal).catch((err: unknown) => {
-      logger.warn("orchestrator", "[compactForContext] PostCompact hook failed", {
-        sessionId: this.session?.id,
-        error: (err as Error)?.message,
-      });
-    });
+    await firePostCompactHook(this, trigger, signal);
 
-    // Interaction log: compaction
-    try {
-      if (this.session) {
-        logInteraction(this.session.id, "compaction", {
-          data: {
-            count: this._compactionStats.count,
-            tokensBefore: preparation.tokensBefore,
-            tokensAfter,
-            saved,
-            pct,
-            isLongSession,
-            summaryModel: usedMechanicalSummary ? null : summaryModelId,
-            budgetLevel: budget.level,
-            budgetStubbedToolResults: budget.stubbedToolResults,
-            budgetStrippedReasoning: budget.strippedReasoningParts,
-            budgetTruncatedTexts: budget.truncatedTexts,
-            budgetDroppedMessages: budget.droppedMessages,
-          },
-        });
-      }
-    } catch (err) {
-      // Fail-open: logInteraction is itself fail-open; this guards the data assembly.
-      logger.warn("orchestrator", "[compactForContext] compaction interaction log failed", {
-        sessionId: this.session?.id,
-        error: (err as Error)?.message,
-      });
-    }
+    logCompactionInteraction(this, {
+      count: this._compactionStats.count,
+      preparation,
+      tokensAfter,
+      saved,
+      pct,
+      isLongSession,
+      usedMechanicalSummary,
+      summaryModelId,
+      budget,
+    });
 
     this._compactedThisTurn = true;
     return true;

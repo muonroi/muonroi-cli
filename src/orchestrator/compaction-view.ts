@@ -24,6 +24,7 @@ export interface CompactionView {
   readonly compactionIteration: number;
   recordUsage(...args: Parameters<CompactionRunnerHost["recordUsage"]>): void;
   getPromptCacheSessionId(): string | undefined;
+  fireHook(...args: Parameters<CompactionRunnerHost["fireHook"]>): ReturnType<CompactionRunnerHost["fireHook"]>;
   getContextProtection(): ReturnType<CompactionRunnerHost["getContextProtection"]>;
   /** The live delegation ledger, or [] off the main session / on a registry fault (never throws). */
   loadCompactionDelegations(): Promise<DelegationLedgerEntry[]>;
