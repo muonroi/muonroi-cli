@@ -171,7 +171,7 @@ describe("C1 — focus term extraction is exact, not fuzzy", () => {
 
 describe("C1 — tool-engine routes the compact tool's focus into the compaction", () => {
   it("passes the proactive request's instructions to runCompaction", () => {
-    const src = readFileSync(join(process.cwd(), "src/orchestrator/tool-engine-prepare-step.ts"), "utf8");
+    const src = readFileSync(join(process.cwd(), "src/orchestrator/tool-engine-step-compaction.ts"), "utf8");
     // The consumed request must be handed to the compaction it triggers...
     expect(src).toContain("runCompaction(_proactiveCompact.instructions)");
     // ...and reach the compactor as focusNote.
