@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asSchema } from "ai";
@@ -29,7 +29,7 @@ beforeAll(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("orchestrator runtime integration", () => {
-  it("constructor defaults rank only without a preference and reject disabled explicit pins from every source", async () => {
+  it("constructor defaults rank only without a preference; an explicit constructor model overrides ambient pins", async () => {
     vi.spyOn(settings, "isProviderDisabled").mockReturnValue(false);
     const disabled = vi.spyOn(settings, "isModelDisabled").mockReturnValue(false);
     const seed = MODELS.find((row) => row.provider && isWorkerModelEligible(row))!;
@@ -43,13 +43,6 @@ describe("orchestrator runtime integration", () => {
     } finally {
       await root.cleanup();
     }
-    for (const source of ["env", "project", "mode", "user"] as const) {
-      preference.mockReturnValue({ modelId: seed.id, source });
-      disabled.mockImplementation((id) => id === seed.id);
-      expect(() => new Agent("fixture-key", undefined, undefined, 1, { persistSession: false })).toThrow(
-        `Preferred orchestrator model "${seed.id}" is disabled`,
-      );
-    }
     // Explicit constructor selection overrides ambient preferences, without changing worker rules.
     disabled.mockReturnValue(false);
     preference.mockReturnValue({ modelId: "unknown-ambient-fixture", source: "env" });
@@ -58,6 +51,65 @@ describe("orchestrator runtime integration", () => {
       expect(explicit.getModel()).toBe(seed.id);
     } finally {
       await explicit.cleanup();
+    }
+  });
+  it("a disabled ambient pin from any source falls back to an enabled model and reports it; an explicit one throws", async () => {
+    // Real settings files, no settings spies: the resolver and the constructor must agree end to end.
+    const home = mkdtempSync(join(tmpdir(), "ddm-orch-home-"));
+    const cwd = mkdtempSync(join(tmpdir(), "ddm-orch-cwd-"));
+    const savedHome = process.env.MUONROI_CLI_HOME;
+    const savedModel = process.env.MUONROI_MODEL;
+    process.env.MUONROI_CLI_HOME = home;
+    delete process.env.MUONROI_MODEL;
+    vi.spyOn(process, "cwd").mockReturnValue(cwd);
+    // A provider with two eligible rows, so disabling one leaves an enabled fallback on the same provider.
+    const seed = MODELS.find(
+      (row) =>
+        row.provider &&
+        isWorkerModelEligible(row) &&
+        MODELS.some((o) => o.provider === row.provider && o.id !== row.id && isWorkerModelEligible(o)),
+    )!;
+    const writeUser = (extra: Record<string, unknown>) =>
+      writeFileSync(
+        join(home, "user-settings.json"),
+        JSON.stringify({ defaultProvider: seed.provider, disabledModels: [seed.id], ...extra }),
+      );
+    try {
+      for (const source of ["env", "project", "mode", "user"] as const) {
+        writeUser(
+          source === "mode" ? { modeModels: { agent: seed.id } } : source === "user" ? { defaultModel: seed.id } : {},
+        );
+        rmSync(join(cwd, ".muonroi-cli"), { recursive: true, force: true });
+        if (source === "env") process.env.MUONROI_MODEL = seed.id;
+        else delete process.env.MUONROI_MODEL;
+        if (source === "project") {
+          mkdirSync(join(cwd, ".muonroi-cli"));
+          writeFileSync(join(cwd, ".muonroi-cli", "settings.json"), JSON.stringify({ model: seed.id }));
+        }
+        settings.takeSkippedModelPin();
+        const root = new Agent("fixture-key", undefined, undefined, 1, { persistSession: false });
+        try {
+          expect(root.getModel()).not.toBe(seed.id);
+          expect(settings.isModelDisabled(root.getModel())).toBe(false);
+          // The fallback is the ranked pick on the provider the catalog chain lands on.
+          expect(root.getModel()).toBe(selectOrchestratorModel(seed.provider!).id);
+          expect(settings.takeSkippedModelPin()).toEqual({ modelId: seed.id, source, reason: "model-disabled" });
+        } finally {
+          await root.cleanup();
+        }
+      }
+      delete process.env.MUONROI_MODEL;
+      writeUser({});
+      expect(() => new Agent("fixture-key", undefined, seed.id, 1, { persistSession: false })).toThrow(
+        `Preferred orchestrator model "${seed.id}" is disabled`,
+      );
+    } finally {
+      if (savedHome === undefined) delete process.env.MUONROI_CLI_HOME;
+      else process.env.MUONROI_CLI_HOME = savedHome;
+      if (savedModel === undefined) delete process.env.MUONROI_MODEL;
+      else process.env.MUONROI_MODEL = savedModel;
+      rmSync(home, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
     }
   });
   it("explicit ideal forceCouncil deterministically launches durable advice while main only coordinates", async () => {

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToastLevel } from "../../components/Toast.js";
 import type { Agent } from "../../../orchestrator/orchestrator";
 import { logger } from "../../../utils/logger.js";
+import { formatSkippedModelPinNotice, takeSkippedModelPin } from "../../../utils/settings.js";
 import { setRetryReporter } from "../../../utils/visible-retry.js";
 
 export interface ToastsParams {
@@ -54,6 +55,13 @@ export function useToasts(params: ToastsParams) {
     toastIdRef.current += 1;
     setActiveToast({ level, text, id: toastIdRef.current });
   }, []);
+
+  // Boot notice: the session's ambient model pin (MUONROI_MODEL / project / mode / defaultModel) was
+  // disabled and skipped. Taken once, so a remount does not repeat it.
+  useEffect(() => {
+    const pin = takeSkippedModelPin();
+    if (pin) pushToast("warn", formatSkippedModelPinNotice(pin, agent.getModel()));
+  }, [agent, pushToast]);
 
   // Keep automatic rate-limit retries in diagnostics; other retry notices use
   // the toast surface so raw stderr cannot paint over the composer.

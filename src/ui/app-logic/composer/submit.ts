@@ -17,6 +17,7 @@ import { statusBarStore } from "../../../state/status-bar-store.js";
 import { logUIInteraction } from "../../../storage/index.js";
 import type { ChatEntry, CouncilQuestionData } from "../../../types/index";
 import { processAtMentions } from "../../../utils/at-mentions.js";
+import { logger } from "../../../utils/logger.js";
 
 export interface SubmitCtx {
   activeRunIdRef: RefObject<number>;
@@ -255,7 +256,15 @@ export function submitComposer(ctx: SubmitCtx): void {
   // routing upgrades (e.g. flash→pro) and downgrades (e.g. pro→flash).
   const displayedModel = modelRef.current;
   if (displayedModel && displayedModel !== agent.getModel()) {
-    agent.setModel(displayedModel);
+    // The displayed model can have been disabled since it was shown: keep the agent's model and say so,
+    // instead of throwing out of the submit handler (OpenTUI swallows it and the prompt is lost).
+    try {
+      agent.setModel(displayedModel);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn("ui", `[submit] keeping ${agent.getModel()}: switching to ${displayedModel} failed: ${message}`);
+      pushToast("error", `Kept ${agent.getModel()}: ${message}`);
+    }
     setModel(agent.getModel());
     statusBarStore.setState({ model: agent.getModel() });
   }

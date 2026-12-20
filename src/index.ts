@@ -66,7 +66,14 @@ import { setLogHostContext } from "./utils/log-context.js";
 import { forwardToTerminal, logger } from "./utils/logger.js";
 import { installConsoleLogging } from "./utils/logging-host.js";
 import { type PermissionMode, parsePermissionMode } from "./utils/permission-mode.js";
-import { getApiKey, getBaseURL, getCurrentModel, loadUserSettings } from "./utils/settings";
+import {
+  formatSkippedModelPinNotice,
+  getApiKey,
+  getBaseURL,
+  getCurrentModel,
+  loadUserSettings,
+  takeSkippedModelPin,
+} from "./utils/settings";
 import { runUpdate } from "./utils/update-checker";
 import { reportRetryNotice, setRetryReporter } from "./utils/visible-retry.js";
 import { buildVerifyPrompt, getVerifyCliError } from "./verify/entrypoint";
@@ -331,7 +338,12 @@ async function startInteractive(
   void usage; // Phase 0: same — cap guard will gate on this in plan 00-06+ / Phase 1.
 
   // 3. Load API key for the active provider — enrolls into redactor.
-  const activeModel = getCurrentModel();
+  let activeModel: string;
+  try {
+    activeModel = getCurrentModel();
+  } catch (err) {
+    exitBootError(err);
+  }
   const activeProvider = detectProviderForModel(activeModel);
   const providerKey = await loadKeyForProvider(activeProvider).catch(() => undefined);
   void providerKey; // Agent also loads key internally; this run is for early redactor enrollment.
@@ -402,17 +414,22 @@ async function startInteractive(
   const { warmProviderFactories } = await import("./providers/warm.js");
   await warmProviderFactories();
 
-  const agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
-    session,
-    batchApi,
-    abortContext: orchestratorAbort,
-    pendingCalls,
-    permissionMode,
-    // The TUI's primary agent owns the status bar's session total (not Telegram agents).
-    ownsSessionCost: true,
-    // Only this agent is re-woken by the TUI background-job poll, so only it may end a turn after a dispatch.
-    hasWakePoll: true,
-  });
+  let agent: Agent;
+  try {
+    agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
+      session,
+      batchApi,
+      abortContext: orchestratorAbort,
+      pendingCalls,
+      permissionMode,
+      // The TUI's primary agent owns the status bar's session total (not Telegram agents).
+      ownsSessionCost: true,
+      // Only this agent is re-woken by the TUI background-job poll, so only it may end a turn after a dispatch.
+      hasWakePoll: true,
+    });
+  } catch (err) {
+    exitBootError(err);
+  }
   // ── /Plan 00-07 boot order ────────────────────────────────────────────────
 
   const { createCliRenderer } = await import("@opentui/core");
@@ -712,13 +729,21 @@ async function runHeadless(
   councilAutoAnswer?: CouncilAutoAnswerer | null,
   explicitStepLimit?: number,
 ) {
-  const agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
-    session,
-    batchApi,
-    permissionMode,
-    explicitStepLimit,
-    ownsSessionCost: true,
-  });
+  let agent: Agent;
+  try {
+    agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
+      session,
+      batchApi,
+      permissionMode,
+      explicitStepLimit,
+      ownsSessionCost: true,
+    });
+  } catch (err) {
+    exitBootError(err);
+  }
+  // A disabled ambient pin (MUONROI_MODEL / project / mode / defaultModel) was skipped: say so once.
+  const skippedPin = takeSkippedModelPin();
+  if (skippedPin) process.stderr.write(`[muonroi-cli] ${formatSkippedModelPinNotice(skippedPin, agent.getModel())}\n`);
   const prelude = renderHeadlessPrelude(format, agent.getSessionId() || undefined);
   if (prelude.stdout) process.stdout.write(prelude.stdout);
   if (prelude.stderr) process.stderr.write(prelude.stderr);
@@ -1364,7 +1389,12 @@ program
     // sentinel satisfies downstream gating (which only checks for a truthy
     // apiKey); the runtime injects Bearer headers.
     {
-      const modelForResolve = config.model ?? getCurrentModel("agent");
+      let modelForResolve: string;
+      try {
+        modelForResolve = config.model ?? getCurrentModel("agent");
+      } catch (err) {
+        exitBootError(err);
+      }
       const startupKey = await resolveStartupApiKey(modelForResolve, config.apiKey);
       if (startupKey) config.apiKey = startupKey;
     }

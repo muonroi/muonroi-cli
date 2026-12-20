@@ -23,7 +23,10 @@ import { statusBarStore } from "../../../state/status-bar-store.js";
 import type { ReasoningEffort } from "../../../types/index";
 import { logger } from "../../../utils/logger.js";
 import {
+  getDisabledModels,
+  getDisabledProviders,
   isModelDisabled,
+  isProviderDisabled,
   saveProjectSettings,
   saveUserSettings,
   setDefaultProvider,
@@ -33,6 +36,53 @@ import {
 import type { ApiKeyPromptState } from "../../modals/model-picker-modal.js";
 import { type Dispatch, type RefObject, type SetStateAction, useCallback } from "react";
 import type { ToastLevel } from "../../components/Toast.js";
+
+/**
+ * The model the picker switches to when a provider is set as default: the first balanced/fast/premium
+ * routable row, else any row, skipping models the user disabled (model-level only: the selection itself
+ * re-enables the provider). Null when the provider has no enabled model.
+ */
+export function pickProviderDefaultModel(provider: ProviderId): string | null {
+  const disabledModels = new Set(getDisabledModels());
+  const enabled = (m: { id: string }) => !disabledModels.has(m.id);
+  for (const tier of ["balanced", "fast", "premium"] as const) {
+    const m = getModelByTier(tier, provider, enabled);
+    if (m && m.provider === provider) return m.id;
+  }
+  return getModelsForProvider(provider).find(enabled)?.id ?? null;
+}
+
+/**
+ * Enter/D on a provider chip: re-enable the provider, switch the agent, then persist the default. All or
+ * nothing: when the switch throws (e.g. the model is disabled), the provider's disabled state is restored,
+ * nothing is saved and the error is shown as a toast. Returns the applied model id, or null.
+ */
+export function applyDefaultProviderSelection(
+  provider: ProviderId,
+  deps: { agent: Pick<Agent, "setModel" | "getModel">; pushToast: (level: ToastLevel, text: string) => void },
+): string | null {
+  const modelId = pickProviderDefaultModel(provider);
+  if (!modelId) {
+    deps.pushToast("error", `${provider} has no enabled model. Re-enable one of its models in /providers.`);
+    return null;
+  }
+  // Re-enable BEFORE switching: the switch validates against the disabled lists.
+  const wasDisabled = isProviderDisabled(provider);
+  if (wasDisabled) setProviderDisabled(provider, false);
+  try {
+    deps.agent.setModel(modelId);
+  } catch (err) {
+    if (wasDisabled) setProviderDisabled(provider, true);
+    const message = err instanceof Error ? err.message : String(err);
+    logger.warn("ui", `[providers] switching to ${provider} (${modelId}) failed: ${message}`);
+    deps.pushToast("error", `Cannot switch to ${provider}: ${message}`);
+    return null;
+  }
+  setDefaultProvider(provider);
+  saveProjectSettings({ model: modelId });
+  saveUserSettings({ defaultModel: modelId, defaultProvider: provider });
+  return modelId;
+}
 
 export interface ProviderActionsParams {
   agent: Agent;
@@ -82,28 +132,14 @@ export function useProviderActions(params: ProviderActionsParams) {
 
   const setAsDefaultProvider = useCallback(
     (provider: ProviderId) => {
-      const pickModel = (id: ProviderId): string | null => {
-        for (const tier of ["balanced", "fast", "premium"] as const) {
-          const m = getModelByTier(tier, id);
-          if (m && m.provider === id) return m.id;
-        }
-        const fallback = getModelsForProvider(id);
-        return fallback[0]?.id ?? null;
-      };
-      const modelId = pickModel(provider);
+      const modelId = applyDefaultProviderSelection(provider, { agent, pushToast });
       if (!modelId) return;
-      // Enter/D explicitly selects this provider. Re-enable it before switching
-      // models so the router and picker honor the selection after OAuth login.
-      setDisabledProvidersState(setProviderDisabled(provider, false));
-      setDefaultProvider(provider);
+      setDisabledProvidersState(getDisabledProviders());
       setDefaultProviderState(provider);
-      agent.setModel(modelId);
       setModel(agent.getModel());
       statusBarStore.setState({ model: agent.getModel(), provider });
-      saveProjectSettings({ model: modelId });
-      saveUserSettings({ defaultModel: modelId, defaultProvider: provider });
     },
-    [agent, setDisabledProvidersState, setDefaultProviderState, setModel],
+    [agent, pushToast, setDisabledProvidersState, setDefaultProviderState, setModel],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyPrompt is a stable setter/ref/callback from useAppLogic's useState/useRef (passed as params); deps kept byte-identical (hook-contract test)

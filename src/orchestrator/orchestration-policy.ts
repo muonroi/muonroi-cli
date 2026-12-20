@@ -47,7 +47,11 @@ export function selectOrchestratorModel(
     if (!preferred) throw new Error(`Unknown orchestrator model "${preferredModelId}".`);
     if (preferred.provider !== provider)
       throw new Error(`Preferred orchestrator model "${preferredModelId}" does not belong to provider "${provider}".`);
-    if (disabled(preferred.id)) throw new Error(`Preferred orchestrator model "${preferredModelId}" is disabled.`);
+    if (disabled(preferred.id))
+      throw new Error(
+        `Preferred orchestrator model "${preferredModelId}" is disabled. Re-enable it in /providers or edit ` +
+          "disabledProviders/disabledModels in user-settings.json, or pick another model.",
+      );
     if (!isWorkerModelEligible(preferred))
       throw new Error(
         `Preferred orchestrator model "${preferredModelId}" is not eligible for text/client-tool requests.`,

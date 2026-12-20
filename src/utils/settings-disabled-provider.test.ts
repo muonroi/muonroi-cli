@@ -16,7 +16,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { loadCatalog, MODELS } from "../models/registry.js";
 import { selectOrchestratorModel } from "../orchestrator/orchestration-policy.js";
 import { detectProviderForModel } from "../providers/runtime.js";
-import { getCatalogDefaultModel, getCurrentModel } from "./settings.js";
+import {
+  getCatalogDefaultModel,
+  getCurrentModel,
+  getExplicitModelPreference,
+  type ModelPinSource,
+  takeSkippedModelPin,
+} from "./settings.js";
 
 let home: string;
 let bbCwd: string;
@@ -67,6 +73,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(bbCwd, "Muonroi.BuildingBlock.sln"), "");
   fs.mkdirSync(path.join(bbCwd, "src", "Muonroi.Core"), { recursive: true });
   vi.spyOn(process, "cwd").mockReturnValue(bbCwd);
+  takeSkippedModelPin(); // a previous test's skip must not leak into this one
 });
 
 afterEach(() => {
@@ -140,9 +147,88 @@ describe("getCatalogDefaultModel", () => {
     expect(enabled).toBeTruthy();
   });
 
+  it("stays on the default provider when only its fast row is disabled", () => {
+    const provider = MODELS.find(
+      (m) => m.provider && MODELS.filter((o) => o.provider === m.provider && o.tier !== "fast").length > 0,
+    )!.provider!;
+    writeUserSettings({ defaultProvider: provider });
+    const fast = getCatalogDefaultModel();
+    writeUserSettings({ defaultProvider: provider, disabledModels: [fast] });
+
+    const model = getCatalogDefaultModel();
+
+    expect(model).not.toBe(fast);
+    expect(detectProviderForModel(model)).toBe(provider);
+  });
+
   it("throws a clear error when every provider is disabled (no silent hardcoded fallback)", () => {
     writeUserSettings({ disabledProviders: providersWithTextModels() });
 
-    expect(() => getCatalogDefaultModel()).toThrow(/No text-capable models/);
+    expect(() => getCatalogDefaultModel()).toThrow(
+      "Every catalog model is disabled. Re-enable a provider in /providers or edit disabledProviders in user-settings.json.",
+    );
+  });
+});
+
+/**
+ * The Agent constructor resolves its model through getExplicitModelPreference (not getCurrentModel).
+ * Before this fix it returned a disabled pin verbatim and selectOrchestratorModel threw
+ * `Preferred orchestrator model "<id>" is disabled.` as an unhandled rejection at boot.
+ */
+describe("getExplicitModelPreference skips disabled ambient pins", () => {
+  function pin(source: ModelPinSource, id: string): void {
+    if (source === "env") process.env.MUONROI_MODEL = id;
+    if (source === "project") {
+      fs.mkdirSync(path.join(bbCwd, ".muonroi-cli"), { recursive: true });
+      fs.writeFileSync(path.join(bbCwd, ".muonroi-cli", "settings.json"), JSON.stringify({ model: id }));
+    }
+  }
+  const next: Record<ModelPinSource, ModelPinSource | undefined> = {
+    env: "project",
+    project: "mode",
+    mode: "user",
+    user: undefined,
+  };
+
+  it.each([
+    "env",
+    "project",
+    "mode",
+    "user",
+  ] as const)("a disabled %s pin falls through to the next source and is reported once", (source) => {
+    const { enabled, culprit, culpritModel } = pickProviders();
+    const wanted = MODELS.find((m) => m.provider === enabled)!.id;
+    const user: Record<string, unknown> = { defaultProvider: enabled, disabledProviders: [culprit] };
+    const fallback = next[source];
+    if (source === "mode") user.modeModels = { agent: culpritModel };
+    if (source === "user") user.defaultModel = culpritModel;
+    if (fallback === "mode") user.modeModels = { agent: wanted };
+    if (fallback === "user") user.defaultModel = wanted;
+    writeUserSettings(user);
+    pin(source, culpritModel);
+    if (fallback === "project") pin("project", wanted);
+
+    const preference = getExplicitModelPreference("agent");
+
+    expect(preference).toEqual(fallback ? { modelId: wanted, source: fallback } : undefined);
+    expect(takeSkippedModelPin()).toEqual({ modelId: culpritModel, source, reason: "provider-disabled" });
+    expect(takeSkippedModelPin()).toBeUndefined();
+  });
+
+  it("reports a model-level disable as model-disabled", () => {
+    const { enabled, culpritModel } = pickProviders();
+    writeUserSettings({ defaultProvider: enabled, defaultModel: culpritModel, disabledModels: [culpritModel] });
+
+    expect(getExplicitModelPreference("agent")).toBeUndefined();
+    expect(takeSkippedModelPin()).toEqual({ modelId: culpritModel, source: "user", reason: "model-disabled" });
+  });
+
+  it("an enabled pin is returned untouched and nothing is reported", () => {
+    const { enabled, culprit } = pickProviders();
+    const wanted = MODELS.find((m) => m.provider === enabled)!.id;
+    writeUserSettings({ defaultModel: wanted, disabledProviders: [culprit] });
+
+    expect(getExplicitModelPreference("agent")).toEqual({ modelId: wanted, source: "user" });
+    expect(takeSkippedModelPin()).toBeUndefined();
   });
 });

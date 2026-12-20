@@ -26,6 +26,7 @@ const EXPORT_SURFACE = [
   "DEFAULT_PROJECT_DOC_MAX_BYTES",
   "effectiveCompactionWindowTokens",
   "ensureFootprintGitignored",
+  "formatSkippedModelPinNotice",
   "getApiKey",
   "getAutoCompactAbsoluteFloorTokens",
   "getAutoCompactMinNewTokens",
@@ -108,6 +109,7 @@ const EXPORT_SURFACE = [
   "setDefaultProvider",
   "setModelDisabled",
   "setProviderDisabled",
+  "takeSkippedModelPin",
 ];
 
 let tmpRoot: string;
