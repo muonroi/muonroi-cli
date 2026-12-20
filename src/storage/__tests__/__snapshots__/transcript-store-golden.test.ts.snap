@@ -1,0 +1,4654 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > buildChatEntries over a session chain 1`] = `
+[
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<absorbed-child>",
+            "<reviewed-helper>",
+          ],
+          "chainLength": 3,
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Building chat entries from session chain",
+        {
+          "chainLength": 3,
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 1,
+          "synthesizedResults": 1,
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Built chat entries successfully",
+        {
+          "count": 16,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": [
+      {
+        "content": "please fix the bug",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "see image
+[Image]
+[File: a.txt]
+[File]",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "internal nudge",
+        "internal": true,
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "plain system note",
+        "internal": true,
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "root summary",
+        "internal": true,
+        "sourceLabel": "⋯ context checkpoint (auto-compacted)",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "reading files",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "file a",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "toolCall": {
+          "function": {
+            "arguments": "{"path":"a.ts"}",
+            "name": "read_file",
+          },
+          "id": "t1",
+          "type": "function",
+        },
+        "toolResult": {
+          "output": "file a",
+          "success": true,
+        },
+        "type": "tool_result",
+      },
+      {
+        "content": "stored error wins",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "toolCall": {
+          "function": {
+            "arguments": "{"cmd":"ls"}",
+            "name": "bash",
+          },
+          "id": "t2",
+          "type": "function",
+        },
+        "toolResult": {
+          "error": "stored error wins",
+          "success": false,
+        },
+        "type": "tool_result",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "steps": [
+              "a",
+            ],
+          },
+          "taskType": "plan",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "type": "text",
+            "value": "[tool result unavailable — could not be resumed for this session]",
+          },
+          "taskType": "general",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "x": 1,
+          },
+          "taskType": "respond_unknownkind",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "child task prompt",
+        "timestamp": "2026-03-01T10:00:02.000Z",
+        "type": "user",
+      },
+      {
+        "content": "child intermediate",
+        "timestamp": "2026-03-01T10:00:03.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "child final answer",
+        "timestamp": "2026-03-01T10:00:04.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "response": "helper",
+          },
+          "taskType": "general",
+        },
+        "timestamp": "2026-03-01T10:00:06.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "root final",
+        "timestamp": "2026-03-01T10:00:07.000Z",
+        "type": "assistant",
+      },
+    ],
+    "step": "buildChatEntries from root",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<reviewed-helper>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<absorbed-child>",
+            "<reviewed-helper>",
+          ],
+          "chainLength": 3,
+          "sessionId": "<reviewed-helper>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Building chat entries from session chain",
+        {
+          "chainLength": 3,
+          "sessionId": "<reviewed-helper>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 1,
+          "synthesizedResults": 1,
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Built chat entries successfully",
+        {
+          "count": 17,
+          "sessionId": "<reviewed-helper>",
+        },
+      ],
+    ],
+    "result": [
+      {
+        "content": "please fix the bug",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "see image
+[Image]
+[File: a.txt]
+[File]",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "internal nudge",
+        "internal": true,
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "user",
+      },
+      {
+        "content": "plain system note",
+        "internal": true,
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "root summary",
+        "internal": true,
+        "sourceLabel": "⋯ context checkpoint (auto-compacted)",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "reading files",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "file a",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "toolCall": {
+          "function": {
+            "arguments": "{"path":"a.ts"}",
+            "name": "read_file",
+          },
+          "id": "t1",
+          "type": "function",
+        },
+        "toolResult": {
+          "output": "file a",
+          "success": true,
+        },
+        "type": "tool_result",
+      },
+      {
+        "content": "stored error wins",
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "toolCall": {
+          "function": {
+            "arguments": "{"cmd":"ls"}",
+            "name": "bash",
+          },
+          "id": "t2",
+          "type": "function",
+        },
+        "toolResult": {
+          "error": "stored error wins",
+          "success": false,
+        },
+        "type": "tool_result",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "steps": [
+              "a",
+            ],
+          },
+          "taskType": "plan",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "type": "text",
+            "value": "[tool result unavailable — could not be resumed for this session]",
+          },
+          "taskType": "general",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "x": 1,
+          },
+          "taskType": "respond_unknownkind",
+        },
+        "timestamp": "2026-03-01T10:00:01.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "child task prompt",
+        "timestamp": "2026-03-01T10:00:02.000Z",
+        "type": "user",
+      },
+      {
+        "content": "child intermediate",
+        "timestamp": "2026-03-01T10:00:03.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "child final answer",
+        "timestamp": "2026-03-01T10:00:04.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "helper says",
+        "timestamp": "2026-03-01T10:00:06.000Z",
+        "type": "assistant",
+      },
+      {
+        "content": "",
+        "structuredResponse": {
+          "data": {
+            "response": "helper",
+          },
+          "taskType": "general",
+        },
+        "timestamp": "2026-03-01T10:00:06.000Z",
+        "type": "structured_response",
+      },
+      {
+        "content": "root final",
+        "timestamp": "2026-03-01T10:00:07.000Z",
+        "type": "assistant",
+      },
+    ],
+    "step": "buildChatEntries from reviewed helper (current session)",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<empty>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<empty>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<empty>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Building chat entries from session chain",
+        {
+          "chainLength": 1,
+          "sessionId": "<empty>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Built chat entries successfully",
+        {
+          "count": 0,
+          "sessionId": "<empty>",
+        },
+      ],
+    ],
+    "result": [],
+    "step": "buildChatEntries empty session",
+  },
+]
+`;
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > compaction records + model-facing loaders 1`] = `
+[
+  {
+    "logs": [],
+    "result": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+    ],
+    "step": "appendMessages history",
+  },
+  {
+    "logs": [],
+    "result": [
+      11,
+      12,
+    ],
+    "step": "appendMessages tail",
+  },
+  {
+    "logs": [],
+    "result": null,
+    "step": "loadLatestCompaction none",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Skipping unparseable message row on resume — the rest of the session still loads",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "role": "tool",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 2,
+          "synthesizedResults": 0,
+        },
+      ],
+    ],
+    "result": [
+      {
+        "content": "first request",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "input": {
+              "path": "x",
+            },
+            "toolCallId": "c1",
+            "toolName": "read_file",
+            "type": "tool-call",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "output": {
+              "type": "text",
+              "value": "x body",
+            },
+            "toolCallId": "c1",
+            "toolName": "read_file",
+            "type": "tool-result",
+          },
+        ],
+        "role": "tool",
+      },
+      {
+        "content": [
+          {
+            "text": "answer one",
+            "type": "text",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": "second request",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "text": "checking",
+            "type": "text",
+          },
+          {
+            "input": {
+              "cmd": "ls",
+            },
+            "toolCallId": "c2",
+            "toolName": "bash",
+            "type": "tool-call",
+          },
+          {
+            "input": {},
+            "toolCallId": "c-img",
+            "toolName": "screenshot",
+            "type": "tool-call",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "output": "ls out",
+            "toolCallId": "c2",
+            "toolName": "bash",
+            "type": "tool-result",
+          },
+        ],
+        "role": "tool",
+      },
+      {
+        "content": [
+          {
+            "output": {
+              "raw": "[image data removed on resume]",
+              "type": "text",
+              "value": "[image data removed on resume]",
+            },
+            "toolCallId": "c-img",
+            "toolName": "screenshot",
+            "type": "tool-result",
+          },
+        ],
+        "role": "tool",
+      },
+      {
+        "content": [
+          {
+            "text": "answer two",
+            "type": "text",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": "third request",
+        "role": "user",
+      },
+    ],
+    "step": "loadRawTranscript",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Skipping unparseable message row on resume — the rest of the session still loads",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "role": "tool",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 2,
+          "synthesizedResults": 0,
+        },
+      ],
+    ],
+    "result": {
+      "compaction": null,
+      "messages": [
+        {
+          "content": "first request",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "input": {
+                "path": "x",
+              },
+              "toolCallId": "c1",
+              "toolName": "read_file",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "type": "text",
+                "value": "x body",
+              },
+              "toolCallId": "c1",
+              "toolName": "read_file",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": [
+            {
+              "text": "answer one",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "second request",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "checking",
+              "type": "text",
+            },
+            {
+              "input": {
+                "cmd": "ls",
+              },
+              "toolCallId": "c2",
+              "toolName": "bash",
+              "type": "tool-call",
+            },
+            {
+              "input": {},
+              "toolCallId": "c-img",
+              "toolName": "screenshot",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": "ls out",
+              "toolCallId": "c2",
+              "toolName": "bash",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "raw": "[image data removed on resume]",
+                "type": "text",
+                "value": "[image data removed on resume]",
+              },
+              "toolCallId": "c-img",
+              "toolName": "screenshot",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": [
+            {
+              "text": "answer two",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "third request",
+          "role": "user",
+        },
+      ],
+      "seqs": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        9,
+        11,
+        12,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+      ],
+    },
+    "step": "loadTranscriptState no compaction",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "appendCompaction with retained context",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "appendCompaction without retained context",
+  },
+  {
+    "logs": [],
+    "result": {
+      "createdAt": "2026-03-01T10:00:03.000Z",
+      "firstKeptSeq": 5,
+      "summary": "summary v2",
+      "tokensBefore": 5000,
+    },
+    "step": "loadLatestCompaction",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Skipping unparseable message row on resume — the rest of the session still loads",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "role": "tool",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 2,
+          "synthesizedResults": 0,
+        },
+      ],
+    ],
+    "result": {
+      "compaction": {
+        "createdAt": "2026-03-01T10:00:03.000Z",
+        "firstKeptSeq": 5,
+        "summary": "summary v2",
+        "tokensBefore": 5000,
+      },
+      "messages": [
+        {
+          "content": "[Context checkpoint summary]
+summary v2",
+          "role": "system",
+        },
+        {
+          "content": "[Original user request — verbatim historical text]
+first request",
+          "role": "system",
+        },
+        {
+          "content": "second request",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "checking",
+              "type": "text",
+            },
+            {
+              "input": {
+                "cmd": "ls",
+              },
+              "toolCallId": "c2",
+              "toolName": "bash",
+              "type": "tool-call",
+            },
+            {
+              "input": {},
+              "toolCallId": "c-img",
+              "toolName": "screenshot",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": "ls out",
+              "toolCallId": "c2",
+              "toolName": "bash",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "raw": "[image data removed on resume]",
+                "type": "text",
+                "value": "[image data removed on resume]",
+              },
+              "toolCallId": "c-img",
+              "toolName": "screenshot",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": [
+            {
+              "text": "answer two",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "third request",
+          "role": "user",
+        },
+        {
+          "content": "[retained] working set",
+          "role": "system",
+        },
+      ],
+      "seqs": [
+        null,
+        null,
+        5,
+        6,
+        8,
+        9,
+        11,
+        12,
+        13,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:03.000Z",
+        "2026-03-01T10:00:03.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:03.000Z",
+      ],
+    },
+    "step": "loadTranscriptState compacted",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Skipping unparseable message row on resume — the rest of the session still loads",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "role": "tool",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 2,
+          "synthesizedResults": 0,
+        },
+      ],
+    ],
+    "result": [
+      {
+        "content": "[Context checkpoint summary]
+summary v2",
+        "role": "system",
+      },
+      {
+        "content": "[Original user request — verbatim historical text]
+first request",
+        "role": "system",
+      },
+      {
+        "content": "second request",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "text": "checking",
+            "type": "text",
+          },
+          {
+            "input": {
+              "cmd": "ls",
+            },
+            "toolCallId": "c2",
+            "toolName": "bash",
+            "type": "tool-call",
+          },
+          {
+            "input": {},
+            "toolCallId": "c-img",
+            "toolName": "screenshot",
+            "type": "tool-call",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "output": "ls out",
+            "toolCallId": "c2",
+            "toolName": "bash",
+            "type": "tool-result",
+          },
+        ],
+        "role": "tool",
+      },
+      {
+        "content": [
+          {
+            "output": {
+              "raw": "[image data removed on resume]",
+              "type": "text",
+              "value": "[image data removed on resume]",
+            },
+            "toolCallId": "c-img",
+            "toolName": "screenshot",
+            "type": "tool-result",
+          },
+        ],
+        "role": "tool",
+      },
+      {
+        "content": [
+          {
+            "text": "answer two",
+            "type": "text",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": "third request",
+        "role": "user",
+      },
+      {
+        "content": "[retained] working set",
+        "role": "system",
+      },
+    ],
+    "step": "loadTranscript compacted",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "setLatestCompactionShrink",
+  },
+  {
+    "logs": [],
+    "result": {
+      "createdAt": "2026-03-01T10:00:03.000Z",
+      "firstKeptSeq": 5,
+      "shrink": {
+        "currentTurnFromSeq": 12,
+        "droppedRanges": [
+          [
+            6,
+            6,
+          ],
+        ],
+        "level": 1,
+        "tailFromSeq": 11,
+        "throughSeq": 12,
+        "v": 1,
+      },
+      "summary": "summary v2",
+      "tokensBefore": 5000,
+    },
+    "step": "loadLatestCompaction with shrink",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Skipping unparseable message row on resume — the rest of the session still loads",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "role": "tool",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 4,
+          "synthesizedResults": 0,
+        },
+      ],
+    ],
+    "result": {
+      "compaction": {
+        "createdAt": "2026-03-01T10:00:03.000Z",
+        "firstKeptSeq": 5,
+        "shrink": {
+          "currentTurnFromSeq": 12,
+          "droppedRanges": [
+            [
+              6,
+              6,
+            ],
+          ],
+          "level": 1,
+          "tailFromSeq": 11,
+          "throughSeq": 12,
+          "v": 1,
+        },
+        "summary": "summary v2",
+        "tokensBefore": 5000,
+      },
+      "messages": [
+        {
+          "content": "[Context checkpoint summary]
+summary v2",
+          "role": "system",
+        },
+        {
+          "content": "[Original user request — verbatim historical text]
+first request",
+          "role": "system",
+        },
+        {
+          "content": "second request",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "answer two",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "third request",
+          "role": "user",
+        },
+        {
+          "content": "[retained] working set",
+          "role": "system",
+        },
+      ],
+      "seqs": [
+        null,
+        null,
+        5,
+        11,
+        12,
+        13,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:03.000Z",
+        "2026-03-01T10:00:03.000Z",
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:03.000Z",
+      ],
+    },
+    "step": "loadTranscriptState shrunk",
+  },
+  {
+    "logs": [
+      [
+        "warn",
+        "storage",
+        "Ignoring malformed compaction shrink spec; history loads unshrunk",
+        {
+          "createdAt": "2026-03-01T10:00:03.000Z",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": {
+      "createdAt": "2026-03-01T10:00:03.000Z",
+      "firstKeptSeq": 5,
+      "summary": "summary v2",
+      "tokensBefore": 5000,
+    },
+    "step": "loadLatestCompaction malformed shrink",
+  },
+  {
+    "logs": [
+      [
+        "warn",
+        "storage",
+        "Ignoring unparseable compaction shrink spec; history loads unshrunk",
+        {
+          "createdAt": "2026-03-01T10:00:03.000Z",
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": {
+      "createdAt": "2026-03-01T10:00:03.000Z",
+      "firstKeptSeq": 5,
+      "summary": "summary v2",
+      "tokensBefore": 5000,
+    },
+    "step": "loadLatestCompaction unparseable shrink",
+  },
+  {
+    "rowsBeforeRevert": {
+      "compactions": [
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "first_kept_seq": 5,
+          "id": 1,
+          "session_id": "<S>",
+          "shrink_json": "{oops",
+          "summary": "  summary of first request  ",
+          "tokens_before": 4321,
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "first_kept_seq": 5,
+          "id": 2,
+          "session_id": "<S>",
+          "shrink_json": "{oops",
+          "summary": "summary v2",
+          "tokens_before": 5000,
+        },
+      ],
+      "fts": [
+        {
+          "content": "first request",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "tool_args": "{"path":"x"}",
+          "tool_name": "read_file",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": "read_file",
+          "tool_output": "{"type":"text","value":"x body"}",
+        },
+        {
+          "content": "answer one",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "second request",
+          "role": "user",
+          "seq": 5,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "checking",
+          "role": "assistant",
+          "seq": 6,
+          "session_id": "<S>",
+          "tool_args": "{"cmd":"ls"}
+{}",
+          "tool_name": "bash, screenshot",
+          "tool_output": null,
+        },
+        {
+          "content": "answer two",
+          "role": "assistant",
+          "seq": 11,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "third request",
+          "role": "user",
+          "seq": 12,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "[retained] working set",
+          "role": "system",
+          "seq": 13,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+      ],
+      "messages": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"first request"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"c1","toolName":"read_file","input":{"path":"x"}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"read_file","output":{"type":"text","value":"x body"}}]}",
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"answer one"}]}",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"second request"}",
+          "role": "user",
+          "seq": 5,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"checking"},{"type":"tool-call","toolCallId":"c2","toolName":"bash","input":{"cmd":"ls"}},{"type":"tool-call","toolCallId":"c-img","toolName":"screenshot","input":{}}]}",
+          "role": "assistant",
+          "seq": 6,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{bad json",
+          "role": "tool",
+          "seq": 7,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-orphan","toolName":"bash","output":{"type":"text","value":"orphan"}},{"type":"tool-result","toolCallId":"c2","toolName":"bash","output":"ls out"}]}",
+          "role": "tool",
+          "seq": 8,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-img","toolName":…[len=63162]",
+          "role": "tool",
+          "seq": 9,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-only-orphan","toolName":"bash","output":"x"}]}",
+          "role": "tool",
+          "seq": 10,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"answer two"}]}",
+          "role": "assistant",
+          "seq": 11,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"user","content":"third request"}",
+          "role": "user",
+          "seq": 12,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"system","content":"[retained] working set"}",
+          "role": "system",
+          "seq": 13,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+      ],
+      "sessions": [
+        {
+          "created_at": "2026-03-01T10:00:00.000Z",
+          "id": "<S>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:03.000Z",
+        },
+      ],
+      "tool_calls": [
+        {
+          "args_json": "{"path":"x"}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 1,
+          "message_seq": 2,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c1",
+          "tool_name": "read_file",
+        },
+        {
+          "args_json": "{"cmd":"ls"}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 2,
+          "message_seq": 6,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c2",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 3,
+          "message_seq": 6,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c-img",
+          "tool_name": "screenshot",
+        },
+      ],
+      "tool_results": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "id": 1,
+          "output_json": "{"success":true,"output":"x body"}",
+          "output_kind": "text",
+          "success": 1,
+          "tool_call_row_id": 1,
+        },
+      ],
+    },
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "revertLatestCompaction",
+  },
+  {
+    "logs": [
+      [
+        "warn",
+        "storage",
+        "Ignoring unparseable compaction shrink spec; history loads unshrunk",
+        {
+          "createdAt": "2026-03-01T10:00:03.000Z",
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": {
+      "createdAt": "2026-03-01T10:00:03.000Z",
+      "firstKeptSeq": 5,
+      "summary": "  summary of first request  ",
+      "tokensBefore": 4321,
+    },
+    "step": "loadLatestCompaction after revert",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "revertLatestCompaction again",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "revertLatestCompaction nothing left",
+  },
+  {
+    "logs": [],
+    "result": null,
+    "step": "loadLatestCompaction after full revert",
+  },
+  {
+    "rows": {
+      "compactions": [],
+      "fts": [
+        {
+          "content": "first request",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "tool_args": "{"path":"x"}",
+          "tool_name": "read_file",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": "read_file",
+          "tool_output": "{"type":"text","value":"x body"}",
+        },
+        {
+          "content": "answer one",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "second request",
+          "role": "user",
+          "seq": 5,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "checking",
+          "role": "assistant",
+          "seq": 6,
+          "session_id": "<S>",
+          "tool_args": "{"cmd":"ls"}
+{}",
+          "tool_name": "bash, screenshot",
+          "tool_output": null,
+        },
+        {
+          "content": "answer two",
+          "role": "assistant",
+          "seq": 11,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "third request",
+          "role": "user",
+          "seq": 12,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "[retained] working set",
+          "role": "system",
+          "seq": 13,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+      ],
+      "messages": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"first request"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"c1","toolName":"read_file","input":{"path":"x"}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"read_file","output":{"type":"text","value":"x body"}}]}",
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"answer one"}]}",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"second request"}",
+          "role": "user",
+          "seq": 5,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"checking"},{"type":"tool-call","toolCallId":"c2","toolName":"bash","input":{"cmd":"ls"}},{"type":"tool-call","toolCallId":"c-img","toolName":"screenshot","input":{}}]}",
+          "role": "assistant",
+          "seq": 6,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{bad json",
+          "role": "tool",
+          "seq": 7,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-orphan","toolName":"bash","output":{"type":"text","value":"orphan"}},{"type":"tool-result","toolCallId":"c2","toolName":"bash","output":"ls out"}]}",
+          "role": "tool",
+          "seq": 8,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-img","toolName":…[len=63162]",
+          "role": "tool",
+          "seq": 9,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"c-only-orphan","toolName":"bash","output":"x"}]}",
+          "role": "tool",
+          "seq": 10,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"answer two"}]}",
+          "role": "assistant",
+          "seq": 11,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"user","content":"third request"}",
+          "role": "user",
+          "seq": 12,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"system","content":"[retained] working set"}",
+          "role": "system",
+          "seq": 13,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+      ],
+      "sessions": [
+        {
+          "created_at": "2026-03-01T10:00:00.000Z",
+          "id": "<S>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:04.000Z",
+        },
+      ],
+      "tool_calls": [
+        {
+          "args_json": "{"path":"x"}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 1,
+          "message_seq": 2,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c1",
+          "tool_name": "read_file",
+        },
+        {
+          "args_json": "{"cmd":"ls"}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 2,
+          "message_seq": 6,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c2",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:01.000Z",
+          "id": 3,
+          "message_seq": 6,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:01.000Z",
+          "status": "completed",
+          "tool_call_id": "c-img",
+          "tool_name": "screenshot",
+        },
+      ],
+      "tool_results": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "id": 1,
+          "output_json": "{"success":true,"output":"x body"}",
+          "output_kind": "text",
+          "success": 1,
+          "tool_call_row_id": 1,
+        },
+      ],
+    },
+  },
+]
+`;
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > fail-open and failure paths when tables are missing 1`] = `
+[
+  {
+    "logs": [],
+    "step": "appendMessages without FTS (throws, rolls back)",
+    "threw": "no such table: session_history_fts",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] persistMessageWriteAhead failed: no such table: session_history_fts",
+        {
+          "role": "user",
+          "rowInserted": true,
+          "seq": 3,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": true,
+    "step": "persistMessageWriteAhead without FTS",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "appendCompaction ok without FTS",
+  },
+  {
+    "logs": [],
+    "step": "appendCompaction with retained context without FTS (throws)",
+    "threw": "no such table: session_history_fts",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] persistToolResultWriteAhead failed: no such table: tool_results",
+        {
+          "sessionId": "<S>",
+          "toolCallId": "c1",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "persistToolResultWriteAhead without tool_results",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] persistToolCallWriteAhead failed: no such table: tool_calls",
+        {
+          "messageSeq": 2,
+          "sessionId": "<S>",
+          "toolCallId": "c2",
+          "toolName": "bash",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] markToolCallErrored failed: no such table: tool_calls",
+        {
+          "sessionId": "<S>",
+          "toolCallId": "c1",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "markToolCallErrored",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "[transcript] sessionUsedFlowWorkflow query failed",
+        {
+          "message": "no such table: tool_calls",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": false,
+    "step": "sessionUsedFlowWorkflow",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastTodoWriteArgs",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistApprovedPlan",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastApprovedPlan",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "Failed to persist /ideal run record",
+        {
+          "closing": true,
+          "error": "no such table: tool_calls",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": false,
+    "step": "persistIdealRun",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Failed to read /ideal run record",
+        {
+          "error": "no such table: tool_calls",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "step": "getLastIdealRun",
+    "threw": "no such table: tool_calls",
+  },
+  {
+    "logs": [
+      [
+        "console.error",
+        "[transcript] sweepStalePendingRows failed: no such table: tool_calls",
+      ],
+    ],
+    "result": {
+      "messages": 0,
+      "toolCalls": 0,
+    },
+    "step": "sweepStalePendingRows",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Building chat entries from session chain",
+        {
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "step": "buildChatEntries",
+    "threw": "no such table: tool_results",
+  },
+  {
+    "logs": [],
+    "step": "loadTranscriptState without compactions",
+    "threw": "no such table: compactions",
+  },
+  {
+    "logs": [],
+    "step": "revertLatestCompaction without compactions",
+    "threw": "no such table: compactions",
+  },
+  {
+    "logs": [],
+    "step": "setLatestCompactionShrink without compactions",
+    "threw": "no such table: compactions",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] persistMessageWriteAhead failed: no such table: messages",
+        {
+          "role": "user",
+          "rowInserted": false,
+          "seq": 9,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": false,
+    "step": "persistMessageWriteAhead without messages",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] markMessageCompleted failed: no such table: messages",
+        {
+          "seq": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "markMessageCompleted",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] markMessageErrored failed: no such table: messages",
+        {
+          "seq": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "markMessageErrored",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] markLatestPendingMessageErrored failed: no such table: messages",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "markLatestPendingMessageErrored",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "getSessionChainInfos query failed",
+        {
+          "message": "no such table: messages",
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": [],
+    "step": "getSessionChainInfos",
+  },
+  {
+    "logs": [],
+    "step": "getNextMessageSequence",
+    "threw": "no such table: messages",
+  },
+  {
+    "logs": [],
+    "step": "loadRawTranscript",
+    "threw": "no such table: messages",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "getSessionChain: parent lookup failed — chain truncated",
+        {
+          "at": "<S>",
+          "error": "no such table: sessions",
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Failed to query child sessions for <S> during walk",
+        {
+          "error": {
+            "error": "no such table: sessions",
+          },
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Failed to sort session chain for root <S>",
+        {
+          "error": {
+            "error": "no such table: sessions",
+          },
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": [
+      "<S>",
+    ],
+    "step": "getSessionChain without sessions",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "getSessionChain: parent lookup failed — chain truncated",
+        {
+          "at": "<S>",
+          "error": "no such table: sessions",
+          "sessionId": "<S>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Failed to query child sessions for <S> during walk",
+        {
+          "error": {
+            "error": "no such table: sessions",
+          },
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Failed to sort session chain for root <S>",
+        {
+          "error": {
+            "error": "no such table: sessions",
+          },
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<S>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "step": "loadSessionChainTranscriptState without sessions",
+    "threw": "no such table: messages",
+  },
+  {
+    "rows": {
+      "compactions": {
+        "unavailable": "no such table: compactions",
+      },
+      "fts": {
+        "unavailable": "no such table: session_history_fts",
+      },
+      "messages": {
+        "unavailable": "no such table: messages",
+      },
+      "sessions": {
+        "unavailable": "no such table: sessions",
+      },
+      "tool_calls": {
+        "unavailable": "no such table: tool_calls",
+      },
+      "tool_results": {
+        "unavailable": "no such table: tool_results",
+      },
+    },
+  },
+]
+`;
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > message persistence + write-ahead lifecycle 1`] = `
+[
+  {
+    "logs": [],
+    "result": 1,
+    "step": "getNextMessageSequence empty",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistMessageWriteAhead seq1",
+  },
+  {
+    "logs": [
+      [
+        "warn",
+        "storage",
+        "[transcript] persistMessageWriteAhead: seq already taken; caller inserts the row later",
+        {
+          "role": "user",
+          "seq": 1,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": false,
+    "step": "persistMessageWriteAhead seq1 again (taken)",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead call-1",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolResultWriteAhead call-1",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] persistToolResultWriteAhead: no tool_calls row",
+        {
+          "sessionId": "<S>",
+          "toolCallId": "call-missing",
+        },
+      ],
+    ],
+    "result": "<undefined>",
+    "step": "persistToolResultWriteAhead no row",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead call-2",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "markToolCallErrored call-2",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead call-3",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolResultWriteAhead call-3",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolResultWriteAhead call-3 again (replaces)",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "markToolCallErrored unknown call",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "markMessageCompleted seq1",
+  },
+  {
+    "logs": [],
+    "result": [
+      2,
+      3,
+      4,
+    ],
+    "step": "appendMessages turn",
+  },
+  {
+    "logs": [],
+    "result": [],
+    "step": "appendMessages empty",
+  },
+  {
+    "logs": [],
+    "result": 5,
+    "step": "appendSystemMessage",
+  },
+  {
+    "logs": [],
+    "result": 6,
+    "step": "getNextMessageSequence after turn",
+  },
+  {
+    "logs": [
+      [
+        "error",
+        "storage",
+        "[transcript] Failed to parse message JSON for FTS indexing: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        {
+          "role": "user",
+          "seq": 7,
+          "sessionId": "<S>",
+        },
+      ],
+    ],
+    "result": true,
+    "step": "persistMessageWriteAhead unparseable json (FTS parse failure)",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "markMessageErrored seq7",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "markMessageErrored completed row (no-op)",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistMessageWriteAhead seq8",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistMessageWriteAhead seq9",
+  },
+  {
+    "logs": [],
+    "result": 9,
+    "step": "markLatestPendingMessageErrored",
+  },
+  {
+    "logs": [],
+    "result": 8,
+    "step": "markLatestPendingMessageErrored again",
+  },
+  {
+    "logs": [],
+    "result": null,
+    "step": "markLatestPendingMessageErrored again 2",
+  },
+  {
+    "logs": [],
+    "result": null,
+    "step": "markLatestPendingMessageErrored none",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistMessageWriteAhead seq10 (stale)",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead call-5 (stale)",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistMessageWriteAhead seq11 (fresh)",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistToolCallWriteAhead call-6 (fresh)",
+  },
+  {
+    "logs": [],
+    "result": {
+      "messages": 1,
+      "toolCalls": 1,
+    },
+    "step": "sweepStalePendingRows default",
+  },
+  {
+    "logs": [],
+    "result": {
+      "messages": 0,
+      "toolCalls": 0,
+    },
+    "step": "sweepStalePendingRows 0ms",
+  },
+  {
+    "rows": {
+      "compactions": [],
+      "fts": [
+        {
+          "content": "read a.ts",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "looking",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "tool_args": "{"path":"a.ts"}
+{"cmd":"x"}
+{"__elided_note":"[earlier call args elided by compactor]"}",
+          "tool_name": "read_file, bash, grep",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": "read_file, grep, glob",
+          "tool_output": "{"type":"json","value":{"success":true,"output":"final body"}}
+{"type":"text","value":"[elided by sub-agent compactor]"}
+{"type":"text","value":"a.ts\\nb.ts"}",
+        },
+        {
+          "content": "done",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "[note] system row",
+          "role": "system",
+          "seq": 5,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "q8",
+          "role": "user",
+          "seq": 8,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "q9",
+          "role": "user",
+          "seq": 9,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "q10",
+          "role": "user",
+          "seq": 10,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "q11",
+          "role": "user",
+          "seq": 11,
+          "session_id": "<S>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+      ],
+      "messages": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"read a.ts"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool-call","toolCallId":"call-1","toolName":"read_file","input":{"path":"a.ts"}},{"type":"tool-call","toolCallId":"call-2","toolName":"bash","input":{"cmd":"x"}},{"type":"tool-call","toolCallId":"call-3","toolName":"grep","input":{"__elided_note":"[earlier call args elided by compactor]"}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"call-1","toolName"…[len=406]",
+          "role": "tool",
+          "seq": 3,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"done"}]}",
+          "role": "assistant",
+          "seq": 4,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"system","content":"[note] system row"}",
+          "role": "system",
+          "seq": 5,
+          "session_id": "<S>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{not json",
+          "role": "user",
+          "seq": 7,
+          "session_id": "<S>",
+          "status": "errored",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"user","content":"q8"}",
+          "role": "user",
+          "seq": 8,
+          "session_id": "<S>",
+          "status": "errored",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"user","content":"q9"}",
+          "role": "user",
+          "seq": 9,
+          "session_id": "<S>",
+          "status": "errored",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"user","content":"q10"}",
+          "role": "user",
+          "seq": 10,
+          "session_id": "<S>",
+          "status": "aborted",
+        },
+        {
+          "created_at": "2026-03-01T10:10:03.000Z",
+          "message_json": "{"role":"user","content":"q11"}",
+          "role": "user",
+          "seq": 11,
+          "session_id": "<S>",
+          "status": "pending",
+        },
+      ],
+      "sessions": [
+        {
+          "created_at": "2026-03-01T10:00:00.000Z",
+          "id": "<S>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:03.000Z",
+        },
+      ],
+      "tool_calls": [
+        {
+          "args_json": "{"path":"a.ts"}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 1,
+          "message_seq": 2,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:02.000Z",
+          "status": "completed",
+          "tool_call_id": "call-1",
+          "tool_name": "read_file",
+        },
+        {
+          "args_json": "{"cmd":"x"}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 2,
+          "message_seq": 2,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:02.000Z",
+          "status": "completed",
+          "tool_call_id": "call-2",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{"pattern":"real args"}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 3,
+          "message_seq": 2,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:02.000Z",
+          "status": "completed",
+          "tool_call_id": "call-3",
+          "tool_name": "grep",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 7,
+          "message_seq": 3,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "call-4",
+          "tool_name": "glob",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 8,
+          "message_seq": 10,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "aborted",
+          "tool_call_id": "call-5",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": null,
+          "id": 9,
+          "message_seq": 11,
+          "session_id": "<S>",
+          "started_at": "2026-03-01T10:10:03.000Z",
+          "status": "pending",
+          "tool_call_id": "call-6",
+          "tool_name": "bash",
+        },
+      ],
+      "tool_results": [
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "id": 3,
+          "output_json": "{"success":true,"output":"grep hits"}",
+          "output_kind": "text",
+          "success": 1,
+          "tool_call_row_id": 3,
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "id": 4,
+          "output_json": "{"success":true,"output":"final body"}",
+          "output_kind": "json",
+          "success": 1,
+          "tool_call_row_id": 1,
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "id": 5,
+          "output_json": "{"success":true,"output":"a.ts\\nb.ts"}",
+          "output_kind": "text",
+          "success": 1,
+          "tool_call_row_id": 7,
+        },
+      ],
+    },
+  },
+]
+`;
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > session chain, chain infos and chain transcript 1`] = `
+[
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<lone>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<lone>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<lone>",
+        },
+      ],
+    ],
+    "result": [
+      "<lone>",
+    ],
+    "step": "getSessionChain lone",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<lone>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<lone>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<lone>",
+        },
+      ],
+    ],
+    "result": [
+      {
+        "depth": 0,
+        "id": "<lone>",
+        "isCurrent": true,
+        "kind": "conversation",
+        "messageCount": 0,
+        "model": "golden-model",
+        "parentId": null,
+        "status": "active",
+      },
+    ],
+    "step": "getSessionChainInfos lone",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "no-such-session",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [],
+          "chainLength": 0,
+          "sessionId": "no-such-session",
+        },
+      ],
+    ],
+    "result": [],
+    "step": "getSessionChainInfos unknown",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "no-such-session",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [],
+          "chainLength": 0,
+          "sessionId": "no-such-session",
+        },
+      ],
+    ],
+    "result": [],
+    "step": "getSessionChain unknown",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<lone>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<lone>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<lone>",
+        },
+      ],
+    ],
+    "result": {
+      "compaction": null,
+      "messages": [
+        {
+          "content": "lone q",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "lone a",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+      ],
+      "seqs": [
+        1,
+        2,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:01.000Z",
+        "2026-03-01T10:00:01.000Z",
+      ],
+    },
+    "step": "loadSessionChainTranscriptState lone",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<grandchild>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<rotation>",
+            "<subagent>",
+            "<grandchild>",
+          ],
+          "chainLength": 4,
+          "sessionId": "<grandchild>",
+        },
+      ],
+    ],
+    "result": [
+      "<root>",
+      "<rotation>",
+      "<subagent>",
+      "<grandchild>",
+    ],
+    "step": "getSessionChain from grandchild",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<rotation>",
+            "<subagent>",
+            "<grandchild>",
+          ],
+          "chainLength": 4,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": [
+      "<root>",
+      "<rotation>",
+      "<subagent>",
+      "<grandchild>",
+    ],
+    "step": "getSessionChain from root",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<subagent>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<rotation>",
+            "<subagent>",
+            "<grandchild>",
+          ],
+          "chainLength": 4,
+          "sessionId": "<subagent>",
+        },
+      ],
+    ],
+    "result": [
+      {
+        "depth": 0,
+        "id": "<root>",
+        "isCurrent": false,
+        "kind": "conversation",
+        "messageCount": 2,
+        "model": "golden-model",
+        "parentId": null,
+        "status": "active",
+      },
+      {
+        "depth": 1,
+        "id": "<rotation>",
+        "isCurrent": false,
+        "kind": "rotation",
+        "messageCount": 3,
+        "model": "golden-model",
+        "parentId": "<root>",
+        "status": "active",
+      },
+      {
+        "depth": 1,
+        "id": "<subagent>",
+        "isCurrent": true,
+        "kind": "subagent",
+        "messageCount": 2,
+        "model": "golden-model",
+        "parentId": "<root>",
+        "status": "active",
+      },
+      {
+        "depth": 2,
+        "id": "<grandchild>",
+        "isCurrent": false,
+        "kind": "subagent",
+        "messageCount": 2,
+        "model": "golden-model",
+        "parentId": "<subagent>",
+        "status": "active",
+      },
+    ],
+    "step": "getSessionChainInfos from subagent",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<subagent>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<rotation>",
+            "<subagent>",
+            "<grandchild>",
+          ],
+          "chainLength": 4,
+          "sessionId": "<subagent>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 0,
+          "synthesizedResults": 1,
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 1,
+          "synthesizedResults": 0,
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 0,
+          "synthesizedResults": 1,
+        },
+      ],
+    ],
+    "result": {
+      "compaction": {
+        "createdAt": "2026-03-01T10:00:04.000Z",
+        "firstKeptSeq": 2,
+        "summary": "sub summary",
+        "tokensBefore": 99,
+      },
+      "messages": [
+        {
+          "content": "root q1",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "input": {
+                "cmd": "a",
+              },
+              "toolCallId": "rc1",
+              "toolName": "bash",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "type": "text",
+                "value": "[tool result unavailable — could not be resumed for this session]",
+              },
+              "toolCallId": "rc1",
+              "toolName": "bash",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": "rot q",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "rot a",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "[Context checkpoint summary]
+sub summary",
+          "role": "system",
+        },
+        {
+          "content": "[Original user request — verbatim historical text]
+sub q",
+          "role": "system",
+        },
+        {
+          "content": [
+            {
+              "input": {
+                "p": 1,
+              },
+              "toolCallId": "sc1",
+              "toolName": "grep",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "type": "text",
+                "value": "[tool result unavailable — could not be resumed for this session]",
+              },
+              "toolCallId": "sc1",
+              "toolName": "grep",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": "grand q",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "grand a",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+      ],
+      "seqs": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        2,
+        null,
+        null,
+        null,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:06.000Z",
+        "2026-03-01T10:00:06.000Z",
+      ],
+    },
+    "step": "loadSessionChainTranscriptState subagent",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<rotation>",
+            "<subagent>",
+            "<grandchild>",
+          ],
+          "chainLength": 4,
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 0,
+          "synthesizedResults": 1,
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 1,
+          "synthesizedResults": 0,
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Sanitized orphaned tool-call/tool-result pairing on resume",
+        {
+          "droppedResults": 0,
+          "synthesizedResults": 1,
+        },
+      ],
+    ],
+    "result": {
+      "compaction": null,
+      "messages": [
+        {
+          "content": "root q1",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "input": {
+                "cmd": "a",
+              },
+              "toolCallId": "rc1",
+              "toolName": "bash",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "type": "text",
+                "value": "[tool result unavailable — could not be resumed for this session]",
+              },
+              "toolCallId": "rc1",
+              "toolName": "bash",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": "rot q",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "rot a",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": "[Context checkpoint summary]
+sub summary",
+          "role": "system",
+        },
+        {
+          "content": "[Original user request — verbatim historical text]
+sub q",
+          "role": "system",
+        },
+        {
+          "content": [
+            {
+              "input": {
+                "p": 1,
+              },
+              "toolCallId": "sc1",
+              "toolName": "grep",
+              "type": "tool-call",
+            },
+          ],
+          "role": "assistant",
+        },
+        {
+          "content": [
+            {
+              "output": {
+                "type": "text",
+                "value": "[tool result unavailable — could not be resumed for this session]",
+              },
+              "toolCallId": "sc1",
+              "toolName": "grep",
+              "type": "tool-result",
+            },
+          ],
+          "role": "tool",
+        },
+        {
+          "content": "grand q",
+          "role": "user",
+        },
+        {
+          "content": [
+            {
+              "text": "grand a",
+              "type": "text",
+            },
+          ],
+          "role": "assistant",
+        },
+      ],
+      "seqs": [
+        1,
+        2,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ],
+      "timestamps": [
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:02.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:04.000Z",
+        "2026-03-01T10:00:06.000Z",
+        "2026-03-01T10:00:06.000Z",
+      ],
+    },
+    "step": "loadSessionChainTranscriptState root",
+  },
+  {
+    "rows": {
+      "compactions": [
+        {
+          "created_at": "2026-03-01T10:00:04.000Z",
+          "first_kept_seq": 2,
+          "id": 1,
+          "session_id": "<subagent>",
+          "shrink_json": null,
+          "summary": "sub summary",
+          "tokens_before": 99,
+        },
+      ],
+      "fts": [
+        {
+          "content": "lone q",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<lone>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "lone a",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<lone>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "root q1",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<root>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<root>",
+          "tool_args": "{"cmd":"a"}",
+          "tool_name": "bash",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "tool",
+          "seq": 1,
+          "session_id": "<rotation>",
+          "tool_args": null,
+          "tool_name": "bash",
+          "tool_output": "a out",
+        },
+        {
+          "content": "rot q",
+          "role": "user",
+          "seq": 2,
+          "session_id": "<rotation>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "rot a",
+          "role": "assistant",
+          "seq": 3,
+          "session_id": "<rotation>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "sub q",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<subagent>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<subagent>",
+          "tool_args": "{"p":1}",
+          "tool_name": "grep",
+          "tool_output": null,
+        },
+        {
+          "content": "grand q",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<grandchild>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+        {
+          "content": "grand a",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<grandchild>",
+          "tool_args": null,
+          "tool_name": null,
+          "tool_output": null,
+        },
+      ],
+      "messages": [
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"user","content":"lone q"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<lone>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"lone a"}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<lone>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"user","content":"root q1"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<root>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"rc1","toolName":"bash","input":{"cmd":"a"}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<root>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"tool","content":[{"type":"tool-result","toolCallId":"rc1","toolName":"bash","output":"a out"}]}",
+          "role": "tool",
+          "seq": 1,
+          "session_id": "<rotation>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"user","content":"rot q"}",
+          "role": "user",
+          "seq": 2,
+          "session_id": "<rotation>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"rot a"}]}",
+          "role": "assistant",
+          "seq": 3,
+          "session_id": "<rotation>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:04.000Z",
+          "message_json": "{"role":"user","content":"sub q"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<subagent>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:04.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"sc1","toolName":"grep","input":{"p":1}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<subagent>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:06.000Z",
+          "message_json": "{"role":"user","content":"grand q"}",
+          "role": "user",
+          "seq": 1,
+          "session_id": "<grandchild>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:06.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"text","text":"grand a"}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<grandchild>",
+          "status": "completed",
+        },
+      ],
+      "sessions": [
+        {
+          "created_at": "2026-03-01T10:00:00.000Z",
+          "id": "<lone>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:01.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "id": "<root>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:02.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "id": "<rotation>",
+          "parent_session_id": "<root>",
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:02.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "id": "<subagent>",
+          "parent_session_id": "<root>",
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:04.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:05.000Z",
+          "id": "<grandchild>",
+          "parent_session_id": "<subagent>",
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:06.000Z",
+        },
+      ],
+      "tool_calls": [
+        {
+          "args_json": "{"cmd":"a"}",
+          "completed_at": "2026-03-01T10:00:02.000Z",
+          "id": 1,
+          "message_seq": 2,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:02.000Z",
+          "status": "completed",
+          "tool_call_id": "rc1",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:02.000Z",
+          "id": 2,
+          "message_seq": 1,
+          "session_id": "<rotation>",
+          "started_at": "2026-03-01T10:00:02.000Z",
+          "status": "completed",
+          "tool_call_id": "rc1",
+          "tool_name": "bash",
+        },
+        {
+          "args_json": "{"p":1}",
+          "completed_at": "2026-03-01T10:00:04.000Z",
+          "id": 3,
+          "message_seq": 2,
+          "session_id": "<subagent>",
+          "started_at": "2026-03-01T10:00:04.000Z",
+          "status": "completed",
+          "tool_call_id": "sc1",
+          "tool_name": "grep",
+        },
+      ],
+      "tool_results": [
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "id": 1,
+          "output_json": ""a out"",
+          "output_kind": "json",
+          "success": 1,
+          "tool_call_row_id": 2,
+        },
+      ],
+    },
+  },
+]
+`;
+
+exports[`transcript store golden (recorded on the unsplit transcript.ts) > session plan state + /ideal run records 1`] = `
+[
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": false,
+    "step": "sessionUsedFlowWorkflow none",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastTodoWriteArgs none",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastApprovedPlan none",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastIdealRun none",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "no-such-session",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [],
+          "chainLength": 0,
+          "sessionId": "no-such-session",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastIdealRun unknown session",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": true,
+    "step": "sessionUsedFlowWorkflow gsd_ in root",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": "{"todos":["child newest"]}",
+    "step": "getLastTodoWriteArgs child wins",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<other>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<other>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<other>",
+        },
+      ],
+    ],
+    "result": true,
+    "step": "sessionUsedFlowWorkflow flow_",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistApprovedPlan empty text",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistApprovedPlan empty session",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<other>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<other>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<other>",
+        },
+      ],
+    ],
+    "result": "{
+  "steps": [
+    "s1",
+    "s2"
+  ]
+}",
+    "step": "getLastApprovedPlan respond_plan fallback",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<other>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<other>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<other>",
+        },
+      ],
+    ],
+    "result": "raw plan text",
+    "step": "getLastApprovedPlan generate_plan string",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<other>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<other>",
+          ],
+          "chainLength": 1,
+          "sessionId": "<other>",
+        },
+      ],
+    ],
+    "result": "not json plan",
+    "step": "getLastApprovedPlan non-json",
+  },
+  {
+    "logs": [],
+    "result": "<undefined>",
+    "step": "persistApprovedPlan root",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": "1. do it
+2. ship",
+    "step": "getLastApprovedPlan synthetic from child",
+  },
+  {
+    "logs": [],
+    "result": false,
+    "step": "persistIdealRun empty session",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistIdealRun full",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": {
+      "autopilot": {
+        "armedAt": "2026-03-01T10:00:00.000Z",
+        "noProgressStreak": 0,
+        "signals": {
+          "delegationsFinished": 1,
+          "delegationsStarted": 1,
+          "flow": "plan",
+          "workspace": "w",
+        },
+        "spentUsd": 0.5,
+        "status": "running",
+        "stop": {
+          "at": "2026-03-01T11:00:00.000Z",
+          "detail": "cap",
+          "reason": "budget_turns",
+        },
+        "totalTurns": 5,
+        "transientErrorStreak": 1,
+        "turns": 2,
+      },
+      "baseCommit": "abc123",
+      "goal": "ship it",
+      "startedAt": "2026-03-01T10:00:00.000Z",
+    },
+    "step": "getLastIdealRun full from root",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistIdealRun bad autopilot",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "warn",
+        "storage",
+        "Unreadable /ideal autopilot state — treating the autopilot as not armed",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": {
+      "goal": "g2",
+      "startedAt": "2026-03-01T12:00:00.000Z",
+    },
+    "step": "getLastIdealRun bad autopilot",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistIdealRun minimal",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<child>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<child>",
+        },
+      ],
+    ],
+    "result": {
+      "goal": "g3",
+      "startedAt": "s",
+    },
+    "step": "getLastIdealRun minimal",
+  },
+  {
+    "logs": [],
+    "result": true,
+    "step": "persistIdealRun close",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastIdealRun closed",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "error",
+        "storage",
+        "Unparseable /ideal run record — treating the run as absent",
+        {
+          "error": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastIdealRun unparseable",
+  },
+  {
+    "logs": [
+      [
+        "debug",
+        "storage",
+        "Resolving session chain",
+        {
+          "sessionId": "<root>",
+        },
+      ],
+      [
+        "debug",
+        "storage",
+        "Resolved session chain successfully",
+        {
+          "chain": [
+            "<root>",
+            "<child>",
+          ],
+          "chainLength": 2,
+          "sessionId": "<root>",
+        },
+      ],
+    ],
+    "result": null,
+    "step": "getLastIdealRun missing goal",
+  },
+  {
+    "logs": [],
+    "result": [
+      "complete",
+      "budget_turns",
+      "budget_cost",
+      "budget_wall",
+      "no_progress",
+      "user_message",
+      "user_interrupt",
+      "user_abort",
+      "needs_human",
+      "autowake_off",
+      "error",
+    ],
+    "step": "AUTOPILOT_STOP_REASONS",
+  },
+  {
+    "rows": {
+      "compactions": [],
+      "fts": [
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<root>",
+          "tool_args": "{}
+{"todos":["root"]}",
+          "tool_name": "flowx_status, todo_write",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<root>",
+          "tool_args": "{}",
+          "tool_name": "gsd_plan",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<child>",
+          "tool_args": "{"todos":["child older"]}",
+          "tool_name": "todo_write",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<child>",
+          "tool_args": "{"todos":["child newest"]}",
+          "tool_name": "todo_write",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<other>",
+          "tool_args": "{}",
+          "tool_name": "flow_next",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<other>",
+          "tool_args": "{"plan":{"steps":["s1","s2"]}}",
+          "tool_name": "respond_plan",
+          "tool_output": null,
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "seq": 3,
+          "session_id": "<other>",
+          "tool_args": "raw plan text",
+          "tool_name": "generate_plan",
+          "tool_output": null,
+        },
+      ],
+      "messages": [
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"f1","toolName":"flowx_status","input":{}},{"type":"tool-call","toolCallId":"td1","toolName":"todo_write","input":{"todos":["root"]}}]}",
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<root>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"f2","toolName":"gsd_plan","input":{}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<root>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"td2","toolName":"todo_write","input":{"todos":["child older"]}}]}",
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<child>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"td3","toolName":"todo_write","input":{"todos":["child newest"]}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<child>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"fx","toolName":"flow_next","input":{}}]}",
+          "role": "assistant",
+          "seq": 1,
+          "session_id": "<other>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"p1","toolName":"respond_plan","input":{"plan":{"steps":["s1","s2"]}}}]}",
+          "role": "assistant",
+          "seq": 2,
+          "session_id": "<other>",
+          "status": "completed",
+        },
+        {
+          "created_at": "2026-03-01T10:00:03.000Z",
+          "message_json": "{"role":"assistant","content":[{"type":"tool-call","toolCallId":"p2","toolName":"generate_plan","input":"raw plan text"}]}",
+          "role": "assistant",
+          "seq": 3,
+          "session_id": "<other>",
+          "status": "completed",
+        },
+      ],
+      "sessions": [
+        {
+          "created_at": "2026-03-01T10:00:00.000Z",
+          "id": "<root>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:03.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:01.000Z",
+          "id": "<child>",
+          "parent_session_id": "<root>",
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:03.000Z",
+        },
+        {
+          "created_at": "2026-03-01T10:00:02.000Z",
+          "id": "<other>",
+          "parent_session_id": null,
+          "status": "active",
+          "updated_at": "2026-03-01T10:00:03.000Z",
+        },
+      ],
+      "tool_calls": [
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 1,
+          "message_seq": 1,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "f1",
+          "tool_name": "flowx_status",
+        },
+        {
+          "args_json": "{"todos":["root"]}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 2,
+          "message_seq": 1,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "td1",
+          "tool_name": "todo_write",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 3,
+          "message_seq": 2,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "f2",
+          "tool_name": "gsd_plan",
+        },
+        {
+          "args_json": "{"todos":["child older"]}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 4,
+          "message_seq": 1,
+          "session_id": "<child>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "td2",
+          "tool_name": "todo_write",
+        },
+        {
+          "args_json": "{"todos":["child newest"]}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 5,
+          "message_seq": 2,
+          "session_id": "<child>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "td3",
+          "tool_name": "todo_write",
+        },
+        {
+          "args_json": "{}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 6,
+          "message_seq": 1,
+          "session_id": "<other>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "fx",
+          "tool_name": "flow_next",
+        },
+        {
+          "args_json": "{"plan":{"steps":["s1","s2"]}}",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 7,
+          "message_seq": 2,
+          "session_id": "<other>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "p1",
+          "tool_name": "respond_plan",
+        },
+        {
+          "args_json": ""raw plan text"",
+          "completed_at": "2026-03-01T10:00:03.000Z",
+          "id": 8,
+          "message_seq": 3,
+          "session_id": "<other>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "p2",
+          "tool_name": "generate_plan",
+        },
+        {
+          "args_json": "not json plan",
+          "completed_at": null,
+          "id": 9,
+          "message_seq": 0,
+          "session_id": "<other>",
+          "started_at": "2026-03-01T10:00:03.000Z",
+          "status": "completed",
+          "tool_call_id": "p3",
+          "tool_name": "generate_plan",
+        },
+        {
+          "args_json": "1. do it
+2. ship",
+          "completed_at": "2026-03-01T10:00:04.000Z",
+          "id": 10,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:04.000Z",
+          "status": "completed",
+          "tool_call_id": "approved-plan-<id>",
+          "tool_name": "__approved_plan",
+        },
+        {
+          "args_json": "{"goal":"ship it","startedAt":"2026-03-01T10:00:00.000Z","baseCommit":"abc123","…[len=404]",
+          "completed_at": "2026-03-01T10:00:05.000Z",
+          "id": 11,
+          "message_seq": 0,
+          "session_id": "<child>",
+          "started_at": "2026-03-01T10:00:05.000Z",
+          "status": "completed",
+          "tool_call_id": "ideal-run-<id>",
+          "tool_name": "__ideal_run",
+        },
+        {
+          "args_json": "{"goal":"g2","startedAt":"2026-03-01T12:00:00.000Z","baseCommit":"","autopilot":{"status":"running","armedAt":"2026-03-01T10:00:00.000Z","turns":2,"totalTurns":5,"noProgressStreak":0,"transientErrorStreak":1,"signals":{"workspace":"w","delegationsStarted":1,"delegationsFinished":1,"flow":"plan"},"spentUsd":0.5,"stop":{"reason":"bogus","detail":"x","at":"y"}}}",
+          "completed_at": "2026-03-01T10:00:06.000Z",
+          "id": 12,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:06.000Z",
+          "status": "completed",
+          "tool_call_id": "ideal-run-<id>",
+          "tool_name": "__ideal_run",
+        },
+        {
+          "args_json": "{"goal":"g3","startedAt":"s"}",
+          "completed_at": "2026-03-01T10:00:07.000Z",
+          "id": 13,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:07.000Z",
+          "status": "completed",
+          "tool_call_id": "ideal-run-<id>",
+          "tool_name": "__ideal_run",
+        },
+        {
+          "args_json": "{"closed":true}",
+          "completed_at": "2026-03-01T10:00:08.000Z",
+          "id": 14,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:08.000Z",
+          "status": "completed",
+          "tool_call_id": "ideal-run-<id>",
+          "tool_name": "__ideal_run",
+        },
+        {
+          "args_json": "{broken",
+          "completed_at": null,
+          "id": 15,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:08.000Z",
+          "status": "completed",
+          "tool_call_id": "ir-bad",
+          "tool_name": "__ideal_run",
+        },
+        {
+          "args_json": "{"startedAt":"s"}",
+          "completed_at": null,
+          "id": 16,
+          "message_seq": 0,
+          "session_id": "<root>",
+          "started_at": "2026-03-01T10:00:08.000Z",
+          "status": "completed",
+          "tool_call_id": "ir-nogoal",
+          "tool_name": "__ideal_run",
+        },
+      ],
+      "tool_results": [],
+    },
+  },
+]
+`;
