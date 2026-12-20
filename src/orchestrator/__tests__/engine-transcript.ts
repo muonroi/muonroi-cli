@@ -44,6 +44,16 @@ export interface GoldenRun {
   transcript: string[];
   events: string[];
   interactions: string[];
+  /**
+   * The soft step-ceiling crossings (`f6_synthesis` rows with outcome
+   * `ceiling_crossed_softly`), kept apart from `interactions`: they are logged
+   * from the SDK's between-step `stopWhen` (tool-engine-stop-when.ts), which runs
+   * concurrently with the engine's stream consumer that logs the tool rows, so
+   * their position among those rows depends on scheduling (ci-matrix on
+   * 8c599d8e logged one a row before the step's tool_call on all 3 OSes, local
+   * runs a row after). Present only when the run crossed the ceiling.
+   */
+  ceilingCrossings?: string[];
   agentCalls: number;
   requests?: Array<{ sha: string; promptLines: string[] }>;
   usage?: string[];
@@ -278,6 +288,9 @@ function dumpPayloads(calls: ReadonlyArray<LanguageModelV3CallOptions>, scrub: (
   writeFileSync(join(dir, `${name.replace(/[^a-z0-9.-]+/gi, "_")}.json`), scrub(JSON.stringify(payloads, null, 1)));
 }
 
+/** The f6_synthesis outcome stopWhen logs when a turn first crosses its step ceiling. */
+const CEILING_CROSSED = "ceiling_crossed_softly";
+
 /** Interaction rows worth pinning (call accounting and usage rows vary with timing). */
 const PINNED_INTERACTIONS = new Set([
   "stream_retry",
@@ -317,13 +330,18 @@ export async function runGolden(
       chunks.push(...((await h.run(message)) as EngineChunk[]));
     }
     const agentCalls = h.mock.calls.filter((c) => (c.tools?.length ?? 0) > 0).length;
-    const interactions = interactionEvents(h.agent)
-      .filter((e) => PINNED_INTERACTIONS.has(e.type))
-      .map((e) => (e.subtype ? `${e.type}/${e.subtype}` : e.type));
+    const pinned = interactionEvents(h.agent).filter((e) => PINNED_INTERACTIONS.has(e.type));
+    const crossing = (e: { type: string; meta: string }) =>
+      e.type === "f6_synthesis" && (JSON.parse(e.meta || "{}") as { outcome?: unknown }).outcome === CEILING_CROSSED;
+    const interactions = pinned.filter((e) => !crossing(e)).map((e) => (e.subtype ? `${e.type}/${e.subtype}` : e.type));
+    const ceilingCrossings = pinned
+      .filter(crossing)
+      .map((e) => `${CEILING_CROSSED}@step${(JSON.parse(e.meta) as { stepAtCrossing?: unknown }).stepAtCrossing}`);
     const run: GoldenRun = {
       transcript: toTranscript(chunks, h.env.home),
       events: capture.events,
       interactions,
+      ...(ceilingCrossings.length > 0 ? { ceilingCrossings } : {}),
       agentCalls,
     };
     if (!opts.payload) return run;

@@ -863,6 +863,9 @@ exports[`prepareStep golden — claude-shaped request > 11 scope: cadence remind
     "prepared #1 step step=13",
     "current-after-turn """,
   ],
+  "ceilingCrossings": [
+    "ceiling_crossed_softly@step10",
+  ],
   "events": [],
   "interactions": [
     "tool_call/todo_write",
@@ -884,7 +887,6 @@ exports[`prepareStep golden — claude-shaped request > 11 scope: cadence remind
     "tool_call/todo_write",
     "tool_result/todo_write",
     "tool_call/todo_write",
-    "f6_synthesis",
     "tool_result/todo_write",
     "tool_call/todo_write",
     "tool_result/todo_write",
@@ -2197,6 +2199,9 @@ exports[`prepareStep golden — openai-shaped request > 11 scope: cadence remind
     "prepared #1 step step=13",
     "current-after-turn """,
   ],
+  "ceilingCrossings": [
+    "ceiling_crossed_softly@step10",
+  ],
   "events": [],
   "interactions": [
     "tool_call/todo_write",
@@ -2218,7 +2223,6 @@ exports[`prepareStep golden — openai-shaped request > 11 scope: cadence remind
     "tool_call/todo_write",
     "tool_result/todo_write",
     "tool_call/todo_write",
-    "f6_synthesis",
     "tool_result/todo_write",
     "tool_call/todo_write",
     "tool_result/todo_write",
