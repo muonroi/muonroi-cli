@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { getModelByTier, getModelInfo } from "../models/registry.js";
 import { detectProviderForModel } from "../providers/runtime.js";
-import { getRoleModels, type ModelRole } from "../utils/settings.js";
+import { getRoleModel, type ModelRole } from "../utils/settings.js";
 import { resolveFlowPremiumModel } from "./model-tier.js";
 import { planningArtifact, planningRoot } from "./paths.js";
 
@@ -18,7 +18,8 @@ export interface PlanningConfig {
 }
 
 function resolveModelIdForRole(role: ModelRole, sessionModelId: string): string | undefined {
-  const configured = getRoleModels()[role];
+  // getRoleModel drops a role pin that is disabled or not in the catalog.
+  const configured = getRoleModel(role);
   if (configured) {
     try {
       detectProviderForModel(configured);

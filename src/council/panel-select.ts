@@ -13,7 +13,7 @@
 import type { StreamChunk } from "../types/index.js";
 import { describeError } from "../utils/describe-error.js";
 import { logger } from "../utils/logger.js";
-import { getRoleModels, type ModelRole } from "../utils/settings.js";
+import { getRoleModels, isModelDisabled, type ModelRole } from "../utils/settings.js";
 import { joinCouncilSystem, renderCouncilBriefHead } from "./council-brief.js";
 import { reportDegraded } from "./degraded.js";
 import type { CouncilCandidate } from "./leader.js";
@@ -153,7 +153,7 @@ export function pinnedMemberModels(): Set<string> {
   return new Set(
     (["implement", "verify", "research"] as const)
       .map((role) => roleModels[role])
-      .filter((m): m is string => typeof m === "string" && m.length > 0),
+      .filter((m): m is string => typeof m === "string" && m.length > 0 && !isModelDisabled(m)),
   );
 }
 

@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadCatalog, MODELS } from "../../../models/registry.js";
 import type { ProviderId } from "../../../providers/types.js";
+import * as settings from "../../../utils/settings.js";
 import { applyDefaultProviderSelection, pickProviderDefaultModel } from "../hooks/use-provider-actions.js";
 
 let home: string;
@@ -88,6 +89,34 @@ describe("applyDefaultProviderSelection", () => {
     // Same settings (the provider's temporary re-enable is rolled back), no project pin written.
     expect(JSON.parse(fs.readFileSync(settingsFile(), "utf8"))).toEqual(before);
     expect(fs.existsSync(path.join(cwd, ".muonroi-cli", "settings.json"))).toBe(false);
+  });
+
+  it.each([
+    "saveUserSettings",
+    "saveProjectSettings",
+  ] as const)("a %s failure rolls back the agent model and every saved setting, with an error toast", (failing) => {
+    const provider = providerWithModels(1);
+    writeUser({ disabledProviders: [provider], defaultModel: "kept-default" });
+    const before = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+    let current = "current-model";
+    const agent = {
+      setModel: vi.fn((id: string) => {
+        current = id;
+      }),
+      getModel: vi.fn(() => current),
+    };
+    // Only the FIRST call of the forward path fails; rollback writes go through.
+    vi.spyOn(settings, failing).mockImplementationOnce(() => {
+      throw new Error(`${failing}: refusing to overwrite an unparseable settings file`);
+    });
+    const pushToast = vi.fn();
+
+    const applied = applyDefaultProviderSelection(provider, { agent, pushToast });
+
+    expect(applied).toBeNull();
+    expect(current).toBe("current-model");
+    expect(pushToast).toHaveBeenCalledWith("error", expect.stringContaining("unparseable"));
+    expect(JSON.parse(fs.readFileSync(settingsFile(), "utf8"))).toEqual(before);
   });
 
   it("a successful switch re-enables the provider and saves the default", () => {

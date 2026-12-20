@@ -841,6 +841,9 @@ function collect(value: string, prev: string[]): string[] {
 }
 
 function exitBootError(error: unknown): never {
+  // The console gets one line; the crash log keeps the full stack, which the boot wraps took away from
+  // the unhandledRejection handler (any Agent-constructor failure: SQLite, openSession, MCP setup).
+  appendCrashLog("BOOT", error instanceof Error ? (error.stack ?? error.message) : String(error));
   console.error(`[muonroi-cli] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }

@@ -11,7 +11,7 @@
  * loopback endpoint, with no provider keys: no real settings, no network.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -39,6 +39,8 @@ beforeAll(async () => {
 interface Run {
   code: number | null;
   output: string;
+  /** The child's application log (MUONROI_CLI_HOME/logs/*.jsonl), read before the home is removed. */
+  log: string;
 }
 
 async function runCli(opts: {
@@ -95,7 +97,13 @@ async function runCli(opts: {
         done(c);
       });
     });
-    return { code, output };
+    const logs = join(home, ".muonroi-cli", "logs");
+    const log = existsSync(logs)
+      ? readdirSync(logs)
+          .map((f) => readFileSync(join(logs, f), "utf8"))
+          .join("\n")
+      : "";
+    return { code, output, log };
   } finally {
     bestEffortRemoveSync(home, "ddm cli home");
   }
@@ -147,6 +155,28 @@ describe("CLI boot with a disabled default model", () => {
       expect(run.output).toContain(
         "Every catalog model is disabled. Re-enable a provider in /providers or edit disabledProviders in user-settings.json.",
       );
+    },
+    RUN_BUDGET_MS,
+  );
+
+  it(
+    "a non-model constructor error is one console line, with the full stack in the crash log",
+    async () => {
+      // A missing --session fails inside the Agent constructor (openSession), not in model resolution.
+      const run = await runCli({ user: {}, args: ["--session", "ddm-missing-session", ...HEADLESS] });
+
+      noCrash(run);
+      expect(run.code).toBe(1);
+      expect(run.output).toContain('Session "ddm-missing-session" was not found.');
+      const boot = run.log
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((entry) => JSON.stringify(entry).includes('"BOOT"'));
+      expect(boot, run.log).toBeDefined();
+      expect(JSON.stringify(boot)).toContain("ddm-missing-session");
+      // The stack the console line omits: at least one "at <frame>" line.
+      expect(JSON.stringify(boot)).toMatch(/\\n\s+at /);
     },
     RUN_BUDGET_MS,
   );

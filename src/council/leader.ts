@@ -6,7 +6,7 @@ import type { ProviderId } from "../providers/types.js";
 import { getRoutedModelByTier } from "../router/peak-hour.js";
 import { isIdealRunUnlimited } from "../utils/ideal-run-scope.js";
 import { logger } from "../utils/logger.js";
-import { getRoleModel, getRoleModels, isProviderDisabled, type ModelRole } from "../utils/settings.js";
+import { getRoleModel, getRoleModels, isModelDisabled, isProviderDisabled, type ModelRole } from "../utils/settings.js";
 import { resolveFlowPremiumModel } from "../workflow/model-tier.js";
 
 const TIER_RANK: Record<string, number> = { fast: 1, balanced: 2, premium: 3 };
@@ -305,7 +305,7 @@ export async function resolveLeaderModelDetailed(sessionModelId: string): Promis
   }
   // Include any configured role-models that happen to be on session provider.
   for (const id of Object.values(getRoleModels())) {
-    if (!id) continue;
+    if (!id || isModelDisabled(id)) continue;
     if (detectProviderForModel(id) !== sessionProviderId) continue;
     const t = tierOf(id);
     if (t) candidates.set(id, t);

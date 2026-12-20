@@ -27,9 +27,9 @@ import {
   getDisabledProviders,
   isModelDisabled,
   isProviderDisabled,
+  loadUserSettings,
   saveProjectSettings,
   saveUserSettings,
-  setDefaultProvider,
   setModelDisabled,
   setProviderDisabled,
 } from "../../../utils/settings";
@@ -54,8 +54,9 @@ export function pickProviderDefaultModel(provider: ProviderId): string | null {
 
 /**
  * Enter/D on a provider chip: re-enable the provider, switch the agent, then persist the default. All or
- * nothing: when the switch throws (e.g. the model is disabled), the provider's disabled state is restored,
- * nothing is saved and the error is shown as a toast. Returns the applied model id, or null.
+ * nothing: when any step throws (the switch rejects the model, or a settings write refuses the file), the
+ * steps already done are rolled back in reverse (saved defaults, agent model, provider re-enable) and the
+ * error is shown as a toast. Returns the applied model id, or null.
  */
 export function applyDefaultProviderSelection(
   provider: ProviderId,
@@ -66,22 +67,38 @@ export function applyDefaultProviderSelection(
     deps.pushToast("error", `${provider} has no enabled model. Re-enable one of its models in /providers.`);
     return null;
   }
-  // Re-enable BEFORE switching: the switch validates against the disabled lists.
+  const previousModel = deps.agent.getModel();
+  const { defaultModel, defaultProvider } = loadUserSettings();
   const wasDisabled = isProviderDisabled(provider);
-  if (wasDisabled) setProviderDisabled(provider, false);
+  const undo: Array<{ step: string; run: () => void }> = [];
   try {
+    // Re-enable BEFORE switching: the switch validates against the disabled lists.
+    if (wasDisabled) {
+      setProviderDisabled(provider, false);
+      undo.push({ step: "provider re-enable", run: () => setProviderDisabled(provider, true) });
+    }
     deps.agent.setModel(modelId);
+    undo.push({ step: "agent model", run: () => deps.agent.setModel(previousModel) });
+    saveUserSettings({ defaultModel: modelId, defaultProvider: provider });
+    undo.push({ step: "user defaults", run: () => saveUserSettings({ defaultModel, defaultProvider }) });
+    saveProjectSettings({ model: modelId });
+    return modelId;
   } catch (err) {
-    if (wasDisabled) setProviderDisabled(provider, true);
     const message = err instanceof Error ? err.message : String(err);
     logger.warn("ui", `[providers] switching to ${provider} (${modelId}) failed: ${message}`);
+    for (const { step, run } of undo.reverse()) {
+      try {
+        run();
+      } catch (rollbackErr) {
+        logger.error("ui", `[providers] rollback of ${step} after a failed switch to ${provider} failed`, {
+          error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+          previousModel,
+        });
+      }
+    }
     deps.pushToast("error", `Cannot switch to ${provider}: ${message}`);
     return null;
   }
-  setDefaultProvider(provider);
-  saveProjectSettings({ model: modelId });
-  saveUserSettings({ defaultModel: modelId, defaultProvider: provider });
-  return modelId;
 }
 
 export interface ProviderActionsParams {
