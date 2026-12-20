@@ -25,6 +25,7 @@ import {
 import { loadMainCatalog } from "./cli/entry/catalog-boot.js";
 import { installEeRenderSink } from "./cli/entry/ee-render-sink.js";
 import { startFreezeDiagnostics } from "./cli/entry/freeze-diagnostics.js";
+import { runHeadless } from "./cli/entry/headless.js";
 import { exitCleanlyOnSigterm, installProcessGuards, setTuiActive } from "./cli/entry/process-guards.js";
 import {
   applyStartupApiKey,
@@ -35,17 +36,7 @@ import {
   stringOption,
 } from "./cli/entry/run-config.js";
 import { bootstrapBackgroundWorkerEE } from "./ee/intercept.js";
-import {
-  type CouncilAutoAnswerer,
-  createHeadlessCouncilAutoAnswerer,
-  handleCouncilChunk,
-} from "./headless/council-answers";
-import {
-  createHeadlessJsonlEmitter,
-  createHeadlessTextEmitter,
-  type HeadlessOutputFormat,
-  renderHeadlessPrelude,
-} from "./headless/output";
+import { createHeadlessCouncilAutoAnswerer } from "./headless/council-answers";
 import { executeEventHooks } from "./hooks/index.js";
 import { normalizeModelId } from "./models/registry.js";
 // Plan 00-07: boot-order modules — AbortContext + PendingCallsLog (TUI-01, TUI-03, TUI-04).
@@ -69,12 +60,11 @@ import { loadConfig } from "./storage/config.js";
 import { loadUsage } from "./storage/usage-cap.js";
 import { startScheduleDaemon } from "./tools/schedule";
 import { setCostLogAttribution } from "./usage/cost-log.js";
-import { processAtMentions } from "./utils/at-mentions.js";
 import { runScriptManagedUninstall } from "./utils/install-manager";
 import { setLogHostContext } from "./utils/log-context.js";
 import { logger } from "./utils/logger.js";
 import { type PermissionMode, parsePermissionMode } from "./utils/permission-mode.js";
-import { formatSkippedModelPinNotice, getCurrentModel, loadUserSettings, takeSkippedModelPin } from "./utils/settings";
+import { getCurrentModel, loadUserSettings } from "./utils/settings";
 import { runUpdate } from "./utils/update-checker";
 import { reportRetryNotice, setRetryReporter } from "./utils/visible-retry.js";
 import { buildVerifyPrompt, getVerifyCliError } from "./verify/entrypoint";
@@ -495,95 +485,6 @@ async function startInteractive(
       onRelaunch,
     }),
   );
-}
-
-async function runHeadless(
-  prompt: string,
-  apiKey: string,
-  baseURL: string,
-  model: string | undefined,
-  maxToolRounds: number,
-  batchApi: boolean,
-  format: HeadlessOutputFormat,
-  session?: string,
-  permissionMode: PermissionMode = "safe",
-  councilAutoAnswer?: CouncilAutoAnswerer | null,
-  explicitStepLimit?: number,
-) {
-  let agent: Agent;
-  try {
-    agent = new Agent(apiKey, baseURL, model, maxToolRounds, {
-      session,
-      batchApi,
-      permissionMode,
-      explicitStepLimit,
-      ownsSessionCost: true,
-    });
-  } catch (err) {
-    exitBootError(err);
-  }
-  // A disabled ambient pin (MUONROI_MODEL / project / mode / defaultModel) was skipped: say so once.
-  const skippedPin = takeSkippedModelPin();
-  if (skippedPin) process.stderr.write(`[muonroi-cli] ${formatSkippedModelPinNotice(skippedPin, agent.getModel())}\n`);
-  const prelude = renderHeadlessPrelude(format, agent.getSessionId() || undefined);
-  if (prelude.stdout) process.stdout.write(prelude.stdout);
-  if (prelude.stderr) process.stderr.write(prelude.stderr);
-
-  function writeSafe(stream: NodeJS.WriteStream, data: string): void {
-    try {
-      stream.write(data);
-    } catch (e: unknown) {
-      if ((e as NodeJS.ErrnoException).code === "EPIPE") process.exit(0);
-      throw e;
-    }
-  }
-
-  // Council askcards have no TUI to render them in headless mode. When
-  // auto-answer is enabled, resolve the responder promises with either the
-  // scripted answer or `defaultIndex` — otherwise the process hangs forever.
-  const councilSink = {
-    respondToQuestion: (id: string, a: string) => agent.respondToCouncilQuestion(id, a),
-    respondToPreflight: (id: string, ok: boolean) => agent.respondToCouncilPreflight(id, ok),
-  };
-  function maybeAutoAnswer(chunk: {
-    type: string;
-    councilQuestion?: import("./types/index.js").CouncilQuestionData;
-    councilPreflight?: { preflightId: string };
-  }): void {
-    const auditLine = handleCouncilChunk(chunk, councilAutoAnswer ?? null, councilSink);
-    if (auditLine) writeSafe(process.stderr, `${auditLine}\n`);
-  }
-
-  try {
-    const { enhancedMessage } = processAtMentions(prompt, process.cwd());
-
-    if (format === "json") {
-      const { observer, consumeChunk, flush } = createHeadlessJsonlEmitter(agent.getSessionId() || undefined);
-      for await (const chunk of agent.processMessage(enhancedMessage, observer)) {
-        maybeAutoAnswer(chunk);
-        const writes = consumeChunk(chunk);
-        if (writes.stdout) writeSafe(process.stdout, writes.stdout);
-        if (writes.stderr) writeSafe(process.stderr, writes.stderr ?? "");
-      }
-      const tail = flush();
-      if (tail.stdout) writeSafe(process.stdout, tail.stdout);
-      if (tail.stderr) writeSafe(process.stderr, tail.stderr ?? "");
-      return;
-    }
-
-    const textEmitter = createHeadlessTextEmitter();
-    for await (const chunk of agent.processMessage(enhancedMessage)) {
-      maybeAutoAnswer(chunk);
-      const writes = textEmitter.consumeChunk(chunk);
-      if (writes.stdout) writeSafe(process.stdout, writes.stdout);
-      if (writes.stderr) writeSafe(process.stderr, writes.stderr);
-    }
-    const textTail = textEmitter.flush();
-    if (textTail.stdout) writeSafe(process.stdout, textTail.stdout);
-    if (textTail.stderr) writeSafe(process.stderr, textTail.stderr ?? "");
-  } finally {
-    await agent.cleanup();
-  }
 }
 
 function logEEConfigLoadFailure(where: string, err: unknown): void {
