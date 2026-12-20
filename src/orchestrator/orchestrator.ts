@@ -8,7 +8,7 @@ import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
 import { ensureFlowDir } from "../flow/scaffold.js";
 import { executeEventHooks } from "../hooks/index";
-import type { NotificationHookInput, SessionEndHookInput } from "../hooks/types";
+import type { SessionEndHookInput } from "../hooks/types";
 import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
@@ -19,12 +19,10 @@ import type { ProviderId } from "../providers/types.js";
 import { statusBarStore } from "../state/status-bar-store.js";
 import {
   appendMessages,
-  appendSystemMessage,
   buildChatEntries,
   getLastTodoWriteArgs,
   getSessionChainInfos,
   getSessionTotalTokens,
-  loadRawTranscript,
   loadSessionChainTranscriptState,
   logInteraction,
   markMessageCompleted,
@@ -52,7 +50,7 @@ import type {
 } from "../types/index";
 import { CacheBreakTracker, isCacheBreakDetectorEnabled } from "../usage/cache-break.js";
 import { appendCostLog, CACHE_BREAK_CALLSITE } from "../usage/cost-log.js";
-import { type BackgroundJobSnapshot, delegationNoticeIdentity } from "../utils/background-jobs.js";
+import type { BackgroundJobSnapshot } from "../utils/background-jobs.js";
 import { isTuiActive, logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
 import {
@@ -79,6 +77,9 @@ import type {
 } from "./agent-options";
 import { createProvider, isAnyProviderApiBase } from "./agent-provider-factory.js";
 import type { AskUserAskInfo } from "./ask-user.js";
+import type { BackgroundDeliveryHost } from "./background-delivery.js";
+import * as backgroundDelivery from "./background-delivery.js";
+import { BackgroundJobSnapshotReader } from "./background-job-snapshot.js";
 import { createTools } from "./batch-api-stubs.js";
 import { BatchTurnRunner, type BatchTurnRunnerDeps } from "./batch-turn-runner.js";
 import { runCleanupSteps } from "./cleanup-steps.js";
@@ -89,7 +90,6 @@ import {
   estimateConversationTokens,
   isCompactionSummaryMessage,
 } from "./compaction";
-import { HOST_COMPACTION_STUB_PREFIX } from "./compaction-budget.js";
 import { CompactionRunner } from "./compaction-runner.js";
 import { type ConsultParentHost, consultParentSession } from "./consult-parent.js";
 import { ConversationState } from "./conversation-state.js";
@@ -104,7 +104,7 @@ import { CrossTurnDedup, isCrossTurnDedupEnabled } from "./cross-turn-dedup.js";
 import * as delegationGuards from "./delegation-guards.js";
 import type { DelegationSurfaceHost } from "./delegation-surface.js";
 import * as delegationSurface from "./delegation-surface.js";
-import { DelegationManager, withoutInlineResults } from "./delegations";
+import { DelegationManager } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
@@ -133,13 +133,7 @@ import { initOAuthProvider, type ProviderAuthHost, requireAuthedProvider } from 
 import { getReadPathBudgetCap, ReadPathBudget } from "./read-path-budget.js";
 import { RequestHistory } from "./request-history.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
-import {
-  deferSessionCost,
-  refreshDetachedSpend,
-  registerSessionCostOwner,
-  resetSessionCost,
-  seedSessionCost,
-} from "./session-cost.js";
+import { deferSessionCost, registerSessionCostOwner, resetSessionCost, seedSessionCost } from "./session-cost.js";
 import { genTitle } from "./session-title.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
@@ -1413,140 +1407,32 @@ export class Agent {
     });
   }
 
+  /** Put finished background work into main's transcript once (background-delivery.ts). */
   async consumeBackgroundNotifications(): Promise<string[]> {
-    // The manager's owner remains main while this Agent temporarily executes
-    // a child. Leave notifications unclaimed until main's context is restored.
-    if (this._helperParentSessionId && this.session?.id !== this._helperParentSessionId) return [];
-    // Runs on every pre-stream turn and idle TUI tick, in main context only —
-    // and before notices are appended, so both reflect the same registry read.
-    await this.restoreDelegationLedgerIfPending();
-    try {
-      const persistNotification = (notification: { message: string; messageId?: string }) => {
-        if (notification.messageId && !this.session)
-          throw new Error("Worker message delivery requires a durable owner transcript; message remains pending.");
-        const completionKey = delegationNoticeIdentity(notification.message);
-        const matches = (m: { role: string; content: unknown }) =>
-          m.role === "system" &&
-          typeof m.content === "string" &&
-          (notification.messageId
-            ? m.content.includes(`[worker-message:${notification.messageId}]`)
-            : completionKey
-              ? delegationNoticeIdentity(m.content) === completionKey
-              : m.content === notification.message);
-        const existing = this.conversation.view().findIndex(matches);
-        let seq: number | null = null;
-        if (this.session) {
-          // The process can stop after SQLite commits but before the job claim
-          // commits. Reuse that durable message on retry instead of duplicating it.
-          const persisted = loadRawTranscript(this.session.id).some(matches);
-          if (!persisted) seq = appendSystemMessage(this.session.id, notification.message);
-        }
-        const existingMessage = existing < 0 ? undefined : this.conversation.view()[existing];
-        if (existing < 0) {
-          this.conversation.append({ role: "system", content: notification.message }, seq);
-        } else if (
-          completionKey &&
-          typeof existingMessage?.content === "string" &&
-          existingMessage.content.includes(HOST_COMPACTION_STUB_PREFIX) &&
-          !notification.message.includes(HOST_COMPACTION_STUB_PREFIX)
-        ) {
-          // No new row (seq null): the stub keeps its seq, as before.
-          this.conversation.replaceAt(existing, { role: "system", content: notification.message }, seq ?? undefined);
-        }
-      };
-      const delegationNotices = await this.delegations.consumeNotifications(persistNotification);
-      // A finished detached job's spend is in the cost log once its notice is
-      // here: re-read the session's detached total (off this turn's path).
-      if (this.ownsSessionCost && delegationNotices.length > 0 && this.session) {
-        const sessionId = this.session.id;
-        deferSessionCost(() => refreshDetachedSpend(sessionId));
-      }
-      const { getSelfVerifyJobManager } = await import("../mcp/self-verify-runner.js");
-      const processNotices = [
-        ...(await this.bash.consumeExitNotifications()),
-        ...getSelfVerifyJobManager().consumeCompletionNotices(),
-      ].map((message) => ({ message }));
-      const notifications = [...delegationNotices, ...processNotices];
-      for (const notification of notifications) {
-        if (!("id" in notification)) persistNotification(notification);
-        // A worker result the host flagged (unsupported test/build claim, ungrounded
-        // count / file:line) is shown to the user, not only to the orchestrator.
-        surfaceWorkerGrounding(notification.message);
-
-        const notifInput: NotificationHookInput = {
-          hook_event_name: "Notification",
-          message: notification.message,
-          session_id: this.session?.id,
-          cwd: this.bash.getCwd(),
-        };
-        this.fireHook(notifInput).catch((err) => {
-          logger.warn("orchestrator", "Background notification hook failed", { error: String(err) });
-        });
-      }
-      // The TUI displays these strings. The wake prompt references the full
-      // versioned notices already persisted in the transcript above.
-      // A worker the user stopped with /ideal abort is in the transcript too (the
-      // model learns it was cancelled) but must not WAKE the model: the wake
-      // prompt says "continue the task that was waiting on it", i.e. resume the
-      // run the user just aborted. Measured: without this, /ideal abort was
-      // followed by a 3-call wake turn (tests/harness/ideal-local-subcommands.spec.ts).
-      const surfaced = notifications.filter((notification) => {
-        const id = "id" in notification && typeof notification.id === "string" ? notification.id : null;
-        if (id === null || !this.ideal.abortedIdealJobIds.has(id)) return true;
-        this.ideal.abortedIdealJobIds.delete(id);
-        return false;
-      });
-      return surfaced.map((notification) => withoutInlineResults(notification.message));
-    } catch (err) {
-      logger.error("orchestrator", "Background notification delivery failed", {
-        sessionId: this.session?.id,
-        error: String(err),
-      });
-      return [];
-    }
+    return backgroundDelivery.consumeBackgroundNotifications(this.deliveryHost());
   }
 
   /**
-   * Live state of every background job (delegations + backgrounded shells),
-   * for the UI's Agents rail and /jobs view. A spawning tool's result only
-   * says the job STARTED; this is where its real state lives.
+   * Live state of every background job (delegations + backgrounded shells), for the UI's
+   * Agents rail and /jobs view; one coalesced read at a time (background-job-snapshot.ts).
    */
   async getBackgroundJobSnapshot(): Promise<BackgroundJobSnapshot> {
-    // The TUI polls this every 2s with no in-flight guard. One call can block for
-    // many seconds (each job lock that never frees costs a ~10.5s withFileLock
-    // timeout, and withFileLock queues same-path callers in-process), so
-    // un-coalesced polls pile up, each retaining its parsed job records. Measured
-    // by .tmp-repro: 75 calls in flight and heap +100MB after 180s. Callers share
-    // the one pending read; the next tick after it settles starts a fresh one.
-    if (!this._backgroundSnapshotInFlight) {
-      const pending = this.readBackgroundJobSnapshot().finally(() => {
-        if (this._backgroundSnapshotInFlight === pending) this._backgroundSnapshotInFlight = null;
-      });
-      this._backgroundSnapshotInFlight = pending;
-    }
-    return this._backgroundSnapshotInFlight;
+    return this.jobSnapshots.getBackgroundJobSnapshot();
   }
 
-  private _backgroundSnapshotInFlight: Promise<BackgroundJobSnapshot> | null = null;
-
-  private async readBackgroundJobSnapshot(): Promise<BackgroundJobSnapshot> {
-    const delegations: BackgroundJobSnapshot["delegations"] = {};
-    try {
-      for (const d of await this.delegations.list()) {
-        delegations[d.id] = {
-          state: d.status === "running" ? "running" : d.status === "complete" ? "done" : "failed",
-          ...(d.status === "running" ? {} : { summary: d.summary }),
-        };
-      }
-    } catch (err) {
-      logger.warn("orchestrator", "Background delegation snapshot failed", { error: String(err) });
-    }
-    return {
-      delegations,
-      workerApprovals: await this.delegations.pollApprovals(),
-      processes: this.bash.getBackgroundProcessStates(),
-      processesSince: this.bash.createdAt,
-    };
+  /** Coalescing reader behind getBackgroundJobSnapshot; created on first use. */
+  private _jobSnapshots: BackgroundJobSnapshotReader | null = null;
+  private get jobSnapshots(): BackgroundJobSnapshotReader {
+    const self = this;
+    this._jobSnapshots ??= new BackgroundJobSnapshotReader({
+      get delegations() {
+        return self.delegations;
+      },
+      get bash() {
+        return self.bash;
+      },
+    });
+    return this._jobSnapshots;
   }
 
   /** Host UI lifecycle and decisions; never registered as model-callable tools. */
@@ -1786,49 +1672,60 @@ export class Agent {
   /** Wall clock taken right after the turn's pre-stream consume; deliveries at or before it were in the prompt. */
   private _turnDeliveryCutoff: string | undefined;
 
-  /**
-   * Pre-stream notification consume for a model turn. Every notice appended
-   * here is in this turn's starting prompt, so it is "read" once the turn
-   * completes. Mid-turn consumes (waitForDelegation) do not move the watermark:
-   * the running stream never sees deps.messages (tool-engine onStepFinish note).
-   */
+  /** Pre-stream notification consume for a model turn; moves the delivery watermark (background-delivery.ts). */
   private async consumeNotificationsForTurn(): Promise<string[]> {
-    const notices = await this.consumeBackgroundNotifications();
-    this._turnVisibleDeliverySeq = this.delegations.currentDeliverySeq();
-    this._turnDeliveryCutoff = new Date().toISOString();
-    return notices;
+    return backgroundDelivery.consumeNotificationsForTurn(this.deliveryHost());
   }
 
-  /**
-   * Host ACK of results a completed model turn processed (replaces the
-   * model-called delegation_ack): full inline notices from this turn's prompt,
-   * and full delegation_read results followed by a later assistant step.
-   */
+  /** Host ACK of the results a completed model turn processed (background-delivery.ts). */
   private acknowledgeProcessedResults(newMessages: readonly ModelMessage[]): void {
-    if (
-      this.executionRole !== "orchestrator" ||
-      process.env.MUONROI_BACKGROUND_CHILD === "1" ||
-      (this._helperParentSessionId && this.session?.id !== this._helperParentSessionId)
-    )
-      return;
-    const lastAssistant = newMessages.map((m) => m.role).lastIndexOf("assistant");
-    const readTexts: string[] = [];
-    newMessages.slice(0, Math.max(0, lastAssistant)).forEach((message) => {
-      if (message.role !== "tool" || !Array.isArray(message.content)) return;
-      for (const part of message.content) {
-        if (part.type !== "tool-result" || part.toolName !== "delegation_read") continue;
-        const output = part.output as { type?: string; value?: unknown } | undefined;
-        readTexts.push(typeof output?.value === "string" ? output.value : JSON.stringify(output?.value ?? ""));
-      }
-    });
-    void this.delegations
-      .acknowledgeProcessed(this._turnVisibleDeliverySeq, readTexts, this._turnDeliveryCutoff)
-      .then((acked) => {
-        if (acked.length) logger.file("info", "orchestrator", "Host-acknowledged processed results", { acked });
-      })
-      .catch((err) => {
-        logger.warn("orchestrator", "Host acknowledgement of processed results failed", { error: String(err) });
-      });
+    backgroundDelivery.acknowledgeProcessedResults(this.deliveryHost(), newMessages);
+  }
+
+  /** Late-bound view of this Agent for background-delivery.ts: fields as accessors, methods as closures. */
+  private deliveryHost(): BackgroundDeliveryHost {
+    const self = this;
+    return {
+      get _helperParentSessionId() {
+        return self._helperParentSessionId;
+      },
+      get session() {
+        return self.session;
+      },
+      get conversation() {
+        return self.conversation;
+      },
+      get delegations() {
+        return self.delegations;
+      },
+      get ownsSessionCost() {
+        return self.ownsSessionCost;
+      },
+      get bash() {
+        return self.bash;
+      },
+      get ideal() {
+        return self.ideal;
+      },
+      get executionRole() {
+        return self.executionRole;
+      },
+      get _turnVisibleDeliverySeq() {
+        return self._turnVisibleDeliverySeq;
+      },
+      set _turnVisibleDeliverySeq(value) {
+        self._turnVisibleDeliverySeq = value;
+      },
+      get _turnDeliveryCutoff() {
+        return self._turnDeliveryCutoff;
+      },
+      set _turnDeliveryCutoff(value) {
+        self._turnDeliveryCutoff = value;
+      },
+      restoreDelegationLedgerIfPending: () => self.restoreDelegationLedgerIfPending(),
+      fireHook: (...args) => self.fireHook(...args),
+      consumeBackgroundNotifications: () => self.consumeBackgroundNotifications(),
+    };
   }
 
   private async acceptDelegation(input: import("../types/index.js").DelegationAcceptanceInput): Promise<ToolResult> {
