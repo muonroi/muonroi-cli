@@ -1,0 +1,3664 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > build still broken the same way: cheap round, no_progress 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+now 1004
+chunk content "\\n> [verify-fix] Round 1: cheap re-check — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+chunk content "\\n> [verify-fix] Round 1: no progress — the same failure persists; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS1",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:CS1",
+      "passKind": "cheap",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "no_progress",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    },
+    "floorChecks": [
+      {
+        "kind": "build",
+        "command": "dotnet build",
+        "exitCode": 1,
+        "ok": false,
+        "timedOut": false,
+        "outputTail": "",
+        "elapsedMs": 100,
+        "errorSet": [
+          "CS1"
+        ]
+      }
+    ],
+    "floorDetail": "fresh detail",
+    "floorMustFixNote": "fresh note"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > changed failure each round: cheap rounds to the round cap 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_unattributable)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_unattributable
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+now 1004
+chunk content "\\n> [verify-fix] Round 1: cheap re-check — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+now 1005
+now 1006
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (test_absolute_no_baseline)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_absolute_no_baseline
+Errors:
+- T.y
+- T.z
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1007
+recheck fix-r2-recheck
+now 1008
+chunk content "\\n> [verify-fix] Round 2: cheap re-check — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+chunk content "\\n> [verify-fix] Round 2: round cap reached; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_unattributable:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "r1",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_absolute_no_baseline:T.y,T.z",
+      "passKind": "cheap",
+      "roundElapsedMs": 2
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "engineering_floor:test_absolute_no_baseline:T.y,T.z",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "applied",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:no_tests_executed:",
+      "passKind": "cheap",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "round_cap",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "no-tests-executed",
+      "failedCommand": "npm test",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > cheap round then the deadline trips before round 2 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+now 11004
+chunk content "\\n> [verify-fix] Round 1: cheap re-check — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+now 11005
+chunk content "\\n> [verify-fix] Sprint 3: total-elapsed deadline reached before round 2; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_unattributable:",
+      "passKind": "cheap",
+      "roundElapsedMs": 10002
+    }
+  ],
+  "stopReason": "deadline",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": true,
+      "rule": "delta",
+      "runIdVerified": true,
+      "buildAttribution": "unattributable"
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > floor now green: falls through to a full pass that passes 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS1",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > recheck inconclusive: falls through to a full pass; same failure -> no_progress 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: no progress — the same failure persists; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "no_progress",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D2 cheap re-check after a fixer > recheck throws: logged, falls through to a full pass 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+recheck fix-r1-recheck
+console.error [verify-fix-loop] cheap floor re-check threw (sprint 3, round 1): floor spawn failed
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > cheap recheck disabled by env: error stop 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > deadline spent between the between-check and the recheck gate: error stop 1`] = `
+"now 1000
+now 1002
+now 1004
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1006
+now 1008
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1010
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 6
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > ineligible identity (zero_coverage): error stop, no recheck 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (zero_coverage)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: zero_coverage
+
+=== VERIFY OUTPUT (tail) ===
+verify output (PASS)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:zero_coverage:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "engineering_floor:zero_coverage:",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 0,
+      "coverageSource": "measured"
+    },
+    "verifyVerdict": "PASS"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > no runFloorRecheck: error stop 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck floor passes (no engineering_floor identity): error stop 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (no_tests_executed)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: no_tests_executed
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1005
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:no_tests_executed:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:no_tests_executed:",
+      "passKind": "full",
+      "roundElapsedMs": 3
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "no-tests-executed",
+      "failedCommand": "npm test",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck inconclusive (ranOk false): error stop 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1005
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 3
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck shows a changed failure on the last round: round_cap 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+now 1005
+chunk content "\\n> [verify-fix] Round 1: cheap re-check after the timeout — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+chunk content "\\n> [verify-fix] Round 1: round cap reached; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.b",
+      "passKind": "cheap",
+      "roundElapsedMs": 3
+    }
+  ],
+  "stopReason": "round_cap",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.b"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck shows a changed failure: continue; round 2 fixer ok; full pass passes 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+
+=== MUST FIX ===
+initial note
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+now 1005
+chunk content "\\n> [verify-fix] Round 1: cheap re-check after the timeout — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+now 1006
+now 1007
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS9
+
+=== MUST FIX ===
+recheck note
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1008
+recheck fix-r2-recheck
+verifyPass fix-r2
+chunk content "pass-chunk fix-r2"
+now 1009
+chunk content "\\n> [verify-fix] Round 2: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS1",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:CS9",
+      "passKind": "cheap",
+      "roundElapsedMs": 3
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS9",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "round 2 fix",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck shows the same failure: no_progress 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+now 1005
+chunk content "\\n> [verify-fix] Round 1: cheap re-check after the timeout — the deterministic floor still fails; skipping the verify sub-agent turn this round.\\n"
+chunk content "\\n> [verify-fix] Round 1: no progress after the timeout — the same failure persists; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS1",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:CS1",
+      "passKind": "cheap",
+      "roundElapsedMs": 3
+    }
+  ],
+  "stopReason": "no_progress",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    },
+    "floorChecks": [
+      {
+        "kind": "build",
+        "command": "dotnet build",
+        "exitCode": 1,
+        "ok": false,
+        "timedOut": false,
+        "outputTail": "",
+        "elapsedMs": 100,
+        "errorSet": [
+          "CS1"
+        ]
+      }
+    ]
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: D12 re-check after a fixer timeout > recheck throws: logged, error stop 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+now 1004
+chunk content "\\n> [verify-fix] Round 1: fixer timed out; re-checking the deterministic floor before deciding.\\n"
+recheck fix-r1-timeout-recheck
+console.error [verify-fix-loop] post-timeout floor re-check threw (sprint 3, round 1): floor spawn failed
+chunk content "\\n> [verify-fix] Round 1: fix task failed: verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1005
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "verify-fix-s3-r1 exceeded 60000ms deadline (timeout); observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:",
+      "passKind": "full",
+      "roundElapsedMs": 3
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > abort fires during the fixer: stop before the re-verify 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "half done",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a",
+      "passKind": "full",
+      "roundElapsedMs": 1
+    }
+  ],
+  "stopReason": "aborted",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > deadline elapses during a failed fixer: stop as deadline before any timeout handling 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 6003
+now 6004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a",
+      "passKind": "full",
+      "roundElapsedMs": 5002
+    }
+  ],
+  "stopReason": "deadline",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > fixer failure without an error text 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: unknown; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "fix failed",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > plain (non-timeout) fixer failure stops as error 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_run_introduced)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: model refused: the flaky timeout test; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_run_introduced:CS1",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "model refused: the flaky timeout test",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:build_run_introduced:CS1",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    },
+    "floorChecks": [
+      {
+        "kind": "build",
+        "command": "dotnet build",
+        "exitCode": 1,
+        "ok": false,
+        "timedOut": false,
+        "outputTail": "",
+        "elapsedMs": 100,
+        "errorSet": [
+          "CS1"
+        ]
+      }
+    ]
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > runIsolatedGuarded throws: fixer-threw catch 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+console.error [verify-fix-loop] fixer threw (sprint 3, round 1): guard exploded
+now 1003
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "guard exploded",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a",
+      "passKind": "full",
+      "roundElapsedMs": 1
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: fixer outcomes > runIsolatedTask rejects: the guard turns it into a plain failure 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+chunk content "\\n> [verify-fix] Round 1: fix task failed: provider socket reset; observed 0 sub-agent activity events before the timeout; stopping.\\n"
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": false,
+      "fixerSummary": "provider socket reset; observed 0 sub-agent activity events before the timeout",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > measured zero coverage triggers and a full pass clears it 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (zero_coverage)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: zero_coverage
+
+=== VERIFY OUTPUT (tail) ===
+verify output (PASS)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:zero_coverage:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > no onRoundStart callback 1`] = `
+"now 1000
+now 1001
+now 1002
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > no_progress: the same test regression after a full pass (cheap recheck disabled by env) 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (test_regression)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: test_regression
+Errors:
+- T.a
+- T.b
+
+=== VERIFY OUTPUT (tail) ===
+verify output (FAIL)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: no progress — the same failure persists; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:test_regression:T.a,T.b",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "engineering_floor:test_regression:T.a,T.b",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "no_progress",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.b",
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > onRoundStart throws: logged, the round still runs 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+console.error [verify-fix-loop] onRoundStart callback threw (sprint 3, round 1): stage emit failed
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (UNKNOWN)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: UNKNOWN
+
+=== VERIFY OUTPUT (tail) ===
+could not tell
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:UNKNOWN:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "applied",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > re-verify throws 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+
+=== VERIFY OUTPUT (tail) ===
+broken
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+console.error [verify-fix-loop] re-verify threw (sprint 3, round 1): verify sub-agent crashed
+now 1004
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:FAIL:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "done xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "broken"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > registration violation + build failure: combined identity, full pass, then fixed 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (build_unattributable+project_not_registered)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_unattributable+project_not_registered
+Errors:
+- CS1
+- CS2
+- src/A/A.csproj
+- src/B/B.csproj
+
+=== VERIFY OUTPUT (tail) ===
+verify output (PASS)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+now 1005
+now 1006
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (project_not_registered)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: project_not_registered
+Errors:
+- src/A/A.csproj
+- src/B/B.csproj
+
+=== VERIFY OUTPUT (tail) ===
+verify output (PASS)
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1007
+verifyPass fix-r2
+chunk content "pass-chunk fix-r2"
+now 1008
+chunk content "\\n> [verify-fix] Round 2: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "engineering_floor:build_unattributable+project_not_registered:CS1,CS2,src/A/A.csproj,src/B/B.csproj",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "engineering_floor:project_not_registered:src/A/A.csproj,src/B/B.csproj",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "engineering_floor:project_not_registered:src/A/A.csproj,src/B/B.csproj",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    },
+    "structureCheck": {
+      "ecosystems": [
+        {
+          "ecosystem": "C#",
+          "solutionFile": "Acme.sln",
+          "unregistered": [],
+          "status": "ok"
+        }
+      ],
+      "addedFilesSource": "git-diff+status",
+      "addedFilesCount": 1
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > round cap: the failure changes every round 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+Errors:
+- error TS1000: a
+
+=== VERIFY OUTPUT (tail) ===
+error TS1000: a
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+now 1005
+now 1006
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+Errors:
+- error TS2000: b
+
+=== VERIFY OUTPUT (tail) ===
+error TS2000: b
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1007
+verifyPass fix-r2
+chunk content "pass-chunk fix-r2"
+now 1008
+chunk content "\\n> [verify-fix] Round 2: round cap reached; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:FAIL:error TS1000: a",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:error TS2000: b",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "verify_verdict:FAIL:error TS2000: b",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:error TS3000: c",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "round_cap",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "error": "error TS3000: c"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > undecidable: plain prose twice runs to the round cap 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+
+=== VERIFY OUTPUT (tail) ===
+it is broken
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+now 1005
+now 1006
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+
+=== VERIFY OUTPUT (tail) ===
+it is broken
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1007
+verifyPass fix-r2
+chunk content "pass-chunk fix-r2"
+now 1008
+chunk content "\\n> [verify-fix] Round 2: round cap reached; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:FAIL:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "verify_verdict:FAIL:",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "round_cap",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "it is broken"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: full re-verify rounds > verify_verdict FAIL -> fixer ok -> re-verify passes 1`] = `
+"now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=60000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+Errors:
+- Suite.a
+- Suite.b
+- error CS0246: type missing
+
+=== MUST FIX ===
+Fix the type reference first.
+
+=== VERIFY OUTPUT (tail) ===
+error CS0246: type missing
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+chunk content "\\n> [verify-fix] Round 1: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:FAIL:Suite.a,Suite.b,error CS0246: type missing",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "patched the reference",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > aborted before round 1 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [],
+  "stopReason": "aborted",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > deadline already spent before round 1 1`] = `
+"now 1000
+now 1001
+chunk content "\\n> [verify-fix] Sprint 3: total-elapsed deadline reached before round 1; stopping.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [],
+  "stopReason": "deadline",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > disabled via env ROUNDS=0 on a skipped failure 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": false,
+  "triggered": false,
+  "skippedReason": "pre_existing_build_only",
+  "rounds": [],
+  "stopReason": "disabled",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": true,
+      "rule": "delta",
+      "runIdVerified": true,
+      "buildAttribution": "pre-existing"
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > disabled: maxRounds 0 on a triggered failure 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": false,
+  "triggered": true,
+  "rounds": [],
+  "stopReason": "disabled",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > env defaults: invalid rounds / deadline / fixer values are logged and defaulted 1`] = `
+"console.error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_ROUNDS="two" (needs an integer >= 0); using 2
+console.error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_DEADLINE_MS="0" (needs a positive integer ms); using 1800000
+console.error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_FIXER_MS="-5" (needs a positive integer ms); using 600000
+now 1000
+now 1001
+now 1002
+onRoundStart 1
+chunk content "\\n> [verify-fix] Round 1: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r1 deadlineMs=600000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 1)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+Errors:
+- error TS2304: nope
+
+=== VERIFY OUTPUT (tail) ===
+error TS2304: nope
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1003
+verifyPass fix-r1
+chunk content "pass-chunk fix-r1"
+now 1004
+now 1005
+now 1006
+onRoundStart 2
+chunk content "\\n> [verify-fix] Round 2: dispatching a fix for sprint 3 (FAIL)…\\n"
+guarded verify-fix-s3-r2 deadlineMs=600000 signal=yes observation={"events":0,"lastEventAtMs":null}
+fixer agent=general model=fix-model desc="Sprint 3 verify-fix (round 2)" opts=abortSignal,onActivity
+fixer prompt:
+Sprint 3's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+Errors:
+- error TS2322: still
+
+=== VERIFY OUTPUT (tail) ===
+error TS2322: still
+
+=== OPEN SPRINT TASKS ===
+1. [t1] wire the widget
+2. [t2] add tests
+
+=== APPROVED PLAN (for reference) ===
+PLAN: wire the widget
+
+now 1007
+verifyPass fix-r2
+chunk content "pass-chunk fix-r2"
+now 1008
+chunk content "\\n> [verify-fix] Round 2: re-verify passed.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [
+    {
+      "round": 1,
+      "failureKeyBefore": "verify_verdict:FAIL:error TS2304: nope",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "FAIL",
+      "failureKeyAfter": "verify_verdict:FAIL:error TS2322: still",
+      "passKind": "full",
+      "roundElapsedMs": 2
+    },
+    {
+      "round": 2,
+      "failureKeyBefore": "verify_verdict:FAIL:error TS2322: still",
+      "fixerRan": true,
+      "fixerSuccess": true,
+      "fixerSummary": "fixed it",
+      "verifyVerdictAfter": "PASS",
+      "failureKeyAfter": "verify_verdict:PASS:",
+      "noProgressUndecidable": true,
+      "passKind": "full",
+      "roundElapsedMs": 2
+    }
+  ],
+  "stopReason": "pass",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > no isolated-task capability 1`] = `
+"now 1000
+console.error [verify-fix-loop] sprint 3: fix loop triggered (test_regression) but no isolated-task capability is available — cannot run a fix round
+chunk content "\\n> [verify-fix] Sprint 3: no isolated-task capability — cannot run a fix round.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": true,
+  "rounds": [],
+  "stopReason": "error",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "test-regression",
+      "failedCommand": "npm test",
+      "newlyFailing": [
+        "T.a"
+      ],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > not triggered: FAIL with empty output is not_actionable 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": true,
+  "triggered": false,
+  "skippedReason": "not_actionable",
+  "rounds": [],
+  "stopReason": "not_triggered",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "   "
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL"
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > not triggered: clean pass 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": true,
+  "triggered": false,
+  "rounds": [],
+  "stopReason": "not_triggered",
+  "final": {
+    "verifyResult": {
+      "success": true,
+      "output": "verify output (PASS)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "PASS",
+    "floorDelta": {
+      "verdict": "pass",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > not triggered: gate could not run 1`] = `
+"now 1000
+--- result ---
+{
+  "enabled": true,
+  "triggered": false,
+  "skippedReason": "not_actionable",
+  "rounds": [],
+  "stopReason": "not_triggered",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "gate-could-not-run",
+      "failedCommand": "npm test",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": false,
+      "rule": "delta",
+      "runIdVerified": true
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: gate before any round > not triggered: pre-existing build only (skip chunk) 1`] = `
+"now 1000
+chunk content "\\n> [verify-fix] Sprint 3: build failure is pre-existing (not this run's doing) — skipping the fix loop.\\n"
+--- result ---
+{
+  "enabled": true,
+  "triggered": false,
+  "skippedReason": "pre_existing_build_only",
+  "rounds": [],
+  "stopReason": "not_triggered",
+  "final": {
+    "verifyResult": {
+      "success": false,
+      "output": "verify output (FAIL)"
+    },
+    "recipeFromVerify": {
+      "ecosystem": "node",
+      "appKind": "cli",
+      "appLabel": "app",
+      "shellInitCommands": [],
+      "bootstrapCommands": [],
+      "installCommands": [],
+      "buildCommands": [],
+      "testCommands": [
+        "npm test"
+      ],
+      "smokeKind": "none",
+      "evidence": [],
+      "notes": [],
+      "coverage": 80
+    },
+    "verifyVerdict": "FAIL",
+    "floorDelta": {
+      "verdict": "fail",
+      "failureKind": "build-failed",
+      "failedCommand": "dotnet build",
+      "newlyFailing": [],
+      "preExisting": [],
+      "fixed": [],
+      "buildAlreadyBroken": true,
+      "rule": "delta",
+      "runIdVerified": true,
+      "buildAttribution": "pre-existing"
+    }
+  }
+}"
+`;
+
+exports[`verify-fix-loop golden: pure decisions > config readers and timeout classifier 1`] = `
+"unset rounds=2 deadline=1800000 fixer=600000 cheap=true
+"" rounds=2 deadline=1800000 fixer=600000 cheap=true
+" " rounds=2 deadline=1800000 fixer=600000 cheap=true
+"3" rounds=3 deadline=3 fixer=3 cheap=true
+"0" rounds=0 deadline=1800000 fixer=600000 cheap=false
+"1.5" rounds=2 deadline=1800000 fixer=600000 cheap=true
+"-1" rounds=2 deadline=1800000 fixer=600000 cheap=true
+"abc" rounds=2 deadline=1800000 fixer=600000 cheap=true
+"1e3" rounds=1000 deadline=1000 fixer=1000 cheap=true
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_DEADLINE_MS="0" (needs a positive integer ms); using 1800000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_FIXER_MS="0" (needs a positive integer ms); using 600000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_ROUNDS="1.5" (needs an integer >= 0); using 2
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_DEADLINE_MS="1.5" (needs a positive integer ms); using 1800000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_FIXER_MS="1.5" (needs a positive integer ms); using 600000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_ROUNDS="-1" (needs an integer >= 0); using 2
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_DEADLINE_MS="-1" (needs a positive integer ms); using 1800000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_FIXER_MS="-1" (needs a positive integer ms); using 600000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_ROUNDS="abc" (needs an integer >= 0); using 2
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_DEADLINE_MS="abc" (needs a positive integer ms); using 1800000
+error [verify-fix-loop] ignoring MUONROI_IDEAL_VERIFY_FIX_FIXER_MS="abc" (needs a positive integer ms); using 600000
+timeout undefined -> false
+timeout "" -> false
+timeout "x exceeded 10ms deadline (timeout)" -> true
+timeout "x exceeded 10ms deadline (timeout); observed 2" -> true
+timeout "flaky timeout test" -> false
+timeout "exceeded ms deadline (timeout)" -> false"
+`;
+
+exports[`verify-fix-loop golden: pure decisions > fixer prompt 1`] = `
+"Sprint 2's verification FAILED (fix round 1). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: engineering_floor
+Reason: build_run_introduced
+Errors:
+- CS1
+- CS2
+
+=== MUST FIX ===
+Fix CS1.
+
+=== VERIFY OUTPUT (tail) ===
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhTAIL
+
+=== OPEN SPRINT TASKS ===
+1. [t1] a
+2. [t9] wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww…
+
+=== APPROVED PLAN (for reference) ===
+PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP
+
+=====
+Sprint 2's verification FAILED (fix round 2). Fix the underlying problem by editing the code — do not narrate or re-plan.
+
+Work in small, concrete edits. As soon as you have applied a complete fix for the failure below, STOP — do not keep exploring, refactoring, or making further changes.
+
+=== FAILURE ===
+Condition: verify_verdict
+Reason: FAIL
+
+=== VERIFY OUTPUT (tail) ===
+short
+
+=== OPEN SPRINT TASKS ===
+(no open tasks recorded)
+
+=== APPROVED PLAN (for reference) ===
+plan
+"
+`;
+
+exports[`verify-fix-loop golden: pure decisions > trigger / identity / key / eligibility table 1`] = `
+"build run-introduced
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"build_run_introduced","errorSet":["A","B"]}}
+  identity {"failedCondition":"engineering_floor","reason":"build_run_introduced","errorSet":["A","B"]}
+  key engineering_floor:build_run_introduced:A,B undecidable=false cheap=true
+build no matching check
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"build_run_introduced","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"build_run_introduced","errorSet":[]}
+  key engineering_floor:build_run_introduced: undecidable=false cheap=true
+build unattributable
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"build_unattributable","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"build_unattributable","errorSet":[]}
+  key engineering_floor:build_unattributable: undecidable=false cheap=true
+build pre-existing
+  trigger {"shouldRun":false,"skippedReason":"pre_existing_build_only"}
+  identity {"failedCondition":"verify_verdict","reason":"FAIL","errorSet":[]}
+  key verify_verdict:FAIL: undecidable=true cheap=false
+build pre-existing + violation
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}}
+  identity {"failedCondition":"engineering_floor","reason":"project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}
+  key engineering_floor:project_not_registered:src/A/A.csproj,src/B/B.csproj undecidable=false cheap=false
+no tests executed
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"no_tests_executed","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"no_tests_executed","errorSet":[]}
+  key engineering_floor:no_tests_executed: undecidable=false cheap=true
+test regression
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"test_regression","errorSet":["a","z"]}}
+  identity {"failedCondition":"engineering_floor","reason":"test_regression","errorSet":["a","z"]}
+  key engineering_floor:test_regression:a,z undecidable=false cheap=true
+test unattributable
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"test_unattributable","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"test_unattributable","errorSet":[]}
+  key engineering_floor:test_unattributable: undecidable=false cheap=true
+test absolute
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"test_absolute_no_baseline","errorSet":["b","q"]}}
+  identity {"failedCondition":"engineering_floor","reason":"test_absolute_no_baseline","errorSet":["b","q"]}
+  key engineering_floor:test_absolute_no_baseline:b,q undecidable=false cheap=true
+gate could not run
+  trigger {"shouldRun":false,"skippedReason":"not_actionable"}
+  identity {"failedCondition":"engineering_floor","reason":"gate_could_not_run","errorSet":[]}
+  key engineering_floor:gate_could_not_run: undecidable=false cheap=false
+gate could not run + violation
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"gate_could_not_run+project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}}
+  identity {"failedCondition":"engineering_floor","reason":"gate_could_not_run+project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}
+  key engineering_floor:gate_could_not_run+project_not_registered:src/A/A.csproj,src/B/B.csproj undecidable=false cheap=false
+infra FAIL with output
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"infra","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"infra","errorSet":[]}
+  key engineering_floor:infra: undecidable=false cheap=false
+infra PASS
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"engineering_floor","reason":"infra","errorSet":[]}
+  key engineering_floor:infra: undecidable=false cheap=false
+violation only, floor pass
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}}
+  identity {"failedCondition":"engineering_floor","reason":"project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj"]}
+  key engineering_floor:project_not_registered:src/A/A.csproj,src/B/B.csproj undecidable=false cheap=false
+test regression + violation
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"test_regression+project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj","t"]}}
+  identity {"failedCondition":"engineering_floor","reason":"test_regression+project_not_registered","errorSet":["src/A/A.csproj","src/B/B.csproj","t"]}
+  key engineering_floor:test_regression+project_not_registered:src/A/A.csproj,src/B/B.csproj,t undecidable=false cheap=false
+error status registration is not a violation
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"verify_verdict","reason":"PASS","errorSet":[]}
+  key verify_verdict:PASS: undecidable=true cheap=false
+measured zero
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"zero_coverage","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"zero_coverage","errorSet":[]}
+  key engineering_floor:zero_coverage: undecidable=false cheap=false
+asserted zero
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"verify_verdict","reason":"PASS","errorSet":[]}
+  key verify_verdict:PASS: undecidable=true cheap=false
+measured zero no tests
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"verify_verdict","reason":"PASS","errorSet":[]}
+  key verify_verdict:PASS: undecidable=true cheap=false
+null recipe FAIL
+  trigger {"shouldRun":true,"identity":{"failedCondition":"verify_verdict","reason":"FAIL","errorSet":["S.x","error TS2304 and error NU1101"]}}
+  identity {"failedCondition":"verify_verdict","reason":"FAIL","errorSet":["S.x","error TS2304 and error NU1101"]}
+  key verify_verdict:FAIL:S.x,error TS2304 and error NU1101 undecidable=false cheap=false
+UNKNOWN prose
+  trigger {"shouldRun":true,"identity":{"failedCondition":"verify_verdict","reason":"UNKNOWN","errorSet":[]}}
+  identity {"failedCondition":"verify_verdict","reason":"UNKNOWN","errorSet":[]}
+  key verify_verdict:UNKNOWN: undecidable=true cheap=false
+ERROR verdict
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"verify_verdict","reason":"ERROR","errorSet":[]}
+  key verify_verdict:ERROR: undecidable=true cheap=false
+fail without a failure kind
+  trigger {"shouldRun":true,"identity":{"failedCondition":"engineering_floor","reason":"unknown","errorSet":[]}}
+  identity {"failedCondition":"engineering_floor","reason":"unknown","errorSet":[]}
+  key engineering_floor:unknown: undecidable=false cheap=false
+PASS clean
+  trigger {"shouldRun":false}
+  identity {"failedCondition":"verify_verdict","reason":"PASS","errorSet":[]}
+  key verify_verdict:PASS: undecidable=true cheap=false"
+`;

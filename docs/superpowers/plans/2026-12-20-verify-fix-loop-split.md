@@ -126,7 +126,7 @@ Goldens-only coverage of VFL: statements 241/241 (100%), branches 212/227. Mutat
 ## Tasks
 
 - [x] 1 coverage + this plan (doc commit).
-- [ ] 2 test: goldens (+ mutation checks).
+- [x] 2 test: goldens (+ mutation checks).
 - [ ] 3 `verify-fix-config.ts`.
 - [ ] 4 `verify-fix-identity.ts` (+ `verifyOutputOf`).
 - [ ] 5 `verify-fix-trigger.ts`.
