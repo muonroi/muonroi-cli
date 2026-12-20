@@ -146,6 +146,31 @@ interface FullDelivery {
   seq: number;
 }
 
+/** One manager's delivery bookkeeping (in memory; the durable half lives on the job records). */
+interface DeliveryState {
+  /**
+   * Full deliveries waiting for a model turn to process them. The ACK exists to
+   * keep unprocessed results out of the working-context archive
+   * (working-context.ts outstanding-job protection and checkpoint replacement);
+   * a result the host delivered whole and a completed model turn read IS
+   * processed, so the host ACKs it ({@link acknowledgeProcessed}) instead of
+   * spending a model step on delegation_ack (147 calls in 4edc02516a92).
+   */
+  fullDeliveries: Map<string, FullDelivery>;
+  deliverySeq: number;
+  /**
+   * Delivered-but-unacknowledged jobs the stale-delivery guard watches
+   * ({@link ackStaleDeliveries}). `null` until first hydrated from disk, so a
+   * resumed session also covers deliveries made by an earlier process.
+   */
+  staleCandidates: Set<string> | null;
+  lastSweptTurnStart: string | undefined;
+}
+
+function createDeliveryState(): DeliveryState {
+  return { fullDeliveries: new Map(), deliverySeq: 0, staleCandidates: null, lastSweptTurnStart: undefined };
+}
+
 /**
  * Completed model turns after which a delivered, still-unacknowledged result
  * counts as processed. In c2fda568be6b all 23 ACKed jobs were ACKed within 1-2
@@ -175,37 +200,25 @@ export function councilBriefRunOptions(brief: NonNullable<StoredDelegation["coun
 }
 
 export class DelegationManager {
-  /**
-   * Full deliveries waiting for a model turn to process them. The ACK exists to
-   * keep unprocessed results out of the working-context archive
-   * (working-context.ts outstanding-job protection and checkpoint replacement);
-   * a result the host delivered whole and a completed model turn read IS
-   * processed, so the host ACKs it ({@link acknowledgeProcessed}) instead of
-   * spending a model step on delegation_ack (147 calls in 4edc02516a92).
-   */
-  private fullDeliveries = new Map<string, FullDelivery>();
-  private deliverySeq = 0;
+  private readonly delivery: DeliveryState = createDeliveryState();
 
   /** Watermark: notices consumed at or before this sequence were in a turn's starting prompt. */
   currentDeliverySeq(): number {
-    return this.deliverySeq;
+    return this.delivery.deliverySeq;
   }
 
   private noteFullDelivery(id: string, resultVersion: string, via: FullDelivery["via"]): void {
     if (process.env.MUONROI_BACKGROUND_CHILD === "1") return;
-    this.fullDeliveries.set(`${id}\n${resultVersion}`, { id, resultVersion, via, seq: ++this.deliverySeq });
+    this.delivery.fullDeliveries.set(`${id}\n${resultVersion}`, {
+      id,
+      resultVersion,
+      via,
+      seq: ++this.delivery.deliverySeq,
+    });
   }
 
-  /**
-   * Delivered-but-unacknowledged jobs the stale-delivery guard watches
-   * ({@link ackStaleDeliveries}). `null` until first hydrated from disk, so a
-   * resumed session also covers deliveries made by an earlier process.
-   */
-  private staleCandidates: Set<string> | null = null;
-  private lastSweptTurnStart: string | undefined;
-
   private trackDelivered(id: string): void {
-    this.staleCandidates?.add(id);
+    this.delivery.staleCandidates?.add(id);
   }
 
   private isUnackedDelivery(record: StoredDelegation): boolean {
@@ -221,10 +234,10 @@ export class DelegationManager {
   }
 
   private async hydrateStaleCandidates(): Promise<Set<string>> {
-    if (this.staleCandidates) return this.staleCandidates;
+    if (this.delivery.staleCandidates) return this.delivery.staleCandidates;
     // Publish the set before scanning so a delivery during the scan is tracked too.
     const ids = new Set<string>();
-    this.staleCandidates = ids;
+    this.delivery.staleCandidates = ids;
     for (const jobPath of await this.jobPaths()) {
       const record = await readRecord(jobPath);
       if (record && this.isUnackedDelivery(record)) ids.add(record.id);
@@ -247,8 +260,8 @@ export class DelegationManager {
   private async ackStaleDeliveries(turnStartedAt: string): Promise<string[]> {
     if (process.env.MUONROI_BACKGROUND_CHILD === "1" || !this.getOwnerId()) return [];
     // One count per turn: a turn can append more than once (tool-engine paths).
-    if (this.lastSweptTurnStart === turnStartedAt) return [];
-    this.lastSweptTurnStart = turnStartedAt;
+    if (this.delivery.lastSweptTurnStart === turnStartedAt) return [];
+    this.delivery.lastSweptTurnStart = turnStartedAt;
     const candidates = await this.hydrateStaleCandidates();
     const acked: string[] = [];
     for (const id of [...candidates]) {
@@ -291,13 +304,13 @@ export class DelegationManager {
     turnStartedAt?: string,
   ): Promise<string[]> {
     const acked: string[] = [];
-    for (const [key, entry] of [...this.fullDeliveries]) {
+    for (const [key, entry] of [...this.delivery.fullDeliveries]) {
       const seen =
         entry.via === "notice"
           ? entry.seq <= visibleNoticeSeq
           : readResultTexts.some((text) => text.includes(`jobId=${entry.id}\nresultVersion=${entry.resultVersion}\n`));
       if (!seen) continue;
-      this.fullDeliveries.delete(key);
+      this.delivery.fullDeliveries.delete(key);
       try {
         const result = await this.acknowledge(entry.id, entry.resultVersion);
         if (result.success) acked.push(entry.id);
