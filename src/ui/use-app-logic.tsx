@@ -28,13 +28,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDefaultEEClient } from "../ee/intercept.js";
 import type { CompactProgress } from "../flow/compaction/progress.js";
 import { setActiveEeYield } from "../index.js";
-import { POPULAR_MCP_CATALOG } from "../mcp/catalog";
 import type { Agent } from "../orchestrator/orchestrator";
 
-import type { ProviderId } from "../providers/types.js";
-import type { AgentMode, PlanQuestion } from "../types/index";
+import type { PlanQuestion } from "../types/index";
 import { MODES } from "../types/index";
-import { FileIndex } from "../utils/file-index.js";
 import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
 import {
   backgroundWakeLabel,
@@ -57,7 +54,6 @@ import {
   saveUserSettings,
 } from "../utils/settings";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
-import { buildSubagentBrowseRows } from "./agents-modal";
 import { type CommandCtx, runCommand } from "./app-logic/commands/dispatch.js";
 import { handleComposerPaste, type PasteCtx } from "./app-logic/composer/paste.js";
 import { type SubmitCtx, submitComposer } from "./app-logic/composer/submit.js";
@@ -88,6 +84,9 @@ import { useInterCardHeartbeat } from "./app-logic/hooks/use-inter-card-heartbea
 import { useCouncilStatusReaper } from "./app-logic/hooks/use-council-status-reaper.js";
 import { useTurnSessionState } from "./app-logic/hooks/use-turn-session-state.js";
 import { useComposerState } from "./app-logic/hooks/use-composer-state.js";
+import { useFileMentions } from "./app-logic/hooks/use-file-mentions.js";
+import { useModeActions } from "./app-logic/hooks/use-mode-actions.js";
+import { useViewSelectors } from "./app-logic/hooks/use-view-selectors.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -101,8 +100,6 @@ import { useRolePalette } from "./components/role-palette.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
 import { useMcpEditor } from "./hooks/use-mcp-editor.js";
-import { useTypeahead } from "./hooks/useTypeahead.js";
-import { buildMcpBrowseRows } from "./mcp-modal";
 import {
   collectOpenModalSurfaces,
   createModalOpenOrder,
@@ -111,11 +108,9 @@ import {
   resolveModalKeyboardOwner,
 } from "./modal-focus.js";
 import { formatPlanAnswers, initialPlanQuestionsState } from "./plan";
-import { buildScheduleBrowseRows } from "./schedule-modal";
-import { filterSlashMenuItems, SLASH_MENU_ITEMS, type SlashMenuItem } from "./slash/menu-items.js";
+import type { SlashMenuItem } from "./slash/menu-items.js";
 import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
-import { getFileMentionToken } from "./utils/composer-tokens.js";
 import { sanitizeSecretInput } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
@@ -135,17 +130,14 @@ import "./slash/export.js";
 import "./slash/status.js";
 import "./slash/ponytail.js";
 import "./slash/skills.js";
-import { MCP_REMOTE_FIELDS, MCP_STDIO_FIELDS } from "./constants.js";
-import type { ActiveTurnState, FileMentionBlock, PasteBlock, QueuedMessage } from "./types.js";
+import type { ActiveTurnState, PasteBlock, QueuedMessage } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
-import { getModelInfo, isLoading, MODELS } from "../models/registry.js";
 import { buildAssistantEntry } from "./utils/format.js";
 import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
-import { createContextStatsReader } from "./utils/context-stats.js";
 
 const DEFAULT_MODEL = getCurrentModel();
 
@@ -727,125 +719,45 @@ export function useAppLogic(props: AppLogicProps) {
   const [updateOutput, setUpdateOutput] = useState<string | null>(null);
   const showUpdateModalRef = useRef(false);
 
-  const fileIndexRef = useRef<FileIndex | null>(null);
-  if (!fileIndexRef.current) {
-    fileIndexRef.current = new FileIndex(agent.getCwd());
-  }
-  const fileMentionCounterRef = useRef(0);
-  const fileMentionBlocksRef = useRef<FileMentionBlock[]>([]);
+  // @-file mentions + typeahead (app-logic/hooks/use-file-mentions.ts): same contiguous run, same spot.
+  const { fileMentionBlocksRef, typeahead, typeaheadRef } = useFileMentions({ agent, inputRef });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const handleFileAccept = useCallback((filePath: string, tokenInfo: { startPos: number; endPos: number }) => {
-    const ta = inputRef.current;
-    if (!ta) return;
+  // Agent mode actions (app-logic/hooks/use-mode-actions.ts): same contiguous run, same spot.
+  const { cycleMode } = useModeActions({ activePlan, agent, mode, setModel, setModeState });
 
-    const id = ++fileMentionCounterRef.current;
-    const block: FileMentionBlock = { id, path: fileIndexRef.current?.resolvePath(filePath) ?? filePath };
-    fileMentionBlocksRef.current = [...fileMentionBlocksRef.current, block];
-
-    const text = ta.plainText;
-    const before = text.slice(0, tokenInfo.startPos);
-    const after = text.slice(tokenInfo.endPos);
-    const token = getFileMentionToken(block);
-    const newText = `${before}${token} ${after}`;
-    ta.setText(newText);
-    ta.cursorOffset = before.length + token.length + 1;
-  }, []);
-
-  const typeahead = useTypeahead(inputRef, fileIndexRef.current, handleFileAccept);
-  const typeaheadRef = useRef(typeahead);
-  typeaheadRef.current = typeahead;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setModeState: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const setMode = useCallback(
-    (m: AgentMode) => {
-      if (m === "agent" && mode === "plan" && activePlan) {
-        const planText = [
-          `# ${activePlan.title}`,
-          activePlan.summary,
-          "",
-          ...activePlan.steps.map(
-            (s, i) =>
-              `${i + 1}. ${s.title}: ${s.description}${s.filePaths?.length ? ` (${s.filePaths.join(", ")})` : ""}`,
-          ),
-        ].join("\n");
-        agent.setPlanContext(planText);
-      }
-      agent.setMode(m);
-      setModeState(m);
-      setModel(agent.getModel());
-    },
-    [agent, mode, activePlan, setModel],
-  );
-  const cycleMode = useCallback(() => {
-    const idx = MODES.findIndex((m) => m.id === mode);
-    setMode(MODES[(idx + 1) % MODES.length].id);
-  }, [mode, setMode]);
-
-  const modeInfo = MODES.find((m) => m.id === mode)!;
-  modeInfoRef.current = modeInfo;
-  const modelInfo = getModelInfo(model);
-  // History stats (system prompt + full tokenization) only when the transcript,
-  // mode, agent, model or window change; the live stream adds a cheap estimate.
-  const contextStatsReaderRef = useRef<ReturnType<typeof createContextStatsReader> | null>(null);
-  contextStatsReaderRef.current ??= createContextStatsReader();
-  const contextStats = contextStatsReaderRef.current(
+  // View selectors (app-logic/hooks/use-view-selectors.ts): same contiguous run, same spot.
+  const {
+    modeInfo,
+    modelInfo,
+    contextStats,
+    filteredModels,
+    filteredModelIds,
+    filteredSlashItems,
+    slashInputIsMatched,
+    mcpRows,
+    mcpEditorFields,
+    agentRows,
+    scheduleRows,
+  } = useViewSelectors({
     agent,
+    agentsSearchQuery,
+    configuredProviders,
+    disabledProviders,
+    mcpEditorDraft,
+    mcpSearchQuery,
+    mcpServers,
+    messages,
+    mode,
+    modeInfoRef,
     model,
-    modelInfo?.contextWindow,
-    [messages, mode],
+    modelSearchQuery,
+    schedules,
+    scheduleSearchQuery,
+    showSlashMenu,
+    slashSearchQuery,
     streamContent,
-  );
-
-  // UI Loading logic for dynamic models — restrict to providers that have API keys configured
-  // and have not been explicitly disabled by the user. Catalog entries lacking a provider are
-  // kept (defensive); models with an unknown provider are filtered out to avoid clutter.
-  const activeProviders = useMemo(() => {
-    const disabled = new Set(disabledProviders);
-    return new Set(configuredProviders.filter((p) => !disabled.has(p)));
-  }, [configuredProviders, disabledProviders]);
-
-  const modelList = useMemo(() => {
-    if (isLoading) return [];
-    if (configuredProviders.length === 0) return MODELS; // boot-time fallback before async load
-    return MODELS.filter((m) => !m.provider || activeProviders.has(m.provider as ProviderId));
-  }, [activeProviders, configuredProviders.length]);
-
-  const filteredModels = modelSearchQuery
-    ? modelList.filter(
-        (m) =>
-          m.name.toLowerCase().includes(modelSearchQuery.toLowerCase()) ||
-          m.id.toLowerCase().includes(modelSearchQuery.toLowerCase()),
-      )
-    : [...modelList];
-
-  const filteredModelIds = filteredModels.map((m) => m.id);
-  // Autocomplete shows the curated primary surface; a typed query widens the
-  // ranked search to ALL items (see filterSlashMenuItems).
-  const filteredSlashItems = filterSlashMenuItems(slashSearchQuery);
-  const slashInputIsMatched = useMemo(() => {
-    if (!showSlashMenu) return false;
-    // Match the LEADING command token, not the whole query, so the composer
-    // stays highlighted once the user types arguments after the command
-    // (e.g. "/council thảo luận …" → first token "council" still matches).
-    // Match against the full SLASH_MENU_ITEMS set (not filteredSlashItems,
-    // which narrows to nothing once the query includes the free-text args).
-    const firstToken = slashSearchQuery.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
-    if (!firstToken) return false;
-    return SLASH_MENU_ITEMS.some(
-      (item) => item.id.toLowerCase() === firstToken || item.label.toLowerCase() === firstToken,
-    );
-  }, [showSlashMenu, slashSearchQuery]);
-  const mcpRows = buildMcpBrowseRows(mcpServers, POPULAR_MCP_CATALOG, mcpSearchQuery);
-  const mcpEditorFields = mcpEditorDraft.transport === "stdio" ? MCP_STDIO_FIELDS : MCP_REMOTE_FIELDS;
-  const agentRows = useMemo(
-    () => buildSubagentBrowseRows(subAgents, agentsSearchQuery),
-    [subAgents, agentsSearchQuery],
-  );
-  const scheduleRows = useMemo(
-    () => buildScheduleBrowseRows(schedules, scheduleSearchQuery),
-    [schedules, scheduleSearchQuery],
-  );
+    subAgents,
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: setMcpServers is a stable useState setter from useMcpEditor hook
   const syncStoredMcpServers = useCallback((servers: McpServerConfig[]) => {
