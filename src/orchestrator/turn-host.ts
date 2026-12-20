@@ -53,15 +53,6 @@ export interface TurnHost {
   ): AsyncGenerator<StreamChunk, void, unknown>;
 }
 
-/** `Agent.processMessage`'s images (mirrors its inline parameter type). */
-export type TurnImages = Array<{ path: string; mediaType: string; base64: string }>;
-
-/** `Agent.processMessage`'s turn options (mirrors its inline parameter type). */
-export interface TurnOptions {
-  /** Host-started and hidden from the transcript (background wake). */
-  internalActivity?: boolean;
-  /** Host-started `/ideal` autopilot turn: visible in the transcript, not the user's. */
-  autopilotContinuation?: boolean;
-  /** `/ideal start|resume` itself: the user's turn, which owns the autopilot it just armed. */
-  idealAutopilotOwner?: boolean;
-}
+/** `Agent.processMessage`'s images and turn options (entry-options.ts). */
+export type { TurnImages } from "./entry-options.js";
+export type TurnOptions = import("./entry-options.js").ProcessMessageTurnOptions;

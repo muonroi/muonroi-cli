@@ -91,6 +91,13 @@ import type { DelegationSurfaceHost } from "./delegation-surface.js";
 import * as delegationSurface from "./delegation-surface.js";
 import { DelegationManager } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
+import type {
+  ProcessMessageTurnOptions,
+  ProductLoopOptions,
+  ProductLoopPayload,
+  RunCouncilV2Options,
+  TurnImages,
+} from "./entry-options.js";
 import { initSessionFlowRun } from "./flow-resume.js";
 import type { AutopilotDecision } from "./ideal-autopilot.js";
 import type { IdealAutopilotHost, TurnEnd } from "./ideal-autopilot-host.js";
@@ -1715,56 +1722,7 @@ export class Agent {
   // Council v2 — Clarify → Confirm → Debate → Plan → Execute
   // ========================================================================
 
-  async *runCouncilV2(
-    topic: string,
-    options?: {
-      skipClarification?: boolean;
-      infrastructure?: boolean;
-      observer?: ProcessMessageObserver;
-      userModelMessage?: ModelMessage;
-      /**
-       * Agent-convened run — forwarded into `RunCouncilOptions
-       * .suppressPreDebateCards`: no human is at the composer, so the launch
-       * card, the preflight approval and the mid-debate escalation card are all
-       * suppressed rather than left to hang the tool call.
-       */
-      suppressPreDebateCards?: boolean;
-      /**
-       * Forwarded into `RunCouncilOptions.suppressPostDebate`: the CLI must not
-       * hardcode what happens after the debate — the calling agent decides.
-       * Set only by `convene_council` and the `runDebate` builtin. Both the
-       * `/council` slash dispatch and auto-council leave it false so the
-       * post-debate surface (and the planner/plan-review/post-plan-card path
-       * behind it) actually runs (C2, 2026-08-06).
-       */
-      suppressPostDebate?: boolean;
-      /** Detached advice jobs return synthesis to main and never start a follow-up work turn. */
-      returnOnly?: boolean;
-      /**
-       * Gate A — caller-threaded out-of-repo ("external") scope, forwarded into
-       * runCouncil's `RunCouncilOptions.externalTopic`. Set by the auto-council
-       * caller (tool-engine) from the main turn's already-classified
-       * `pilCtx.scopeKind` so runCouncil doesn't need a second self-classify
-       * round-trip. Undefined falls through to runCouncil's own self-classify.
-       */
-      externalTopic?: boolean;
-      /** Model-convened council must not reintroduce a foreground PIL wait. */
-      skipPil?: boolean;
-      /** Caller-owned final output format, independent of spec inference. */
-      synthesisOutputContract?: string;
-      /** R35 — explicit output language for a contract council (see council/contract-language.ts). */
-      outputLanguage?: string;
-      /** R35 — "fixed" marks a workflow contract council (RunCouncilOptions.languagePolicy). */
-      languagePolicy?: "fixed";
-      /** F6 — the plan author's model; RunCouncilOptions.planAuthorModelId keeps the critic stance off it. */
-      planAuthorModelId?: string;
-      /** Host collector for actually completed council tool calls. */
-      onCouncilToolResult?: import("../council/types.js").CouncilToolEvidenceSink;
-      onCouncilRecord?: import("../council/index.js").RunCouncilOptions["onCouncilRecord"];
-      /** Cancellation of the SDK tool that owns a nested council. */
-      abortSignal?: AbortSignal;
-    },
-  ): AsyncGenerator<StreamChunk, void, unknown> {
+  async *runCouncilV2(topic: string, options?: RunCouncilV2Options): AsyncGenerator<StreamChunk, void, unknown> {
     yield* withTurnLogging(this, "runCouncilV2", this.runCouncilV2Core(topic, options));
   }
 
@@ -1826,30 +1784,8 @@ export class Agent {
   // ========================================================================
 
   async *runProductLoopV1(
-    payload: {
-      subcommand: "start" | "status" | "resume" | "abort" | "ship" | "review";
-      idea?: string;
-      runId?: string;
-      flags: {
-        /** @deprecated Ignored — `/ideal` has no spend cap. */
-        maxCost?: number;
-        /** Sprint ceiling only when the user typed `--max-sprints N`; absent = none. */
-        maxSprints?: number;
-        doneThreshold: number;
-        /** @deprecated Ignored — `/ideal` has no token budget. */
-        budgetTokens?: number;
-        stack?: string;
-        noCustomerDebate?: boolean;
-        noPriorContext?: boolean;
-        forceCouncil?: boolean;
-        mode?: "maintain" | "new";
-        ghPr?: boolean;
-      };
-    },
-    options?: {
-      observer?: ProcessMessageObserver;
-      userModelMessage?: ModelMessage;
-    },
+    payload: ProductLoopPayload,
+    options?: ProductLoopOptions,
   ): AsyncGenerator<StreamChunk, void, unknown> {
     yield* withTurnLogging(this, "runProductLoopV1", this.runProductLoopV1Core(payload, options));
   }
@@ -2043,15 +1979,8 @@ export class Agent {
   async *processMessage(
     userMessage: string,
     observer?: ProcessMessageObserver,
-    images?: Array<{ path: string; mediaType: string; base64: string }>,
-    turnOptions?: {
-      /** Host-started and hidden from the transcript (background wake). */
-      internalActivity?: boolean;
-      /** Host-started `/ideal` autopilot turn: visible in the transcript, not the user's. */
-      autopilotContinuation?: boolean;
-      /** `/ideal start|resume` itself: the user's turn, which owns the autopilot it just armed. */
-      idealAutopilotOwner?: boolean;
-    },
+    images?: TurnImages,
+    turnOptions?: ProcessMessageTurnOptions,
   ): AsyncGenerator<StreamChunk, void, unknown> {
     yield* withTurnLogging(this, "processMessage", this.processMessageCore(userMessage, observer, images, turnOptions));
   }

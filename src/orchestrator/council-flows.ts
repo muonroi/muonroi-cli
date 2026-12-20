@@ -13,7 +13,6 @@
  */
 
 import type { ModelMessage } from "ai";
-import type { CouncilToolEvidenceSink } from "../council/types.js";
 import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
 import { runAnchoredStateRoot } from "../flow/run-root.js";
 import { ensureFlowDir } from "../flow/scaffold.js";
@@ -35,6 +34,7 @@ import type { ConversationState } from "./conversation-state.js";
 import { getCouncilContinuationWatchdogMs } from "./council-continuation-budget.js";
 import type { CouncilManager } from "./council-manager.js";
 import { readHeadCommit } from "./deliverable-gate.js";
+import type { ProductLoopPayload, RunCouncilV2Options } from "./entry-options.js";
 import type { IdealAutopilotHost } from "./ideal-autopilot-host.js";
 import type { IdealCoordinationRun } from "./ideal-coordination.js";
 import { isInteractivePaused } from "./interactive-pause.js";
@@ -43,25 +43,8 @@ import { isToolActivityLive } from "./tool-activity.js";
 import { combineAbortSignals } from "./tool-utils";
 import { hasTurnProgressSince } from "./turn-progress.js";
 
-/** The runCouncilV2 options the flow reads (mirrors `Agent.runCouncilV2`'s parameter). */
-export interface RunCouncilV2FlowOptions {
-  skipClarification?: boolean;
-  infrastructure?: boolean;
-  observer?: ProcessMessageObserver;
-  userModelMessage?: ModelMessage;
-  suppressPreDebateCards?: boolean;
-  suppressPostDebate?: boolean;
-  returnOnly?: boolean;
-  externalTopic?: boolean;
-  skipPil?: boolean;
-  synthesisOutputContract?: string;
-  outputLanguage?: string;
-  languagePolicy?: "fixed";
-  planAuthorModelId?: string;
-  onCouncilToolResult?: CouncilToolEvidenceSink;
-  onCouncilRecord?: import("../council/index.js").RunCouncilOptions["onCouncilRecord"];
-  abortSignal?: AbortSignal;
-}
+/** The runCouncilV2 options the flow reads (entry-options.ts, shared with `Agent.runCouncilV2`). */
+export type RunCouncilV2FlowOptions = RunCouncilV2Options;
 
 export interface CouncilFlowHost {
   abortController: AbortController | null;
@@ -396,24 +379,8 @@ export async function* runCouncilV2Flow(
   }
 }
 
-/** The runProductLoopV1 payload the flow reads (mirrors `Agent.runProductLoopV1`'s parameter). */
-export interface ProductLoopFlowPayload {
-  subcommand: "start" | "status" | "resume" | "abort" | "ship" | "review";
-  idea?: string;
-  runId?: string;
-  flags: {
-    maxCost?: number;
-    maxSprints?: number;
-    doneThreshold: number;
-    budgetTokens?: number;
-    stack?: string;
-    noCustomerDebate?: boolean;
-    noPriorContext?: boolean;
-    forceCouncil?: boolean;
-    mode?: "maintain" | "new";
-    ghPr?: boolean;
-  };
-}
+/** The runProductLoopV1 payload the flow reads (entry-options.ts, shared with `Agent.runProductLoopV1`). */
+export type ProductLoopFlowPayload = ProductLoopPayload;
 
 /** What the product loop reads beyond the council host. */
 export interface ProductLoopFlowHost extends CouncilFlowHost {
