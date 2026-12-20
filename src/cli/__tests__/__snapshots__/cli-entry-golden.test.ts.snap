@@ -1,0 +1,2135 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`cli entry goldens > --verify with -p 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Cannot combine --verify with --prompt.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > --verify with message args 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Cannot combine --verify with an opening message.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > background job file missing 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "[31m[<CLOCK>] [ERROR] [ORCHESTRATOR] Failed to persist background task failure {"jobPath":"<ROOT>/cwd/../no-job.json","error":"Error: Delegation job not found: <ROOT>/cwd/../no-job.json"}[0m
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > background job with mock LLM 1`] = `
+{
+  "code": 0,
+  "files": {
+    "md": "# PONG
+PONG
+**ID:** golden-job
+**Agent:** general
+**Status:** complete
+**Started:** <TS>
+**Completed:** <TS>
+**Prompt:** golden worker
+---
+PONG",
+    "status": "complete",
+    "summary": "PONG",
+    "title": "PONG",
+  },
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "[mock-model] loadMockModelFromDir: installed mock from <REPO>/tests/integration/fixtures/headless-exit-code/answered/fixture.json (provider=mock, modelId=mock-headless-answered)
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > background job without a key 1`] = `
+{
+  "code": 1,
+  "files": {
+    "error": "API key required. Set MUONROI_API_KEY, use --api-key, save it to ~/.muonroi-cli/user-settings.json, or run 'muonroi-cli keys login <provider>' for subscription OAuth.",
+    "md": "# golden worker
+Worker error; 0 captured tool results, 0 edit/write calls, 0 command calls. Effects require reconciliation; no completion accepted.
+**ID:** golden-job
+**Agent:** general
+**Status:** error
+**Started:** <TS>
+**Completed:** <TS>
+Host failure type: auth-failure. The worker's provider rejected its credentials. Further workers on this provider are refused for the session; pick a worker model from another provider or ask the user to re-authenticate.
+Host failure observations: {"symptom":"auth-failure","provider":"deepseek","action":"The worker's provider rejected its credentials. Further workers on this provider are refused for the session; pick a worker model from another provider or ask the user to re-authenticate.","rootCause":"not-established","capturedToolCalls":0,"mutationToolCalls":0,"commandToolCalls":0,"inspect":[]}
+Do not replay the original edit/command assignment. A failed worker can leave applied or partial changes; captured calls are not proof of success, rollback or current file contents. Read the raw captures using this jobId/resultVersion and the manifest toolCallIds, then inspect current files/diff before assigning only the remaining repair. In-flight or uncaptured effects remain unknown. Keep execution failed and acceptance unverified until fresh scoped verification succeeds.
+attemptedWritePaths (when present) names the files the worker's captured edit/write calls targeted — where to look first, not proof any change landed.
+A schema error does not establish prompt length or context overflow. Access denied does not identify a lock holder. A later successful worker establishes recovery for its own run, not a fix to the earlier root cause. Preserve the exact error and evidence limits; do not terminate external processes or clear shared caches to diagnose it.
+**Prompt:** golden worker
+
+**Error:** API key required. Set MUONROI_API_KEY, use --api-key, save it to ~/.muonroi-cli/user-settings.json, or run 'muonroi-cli keys login <provider>' for subscription OAuth.
+---
+Error: API key required. Set MUONROI_API_KEY, use --api-key, save it to ~/.muonroi-cli/user-settings.json, or run 'muonroi-cli keys login <provider>' for subscription OAuth.",
+    "status": "error",
+    "summary": "Worker error; 0 captured tool results, 0 edit/write calls, 0 command calls. Effects require reconciliation; no completion accepted.",
+    "title": "golden worker",
+  },
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > background job without a model 1`] = `
+{
+  "code": 1,
+  "files": {
+    "error": "Background worker model is missing; relaunch with an explicit catalog modelId.",
+    "md": "# golden worker
+Worker error; 0 captured tool results, 0 edit/write calls, 0 command calls. Effects require reconciliation; no completion accepted.
+**ID:** golden-job
+**Agent:** general
+**Status:** error
+**Started:** <TS>
+**Completed:** <TS>
+Host failure observations: {"symptom":"unclassified","rootCause":"not-established","capturedToolCalls":0,"mutationToolCalls":0,"commandToolCalls":0,"inspect":[]}
+Do not replay the original edit/command assignment. A failed worker can leave applied or partial changes; captured calls are not proof of success, rollback or current file contents. Read the raw captures using this jobId/resultVersion and the manifest toolCallIds, then inspect current files/diff before assigning only the remaining repair. In-flight or uncaptured effects remain unknown. Keep execution failed and acceptance unverified until fresh scoped verification succeeds.
+attemptedWritePaths (when present) names the files the worker's captured edit/write calls targeted — where to look first, not proof any change landed.
+A schema error does not establish prompt length or context overflow. Access denied does not identify a lock holder. A later successful worker establishes recovery for its own run, not a fix to the earlier root cause. Preserve the exact error and evidence limits; do not terminate external processes or clear shared caches to diagnose it.
+**Prompt:** golden worker
+
+**Error:** Background worker model is missing; relaunch with an explicit catalog modelId.
+---
+Error: Background worker model is missing; relaunch with an explicit catalog modelId.",
+    "status": "error",
+    "summary": "Worker error; 0 captured tool results, 0 edit/write calls, 0 command calls. Effects require reconciliation; no completion accepted.",
+    "title": "golden worker",
+  },
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > bad --format 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "error: option '--format <format>' argument 'xml' is invalid. Invalid headless format "xml". Expected "text" or "json".
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > bad --permission 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "crash Error: Permission mode must be safe, auto (auto-edit), or yolo. [UNCAUGHT]",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Fatal: Permission mode must be safe, auto (auto-edit), or yolo.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > commander tree, option parsers and process-listener registration order 1`] = `
+{
+  "commands": [
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli models [options]
+
+List available models
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli models",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli update [options]
+
+Update muonroi-cli to the latest release
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli update",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli uninstall [options]
+
+Remove a script-installed muonroi-cli binary and optional data
+
+Options:
+  --dry-run      Show what would be removed without removing it
+  --force        Skip the confirmation prompt
+  --keep-config  Keep ~/.muonroi-cli config files
+  --keep-data    Keep ~/.muonroi-cli data files
+  -h, --help     display help for command
+",
+      "options": [
+        {
+          "flags": "--dry-run",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--force",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--keep-config",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--keep-data",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli uninstall",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli daemon [options]
+
+Start the schedule daemon to run scheduled tasks
+
+Options:
+  --background  Detach and run in the background
+  -h, --help    display help for command
+",
+      "options": [
+        {
+          "flags": "--background",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli daemon",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli doctor [options]
+
+Run health checks for muonroi-cli dependencies and services
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli doctor",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli bug-report [options]
+
+Generate anonymized diagnostic bundle for issue submission
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli bug-report",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli provider add [options] <name>
+
+Add a custom provider; probes the endpoint, then stores the key (asked for
+hidden)
+
+Options:
+  --protocol <protocol>  openai-chat | openai-responses | anthropic (anthropic
+                         baseURL ends with /v1)
+  --url <url>            Endpoint base URL, e.g. https://host/v1
+  --models <list>        Comma-separated model ids, or "discover" (default:
+                         discover via GET /models)
+  -h, --help             display help for command
+",
+          "options": [
+            {
+              "flags": "--protocol <protocol>",
+              "mandatory": true,
+              "parser": null,
+            },
+            {
+              "flags": "--url <url>",
+              "mandatory": true,
+              "parser": null,
+            },
+            {
+              "flags": "--models <list>",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli provider add",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli provider list [options]
+
+List custom providers (key variables shown as set/missing, never the key)
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli provider list",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli provider remove [options] <name>
+
+Remove a custom provider and its stored key
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli provider remove",
+        },
+      ],
+      "hasAction": false,
+      "help": "Usage: muonroi-cli provider [options] [command]
+
+Manage custom (OpenAI/Anthropic-compatible) providers: add, list, remove
+
+Options:
+  -h, --help            display help for command
+
+Commands:
+  add [options] <name>  Add a custom provider; probes the endpoint, then stores
+                        the key (asked for hidden)
+  list                  List custom providers (key variables shown as
+                        set/missing, never the key)
+  remove <name>         Remove a custom provider and its stored key
+  help [command]        display help for command
+",
+      "options": [],
+      "path": "muonroi-cli provider",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys set [options] <provider>
+
+Prompt for a provider API key and store it as an environment variable
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys set",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys list [options]
+
+Show provider keys currently set in the environment (masked)
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys list",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys delete [options] <provider>
+
+Delete a stored provider key from the environment
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys delete",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys login [options] <provider>
+
+Log in to a provider via OAuth subscription (supported: openai, xai).
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys login",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys logout [options] <provider>
+
+Log out of an OAuth provider and revoke stored tokens
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys logout",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys export [options] <file>
+
+Export all provider keys to an encrypted portable bundle (move between devices)
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys export",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys import [options] <file>
+
+Import an encrypted bundle of provider keys (created by 'keys export')
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys import",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli keys set-chat [options] <id>
+
+Set a chat-service secret (discord-token, discord-guild-id, slack-token,
+slack-team-id) in the environment
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli keys set-chat",
+        },
+      ],
+      "hasAction": false,
+      "help": "Usage: muonroi-cli keys [options] [command]
+
+Manage provider API keys as environment variables (set, list, delete)
+
+Options:
+  -h, --help         display help for command
+
+Commands:
+  set <provider>     Prompt for a provider API key and store it as an
+                     environment variable
+  list               Show provider keys currently set in the environment
+                     (masked)
+  delete <provider>  Delete a stored provider key from the environment
+  login <provider>   Log in to a provider via OAuth subscription (supported:
+                     openai, xai).
+  logout <provider>  Log out of an OAuth provider and revoke stored tokens
+  export <file>      Export all provider keys to an encrypted portable bundle
+                     (move between devices)
+  import <file>      Import an encrypted bundle of provider keys (created by
+                     'keys export')
+  set-chat <id>      Set a chat-service secret (discord-token,
+                     discord-guild-id, slack-token, slack-team-id) in the
+                     environment
+  help [command]     display help for command
+",
+      "options": [],
+      "path": "muonroi-cli keys",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli features [options] [feature]
+
+Discover TUI slash commands and native features without running them
+
+Arguments:
+  feature     council | ideal
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli features",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage report [options]
+
+Aggregate per-call cost log + product ledger to find where spend grew
+
+Options:
+  --by <dim>            Group by: callsite | role | phase | model | provider
+                        (default: "callsite")
+  --date <yyyy-mm-dd>   Restrict cost-log to a single UTC date
+  --run <productRunId>  Restrict product ledger to one runId
+  --source <src>        cost-log | product | both (default: "both")
+  --breakdown           Show orchestrator system-prompt / tools / messages
+                        breakdown
+  --json                Emit aggregated rows as JSON
+  -h, --help            display help for command
+",
+          "options": [
+            {
+              "default": ""callsite"",
+              "flags": "--by <dim>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--date <yyyy-mm-dd>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--run <productRunId>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "default": ""both"",
+              "flags": "--source <src>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--breakdown",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage report",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage pil [options]
+
+Attribute system-prompt size growth to PIL layers
+(intent/personality/EE/FLOW/context)
+
+Options:
+  --date <yyyy-mm-dd>  Restrict to a single UTC date
+  --top <n>            Show top N largest prompts (default: "5")
+  --json               Emit aggregated rows as JSON
+  -h, --help           display help for command
+",
+          "options": [
+            {
+              "flags": "--date <yyyy-mm-dd>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "default": ""5"",
+              "flags": "--top <n>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage pil",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage forensics [options] <sessionPrefix>
+
+Per-event token + cache breakdown for a session (joins usage_events ∪
+interaction_logs). Use to verify Phase A/B/C cost-optimization caps.
+
+Options:
+  --json      Emit summary as JSON
+  -h, --help  display help for command
+",
+          "options": [
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage forensics",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage flow-metrics [options] <sessionPrefixes...>
+
+Orchestrator efficiency for a session + its sub-sessions and worker jobs: time
+to first implementation write, delegations by purpose, plan-review
+rounds/verdicts, bookkeeping calls, worker failures, compactions, orchestrator
+vs worker cost. Read-only.
+
+Options:
+  --json                      Emit the report as JSON
+  --home <dir>                muonroi home holding delegations/ and usage/
+                              (default ~/.muonroi-cli)
+  --db <path>                 Session database to read (default
+                              <home>/muonroi.db); opened read-only
+  --impl-ext <exts>           Comma-separated extensions that count as
+                              implementation (e.g. .cs,.csproj)
+  --baseline <sessionPrefix>  Also print a before/after table of each session
+                              against this baseline
+  -h, --help                  display help for command
+",
+          "options": [
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--home <dir>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--db <path>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--impl-ext <exts>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--baseline <sessionPrefix>",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage flow-metrics",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage experience [options]
+
+Cross-session anti-mù telemetry: how often compaction elides tool outputs and
+whether the agent recovers them (gates the deferred auto-protect
+re-architecture).
+
+Options:
+  --limit <n>  Number of most-recent sessions to aggregate (default: "100")
+  --json       Emit aggregate as JSON
+  -h, --help   display help for command
+",
+          "options": [
+            {
+              "default": ""100"",
+              "flags": "--limit <n>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage experience",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage security-audit [options]
+
+Security posture: yolo/permission overrides, high-risk cmds, shuru audits +
+cost (from decision-log events)
+
+Options:
+  --since <date|7d|1h|30m>  Restrict to UTC date or relative window
+  --json                    Emit as JSON
+  --format <fmt>            table | json | md (default: "table")
+  -h, --help                display help for command
+",
+          "options": [
+            {
+              "flags": "--since <date|7d|1h|30m>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "default": ""table"",
+              "flags": "--format <fmt>",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage security-audit",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli usage perf-regression [options]
+
+Perf snapshot + estimator drift (compare baseline stub for later)
+
+Options:
+  --compare <file>  Baseline file for delta
+  --json            Emit JSON
+  -h, --help        display help for command
+",
+          "options": [
+            {
+              "flags": "--compare <file>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli usage perf-regression",
+        },
+      ],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli usage [options] [command]
+
+Inspect cost ledger and find spend bloat
+
+Options:
+  -h, --help                                   display help for command
+
+Commands:
+  report [options]                             Aggregate per-call cost log + product ledger to find where spend grew
+  pil [options]                                Attribute system-prompt size growth to PIL layers (intent/personality/EE/FLOW/context)
+  forensics [options] <sessionPrefix>          Per-event token + cache breakdown for a session (joins usage_events ∪ interaction_logs). Use to verify Phase A/B/C cost-optimization caps.
+  flow-metrics [options] <sessionPrefixes...>  Orchestrator efficiency for a session + its sub-sessions and worker jobs: time to first implementation write, delegations by purpose, plan-review rounds/verdicts, bookkeeping calls, worker failures, compactions, orchestrator vs worker cost. Read-only.
+  experience [options]                         Cross-session anti-mù telemetry: how often compaction elides tool outputs and whether the agent recovers them (gates the deferred auto-protect re-architecture).
+  security-audit [options]                     Security posture: yolo/permission overrides, high-risk cmds, shuru audits + cost (from decision-log events)
+  perf-regression [options]                    Perf snapshot + estimator drift (compare baseline stub for later)
+",
+      "options": [],
+      "path": "muonroi-cli usage",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli cost-forensics prompt-breakdown [options]
+
+Per prepared-request row: exposed tools, per-tool schema chars, top-10 tools,
+system block chars
+
+Options:
+  --session <id>  Session id or unique prefix
+  --latest        Use the most recent session
+  --json          Emit as JSON
+  -h, --help      display help for command
+",
+          "options": [
+            {
+              "flags": "--session <id>",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--latest",
+              "mandatory": false,
+              "parser": null,
+            },
+            {
+              "flags": "--json",
+              "mandatory": false,
+              "parser": null,
+            },
+          ],
+          "path": "muonroi-cli cost-forensics prompt-breakdown",
+        },
+      ],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli cost-forensics [options] [command]
+
+Cost forensics over recorded CLI telemetry
+
+Options:
+  -h, --help                  display help for command
+
+Commands:
+  prompt-breakdown [options]  Per prepared-request row: exposed tools, per-tool
+                              schema chars, top-10 tools, system block chars
+",
+      "options": [],
+      "path": "muonroi-cli cost-forensics",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli ee stop-local [options]
+
+Stop the local EE brain started by the connect card's 'Set up local brain'
+(verifies its pid, port and command line before signalling)
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli ee stop-local",
+        },
+      ],
+      "hasAction": false,
+      "help": "Usage: muonroi-cli ee [options] [command]
+
+Experience Engine brain helpers
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  stop-local      Stop the local EE brain started by the connect card's 'Set up
+                  local brain' (verifies its pid, port and command line before
+                  signalling)
+  help [command]  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli ee",
+    },
+    {
+      "commands": [
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli mcp setup-research [options]
+
+Configure web research (native fetch_url + web_search; optional MCPs for
+context7/muonroi-docs)
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli mcp setup-research",
+        },
+        {
+          "commands": [],
+          "hasAction": true,
+          "help": "Usage: muonroi-cli mcp set [options] <id>
+
+Prompt for an MCP API key (e.g. tavily) and store it as an environment variable
+
+Options:
+  -h, --help  display help for command
+",
+          "options": [],
+          "path": "muonroi-cli mcp set",
+        },
+      ],
+      "hasAction": false,
+      "help": "Usage: muonroi-cli mcp [options] [command]
+
+Manage MCP server configuration
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  setup-research  Configure web research (native fetch_url + web_search;
+                  optional MCPs for context7/muonroi-docs)
+  set <id>        Prompt for an MCP API key (e.g. tavily) and store it as an
+                  environment variable
+  help [command]  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli mcp",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli mcp-driver [options]
+
+Run the agent-harness MCP driver over stdio
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli mcp-driver",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli tools-mcp [options]
+
+Run the muonroi native-tools MCP server over stdio (self-verify; more tools
+later)
+
+Options:
+  -h, --help  display help for command
+",
+      "options": [],
+      "path": "muonroi-cli tools-mcp",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli self-verify [options]
+
+Harness-Verified Self-QA: spawn a child muonroi-cli, drive it through scenarios
+derived from git diff, and emit regression specs for every passing run
+
+Options:
+  --since <ref>  Git base ref for the diff window (default: "HEAD~1")
+  --max <n>      Maximum number of scenarios to run (default: "8")
+  --no-emit      Do not write tests/harness/auto/*.spec.ts on pass
+  --out <dir>    Override the emitted-spec directory
+  --json         Print machine-readable JSON report to stdout
+  --agentic      Tier 2: outer LLM drives the child interactively (reads frame
+                 deltas + events, decides next step). Requires --goal and
+                 --model.
+  --goal <text>  Free-form goal for agentic mode (e.g. 'open agents modal and
+                 add a researcher')
+  --llm <id>     LLM model id for agentic mode (e.g. 'deepseek-v4-flash')
+  --turns <n>    Max agentic turns (default: "20")
+  -h, --help     display help for command
+",
+      "options": [
+        {
+          "default": ""HEAD~1"",
+          "flags": "--since <ref>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "default": ""8"",
+          "flags": "--max <n>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--no-emit",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--out <dir>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--json",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--agentic",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--goal <text>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--llm <id>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "default": ""20"",
+          "flags": "--turns <n>",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli self-verify",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli export-transcripts [options]
+
+One-shot dump of SQLite session history → ~/.experience/muonroi-cli-sessions/
+for EE backfill
+
+Options:
+  --days <n>          Only export sessions updated within N days (default 30)
+                      (default: "30")
+  --min-messages <n>  Skip sessions with fewer than N messages (default 4)
+                      (default: "4")
+  --dry-run           List sessions that would be exported without writing
+                      files
+  -h, --help          display help for command
+",
+      "options": [
+        {
+          "default": ""30"",
+          "flags": "--days <n>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "default": ""4"",
+          "flags": "--min-messages <n>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--dry-run",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli export-transcripts",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli share [options] <user>
+
+Add a stakeholder to the current product's Discord channel
+
+Options:
+  --product <slug>  Override product slug (default: most recent run)
+  --display <name>  Display name for the stakeholder
+  -h, --help        display help for command
+",
+      "options": [
+        {
+          "flags": "--product <slug>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "flags": "--display <name>",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli share",
+    },
+    {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli reporter [options]
+
+Run the P8 reporter agent — polls Discord and serves progress queries
+
+Options:
+  --run <runId>          Run ID to observe
+  --product-slug <slug>  Product slug (inferred from run manifest if omitted)
+  --daily-budget <usd>   Daily LLM budget in USD (default 0.50) (default:
+                         "0.50")
+  -h, --help             display help for command
+",
+      "options": [
+        {
+          "flags": "--run <runId>",
+          "mandatory": true,
+          "parser": null,
+        },
+        {
+          "flags": "--product-slug <slug>",
+          "mandatory": false,
+          "parser": null,
+        },
+        {
+          "default": ""0.50"",
+          "flags": "--daily-budget <usd>",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli reporter",
+    },
+  ],
+  "hasAction": true,
+  "help": "Usage: muonroi-cli [options] [command] [message...]
+
+AI coding agent — built with Bun and OpenTUI
+
+Arguments:
+  message                        Initial message to send
+
+Options:
+  -V, --version                  output the version number
+  -k, --api-key <key>            API key
+  -u, --base-url <url>           API base URL
+  -m, --model <model>            Model to use for this run (not saved; change
+                                 the default with /model)
+  -d, --directory <dir>          Working directory (default: "<CWD>")
+  -p, --prompt <prompt>          Run a single prompt headlessly
+  --verify                       Run the built-in verify flow headlessly
+  --format <format>              Headless output format: text or json (default:
+                                 "text")
+  -s, --session <id>             Continue a saved session by id, or use
+                                 'latest'
+  --background-task-file <path>  Run a persisted background delegation
+  --max-tool-rounds <n>          Main-agent step limit in headless streaming
+                                 mode (interactive soft cap) (default: "120")
+  --batch-api                    Use xAI Batch API for model calls (async,
+                                 lower cost)
+  --permission <mode>            Permission mode: safe, auto (auto-edit), yolo;
+                                 overrides the saved user choice
+  -y, --yes                      Headless: auto-answer council askcards with
+                                 their default option and approve preflights
+  --council-answers <file>       Headless: JSON file with scripted council
+                                 answers per phase (FIFO)
+  --update                       Update muonroi-cli to the latest version and
+                                 exit
+  --smoke-boot-only              CI smoke: validate loadConfig + loadUsage and
+                                 exit 0 — no keychain access
+  --agent-mode                   Enable agent harness mode (JSONL sidechannel)
+  --agent-cols <n>               Terminal columns in agent-mode (default: 120)
+  --agent-rows <n>               Terminal rows in agent-mode (default: 40)
+  --agent-idle-ms <n>            Idle quiescence window (ms) (default: 50)
+  --agent-fake-clock             Use deterministic frame-counter clock
+  --mock-llm <dir>               Use fixture-based mock LLM from <dir> instead
+                                 of real provider (E2E testing)
+  --inject-halt                  TEST SEAM: render a synthetic halt recovery
+                                 card after boot (harness E2E only)
+  --inject-halt-sprint           TEST SEAM: render a synthetic sprint-failed
+                                 recovery card after boot (harness E2E only)
+  -h, --help                     display help for command
+
+Commands:
+  models                         List available models
+  update                         Update muonroi-cli to the latest release
+  uninstall [options]            Remove a script-installed muonroi-cli binary
+                                 and optional data
+  daemon [options]               Start the schedule daemon to run scheduled
+                                 tasks
+  doctor                         Run health checks for muonroi-cli dependencies
+                                 and services
+  bug-report                     Generate anonymized diagnostic bundle for
+                                 issue submission
+  provider                       Manage custom (OpenAI/Anthropic-compatible)
+                                 providers: add, list, remove
+  keys                           Manage provider API keys as environment
+                                 variables (set, list, delete)
+  features [feature]             Discover TUI slash commands and native
+                                 features without running them
+  usage                          Inspect cost ledger and find spend bloat
+  cost-forensics                 Cost forensics over recorded CLI telemetry
+  ee                             Experience Engine brain helpers
+  mcp                            Manage MCP server configuration
+  mcp-driver                     Run the agent-harness MCP driver over stdio
+  tools-mcp                      Run the muonroi native-tools MCP server over
+                                 stdio (self-verify; more tools later)
+  self-verify [options]          Harness-Verified Self-QA: spawn a child
+                                 muonroi-cli, drive it through scenarios
+                                 derived from git diff, and emit regression
+                                 specs for every passing run
+  export-transcripts [options]   One-shot dump of SQLite session history →
+                                 ~/.experience/muonroi-cli-sessions/ for EE
+                                 backfill
+  share [options] <user>         Add a stakeholder to the current product's
+                                 Discord channel
+  reporter [options]             Run the P8 reporter agent — polls Discord and
+                                 serves progress queries
+
+In-session features: /council and /ideal. Run \`muonroi-cli features [council|ideal]\` for entry points. Positional words are prompt text, not command discovery.
+",
+  "options": [
+    {
+      "flags": "-V, --version",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "-k, --api-key <key>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "-u, --base-url <url>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "-m, --model <model>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "default": ""<CWD>"",
+      "flags": "-d, --directory <dir>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "-p, --prompt <prompt>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--verify",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "default": ""text"",
+      "flags": "--format <format>",
+      "mandatory": false,
+      "parser": {
+        "7": "THREW Invalid headless format "7". Expected "text" or "json".",
+        "bad": "THREW Invalid headless format "bad". Expected "text" or "json".",
+        "json": "=> "json"",
+        "yolo": "THREW Invalid headless format "yolo". Expected "text" or "json".",
+      },
+    },
+    {
+      "flags": "-s, --session <id>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--background-task-file <path>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "default": ""120"",
+      "flags": "--max-tool-rounds <n>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--batch-api",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--permission <mode>",
+      "mandatory": false,
+      "parser": {
+        "7": "THREW Permission mode must be safe, auto (auto-edit), or yolo.",
+        "bad": "THREW Permission mode must be safe, auto (auto-edit), or yolo.",
+        "json": "THREW Permission mode must be safe, auto (auto-edit), or yolo.",
+        "yolo": "=> "yolo"",
+      },
+    },
+    {
+      "flags": "-y, --yes",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--council-answers <file>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--update",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--smoke-boot-only",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--agent-mode",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "default": "120",
+      "flags": "--agent-cols <n>",
+      "mandatory": false,
+      "parser": {
+        "7": "=> 7",
+        "bad": "=> null",
+        "json": "=> null",
+        "yolo": "=> null",
+      },
+    },
+    {
+      "default": "40",
+      "flags": "--agent-rows <n>",
+      "mandatory": false,
+      "parser": {
+        "7": "=> 7",
+        "bad": "=> null",
+        "json": "=> null",
+        "yolo": "=> null",
+      },
+    },
+    {
+      "default": "50",
+      "flags": "--agent-idle-ms <n>",
+      "mandatory": false,
+      "parser": {
+        "7": "=> 7",
+        "bad": "=> null",
+        "json": "=> null",
+        "yolo": "=> null",
+      },
+    },
+    {
+      "flags": "--agent-fake-clock",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--mock-llm <dir>",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--inject-halt",
+      "mandatory": false,
+      "parser": null,
+    },
+    {
+      "flags": "--inject-halt-sprint",
+      "mandatory": false,
+      "parser": null,
+    },
+  ],
+  "path": "muonroi-cli",
+}
+`;
+
+exports[`cli entry goldens > cost-forensics (no subcommand) 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "Usage: muonroi-cli cost-forensics [options] [command]
+
+Cost forensics over recorded CLI telemetry
+
+Options:
+  -h, --help                  display help for command
+
+Commands:
+  prompt-breakdown [options]  Per prepared-request row: exposed tools, per-tool
+                              schema chars, top-10 tools, system block chars
+",
+}
+`;
+
+exports[`cli entry goldens > cost-forensics prompt-breakdown --latest 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > directory that does not exist 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Cannot change to directory <ROOT>/cwd/missing-dir: ENOENT: no such file or directory, chdir '<ROOT>/cwd' -> '<ROOT>/cwd/missing-dir'
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > ee stop-local without a brain 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "No local brain is tracked at <ROOT>/home/.experience/local-brain.json — nothing to stop. (A brain started outside muonroi-cli, or one whose tracking file was removed, has to be stopped by hand.)
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > export-transcripts --dry-run 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "[export-transcripts] sessions=0  written=0  skipped_empty=0  skipped_small=0
+  output: <ROOT>/home/.experience/muonroi-cli-sessions
+",
+}
+`;
+
+exports[`cli entry goldens > features 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "In-session features (discovery only; this command starts no models or workers):
+Start muonroi-cli interactively, then enter the slash command.
+/council [rounds] <topic> — multi-model discussion inside the TUI. The agent can also use native convene_council. /council inspect <session-id> inspects a saved discussion.
+/ideal <idea> — start the product loop inside the TUI. /ideal status, /ideal resume [runId], and /ideal abort <runId> manage runs.
+These are TUI slash commands/native tools, not executable top-level CLI subcommands.
+Unrecognized positional words are initial prompt text; global --help describes the root CLI, not proof of a named feature.
+",
+}
+`;
+
+exports[`cli entry goldens > features ideal 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "In-session features (discovery only; this command starts no models or workers):
+Start muonroi-cli interactively, then enter the slash command.
+/ideal <idea> — start the product loop inside the TUI. /ideal status, /ideal resume [runId], and /ideal abort <runId> manage runs.
+These are TUI slash commands/native tools, not executable top-level CLI subcommands.
+Unrecognized positional words are initial prompt text; global --help describes the root CLI, not proof of a named feature.
+",
+}
+`;
+
+exports[`cli entry goldens > features unknown 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Unknown feature: golden-nope. Choose council or ideal.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > headless --max-tool-rounds 0 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "--max-tool-rounds must be a positive integer.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > headless json with mock LLM 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "[mock-model] loadMockModelFromDir: installed mock from <REPO>/tests/integration/fixtures/headless-exit-code/answered/fixture.json (provider=mock, modelId=mock-headless-answered)
+",
+  "stdout": "{"type":"step_start","stepNumber":0,"timestamp":"<N>","sessionID":"<SID>"}
+{"type":"text","stepNumber":0,"text":"PONG","timestamp":"<N>","sessionID":"<SID>"}
+{"type":"step_finish","stepNumber":0,"timestamp":"<N>","finishReason":"stop","usage":{"inputTokens":10,"outputTokens":4,"totalTokens":14},"sessionID":"<SID>"}
+",
+}
+`;
+
+exports[`cli entry goldens > headless text with mock LLM 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "[mock-model] loadMockModelFromDir: installed mock from <REPO>/tests/integration/fixtures/headless-exit-code/answered/fixture.json (provider=mock, modelId=mock-headless-answered)
+[36m⏳ Processing...[0m
+[2mSession: <SID>[0m
+",
+  "stdout": "PONG
+",
+}
+`;
+
+exports[`cli entry goldens > headless with a prefix-matched model missing from the catalog 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "[31mModel "gpt-golden-no-such-model" is not available (may be retired or not in your plan).[0m
+
+Available models:
+
+  [36mdeepseek-v4-flash[0m — DeepSeek V4 Flash (native)
+  [36mdeepseek-v4-pro[0m — deepseek-v4-pro
+  [36mstep-3.7-flash[0m — step-3.7-flash
+  [36mstep-5-preview[0m — step-5-preview
+  [36mstepaudio-2.5-chat[0m — stepaudio-2.5-chat
+  [36mstepaudio-2.5-realtime[0m — stepaudio-2.5-realtime
+  [36mstepaudio-2.5-tts[0m — stepaudio-2.5-tts
+  [36mstepaudio-2.5-asr[0m — stepaudio-2.5-asr
+  [36mstepaudio-2.5-asr-stream[0m — stepaudio-2.5-asr-stream
+  [36mstep-image-edit-2[0m — step-image-edit-2
+  [36mgpt-6.1-sol[0m — gpt-6.1-sol
+  [36mgpt-6.3-astra[0m — gpt-6.3-astra
+  [36mgpt-6-astra[0m — gpt-6-astra
+  [36mgpt-6-luna[0m — gpt-6-luna
+  [36mgpt-6-sol[0m — gpt-6-sol
+  ... and 25 more (run \`muonroi-cli models\` to see all)
+
+[33mSet your model:[0m
+  muonroi-cli -m MODEL_ID
+  # or add to ~/.muonroi-cli/user-settings.json:
+  # { "defaultModel": "MODEL_ID" }
+
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > headless with an unknown model 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "crash Error: Cannot detect provider for model "golden-no-such-model" — not in catalog and no prefix match. Add it to the model catalog API. [REJECTION]",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Unhandled rejection: Error: Cannot detect provider for model "golden-no-such-model" — not in catalog and no prefix match. Add it to the model catalog API.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > headless without any key 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Error: API key required. Set MUONROI_API_KEY env var, use --api-key, or save to ~/.muonroi-cli/user-settings.json
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > import-time process listeners (win32) 1`] = `
+[
+  "on:SIGABRT",
+  "on:SIGALRM",
+  "on:SIGHUP",
+  "on:SIGINT",
+  "on:SIGTERM",
+  "once:exit",
+]
+`;
+
+exports[`cli entry goldens > keys list 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "No keys stored in OS keychain.
+Run 'muonroi-cli keys set <provider>' to add some.
+Run 'muonroi-cli keys login openai' to log in with your OpenAI subscription.
+Run 'muonroi-cli keys login xai' to log in with your SuperGrok / X Premium+ subscription.
+",
+}
+`;
+
+exports[`cli entry goldens > keys set-chat unknown id 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Unknown chat secret 'golden-nope'. Valid: discord-token, discord-guild-id, slack-token, slack-team-id
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > missing --council-answers file 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Cannot load --council-answers file "<ROOT>/cwd/answers.json": ENOENT: no such file or directory, open '<ROOT>/cwd/answers.json'
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > mock-llm dir missing 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "crash Error: ENOENT: no such file or directory, scandir '<ROOT>/cwd/no-such-fixture' [REJECTION]",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "Unhandled rejection: Error: ENOENT: no such file or directory, scandir '<ROOT>/cwd/no-such-fixture'
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > mock-llm dir without a model block 1`] = `
+{
+  "code": 78,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=78",
+    "breadcrumb process.exit exitCode=78 tuiActive=false",
+  ],
+  "stderr": "[mock-model] loadMockModelFromDir: no .json files in <ROOT>/cwd/empty-fixture
+[muonroi-cli] mock-llm: no fixture in <ROOT>/cwd/empty-fixture declared a {model:...} block — refusing to fall back to real provider. Verify the fixture JSON has a top-level "model" key with a "stream" array.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > models 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "  [36mdeepseek-v4-flash[0m — DeepSeek V4 Flash (native) (reasoning)
+    test fixture | 128K context | $0.27/$1.1 per 1M tokens
+    aliases: deepseek-flash-native
+  [36mdeepseek-v4-pro[0m — deepseek-v4-pro (reasoning)
+    test fixture | 128K context | $0.55/$2.19 per 1M tokens
+    aliases: deepseek-pro-native
+  [36mstep-3.7-flash[0m — step-3.7-flash (reasoning)
+    test fixture | 256K context | $0.2/$1.15 per 1M tokens
+  [36mstep-5-preview[0m — step-5-preview (reasoning)
+    test fixture | 1M context | $1/$2.7 per 1M tokens
+  [36mstepaudio-2.5-chat[0m — stepaudio-2.5-chat (non-reasoning)
+    test fixture | 0K context | $1.5/$3.5 per 1M tokens
+  [36mstepaudio-2.5-realtime[0m — stepaudio-2.5-realtime (non-reasoning)
+    test fixture | 0K context | $1.5/$10 per 1M tokens
+  [36mstepaudio-2.5-tts[0m — stepaudio-2.5-tts (non-reasoning)
+    test fixture | 0K context | $0/$0 per 1M tokens
+  [36mstepaudio-2.5-asr[0m — stepaudio-2.5-asr (non-reasoning)
+    test fixture | 0K context | $0/$0 per 1M tokens
+  [36mstepaudio-2.5-asr-stream[0m — stepaudio-2.5-asr-stream (non-reasoning)
+    test fixture | 0K context | $0/$0 per 1M tokens
+  [36mstep-image-edit-2[0m — step-image-edit-2 (non-reasoning)
+    test fixture | 0K context | $0/$0 per 1M tokens
+  [36mgpt-6.1-sol[0m — gpt-6.1-sol (reasoning)
+    test fixture | 1.05M context | $2/$10 per 1M tokens
+  [36mgpt-6.3-astra[0m — gpt-6.3-astra (reasoning)
+    test fixture | 1.05M context | $8/$40 per 1M tokens
+  [36mgpt-6-astra[0m — gpt-6-astra (reasoning)
+    test fixture | 1.05M context | $10/$50 per 1M tokens
+  [36mgpt-6-luna[0m — gpt-6-luna (reasoning)
+    test fixture | 1.05M context | $0.1/$0.5 per 1M tokens
+  [36mgpt-6-sol[0m — gpt-6-sol (reasoning)
+    test fixture | 1.05M context | $2/$10 per 1M tokens
+  [36mgpt-5.5[0m — gpt-5.5 (reasoning)
+    test fixture | 256K context | $0/$0 per 1M tokens
+    aliases: gpt-5.5-oauth
+  [36mgpt-5.4[0m — gpt-5.4 (reasoning)
+    test fixture | 256K context | $0/$0 per 1M tokens
+    aliases: gpt-5.4-oauth
+  [36mgpt-5.4-mini[0m — gpt-5.4-mini (reasoning)
+    test fixture | 256K context | $0/$0 per 1M tokens
+    aliases: gpt-5.4-mini-oauth
+  [36mgrok-4.5[0m — grok-4.5 (reasoning)
+    test fixture | 500K context | $2/$6 per 1M tokens
+    aliases: grok-4.5-latest, grok-latest, grok-4
+  [36mgrok-composer-2.5-fast[0m — grok-composer-2.5-fast (non-reasoning)
+    test fixture | 200K context | $3/$15 per 1M tokens
+    aliases: composer-2.5, composer-2.5-fast, composer, grok-composer-2.5, grok-build-0.1
+  [36mglm-4.6v-flash[0m — glm-4.6v-flash (reasoning)
+    test fixture | 128K context | $0.3/$0.9 per 1M tokens
+    aliases: glm-4.6v-flashx
+  [36mglm-4.7-flash[0m — glm-4.7-flash (reasoning)
+    test fixture | 128K context | $0/$0 per 1M tokens
+    aliases: glm-4-flash, glm-4-flashx, glm-4.7-flashx
+  [36mglm-4.5-air[0m — glm-4.5-air (reasoning)
+    test fixture | 128K context | $0.2/$1.1 per 1M tokens
+  [36mglm-4.7[0m — glm-4.7 (reasoning)
+    test fixture | 203K context | $0.6/$2.2 per 1M tokens
+  [36mglm-5-turbo[0m — glm-5-turbo (reasoning)
+    test fixture | 128K context | $0.1/$0.3 per 1M tokens
+  [36mglm-5v-turbo[0m — glm-5v-turbo (reasoning)
+    test fixture | 128K context | $0.3/$0.9 per 1M tokens
+  [36mglm-5.2[0m — glm-5.2 (reasoning)
+    test fixture | 1M context | $1.4/$4.4 per 1M tokens
+    aliases: glm-5.2[1m]
+  [36mglm-5.1[0m — glm-5.1 (reasoning)
+    test fixture | 128K context | $1.4/$4.4 per 1M tokens
+  [36mopencode/kimi-k2.7-code[0m — opencode/kimi-k2.7-code (non-reasoning)
+    test fixture | 128K context | $0/$0 per 1M tokens
+    aliases: kimi-k2.7-code-go
+  [36mopencode/glm-5.2[0m — opencode/glm-5.2 (reasoning)
+    test fixture | 1M context | $0/$0 per 1M tokens
+    aliases: glm-5.2-go
+  [36mopencode/glm-5.1[0m — opencode/glm-5.1 (reasoning)
+    test fixture | 128K context | $0/$0 per 1M tokens
+    aliases: glm-5.1-go
+  [36mopencode/deepseek-v4-flash[0m — opencode/deepseek-v4-flash (reasoning)
+    test fixture | 128K context | $0/$0 per 1M tokens
+    aliases: deepseek-v4-flash-go
+  [36mclaude-opus-5-5[0m — claude-opus-5-5 (reasoning)
+    test fixture | 1M context | $4/$20 per 1M tokens
+    aliases: opus, opus-5.5
+  [36mclaude-fable-5-1[0m — claude-fable-5-1 (reasoning)
+    test fixture | 1M context | $10/$50 per 1M tokens
+    aliases: fable, fable-5.1
+  [36mclaude-sonnet-5-5[0m — claude-sonnet-5-5 (reasoning)
+    test fixture | 1M context | $2/$10 per 1M tokens
+    aliases: sonnet, sonnet-5.5
+  [36mclaude-haiku-5-5[0m — claude-haiku-5-5 (reasoning)
+    test fixture | 1M context | $0.1/$0.5 per 1M tokens
+    aliases: haiku, haiku-5.5
+  [36mclaude-fable-5[0m — claude-fable-5 (reasoning)
+    test fixture | 1M context | $10/$50 per 1M tokens
+  [36mclaude-opus-5[0m — claude-opus-5 (reasoning)
+    test fixture | 1M context | $5/$25 per 1M tokens
+  [36mclaude-sonnet-5[0m — claude-sonnet-5 (reasoning)
+    test fixture | 1M context | $2/$10 per 1M tokens
+  [36mclaude-haiku-4-5-20251001[0m — claude-haiku-4-5-20251001 (reasoning)
+    test fixture | 1M context | $1/$5 per 1M tokens
+    aliases: claude-haiku-4-5, haiku-4.5
+
+",
+}
+`;
+
+exports[`cli entry goldens > provider list (none) 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "No custom providers. Add one with /provider add <name> <protocol> <baseURL> [--models a,b|discover].
+",
+}
+`;
+
+exports[`cli entry goldens > provider remove unknown 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "No custom provider named 'golden-nope'
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > reporter without --run 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "error: required option '--run <runId>' not specified
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > self-verify --agentic with an unknown model 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "crash Error: Cannot detect provider for model "golden-no-such-model" — not in catalog and no prefix match. Add it to the model catalog API. [BOOT]",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "[muonroi-cli] Cannot detect provider for model "golden-no-such-model" — not in catalog and no prefix match. Add it to the model catalog API.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > self-verify --agentic without goal 1`] = `
+{
+  "code": 2,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=2",
+    "breadcrumb process.exit exitCode=2 tuiActive=false",
+  ],
+  "stderr": "--agentic requires both --goal and --llm
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > share without Discord env 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "muonroi share: MUONROI_DISCORD_TOKEN and MUONROI_DISCORD_GUILD_ID must both be set.
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > smoke-boot-only 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "[muonroi-cli] smoke-boot-only — config + usage loaded; exiting 0.
+",
+}
+`;
+
+exports[`cli entry goldens > usage (no subcommand) 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "Usage: muonroi-cli usage [options] [command]
+
+Inspect cost ledger and find spend bloat
+
+Options:
+  -h, --help                                   display help for command
+
+Commands:
+  report [options]                             Aggregate per-call cost log + product ledger to find where spend grew
+  pil [options]                                Attribute system-prompt size growth to PIL layers (intent/personality/EE/FLOW/context)
+  forensics [options] <sessionPrefix>          Per-event token + cache breakdown for a session (joins usage_events ∪ interaction_logs). Use to verify Phase A/B/C cost-optimization caps.
+  flow-metrics [options] <sessionPrefixes...>  Orchestrator efficiency for a session + its sub-sessions and worker jobs: time to first implementation write, delegations by purpose, plan-review rounds/verdicts, bookkeeping calls, worker failures, compactions, orchestrator vs worker cost. Read-only.
+  experience [options]                         Cross-session anti-mù telemetry: how often compaction elides tool outputs and whether the agent recovers them (gates the deferred auto-protect re-architecture).
+  security-audit [options]                     Security posture: yolo/permission overrides, high-risk cmds, shuru audits + cost (from decision-log events)
+  perf-regression [options]                    Perf snapshot + estimator drift (compare baseline stub for later)
+",
+}
+`;
+
+exports[`cli entry goldens > usage experience --json 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "{
+  "sessionCount": 0,
+  "sessionsWithElision": 0,
+  "sessionsWithUnavailable": 0,
+  "totals": {
+    "compactions": 0,
+    "elided": 0,
+    "totalElidedChars": 0,
+    "rehydratedCache": 0,
+    "rehydratedDisk": 0,
+    "rehydratedEe": 0,
+    "unavailable": 0,
+    "eeTimeouts": 0,
+    "eeErrors": 0
+  },
+  "rehydrateRecoveryRate": 1,
+  "perSession": []
+}
+",
+}
+`;
+
+exports[`cli entry goldens > usage flow-metrics --json 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "flow-metrics: Session database not found: <ROOT>/home/.muonroi-cli/muonroi.db
+",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > usage forensics --json 1`] = `
+{
+  "code": 1,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=1",
+    "breadcrumb process.exit exitCode=1 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "",
+}
+`;
+
+exports[`cli entry goldens > usage pil --json 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "{
+  "entries": 0,
+  "layers": []
+}
+",
+}
+`;
+
+exports[`cli entry goldens > usage report --json 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "[]
+",
+}
+`;
+
+exports[`cli entry goldens > usage security-audit --json 1`] = `
+{
+  "code": 0,
+  "files": {},
+  "log": [
+    "cli process.start",
+    "cli command.start",
+    "cli process.end exitCode=0",
+    "breadcrumb process.exit exitCode=0 tuiActive=false",
+  ],
+  "stderr": "",
+  "stdout": "{
+  "decisions": 0,
+  "taken": 0,
+  "overrides": 0,
+  "highRiskCmds": [],
+  "topCost": []
+}
+",
+}
+`;
