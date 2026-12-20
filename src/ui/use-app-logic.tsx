@@ -22,7 +22,7 @@
 // reappears anywhere under `src/`), so a default `rg` reads this file again.
 import * as path from "node:path";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
-import { type PasteEvent, parseKeypress } from "@opentui/core";
+import type { PasteEvent } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompactProgress } from "../flow/compaction/progress.js";
@@ -81,10 +81,12 @@ import { useClipboardMouse, useCopyFlashTimer } from "./app-logic/hooks/use-clip
 import { useSelfUpdate, useUpdateCheck } from "./app-logic/hooks/use-self-update.js";
 import { useApiKeyModal } from "./app-logic/hooks/use-api-key-modal.js";
 import { useModalVisibilityRefs } from "./app-logic/hooks/use-modal-visibility-refs.js";
+import { useRunInterrupt } from "./app-logic/hooks/use-run-interrupt.js";
+import { useScrollFollowInput } from "./app-logic/hooks/use-scroll-follow-input.js";
+import { useEscapeListeners } from "./app-logic/hooks/use-escape-listeners.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
-import { type InterruptCtx, interruptActiveTurn } from "./app-logic/turn/interrupt.js";
 import { runTurn } from "./app-logic/turn/run-turn.js";
 import type { RunTurnCtx } from "./app-logic/turn/run-turn-ctx.js";
 import { usePairSideMap } from "./components/bubble-layout.js";
@@ -126,7 +128,6 @@ import type { ActiveTurnState, PasteBlock, QueuedMessage } from "./types.js";
 
 export type { AppStartupConfig } from "./types.js";
 
-import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
 import { useSmoothStream } from "./streaming/use-smooth-stream.js";
 
@@ -1129,150 +1130,47 @@ export function useAppLogic(props: AppLogicProps) {
     telegramTokenInputRef,
   });
 
-  // Raw, stdin and semantic key listeners share this owner snapshot. Keep it
-  // stable for the key that dismisses a modal, even when its state refs close.
-  const modalKeyboardOwnerRef = useRef<ModalSurfaceId | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: councilSteerModeRef, preflightCardStateRef, pendingCouncilQuestionRef, setCouncilSteerMode are stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  const interruptActiveRun = useCallback(
-    (key?: KeyEvent) => {
-      // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
-      const ctx: InterruptCtx = {
-        activeRunIdRef,
-        activeTurnRef,
-        agent,
-        btwAbortRef,
-        btwStateRef,
-        clearLiveTurnUi,
-        councilSteerModeRef,
-        interruptedRunIdRef,
-        isProcessingRef,
-        modalKeyboardOwnerRef,
-        pendingCouncilQuestionRef,
-        preflightCardStateRef,
-        queuedMessagesRef,
-        setBtwState,
-        setCouncilSteerMode,
-        setMessages,
-        setQueuedMessages,
-        showSlashMenuRef,
-      };
-      return interruptActiveTurn(key, ctx);
-    },
-    [agent, clearLiveTurnUi],
-  );
-
-  useEffect(() => {
-    const onInternalKey = (key: KeyEvent) => {
-      // Skip keys another handler already consumed (e.g. the council askcard
-      // Esc-cancel path calls preventDefault before nulling its refs).
-      if ((key as { defaultPrevented?: boolean }).defaultPrevented) return;
-      if (isEscapeKey(key)) {
-        interruptActiveRun(key);
-      }
-    };
-
-    renderer._internalKeyInput.onInternal("keypress", onInternalKey);
-    return () => {
-      renderer._internalKeyInput.offInternal("keypress", onInternalKey);
-    };
-  }, [interruptActiveRun, renderer]);
-
-  // Typing-to-jump-to-bottom: when the user is mid-scroll-up reading the log
-  // and starts typing into the composer, snap the scroll back to the newest
-  // message so their next response lands where they expect. Triggers on any
-  // printable char + backspace/delete. Skipped while a modal/picker is open
-  // so arrow-key nav in those overlays doesn't shift the log.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingCouncilQuestionRef, preflightCardStateRef are stable setter/ref/callback from useCouncilViewState/useCouncilRoundsState; deps kept byte-identical (hook-contract test)
-  useEffect(() => {
-    const onTypingKey = (key: KeyEvent) => {
-      if (key.ctrl || key.meta) return; // modifier combos are commands
-      const name = key.name ?? "";
-      const isPrintable = name.length === 1 || name === "space";
-      const isEdit = name === "backspace" || name === "delete";
-      if (!isPrintable && !isEdit) return;
-      if (
-        showModelPicker ||
-        showSandboxPicker ||
-        showWalletPicker ||
-        (activePlan?.questions?.length ?? 0) > 0 ||
-        showApiKeyModal ||
-        showSlashMenu ||
-        pendingCouncilQuestionRef.current ||
-        preflightCardStateRef.current
-      ) {
-        return;
-      }
-      // Follow the live tail while composing, but ONLY when already pinned to the
-      // bottom. Typing must never inflate the jump-to-latest "N new below" pill:
-      // that counter tracks new *content* arriving while the user reads history,
-      // not keystrokes. Calling the soft scrollToBottom() unconditionally ran its
-      // scroll-locked branch on every printable key, which did `newSinceLock += 1`
-      // — so merely typing into the composer made the counter climb (the reported
-      // bug). When the user is scroll-locked-away we now do nothing: no yank, no
-      // miscount; the pill keeps its accurate real-content count.
-      if (isPinnedExactly()) scrollToBottom();
-    };
-    renderer._internalKeyInput.onInternal("keypress", onTypingKey);
-    return () => {
-      renderer._internalKeyInput.offInternal("keypress", onTypingKey);
-    };
-  }, [
+  // Run interrupt + internal key listener (app-logic/hooks/use-run-interrupt.ts): same run, same spot.
+  const { modalKeyboardOwnerRef, interruptActiveRun } = useRunInterrupt({
+    activeRunIdRef,
+    activeTurnRef,
+    agent,
+    btwAbortRef,
+    btwStateRef,
+    clearLiveTurnUi,
+    councilSteerModeRef,
+    interruptedRunIdRef,
+    isProcessingRef,
+    pendingCouncilQuestionRef,
+    preflightCardStateRef,
+    queuedMessagesRef,
     renderer,
-    scrollToBottom,
+    setBtwState,
+    setCouncilSteerMode,
+    setMessages,
+    setQueuedMessages,
+    showSlashMenuRef,
+  });
+
+  // Scroll follows input (app-logic/hooks/use-scroll-follow-input.ts): same contiguous run, same spot.
+  useScrollFollowInput({
+    activePlan,
+    clearScrollLock,
     isPinnedExactly,
+    pendingCouncilQuestionRef,
+    preflightCardStateRef,
+    renderer,
+    scrollLockedAway,
+    scrollToBottom,
+    showApiKeyModal,
     showModelPicker,
     showSandboxPicker,
-    showWalletPicker,
-    activePlan,
-    showApiKeyModal,
     showSlashMenu,
-  ]);
+    showWalletPicker,
+  });
 
-  // Retire the pill when the user scrolls back to the bottom BY HAND (mouse
-  // wheel / trackpad). Previously only End (scrollToBottomForced) or new content
-  // arriving while pinned could clear it, so wheeling down to the newest line
-  // left a stale "N new below" sitting there — the reported bug.
-  // ScrollBoxRenderable exposes no scroll event (checked @opentui/core 0.1.107:
-  // scrollTo/scrollBy/scrollTop, no emitter), so a poll is the only hook. It
-  // runs ONLY while the pill is up, and stops the moment it clears.
-  // Same exact pin as noteStreamGrowth: if the two disagreed, one would engage
-  // the lock and the other retire it on every tick, and the pill would flicker.
-  useEffect(() => {
-    if (!scrollLockedAway) return;
-    const id = setInterval(() => {
-      if (isPinnedExactly()) clearScrollLock();
-    }, 200);
-    return () => clearInterval(id);
-  }, [scrollLockedAway, isPinnedExactly, clearScrollLock]);
-
-  useEffect(() => {
-    const onRawInput = (sequence: string) => {
-      const parsed = parseKeypress(sequence, { useKittyKeyboard: renderer.useKittyKeyboard });
-      if (parsed?.name === "escape" || sequence === "\u001b" || sequence === "\u001b\u001b") {
-        return interruptActiveRun();
-      }
-      return false;
-    };
-
-    renderer.prependInputHandler(onRawInput);
-    return () => {
-      renderer.removeInputHandler(onRawInput);
-    };
-  }, [interruptActiveRun, renderer]);
-
-  useEffect(() => {
-    const onStdinData = (chunk: Buffer | string) => {
-      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (data.length === 1 && data[0] === 27) {
-        interruptActiveRun();
-      }
-    };
-
-    renderer.stdin.on("data", onStdinData);
-    return () => {
-      renderer.stdin.off("data", onStdinData);
-    };
-  }, [interruptActiveRun, renderer]);
+  // Raw Escape listeners (app-logic/hooks/use-escape-listeners.ts): same contiguous run, same spot.
+  useEscapeListeners({ interruptActiveRun, renderer });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: setActivePlan, setExpandedMessages, setMessages, setSessionId, setSessionTitle: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const resetToNewSession = useCallback(() => {
