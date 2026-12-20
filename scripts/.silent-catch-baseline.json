@@ -143,7 +143,7 @@
   "src/storage/config.ts": 1,
   "src/storage/db.ts": 1,
   "src/storage/interaction-log.ts": 1,
-  "src/storage/transcript.ts": 3,
+  "src/storage/session-plan-state.ts": 3,
   "src/tools/bash.ts": 1,
   "src/tools/computer.ts": 2,
   "src/tools/file.ts": 1,
