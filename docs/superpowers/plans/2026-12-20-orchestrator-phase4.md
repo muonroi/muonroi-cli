@@ -98,27 +98,66 @@ Existing modules gaining code: interactive-handlers.ts (the UI handler registry)
 
 ## Tasks
 
-- [ ] 1. test: delegation goldens (hook payloads, worker_role_refused, three launch literals + un-elevated mode, list formatting, kill/accept/read errors, StreamRunner deps).
-- [ ] 2. test: delivery + permission goldens (stub replace, pending worker message without a session, helper child, /ideal-aborted job, host ACK, invalid mode, user change mid-elevation).
-- [ ] 3. test: session/model/digest goldens (clearHistory, readers, generateTitle, releaseStaleAbort, digests, accumulators, setMode, cross-provider reset, compaction settings, cache break).
-- [ ] 4. permission-state.ts.
-- [ ] 5. delegation-surface.ts (+ declared workerLaunchSettings substitution).
-- [ ] 6. background-delivery.ts + background-job-snapshot.ts.
-- [ ] 7. session-transcript.ts.
-- [ ] 8. session-reset.ts.
-- [ ] 9. model-binding.ts.
-- [ ] 10. conversation-digest.ts + compaction-settings.ts + task-model.ts.
-- [ ] 11. cache-break-observer.ts + handler registry + flow-run init + MCP pre-warm.
-- [ ] 12. entry-options.ts types.
-- [ ] 13. late-bound.ts hosts (+ key-existence test). Full suites.
-- [ ] 14. test-first fix: an approved plan survives /clear into the new session's prompt (bug 1).
-- [ ] 15. delete dead runVerify; log the three unscanned silent catches; teach EMPTY_PROMISE_CATCH_RE the trailing-comma form.
+- [x] 1. test: delegation goldens (hook payloads, worker_role_refused, three launch literals + un-elevated mode, list formatting, kill/accept/read errors, StreamRunner deps).
+- [x] 2. test: delivery + permission goldens (stub replace, pending worker message without a session, helper child, /ideal-aborted job, host ACK, invalid mode, user change mid-elevation).
+- [x] 3. test: session/model/digest goldens (clearHistory, readers, generateTitle, releaseStaleAbort, digests, accumulators, setMode, cross-provider reset, compaction settings, cache break).
+- [x] 4. permission-state.ts.
+- [x] 5. delegation-surface.ts (+ declared workerLaunchSettings substitution).
+- [x] 6. background-delivery.ts + background-job-snapshot.ts.
+- [x] 7. session-transcript.ts.
+- [x] 8. session-reset.ts.
+- [x] 9. model-binding.ts.
+- [x] 10. conversation-digest.ts + compaction-settings.ts + task-model.ts.
+- [x] 11. cache-break-observer.ts + handler registry + flow-run init + MCP pre-warm.
+- [x] 12. entry-options.ts types.
+- [x] 13. late-bound.ts hosts (+ key-existence test). Full suites.
+- [x] 14. test-first fix: an approved plan survives /clear into the new session's prompt (bug 1).
+- [x] 15. delete dead runVerify; log the three unscanned silent catches; teach EMPTY_PROMISE_CATCH_RE the trailing-comma form.
 
 Bug 2 (the registry `delegate` path skips workerAuthFanoutRefusal; runTask checks it) is recorded, not
 fixed: whether delegate should refuse is a product decision.
 
 Line numbers are OT at 1343d1eb; re-locate by name after each commit.
 
-## Status
+## Outcome (2026-12-20)
 
-In progress.
+All 15 commits landed on `refactor/orchestrator-phase4` (not pushed). orchestrator.ts 3306 -> 1989
+lines (177 imports/header, ~214 field block, 335 comment lines, 168 blank). Above the ~1400
+estimate because the public API (~83 methods), the test-pinned delegators, the recordUsage /
+sendDelegation / runTaskRequestBatch bodies and the documented fields stay by rule; going lower
+means changing test contracts or the public API (phase 5, not in scope).
+
+| Commit | Module(s) | Lines | dimmed-zebra moved / non-moved (OT -/+, module +) |
+|---|---|---|---|
+| aeae81c3 | permission-state.ts | 134 | 93 / -7 +24, +39 |
+| 1a0fcd9a | delegation-surface.ts | 514 | 239 / -128 +100, +275 (this.->host.; workerLaunchSettings declared) |
+| 1f0d5599 | background-delivery.ts, background-job-snapshot.ts | 182, 71 | 132 / -46 +75, +121 |
+| 0bc16a02 | session-transcript.ts | 171 | 73 / -45 +36, +98 |
+| 7e8aac5e | session-reset.ts | 166 | 60 / -40 +86, +100 |
+| 69eff0aa | model-binding.ts | 155 | 54 / -46 +77, +101 |
+| a6b8a246 | conversation-digest.ts, compaction-settings.ts, task-model.ts | 94, 90, 49 | 142 / -30 +43, +91 |
+| cbd29076 | cache-break-observer.ts, InteractiveHandlerRegistry, initSessionFlowRun, mcp/prewarm.ts | 83, +56, +43, 30 | 106 / -56 +49, +102 |
+| cf7682f2 | entry-options.ts (+ council-flows / turn-host aliases) | 101 | 69 + 38 / OT -14 +12 |
+| 6a4fc8e8 | late-bound.ts + late-bound.test.ts | 70, 132 | host rewrite: OT -594 +212 (2428 -> 2025) |
+| 0fdc123b | bug 1 fix + plan-context-clear.test.ts | — | behaviour change, test-first |
+| 11b445af | runVerify deleted, catches logged, scanner regex | — | OT -44 |
+
+Every function move was checked by reverse substitution (`host.` -> `this.`, plus the declared
+substitutions) against the parent's orchestrator.ts (scratch o4-subst.py): what remains are
+headers, host types, imports, signatures, and the declared changes listed in each commit.
+
+Findings:
+- A host closure written `(input, signal) => self.fireHook(input, signal)` called fireHook with a
+  trailing `undefined` the original did not pass; delivery-permission-golden caught it in the first
+  gate of commit 6. Host closures forward `(...args)` where a call site omits optional arguments.
+- getCompactionSettings' sub-session arm `require("../storage/db.js")` cannot resolve under vitest
+  ("Cannot find module"), so the 8000-token child budget only runs on Bun; pinned as observed.
+- biome reflowed the moved `.catch(\n() => {},\n)` in clearHistory onto one line, making it visible
+  to the silent-catch scanner; it now logs (7e8aac5e). The scanner regex now accepts the trailing
+  comma (11b445af); repo-wide newly detected sites: 0.
+- Bug 1 (plan survives /clear) reproduced and fixed (0fdc123b). Bug 2 (registry `delegate` skips
+  workerAuthFanoutRefusal while runTask applies it) recorded, not fixed. Bug 3
+  (validateWorkerSelection runs twice for an orchestrator runTask: once in runTask, again in
+  runDelegation) unchanged.
+- Remaining gap: runTask's withStreamRetry onRetry telemetry (two best-effort catches) is still
+  uncovered (needs a real retry backoff).
