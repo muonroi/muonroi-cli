@@ -8,27 +8,13 @@ import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import { createRun, getActiveRunId, setActiveRunId } from "../flow/run-manager.js";
 import { ensureFlowDir } from "../flow/scaffold.js";
 import { executeEventHooks } from "../hooks/index";
-import type {
-  NotificationHookInput,
-  SessionEndHookInput,
-  SubagentStartHookInput,
-  SubagentStopHookInput,
-  TaskCompletedHookInput,
-  TaskCreatedHookInput,
-} from "../hooks/types";
+import type { NotificationHookInput, SessionEndHookInput } from "../hooks/types";
 import { shutdownWorkspaceLspManager } from "../lsp/runtime";
 import { ensureDefaultMcpServers } from "../mcp/auto-setup.js";
 import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { apiBaseFor } from "../providers/endpoints.js";
-import { loadKeyForProvider } from "../providers/keychain.js";
-import {
-  authModeForModel,
-  createProviderFactoryAsync,
-  detectProviderForModel,
-  hasProviderFactory,
-  type resolveModelRuntime,
-} from "../providers/runtime.js";
+import { detectProviderForModel, type resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
 import { statusBarStore } from "../state/status-bar-store.js";
 import {
@@ -116,6 +102,8 @@ import {
 import { CouncilManager } from "./council-manager.js";
 import { CrossTurnDedup, isCrossTurnDedupEnabled } from "./cross-turn-dedup.js";
 import * as delegationGuards from "./delegation-guards.js";
+import type { DelegationSurfaceHost } from "./delegation-surface.js";
+import * as delegationSurface from "./delegation-surface.js";
 import { DelegationManager, withoutInlineResults } from "./delegations";
 import type { DeliverableReport } from "./deliverable-gate.js";
 import { loadFlowResumeDigest } from "./flow-resume.js";
@@ -137,7 +125,6 @@ import {
   filterExecutionTools,
   orchestrationEffort,
   selectOrchestratorModel,
-  validateWorkerSelection,
 } from "./orchestration-policy.js";
 import { PermissionState } from "./permission-state.js";
 import { estimateProjectSizeAt, type ProjectSize } from "./project-size.js";
@@ -145,7 +132,6 @@ import { buildSystemPrompt, HARD_MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS } from "./prom
 import { initOAuthProvider, type ProviderAuthHost, requireAuthedProvider } from "./provider-auth.js";
 import { getReadPathBudgetCap, ReadPathBudget } from "./read-path-budget.js";
 import { RequestHistory } from "./request-history.js";
-import { withStreamRetry } from "./retry-stream.js";
 import type { SafetyOverrideAskInfo, SafetyOverrideVerdict } from "./safety-askcard.js";
 import {
   deferSessionCost,
@@ -155,7 +141,6 @@ import {
   seedSessionCost,
 } from "./session-cost.js";
 import { genTitle } from "./session-title.js";
-import { StreamRunner, type StreamRunnerDeps } from "./stream-runner.js";
 import { type ModelTaskKind, resolveModelForTask } from "./sub-agent-model-tier.js";
 import { executeBatchToolCall, runTaskRequestBatchWith } from "./task-request-batch.js";
 import { setProviderHint } from "./token-counter.js";
@@ -1610,9 +1595,7 @@ export class Agent {
 
   /** Stop a background job from the /jobs view: a delegation id or a shell process id. */
   async stopBackgroundJob(job: { delegationId?: string; processId?: number }): Promise<ToolResult> {
-    if (job.delegationId) return this.killDelegation(job.delegationId);
-    if (job.processId !== undefined) return this.bash.stopProcess(job.processId);
-    return { success: false, output: "No background job given." };
+    return delegationSurface.stopBackgroundJob(this.delegationHost(), job);
   }
 
   private getBatchClientOptions(signal?: AbortSignal): BatchClientOptions {
@@ -1640,154 +1623,17 @@ export class Agent {
     );
   }
 
-  /**
-   * Run a sub-agent task by spawning a child `streamText` session.
-   *
-   * Phase 12.3 — body extracted to `StreamRunner` (`./stream-runner.ts`).
-   * This method now builds the DI dep set and delegates to
-   * `StreamRunner.run()`. Public signature is unchanged so all callers
-   * (`runTask`, `tools/registry`, batch path, council path) work as before.
-   */
+  /** Run a sub-agent task in a child `streamText` session (delegation-surface.ts, StreamRunner). */
   async runTaskRequest(
     request: TaskRequest,
     onActivity?: (detail: string) => void,
     abortSignal?: AbortSignal,
   ): Promise<ToolResult> {
-    // Background jobs enter here without processMessage's auth initialization.
-    await this._initOAuthProvider();
-    if (request.modelId && !(globalThis as Record<string, unknown>).__muonroiMockModel) {
-      const workerProvider = detectProviderForModel(request.modelId);
-      if (!hasProviderFactory(workerProvider)) {
-        const key = await loadKeyForProvider(workerProvider).catch((err) => {
-          logger.file("warn", "orchestrator", "Worker provider API key unavailable; checking OAuth", {
-            provider: workerProvider,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return undefined;
-        });
-        await createProviderFactoryAsync(workerProvider, key ? { apiKey: key } : {});
-      }
-    }
-    const provider = this.requireProvider();
-    const deps: StreamRunnerDeps = {
-      resolveModelForTask: (task) => this._resolveModelForTask(task),
-      getModelId: () => this.modelId,
-      getPermissionMode: () => this.permission.workerMode,
-      getProviderId: () => this.providerId,
-      getBash: () => this.bash,
-      getMaxToolRounds: () => this.maxToolRounds,
-      getMaxTokens: () => this.maxTokens,
-      isBatchApiEnabled: () => this.batchApi,
-      getCrossTurnDedup: () => this._crossTurnDedup,
-      getReadBudget: () => this._readBudget,
-      recordUsage: (usage, source, model, shape) => this.recordUsage(usage, source, model, shape),
-      setCurrentCallId: (id) => {
-        this._currentCallId = id;
-      },
-      setLastProviderOptionsShape: (shape) => {
-        this._lastProviderOptionsShape = shape;
-      },
-      getSessionId: () => this.session?.id,
-      getPromptCacheSessionId: () => this.getPromptCacheSessionId(),
-      runTaskRequestBatch: (args) => this.runTaskRequestBatch(args),
-    };
-    const runner = new StreamRunner(deps);
-    return runner.run(request, onActivity, abortSignal);
+    return delegationSurface.runTaskRequest(this.delegationHost(), request, onActivity, abortSignal);
   }
 
   private async runTask(request: TaskRequest, abortSignal?: AbortSignal): Promise<ToolResult> {
-    if (this.mode !== "agent" && request.agent !== "explore")
-      return { success: false, output: "worker_role_refused: ask/plan mode permits read-only exploration only." };
-    if (this.executionRole === "orchestrator") {
-      try {
-        request = await validateWorkerSelection(request, this.provider ? this.providerId : undefined, this.modelId);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger.file("warn", "orchestrator", "Worker dispatch refused", { error: message });
-        return { success: false, output: message };
-      }
-      const authRefusal = await this.workerAuthFanoutRefusal(request.modelId);
-      if (authRefusal) return { success: false, output: authRefusal };
-    }
-    if (this.executionRole === "orchestrator" || request.background || request.reviewOf) {
-      const started = await this.runDelegation(request, abortSignal, true);
-      if (!started.success || request.background === true || !started.delegation) return started;
-      return this.waitForDelegation(started.delegation.id, abortSignal);
-    }
-    const startInput: SubagentStartHookInput = {
-      hook_event_name: "SubagentStart",
-      agent_type: request.agent,
-      description: request.description,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
-    };
-    await this.fireHook(startInput, abortSignal).catch(this.hookFailed("SubagentStart"));
-
-    let result: ToolResult;
-    try {
-      result = await withStreamRetry(
-        () =>
-          this.runTaskRequest(
-            request,
-            (detail) => {
-              if (abortSignal?.aborted) return;
-              this.emitSubagentStatus({
-                agent: request.agent,
-                description: request.description,
-                detail,
-              });
-            },
-            abortSignal,
-          ),
-        {
-          signal: abortSignal,
-          onRetry: (info) => {
-            // Emit harness telemetry
-            try {
-              const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-                | { emitEvent: (e: unknown) => void }
-                | undefined;
-              _ar?.emitEvent({
-                t: "event",
-                kind: "stream-retry",
-                ...info,
-              });
-            } catch {
-              /* best-effort */
-            }
-            try {
-              if (this.session) {
-                logInteraction(this.session.id, "stream_retry", {
-                  data: {
-                    attempt: info.attempt,
-                    maxAttempts: info.maxAttempts,
-                    errorName: info.errorName,
-                    errorMessage: info.errorMessage.slice(0, 200),
-                    nextDelayMs: info.nextDelayMs,
-                  },
-                });
-              }
-            } catch {
-              /* fail-open */
-            }
-          },
-        },
-      );
-    } finally {
-      this.emitSubagentStatus(null);
-    }
-
-    const stopInput: SubagentStopHookInput = {
-      hook_event_name: "SubagentStop",
-      agent_type: request.agent,
-      description: request.description,
-      success: result.success,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
-    };
-    await this.fireHook(stopInput, abortSignal).catch(this.hookFailed("SubagentStop"));
-
-    return result;
+    return delegationSurface.runTask(this.delegationHost(), request, abortSignal);
   }
 
   private async runDelegation(
@@ -1795,82 +1641,90 @@ export class Agent {
     abortSignal?: AbortSignal,
     nativeTask = false,
   ): Promise<ToolResult> {
-    if (this.mode !== "agent" && request.agent !== "explore")
-      return { success: false, output: "worker_role_refused: ask/plan mode permits read-only exploration only." };
-    if (this.executionRole === "orchestrator") {
-      try {
-        request = await validateWorkerSelection(request, this.provider ? this.providerId : undefined, this.modelId);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger.file("warn", "orchestrator", "Background dispatch refused", { error: message });
-        return { success: false, output: message };
-      }
-    }
-    const taskCreatedInput: TaskCreatedHookInput = {
-      hook_event_name: "TaskCreated",
-      agent_type: request.agent,
-      description: request.description,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
+    return delegationSurface.runDelegation(this.delegationHost(), request, abortSignal, nativeTask);
+  }
+
+  /** Late-bound view of this Agent for delegation-surface.ts: fields as accessors, methods as closures. */
+  private delegationHost(): DelegationSurfaceHost {
+    const self = this;
+    return {
+      get mode() {
+        return self.mode;
+      },
+      get executionRole() {
+        return self.executionRole;
+      },
+      get provider() {
+        return self.provider;
+      },
+      get providerId() {
+        return self.providerId;
+      },
+      get modelId() {
+        return self.modelId;
+      },
+      get apiKey() {
+        return self.apiKey;
+      },
+      get maxToolRounds() {
+        return self.maxToolRounds;
+      },
+      get maxTokens() {
+        return self.maxTokens;
+      },
+      get batchApi() {
+        return self.batchApi;
+      },
+      get bash() {
+        return self.bash;
+      },
+      get session() {
+        return self.session;
+      },
+      get delegations() {
+        return self.delegations;
+      },
+      get _helperParentSessionId() {
+        return self._helperParentSessionId;
+      },
+      get permission() {
+        return self.permission;
+      },
+      get _crossTurnDedup() {
+        return self._crossTurnDedup;
+      },
+      get _readBudget() {
+        return self._readBudget;
+      },
+      get _currentCallId() {
+        return self._currentCallId;
+      },
+      set _currentCallId(value) {
+        self._currentCallId = value;
+      },
+      get _lastProviderOptionsShape() {
+        return self._lastProviderOptionsShape;
+      },
+      set _lastProviderOptionsShape(value) {
+        self._lastProviderOptionsShape = value;
+      },
+      _initOAuthProvider: () => self._initOAuthProvider(),
+      requireProvider: () => self.requireProvider(),
+      _resolveModelForTask: (task) => self._resolveModelForTask(task),
+      recordUsage: (usage, source, model, shape) => self.recordUsage(usage, source, model, shape),
+      getPromptCacheSessionId: () => self.getPromptCacheSessionId(),
+      runTaskRequestBatch: (args) => self.runTaskRequestBatch(args),
+      runTaskRequest: (...args) => self.runTaskRequest(...args),
+      runDelegation: (...args) => self.runDelegation(...args),
+      waitForDelegation: (id, signal) => self.waitForDelegation(id, signal),
+      killDelegation: (id) => self.killDelegation(id),
+      fireHook: (input, signal) => self.fireHook(input, signal),
+      hookFailed: (event) => self.hookFailed(event),
+      emitSubagentStatus: (status) => self.emitSubagentStatus(status),
+      workerAuthFanoutRefusal: (modelId) => self.workerAuthFanoutRefusal(modelId),
+      parallelDelegationRefusal: () => self.parallelDelegationRefusal(),
+      delegationCapacityNote: () => self.delegationCapacityNote(),
     };
-    await this.fireHook(taskCreatedInput, abortSignal).catch(this.hookFailed("TaskCreated"));
-
-    let result: ToolResult;
-    try {
-      if (abortSignal?.aborted) {
-        return { success: false, output: "[Cancelled]" };
-      }
-
-      // CLI half of the fan-out rule: the system prompt tells the agent the
-      // same limit (applyRateLimitRule), this enforces it. Past it, extra agents
-      // only queue on — or 429 against — the one shared account budget.
-      const refusal = await this.parallelDelegationRefusal();
-      if (refusal) return { success: false, output: refusal };
-
-      const start = nativeTask
-        ? this.delegations.startTask.bind(this.delegations)
-        : this.delegations.start.bind(this.delegations);
-      result = await start(request, {
-        model: this.modelId,
-        sandboxMode: this.bash.getSandboxMode(),
-        sandboxSettings: this.bash.getSandboxSettings(),
-        maxToolRounds: request.maxToolRounds ?? this.maxToolRounds,
-        maxTokens: this.maxTokens,
-        batchApi: this.batchApi,
-        permissionMode: this.permission.workerMode,
-        workerProviderId: request.modelId ? getModelInfo(request.modelId)?.provider : undefined,
-        workerAuthMode: request.modelId ? authModeForModel(request.modelId) : undefined,
-        workerApiKey:
-          request.modelId && getModelInfo(request.modelId)?.provider === this.providerId && this.apiKey !== "oauth"
-            ? (this.apiKey ?? undefined)
-            : undefined,
-      });
-      if (result.success) {
-        const note = await this.delegationCapacityNote();
-        if (note) result = { ...result, output: `${result.output ?? ""}\n${note}` };
-      }
-    } catch (err: unknown) {
-      if (abortSignal?.aborted) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      result = {
-        success: false,
-        output: `Delegation failed: ${msg}`,
-      };
-    }
-
-    // A native worker receipt acknowledges launch; completion belongs to the child.
-    if (nativeTask) return result;
-    const taskCompletedInput: TaskCompletedHookInput = {
-      hook_event_name: "TaskCompleted",
-      agent_type: request.agent,
-      description: request.description,
-      success: result.success,
-      session_id: this.session?.id,
-      cwd: this.bash.getCwd(),
-    };
-    await this.fireHook(taskCompletedInput, abortSignal).catch(this.hookFailed("TaskCompleted"));
-
-    return result;
   }
 
   /** Refusal when a worker on this provider already failed auth this session (delegation-guards.ts). */
@@ -1892,32 +1746,7 @@ export class Agent {
     id: string,
     artifact?: import("../types/index.js").DelegationArtifactReadInput,
   ): Promise<ToolResult> {
-    try {
-      if (artifact?.toolCallId)
-        return this.delegations.readToolArtifact(
-          id,
-          artifact.toolCallId,
-          artifact.resultVersion,
-          artifact.offset,
-          artifact.maxChars,
-        );
-      const read = await this.delegations.readResult(
-        id,
-        !this._helperParentSessionId || this.session?.id === this._helperParentSessionId,
-        artifact && (artifact.offset !== undefined || artifact.maxChars !== undefined)
-          ? { offset: artifact.offset, maxChars: artifact.maxChars }
-          : undefined,
-      );
-      surfaceWorkerGrounding(read.output, id);
-      return read;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn("orchestrator", "Failed to read delegation result", { id, error: msg });
-      return {
-        success: false,
-        output: `Failed to read delegation: ${msg}`,
-      };
-    }
+    return delegationSurface.readDelegation(this.delegationHost(), id, artifact);
   }
 
   private async waitForDelegation(id: string, signal?: AbortSignal): Promise<ToolResult> {
@@ -2003,35 +1832,11 @@ export class Agent {
   }
 
   private async acceptDelegation(input: import("../types/index.js").DelegationAcceptanceInput): Promise<ToolResult> {
-    if (
-      this.executionRole !== "orchestrator" ||
-      (this._helperParentSessionId && this.session?.id !== this._helperParentSessionId)
-    )
-      return { success: false, output: "Only the owning main may accept implementation evidence." };
-    return this.delegations.accept(input);
+    return delegationSurface.acceptDelegation(this.delegationHost(), input);
   }
 
-  async startCouncil(input: {
-    topic: string;
-    reason: string;
-    context: string;
-    outputContract: string;
-  }): Promise<ToolResult> {
-    if (this.executionRole !== "orchestrator")
-      return { success: false, output: "Only main may convene a background council." };
-    const refusal = await this.parallelDelegationRefusal();
-    if (refusal) return { success: false, output: refusal };
-    return this.delegations.startCouncil(input, {
-      model: this.modelId,
-      sandboxMode: this.bash.getSandboxMode(),
-      sandboxSettings: this.bash.getSandboxSettings(),
-      maxToolRounds: this.maxToolRounds,
-      maxTokens: this.maxTokens,
-      permissionMode: this.permission.workerMode,
-      workerAuthMode: authModeForModel(this.modelId),
-      workerProviderId: this.providerId,
-      workerApiKey: this.apiKey !== "oauth" ? (this.apiKey ?? undefined) : undefined,
-    });
+  async startCouncil(input: delegationSurface.CouncilLaunchInput): Promise<ToolResult> {
+    return delegationSurface.startCouncil(this.delegationHost(), input);
   }
 
   getCouncilSynthesis(): string | null {
@@ -2042,93 +1847,21 @@ export class Agent {
     input: import("../workflow/async-plan-review.js").PlanReviewDispatch,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
-    signal?.throwIfAborted();
-    if (this.executionRole !== "orchestrator")
-      return { success: false, output: "Only main may dispatch a native background plan review." };
-    const refusal = await this.parallelDelegationRefusal();
-    if (refusal) return { success: false, output: refusal };
-    return this.delegations.startPlanReview(
-      input,
-      {
-        model: this.modelId,
-        sandboxMode: this.bash.getSandboxMode(),
-        sandboxSettings: this.bash.getSandboxSettings(),
-        maxToolRounds: this.maxToolRounds,
-        maxTokens: this.maxTokens,
-        permissionMode: this.permission.workerMode,
-        workerAuthMode: authModeForModel(this.modelId),
-        workerProviderId: this.providerId,
-        workerApiKey: this.apiKey !== "oauth" ? (this.apiKey ?? undefined) : undefined,
-      },
-      signal,
-    );
+    return delegationSurface.startPlanReview(this.delegationHost(), input, signal);
   }
 
   async readPlanReview(
     input: import("../workflow/async-plan-review.js").PlanReviewRead,
   ): Promise<import("../workflow/async-plan-review.js").CompletedPlanReview> {
-    if (this.executionRole !== "orchestrator") throw new Error("Only main may complete a native plan review.");
-    return this.delegations.readPlanReview(input);
+    return delegationSurface.readPlanReview(this.delegationHost(), input);
   }
 
   private async listDelegations(): Promise<ToolResult> {
-    try {
-      const delegations = await this.delegations.list();
-      if (delegations.length === 0) {
-        return {
-          success: true,
-          output: "No delegations found for this project.",
-        };
-      }
-
-      const lines = delegations.map((delegation) => {
-        const title = delegation.description || delegation.id;
-        const delivery =
-          delegation.deliveryStatus === "acknowledged" ? "delivered" : (delegation.deliveryStatus ?? "pending");
-        const acknowledgement = !delegation.resultVersion
-          ? "not_ready"
-          : delegation.deliveryStatus === "acknowledged"
-            ? "acknowledged"
-            : "pending";
-        const details = [
-          delegation.summary,
-          ...(delegation.failureKind ? [`failureKind=${delegation.failureKind}`] : []),
-          ...(delegation.effects ? [`effects=${JSON.stringify(delegation.effects)}`] : []),
-          ...(delegation.writtenPaths ? [`writtenPaths=${JSON.stringify(delegation.writtenPaths)}`] : []),
-          ...(delegation.writeConflictPaths
-            ? [`writeConflictPaths=${JSON.stringify(delegation.writeConflictPaths)} (file changed since worker read)`]
-            : []),
-          ...(delegation.writeScope !== undefined
-            ? [`writeScopeVersion=${delegation.writeScopeVersion} writeScope=${JSON.stringify(delegation.writeScope)}`]
-            : []),
-          ...(delegation.resultVersion ? [`resultVersion=${delegation.resultVersion}`] : []),
-        ];
-        return `- \`${delegation.id}\` [execution=${delegation.status}] [delivery=${delivery}] [ack=${acknowledgement}] ${title}\n  ${details.join("\n  ")}`;
-      });
-
-      return {
-        success: true,
-        output: `## Delegations\n\n${lines.join("\n")}`,
-      };
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return {
-        success: false,
-        output: `Failed to list delegations: ${msg}`,
-      };
-    }
+    return delegationSurface.listDelegations(this.delegationHost());
   }
 
   private async killDelegation(id: string): Promise<ToolResult> {
-    try {
-      return await this.delegations.kill(id);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return {
-        success: false,
-        output: `Failed to terminate delegation: ${msg}`,
-      };
-    }
+    return delegationSurface.killDelegation(this.delegationHost(), id);
   }
 
   private getCompactionSettings(contextWindow?: number): CompactionSettings {
