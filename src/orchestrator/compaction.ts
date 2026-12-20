@@ -16,8 +16,13 @@ import { logger } from "../utils/logger.js";
 import { parseCompactionProposal } from "./compaction-proposal.js";
 import { COMPACT_PROPOSER_SYSTEM_PROMPT } from "./compaction-proposer-prompt.js";
 import { markProposerStalled } from "./compaction-stall-notice.js";
-import { getCompactionSummaryText, isCompactionSummaryMessage } from "./compaction-summary-message.js";
-import { containsEncryptedReasoning } from "./reasoning";
+import { getCompactionSummaryText } from "./compaction-summary-message.js";
+import {
+  extractUserContent,
+  isRecord,
+  serializeConversation,
+  stringifyForSummary,
+} from "./compaction-transcript-text.js";
 import { countTokens } from "./token-counter.js";
 import { pingTurnProgress } from "./turn-progress.js";
 
@@ -27,6 +32,11 @@ export {
   getCompactionSummaryText,
   isCompactionSummaryMessage,
 } from "./compaction-summary-message.js";
+export {
+  extractUserContent,
+  serializeConversation,
+  TOOL_RESULT_MAX_CHARS_CONFIGURABLE,
+} from "./compaction-transcript-text.js";
 
 /**
  * A single action the compaction proposer model wants to take on one message.
@@ -336,7 +346,6 @@ export function reconcileCheckpointSummary(summary: string, ledger: CheckpointLe
   );
 }
 
-const TOOL_RESULT_MAX_CHARS = 8000;
 const MIN_KEPT_TOKENS_ON_RETRY = 4000;
 
 export const DEFAULT_RESERVE_TOKENS = 16_384;
@@ -356,7 +365,6 @@ export function metaCompactionMaxTokens(): number {
   if (Number.isFinite(raw) && raw >= 512 && raw <= COMPACTION_MAX_OUTPUT_TOKENS) return Math.floor(raw);
   return COMPACTION_META_MAX_OUTPUT_TOKENS;
 }
-export const TOOL_RESULT_MAX_CHARS_CONFIGURABLE = 8000;
 
 const SUMMARIZATION_SYSTEM_PROMPT = `You are a context summarization assistant.
 
@@ -459,59 +467,6 @@ Use this exact format:
 - [Information needed to understand the kept recent messages]
 - Preserve full opaque toolCallId/jobId/resultVersion references byte-for-byte. Recover unknown IDs with retrieve_tool_result({view:"index"}); EE is not required.`;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function getTextParts(content: unknown): string[] {
-  if (typeof content === "string") return [content];
-  if (!Array.isArray(content)) return [];
-
-  const parts: string[] = [];
-  for (const part of content) {
-    if (!isRecord(part)) continue;
-    if (part.type === "text" && typeof part.text === "string") {
-      parts.push(part.text);
-      continue;
-    }
-    if (part.type === "reasoning" && typeof part.text === "string") {
-      if (!containsEncryptedReasoning(part.text)) {
-        parts.push(part.text);
-      }
-      continue;
-    }
-    if (part.type === "reasoning" && typeof part.reasoning === "string") {
-      if (!containsEncryptedReasoning(part.reasoning)) {
-        parts.push(part.reasoning);
-      }
-    }
-  }
-  return parts;
-}
-
-function stringifyForSummary(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch (err) {
-    // Unserializable tool payload in the compaction summary: use its string form.
-    logger.debug("orchestrator", "compaction summary stringify failed — using String()", {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return String(value);
-  }
-}
-
-function truncateForSummary(text: string, maxChars = TOOL_RESULT_MAX_CHARS): string {
-  if (text.length <= maxChars) return text;
-  // Keep head + tail. Errors, exit codes, and summaries usually live at the end of long
-  // tool outputs; head-only truncation routinely drops the most diagnostic lines.
-  const headChars = Math.floor(maxChars * 0.6);
-  const tailChars = maxChars - headChars;
-  const omitted = text.length - maxChars;
-  return `${text.slice(0, headChars)}\n\n[... ${omitted} more characters truncated ...]\n\n${text.slice(-tailChars)}`;
-}
-
 function hashString(s: string): string {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
@@ -551,60 +506,6 @@ function dedupToolResultsWithState(messages: ModelMessage[], seenHashes: Set<str
     });
     return { ...msg, content: newContent as typeof msg.content };
   });
-}
-
-export function extractUserContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-
-  const parts: string[] = [];
-  for (const part of content) {
-    if (!isRecord(part)) continue;
-    if (part.type === "text" && typeof part.text === "string") {
-      parts.push(part.text);
-      continue;
-    }
-    if (part.type === "image") {
-      parts.push("[Image]");
-      continue;
-    }
-    if (part.type === "file") {
-      const filename = typeof part.filename === "string" ? part.filename : null;
-      parts.push(filename ? `[File: ${filename}]` : "[File]");
-    }
-  }
-  return parts.join("\n");
-}
-
-function extractAssistantText(content: unknown): string {
-  return getTextParts(content).join("\n");
-}
-
-function extractToolCallText(content: unknown): string[] {
-  if (!Array.isArray(content)) return [];
-
-  const toolCalls: string[] = [];
-  for (const part of content) {
-    if (!isRecord(part) || part.type !== "tool-call") continue;
-    const toolName = typeof part.toolName === "string" ? part.toolName : "tool";
-    const input = isRecord(part.input) ? part.input : {};
-    const args = Object.entries(input)
-      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-      .join(", ");
-    toolCalls.push(`${toolName}(${args})`);
-  }
-  return toolCalls;
-}
-
-function extractToolResultText(content: unknown): string[] {
-  if (!Array.isArray(content)) return [];
-
-  const toolResults: string[] = [];
-  for (const part of content) {
-    if (!isRecord(part) || part.type !== "tool-result") continue;
-    toolResults.push(truncateForSummary(stringifyForSummary(part.output)));
-  }
-  return toolResults;
 }
 
 /**
@@ -656,24 +557,6 @@ export function buildMechanicalCompactionStub(preparation: PreparedCompaction): 
     `[Mechanical compaction — no LLM available] ${dropped.length} earlier message(s) elided after every ` +
     `summarizer model failed.${filesLine} Re-read any file above if its current contents matter for this turn.`
   );
-}
-
-function messageToString(message: ModelMessage): string {
-  switch (message.role) {
-    case "user":
-      return extractUserContent(message.content);
-    case "assistant": {
-      const text = extractAssistantText(message.content);
-      const toolCalls = extractToolCallText(message.content).join("; ");
-      return toolCalls ? `${text}\n${toolCalls}` : text;
-    }
-    case "tool":
-      return extractToolResultText(message.content).join("\n");
-    case "system":
-      return typeof message.content === "string" ? message.content : getTextParts(message.content).join("\n");
-    default:
-      return stringifyForSummary((message as { content?: unknown }).content);
-  }
 }
 
 export function estimateMessageTokens(message: ModelMessage): number {
@@ -810,60 +693,6 @@ export function relaxCompactionSettings(settings: CompactionSettings): Compactio
     ...settings,
     keepRecentTokens: Math.max(MIN_KEPT_TOKENS_ON_RETRY, Math.floor(settings.keepRecentTokens / 2)),
   };
-}
-
-export function serializeConversation(messages: readonly ModelMessage[]): string {
-  const parts: string[] = [];
-
-  for (const message of messages) {
-    if (isCompactionSummaryMessage(message)) {
-      const summary = getCompactionSummaryText(message);
-      if (summary) {
-        parts.push(`[Previous summary]: ${summary}`);
-      }
-      continue;
-    }
-
-    if (message.role === "user") {
-      const content = extractUserContent(message.content).trim();
-      if (content) parts.push(`[User]: ${content}`);
-      continue;
-    }
-
-    if (message.role === "assistant") {
-      const text = extractAssistantText(message.content).trim();
-      const toolCalls = extractToolCallText(message.content);
-      if (text) parts.push(`[Assistant response]: ${text}`);
-      if (toolCalls.length > 0) parts.push(`[Tool call]: ${toolCalls.join("; ")}`);
-      continue;
-    }
-
-    if (message.role === "tool") {
-      if (Array.isArray(message.content)) {
-        for (const part of message.content) {
-          if (!isRecord(part)) continue;
-          const r = part as Record<string, unknown>;
-          if (r.type !== "tool-result") continue;
-          const toolName = typeof r.toolName === "string" ? r.toolName : "unknown";
-          const result = truncateForSummary(stringifyForSummary(r.output));
-          if (result.trim()) parts.push(`[Tool result from ${toolName}]: ${result}`);
-        }
-      } else {
-        // Fallback for string content
-        const text = String(message.content).trim();
-        if (text) parts.push(`[Tool result]: ${text}`);
-      }
-      continue;
-    }
-
-    if (message.role === "system") {
-      const content =
-        typeof message.content === "string" ? message.content.trim() : getTextParts(message.content).join("\n").trim();
-      if (content) parts.push(`[System]: ${content}`);
-    }
-  }
-
-  return parts.join("\n\n");
 }
 
 export interface CompactionUsage {
