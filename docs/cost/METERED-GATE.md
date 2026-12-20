@@ -64,6 +64,31 @@ One `call_accounting` row per `doStream`/`doGenerate`, in `interaction_logs`
 | `throwCeiling` / `throwHit` | hard throw line (absolute est cap) for throw-eligible stages |
 | `ceilingMode` | `off` \| `warn` \| `throw` in effect for that stage |
 
+### Billed usage rows vs the estimate (`usage_events`)
+
+`call_accounting` is the PRE-call estimate. The billed figures are `usage_events` rows, written
+from the provider's own `finish` usage:
+
+- **Workers (`source = task`): one row per provider call.** `withWorkerUsageTap`
+  (`src/orchestrator/worker-usage-tap.ts`) wraps the worker's child model outside the transient
+  retry and records each stream that sent `finish` — every step of the tool loop, the step a
+  failing-tool loop / permission refusal / cancel broke off, and every tool-free follow-up
+  (stall report, length continuation, forced synthesis, schema recovery). Before, the only sink
+  was streamText `onFinish` (one aggregate row; none at all for a broken-off call; undefined
+  tokens after a stall; follow-ups never billed). runStream waits (≤ 2 s) for streams still
+  open so `ToolResult.usage` is complete when `run()` returns. A call that ended without
+  `finish` (stall, abort, mid-stream error) bills nothing and logs
+  `Worker provider stream ended without a usage report` with its `callId` — join it to the
+  `subagent` `call_accounting` estimate (×2 calibration above) to bound the missing cost.
+- **Known gap, same shape, NOT fixed yet — main turn:** `src/orchestrator/tool-engine-attempt.ts`
+  records per step in `onStepFinish`, which starts with `if (providerSignal.aborted) return;`
+  and only runs on a clean step end, so the in-flight step of an aborted turn is never billed.
+- **Known gap, NOT fixed yet — council:** `src/council/llm-stream.ts` reads usage only from the
+  SDK `finish` part (`case "finish"`), so a stalled/aborted council call records nothing even
+  when the provider completed and billed a step.
+- Both could wrap their models with `withWorkerUsageTap` (it has nothing worker-specific) and
+  drop their callback-based recording, exactly as the worker path did.
+
 ### How to measure (no friendly CLI yet — use SQL on the DB)
 
 There is **no `usage segments` command yet** (a known gap); query the DB directly.
