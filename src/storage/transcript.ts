@@ -2,7 +2,9 @@
  * The transcript store's public surface: re-exports only. Each job lives in its own module
  * (docs/superpowers/plans/2026-12-20-transcript-store-split.md). Callers keep importing this file
  * (or storage/index.ts, which re-exports from here), so `vi.mock(".../storage/transcript.js")` and
- * `vi.spyOn(transcript, ...)` still intercept every caller.
+ * `vi.spyOn(transcript, ...)` still intercept every caller outside src/storage. Calls between the store's
+ * own modules import each other directly and are not intercepted (as before the split, when they were
+ * same-module calls).
  */
 export {
   AUTOPILOT_STOP_REASONS,
