@@ -73,7 +73,7 @@
   "src/orchestrator/session-reset.ts": 1,
   "src/orchestrator/stall-rescue.ts": 1,
   "src/orchestrator/stall-watchdog.ts": 1,
-  "src/orchestrator/subagent-compactor.ts": 2,
+  "src/orchestrator/subagent-compactor-stub.ts": 2,
   "src/orchestrator/tool-engine-recovery.ts": 3,
   "src/orchestrator/tool-engine-stream-parts.ts": 8,
   "src/orchestrator/tool-repetition-detector.ts": 1,
