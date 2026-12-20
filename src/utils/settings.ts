@@ -1,3 +1,13 @@
+/**
+ * The public settings surface: re-exports the per-responsibility settings-* modules, so every
+ * caller keeps importing from "utils/settings.js" (and tests keep mocking / spying this module).
+ * Submodules import each other directly, never this barrel.
+ *
+ * The five functions defined below have no production caller, only tests (see
+ * docs/superpowers/plans/2026-12-20-settings-split.md). They stay here, unmoved, rather than
+ * being hidden in a new module: lint:reachability cannot flag them because orchestrator.ts
+ * dynamically imports this whole module.
+ */
 import type { SandboxMode } from "./settings-sandbox.js";
 import { loadUserSettings } from "./settings-store.js";
 import type { TelegramSettings, TelegramStreamingMode } from "./settings-types.js";
