@@ -97,6 +97,7 @@ import type {
   FloorRecheckOutcome,
   RunVerifyFixLoopArgs,
   VerifyFixLoopResult,
+  VerifyFixLoopState,
   VerifyFixRoundRecord,
   VerifyFixStopReason,
   VerifyPassOutcome,
@@ -256,7 +257,7 @@ export async function* runVerifyFixLoop(
   const now = args.nowFn ?? Date.now;
   const loopStartedAt = now();
   const deadlineExceeded = (): boolean => now() - loopStartedAt >= deadlineMs;
-  let cur = args.initial;
+  const cur = args.initial;
 
   const trigger = computeVerifyFixTrigger({
     verifyVerdict: cur.verifyVerdict,
@@ -307,12 +308,17 @@ export async function* runVerifyFixLoop(
   }
 
   const rounds: VerifyFixRoundRecord[] = [];
-  let previousKey = computeFailureKey(trigger.identity!);
-  let stopReason: VerifyFixStopReason = "round_cap";
+  // Multi-writer loop state, shared by reference with the round steps (plan: verify-fix-loop-split).
+  const st: VerifyFixLoopState = {
+    cur,
+    rounds,
+    previousKey: computeFailureKey(trigger.identity!),
+    stopReason: "round_cap",
+  };
 
   for (let round = 1; round <= limit; round++) {
     if (args.abortSignal?.aborted) {
-      stopReason = "aborted";
+      st.stopReason = "aborted";
       break;
     }
     if (deadlineExceeded()) {
@@ -320,7 +326,7 @@ export async function* runVerifyFixLoop(
         type: "content",
         content: `\n> [verify-fix] Sprint ${args.sprintN}: total-elapsed deadline reached before round ${round}; stopping.\n`,
       };
-      stopReason = "deadline";
+      st.stopReason = "deadline";
       break;
     }
 
@@ -330,12 +336,12 @@ export async function* runVerifyFixLoop(
     const roundClockStart = now();
 
     const identityBefore = deriveFailureIdentity({
-      verifyVerdict: cur.verifyVerdict,
-      floorDelta: cur.floorDelta,
-      floorChecks: cur.floorChecks,
-      recipe: cur.recipeFromVerify,
-      verifyOutput: verifyOutputOf(cur.verifyResult),
-      structureCheck: cur.structureCheck,
+      verifyVerdict: st.cur.verifyVerdict,
+      floorDelta: st.cur.floorDelta,
+      floorChecks: st.cur.floorChecks,
+      recipe: st.cur.recipeFromVerify,
+      verifyOutput: verifyOutputOf(st.cur.verifyResult),
+      structureCheck: st.cur.structureCheck,
     });
     const keyBefore = computeFailureKey(identityBefore);
 
@@ -367,8 +373,8 @@ export async function* runVerifyFixLoop(
             sprintN: args.sprintN,
             round,
             identity: identityBefore,
-            verifyTail: verifyOutputOf(cur.verifyResult),
-            mustFix: cur.floorMustFixNote,
+            verifyTail: verifyOutputOf(st.cur.verifyResult),
+            mustFix: st.cur.floorMustFixNote,
             openTasks: args.openTasks,
             planSynthesis: args.planSynthesis,
           }),
@@ -388,12 +394,12 @@ export async function* runVerifyFixLoop(
         fixerRan: true,
         fixerSuccess: false,
         fixerSummary: bound(message, MAX_SUMMARY_CHARS),
-        verifyVerdictAfter: cur.verifyVerdict,
+        verifyVerdictAfter: st.cur.verifyVerdict,
         failureKeyAfter: keyBefore,
         passKind: "full",
         roundElapsedMs: now() - roundClockStart,
       });
-      stopReason = "error";
+      st.stopReason = "error";
       break;
     }
 
@@ -412,12 +418,12 @@ export async function* runVerifyFixLoop(
           fixResult.success ? (fixResult.output ?? "applied") : (fixResult.error ?? "fix failed"),
           MAX_SUMMARY_CHARS,
         ),
-        verifyVerdictAfter: cur.verifyVerdict,
+        verifyVerdictAfter: st.cur.verifyVerdict,
         failureKeyAfter: keyBefore,
         passKind: "full",
         roundElapsedMs: now() - roundClockStart,
       });
-      stopReason = reason;
+      st.stopReason = reason;
       break;
     }
 
@@ -465,19 +471,19 @@ export async function* runVerifyFixLoop(
 
         if (cheap?.ranOk) {
           const cheapIdentity = deriveFailureIdentity({
-            verifyVerdict: cur.verifyVerdict,
+            verifyVerdict: st.cur.verifyVerdict,
             floorDelta: cheap.floorDelta,
             floorChecks: cheap.floorChecks,
-            recipe: cur.recipeFromVerify,
-            verifyOutput: verifyOutputOf(cur.verifyResult),
-            structureCheck: cur.structureCheck,
+            recipe: st.cur.recipeFromVerify,
+            verifyOutput: verifyOutputOf(st.cur.verifyResult),
+            structureCheck: st.cur.structureCheck,
           });
           if (cheapIdentity.failedCondition === "engineering_floor") {
-            cur = {
+            st.cur = {
               ...cur,
               floorDelta: cheap.floorDelta,
               floorChecks: cheap.floorChecks,
-              floorMustFixNote: cheap.floorMustFixNote ?? cur.floorMustFixNote,
+              floorMustFixNote: cheap.floorMustFixNote ?? st.cur.floorMustFixNote,
             };
             const cheapKey = computeFailureKey(cheapIdentity);
             // D12 — the round keeps its timeout reason (`fixerSuccess: false`,
@@ -491,7 +497,7 @@ export async function* runVerifyFixLoop(
               fixerRan: true,
               fixerSuccess: false,
               fixerSummary,
-              verifyVerdictAfter: cur.verifyVerdict,
+              verifyVerdictAfter: st.cur.verifyVerdict,
               failureKeyAfter: cheapKey,
               passKind: "cheap",
               roundElapsedMs: now() - roundClockStart,
@@ -501,19 +507,19 @@ export async function* runVerifyFixLoop(
               content: `\n> [verify-fix] Round ${round}: cheap re-check after the timeout — the deterministic floor still fails; skipping the verify sub-agent turn this round.\n`,
             };
 
-            if (cheapKey === previousKey) {
+            if (cheapKey === st.previousKey) {
               yield {
                 type: "content",
                 content: `\n> [verify-fix] Round ${round}: no progress after the timeout — the same failure persists; stopping.\n`,
               };
-              stopReason = "no_progress";
+              st.stopReason = "no_progress";
               break;
             }
-            previousKey = cheapKey;
+            st.previousKey = cheapKey;
 
             if (round === limit) {
               yield { type: "content", content: `\n> [verify-fix] Round ${round}: round cap reached; stopping.\n` };
-              stopReason = "round_cap";
+              st.stopReason = "round_cap";
             }
             continue;
           }
@@ -538,12 +544,12 @@ export async function* runVerifyFixLoop(
         fixerRan: true,
         fixerSuccess: false,
         fixerSummary,
-        verifyVerdictAfter: cur.verifyVerdict,
+        verifyVerdictAfter: st.cur.verifyVerdict,
         failureKeyAfter: keyBefore,
         passKind: "full",
         roundElapsedMs: now() - roundClockStart,
       });
-      stopReason = "error";
+      st.stopReason = "error";
       break;
     }
 
@@ -572,12 +578,12 @@ export async function* runVerifyFixLoop(
 
       if (cheap?.ranOk) {
         const cheapIdentity = deriveFailureIdentity({
-          verifyVerdict: cur.verifyVerdict,
+          verifyVerdict: st.cur.verifyVerdict,
           floorDelta: cheap.floorDelta,
           floorChecks: cheap.floorChecks,
-          recipe: cur.recipeFromVerify,
-          verifyOutput: verifyOutputOf(cur.verifyResult),
-          structureCheck: cur.structureCheck,
+          recipe: st.cur.recipeFromVerify,
+          verifyOutput: verifyOutputOf(st.cur.verifyResult),
+          structureCheck: st.cur.structureCheck,
         });
         if (cheapIdentity.failedCondition === "engineering_floor") {
           // Still failing the exact same deterministic way (or a different
@@ -585,14 +591,14 @@ export async function* runVerifyFixLoop(
           // round's prompt and identity are grounded in what actually just
           // ran, without fabricating a verify sub-agent verdict this round
           // never asked for.
-          cur = {
+          st.cur = {
             ...cur,
             floorDelta: cheap.floorDelta,
             floorChecks: cheap.floorChecks,
             // Folded with the checks, never separately: a record that describes a
             // different pass than `floorChecks` came from is worse than none.
-            floorDetail: cheap.floorDetail ?? cur.floorDetail,
-            floorMustFixNote: cheap.floorMustFixNote ?? cur.floorMustFixNote,
+            floorDetail: cheap.floorDetail ?? st.cur.floorDetail,
+            floorMustFixNote: cheap.floorMustFixNote ?? st.cur.floorMustFixNote,
           };
           const cheapKey = computeFailureKey(cheapIdentity);
           rounds.push({
@@ -601,7 +607,7 @@ export async function* runVerifyFixLoop(
             fixerRan: true,
             fixerSuccess: true,
             fixerSummary: bound(fixResult.output?.trim() || "applied", MAX_SUMMARY_CHARS),
-            verifyVerdictAfter: cur.verifyVerdict,
+            verifyVerdictAfter: st.cur.verifyVerdict,
             failureKeyAfter: cheapKey,
             passKind: "cheap",
             roundElapsedMs: now() - roundClockStart,
@@ -611,19 +617,19 @@ export async function* runVerifyFixLoop(
             content: `\n> [verify-fix] Round ${round}: cheap re-check — the deterministic floor still fails; skipping the verify sub-agent turn this round.\n`,
           };
 
-          if (cheapKey === previousKey) {
+          if (cheapKey === st.previousKey) {
             yield {
               type: "content",
               content: `\n> [verify-fix] Round ${round}: no progress — the same failure persists; stopping.\n`,
             };
-            stopReason = "no_progress";
+            st.stopReason = "no_progress";
             break;
           }
-          previousKey = cheapKey;
+          st.previousKey = cheapKey;
 
           if (round === limit) {
             yield { type: "content", content: `\n> [verify-fix] Round ${round}: round cap reached; stopping.\n` };
-            stopReason = "round_cap";
+            st.stopReason = "round_cap";
           }
           continue;
         }
@@ -649,23 +655,23 @@ export async function* runVerifyFixLoop(
         fixerRan: true,
         fixerSuccess: true,
         fixerSummary: bound(fixResult.output?.trim() || "applied", MAX_SUMMARY_CHARS),
-        verifyVerdictAfter: cur.verifyVerdict,
+        verifyVerdictAfter: st.cur.verifyVerdict,
         failureKeyAfter: keyBefore,
         passKind: "full",
         roundElapsedMs: now() - roundClockStart,
       });
-      stopReason = "error";
+      st.stopReason = "error";
       break;
     }
-    cur = next;
+    st.cur = next;
 
     const identityAfter = deriveFailureIdentity({
-      verifyVerdict: cur.verifyVerdict,
-      floorDelta: cur.floorDelta,
-      floorChecks: cur.floorChecks,
-      recipe: cur.recipeFromVerify,
-      verifyOutput: verifyOutputOf(cur.verifyResult),
-      structureCheck: cur.structureCheck,
+      verifyVerdict: st.cur.verifyVerdict,
+      floorDelta: st.cur.floorDelta,
+      floorChecks: st.cur.floorChecks,
+      recipe: st.cur.recipeFromVerify,
+      verifyOutput: verifyOutputOf(st.cur.verifyResult),
+      structureCheck: st.cur.structureCheck,
     });
     const keyAfter = computeFailureKey(identityAfter);
     // A `verify_verdict` identity with an empty errorSet produces the SAME key
@@ -680,7 +686,7 @@ export async function* runVerifyFixLoop(
       fixerRan: true,
       fixerSuccess: true,
       fixerSummary: bound(fixResult.output?.trim() || "applied", MAX_SUMMARY_CHARS),
-      verifyVerdictAfter: cur.verifyVerdict,
+      verifyVerdictAfter: st.cur.verifyVerdict,
       failureKeyAfter: keyAfter,
       ...(undecidable ? { noProgressUndecidable: true } : {}),
       passKind: "full",
@@ -688,34 +694,34 @@ export async function* runVerifyFixLoop(
     });
 
     const stillTriggered = computeVerifyFixTrigger({
-      verifyVerdict: cur.verifyVerdict,
-      floorDelta: cur.floorDelta,
-      floorChecks: cur.floorChecks,
-      recipe: cur.recipeFromVerify,
-      verifyOutput: verifyOutputOf(cur.verifyResult),
-      structureCheck: cur.structureCheck,
+      verifyVerdict: st.cur.verifyVerdict,
+      floorDelta: st.cur.floorDelta,
+      floorChecks: st.cur.floorChecks,
+      recipe: st.cur.recipeFromVerify,
+      verifyOutput: verifyOutputOf(st.cur.verifyResult),
+      structureCheck: st.cur.structureCheck,
     });
     if (!stillTriggered.shouldRun) {
       yield { type: "content", content: `\n> [verify-fix] Round ${round}: re-verify passed.\n` };
-      stopReason = "pass";
+      st.stopReason = "pass";
       break;
     }
 
-    if (!undecidable && keyAfter === previousKey) {
+    if (!undecidable && keyAfter === st.previousKey) {
       yield {
         type: "content",
         content: `\n> [verify-fix] Round ${round}: no progress — the same failure persists; stopping.\n`,
       };
-      stopReason = "no_progress";
+      st.stopReason = "no_progress";
       break;
     }
-    previousKey = keyAfter;
+    st.previousKey = keyAfter;
 
     if (round === limit) {
       yield { type: "content", content: `\n> [verify-fix] Round ${round}: round cap reached; stopping.\n` };
-      stopReason = "round_cap";
+      st.stopReason = "round_cap";
     }
   }
 
-  return { enabled: true, triggered: true, rounds, stopReason, final: cur };
+  return { enabled: true, triggered: true, rounds, stopReason: st.stopReason, final: st.cur };
 }

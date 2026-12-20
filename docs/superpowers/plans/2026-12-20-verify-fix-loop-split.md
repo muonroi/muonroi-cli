@@ -131,7 +131,7 @@ Goldens-only coverage of VFL: statements 241/241 (100%), branches 212/227. Mutat
 - [x] 4 `verify-fix-identity.ts` (+ `verifyOutputOf`).
 - [x] 5 `verify-fix-trigger.ts`.
 - [x] 6 `verify-fix-types.ts` (pass outcomes, records, result, args).
-- [ ] 7 `VerifyFixLoopState` / `VerifyFixLoopEnv` / `VerifyFixRoundContext` routed in place.
+- [x] 7 `VerifyFixLoopState` / `VerifyFixLoopEnv` / `VerifyFixRoundContext` routed in place.
 - [ ] 8 `verify-fix-fixer.ts` (prompt, timeout, bound + `dispatchFixRound`).
 - [ ] 9 `verify-fix-recheck.ts` (eligibility + `recheckAfterTimeout` + `recheckAfterFix`).
 - [ ] 10 `verify-fix-reverify.ts` (`reverifyRound`).

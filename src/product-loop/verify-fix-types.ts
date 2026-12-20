@@ -182,3 +182,16 @@ export interface RunVerifyFixLoopArgs {
    */
   runFloorRecheck?: (roundLabel: string) => Promise<FloorRecheckOutcome>;
 }
+
+/**
+ * The loop's multi-writer state, created once by `runVerifyFixLoop` and shared
+ * by reference with every round step: the current verify+floor outcome (folded
+ * by a cheap re-check, replaced by a full pass), the last decidable failure key
+ * (the no-progress comparison), the stop reason so far, and the round records.
+ */
+export interface VerifyFixLoopState {
+  cur: VerifyPassOutcome;
+  rounds: VerifyFixRoundRecord[];
+  previousKey: string;
+  stopReason: VerifyFixStopReason;
+}
