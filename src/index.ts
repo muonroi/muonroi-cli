@@ -1390,7 +1390,9 @@ program
           // surface the inline connect card. Fire-and-forget — publishes on the
           // ee-connect bus (buffered until the TUI mounts), never blocks boot.
           const { maybeOfferEeConnect } = await import("./ee/ee-connect.js");
-          void maybeOfferEeConnect().catch(() => {});
+          void maybeOfferEeConnect().catch((err) =>
+            logger.warn("cli", `[startup] EE connect offer failed: ${(err as Error)?.message}`, { error: err }),
+          );
         }
       } catch (err) {
         if (process.env.MUONROI_DEBUG)
@@ -1404,7 +1406,9 @@ program
       // on the lsp-setup bus (buffered until the TUI mounts), never blocks boot.
       try {
         const { maybeOfferLspSetup } = await import("./lsp/lsp-setup-onboarding.js");
-        void maybeOfferLspSetup().catch(() => {});
+        void maybeOfferLspSetup().catch((err) =>
+          logger.warn("cli", `[startup] LSP setup offer failed: ${(err as Error)?.message}`, { error: err }),
+        );
       } catch (err) {
         if (process.env.MUONROI_DEBUG)
           console.error(`[muonroi-cli] LSP first-run setup skipped: ${(err as Error)?.message}`);
