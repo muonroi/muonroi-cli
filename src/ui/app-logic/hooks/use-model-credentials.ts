@@ -20,9 +20,10 @@ import type { Agent } from "../../../orchestrator/orchestrator.js";
 // Splash UX: the curated primary providers surfaced in the picker. Other
 // providers (openai/anthropic/ollama) keep working programmatically when the
 // router picks them, but the user-facing picker hides them so the user cannot
-// enable a provider we are not actively maintaining UX for. NOTE: keep this in
-// sync with SPLASH_PROVIDERS in app.tsx — siliconflow/google were removed from
-// ProviderId, so they MUST NOT appear here (they render as dead "no key" chips).
+// enable a provider we are not actively maintaining UX for. This is the only
+// copy (app.tsx's duplicate was dead and removed in the UI split). siliconflow/
+// google were removed from ProviderId, so they MUST NOT appear here (they
+// render as dead "no key" chips).
 // Hoisted to module-level so React useEffect deps stay stable across renders.
 const SPLASH_PROVIDERS: readonly ProviderId[] = ["deepseek", "zai", "opencode-go", "xai"];
 
