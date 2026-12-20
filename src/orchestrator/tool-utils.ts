@@ -1,3 +1,4 @@
+import type { LanguageModelV3Usage, SharedV3ProviderMetadata } from "@ai-sdk/provider";
 import { isContextUpdateRefusal } from "../tools/context-load.js";
 import type { Plan, ToolCall, ToolResult } from "../types/index";
 import { normalizeCacheUsage } from "../usage/cache-usage.js";
@@ -258,4 +259,33 @@ export function getUsage(event: unknown): ProcessMessageUsage {
     cacheCreationTokens: cache.cacheWriteTokens,
     noCacheInputTokens: noCacheInput ?? undefined,
   };
+}
+
+/**
+ * Normalize ONE provider call's `finish` usage (the nested LanguageModelV3 shape a provider
+ * stream sends) exactly like a streamText step event: it is flattened the way the AI SDK does
+ * for step usage (ai/dist/index.mjs asLanguageModelUsage, not exported) and then read by
+ * {@link getUsage}, so cache reads/writes and the DeepSeek miss split come out the same.
+ */
+export function getProviderCallUsage(
+  usage: LanguageModelV3Usage,
+  providerMetadata: SharedV3ProviderMetadata | undefined,
+): ProcessMessageUsage {
+  const input = usage.inputTokens.total;
+  const output = usage.outputTokens.total;
+  const flat = {
+    inputTokens: input,
+    inputTokenDetails: {
+      noCacheTokens: usage.inputTokens.noCache,
+      cacheReadTokens: usage.inputTokens.cacheRead,
+      cacheWriteTokens: usage.inputTokens.cacheWrite,
+    },
+    outputTokens: output,
+    outputTokenDetails: { textTokens: usage.outputTokens.text, reasoningTokens: usage.outputTokens.reasoning },
+    totalTokens: input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0),
+    raw: usage.raw,
+    reasoningTokens: usage.outputTokens.reasoning,
+    cachedInputTokens: usage.inputTokens.cacheRead,
+  };
+  return getUsage({ usage: flat, providerMetadata });
 }

@@ -120,11 +120,12 @@ import { createWorkerFollowUps, runForcedSynthesis, runLengthContinuation } from
 import { applyWorkerGrounding, assessWorkerAnswer, WorkerEvidence } from "./worker-grounding.js";
 import { createWorkerPrepareStep } from "./worker-prepare-step.js";
 import { workerPromptSchemaIssues } from "./worker-prompt-issues.js";
-import { createWorkerStepTelemetry } from "./worker-step-telemetry.js";
+import { createWorkerStepTelemetry, recordWorkerCallUsage } from "./worker-step-telemetry.js";
 import { createWorkerStopWhen } from "./worker-stop-when.js";
 import { drainWorkerStream } from "./worker-stream-drain.js";
 import { withTransientProviderRetry, wrapToolsWithActivity } from "./worker-stream-recovery.js";
 import { assembleWorkerResult, planTerminalReply, workerDrainExit } from "./worker-terminal-reply.js";
+import { WORKER_USAGE_SETTLE_MS, withWorkerUsageTap } from "./worker-usage-tap.js";
 import { armWorkerWatchdog } from "./worker-watchdog.js";
 import { readScopedDelegationScope, runScopedDelegationWrite } from "./worker-write-authorization.js";
 
@@ -979,9 +980,28 @@ export class StreamRunner {
       !taskCaps.supportsClientTools(childRuntime.modelInfo) ? {} : childTools,
       ownedToolActivities,
     );
+    const billing: WorkerBilling = {
+      get: () => this.billedUsage,
+      set: (usage) => {
+        this.billedUsage = usage;
+      },
+    };
     // A transient provider rejection (HTTP 5xx before any chunk) is retried in
     // place instead of ending the worker (lively-amber-owl: HTTP 503 after one tool).
-    const childModel = withTransientProviderRetry(childRuntime.model, { label: childRuntime.modelId });
+    // The usage tap sits OUTSIDE the retry so only the stream actually consumed is
+    // tapped: one billed row per provider call that sent `finish`, follow-ups included.
+    const usageTap = withWorkerUsageTap(
+      withTransientProviderRetry(childRuntime.model, { label: childRuntime.modelId }),
+      (usage, providerMetadata) =>
+        recordWorkerCallUsage(
+          { deps: this.deps, childRuntime, childProviderOptions },
+          billing,
+          usage,
+          providerMetadata,
+        ),
+      { callId: subCallId, label: childRuntime.modelId },
+    );
+    const childModel = usageTap.model;
     const env: WorkerCallEnv = {
       deps: this.deps,
       prepared,
@@ -1015,13 +1035,7 @@ export class StreamRunner {
 
     const { stall, failureLoopDetector, failureLoopController } = armWorkerWatchdog(env, st);
 
-    const billing: WorkerBilling = {
-      get: () => this.billedUsage,
-      set: (usage) => {
-        this.billedUsage = usage;
-      },
-    };
-    const telemetry = createWorkerStepTelemetry(env, st, billing);
+    const telemetry = createWorkerStepTelemetry(env, st);
     const prepareStep = createWorkerPrepareStep(
       env,
       st,
@@ -1029,63 +1043,70 @@ export class StreamRunner {
       { _subCeiling, _subCounterKey },
     );
 
-    const result = streamText({
-      model: childModel,
-      system: childSystem,
-      messages: subMessagesForCall,
-      tools: toolsForCall,
-      stopWhen: [
-        () => workerToolBudgetExhausted(prepared.subAgentCapState),
-        ...(_subStopWhen ? (Array.isArray(_subStopWhen) ? _subStopWhen : [_subStopWhen]) : [stepCountIs(maxSteps)]),
-      ],
-      maxRetries: 0,
-      abortSignal: combineAbortSignals(signal, stall.signal, failureLoopController.signal),
-      onError: ({ error }) =>
-        logger.file("warn", "orchestrator", "Worker stream request failed", {
-          callId: subCallId,
-          artifactJobPath: prepared.request.artifactJobPath,
-          promptIssues: workerPromptSchemaIssues(error),
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      // Repair malformed tool-call JSON args — same wiring as the top-level
-      // loop in message-processor.ts. Without this, sub-agents on models
-      // with broken tool-arg emission (Qwen3-30B-Instruct observed) loop on
-      // tool-error until the repetition detector aborts the whole run.
-      experimental_repairToolCall: repairToolCallHook,
-      prepareStep,
-      ...resolveTemperatureParam(childRuntime, isExplore ? 0.2 : 0.5),
-      ...childOutputBudget,
-      ...(childProviderOptions ? { providerOptions: childProviderOptions } : {}),
-      onStepFinish: telemetry.onStepFinish,
-      onFinish: telemetry.onFinish,
-    });
+    // Every exit waits (bounded) for provider streams still open, so the billed usage a
+    // caller reads after this returns (run() → ToolResult.usage) includes a `finish` that a
+    // provider sent after the drain broke off (worker-usage-accounting.test.ts).
+    try {
+      const result = streamText({
+        model: childModel,
+        system: childSystem,
+        messages: subMessagesForCall,
+        tools: toolsForCall,
+        stopWhen: [
+          () => workerToolBudgetExhausted(prepared.subAgentCapState),
+          ...(_subStopWhen ? (Array.isArray(_subStopWhen) ? _subStopWhen : [_subStopWhen]) : [stepCountIs(maxSteps)]),
+        ],
+        maxRetries: 0,
+        abortSignal: combineAbortSignals(signal, stall.signal, failureLoopController.signal),
+        onError: ({ error }) =>
+          logger.file("warn", "orchestrator", "Worker stream request failed", {
+            callId: subCallId,
+            artifactJobPath: prepared.request.artifactJobPath,
+            promptIssues: workerPromptSchemaIssues(error),
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        // Repair malformed tool-call JSON args — same wiring as the top-level
+        // loop in message-processor.ts. Without this, sub-agents on models
+        // with broken tool-arg emission (Qwen3-30B-Instruct observed) loop on
+        // tool-error until the repetition detector aborts the whole run.
+        experimental_repairToolCall: repairToolCallHook,
+        prepareStep,
+        ...resolveTemperatureParam(childRuntime, isExplore ? 0.2 : 0.5),
+        ...childOutputBudget,
+        ...(childProviderOptions ? { providerOptions: childProviderOptions } : {}),
+        onStepFinish: telemetry.onStepFinish,
+        onFinish: telemetry.onFinish,
+      });
 
-    const drained = await drainWorkerStream(env, st, result, {
-      stall,
-      failureLoopDetector,
-      failureLoopController,
-    });
-    if (drained.kind === "returned") return drained.result;
+      const drained = await drainWorkerStream(env, st, result, {
+        stall,
+        failureLoopDetector,
+        failureLoopController,
+      });
+      if (drained.kind === "returned") return drained.result;
 
-    const exit = workerDrainExit(env, st);
-    if (exit) return exit;
+      const exit = workerDrainExit(env, st);
+      if (exit) return exit;
 
-    const followUps = createWorkerFollowUps(env, st, result, fitToGateCeiling);
+      const followUps = createWorkerFollowUps(env, st, result, fitToGateCeiling);
 
-    const { reasoningOverflow, continuationRequired, stallReport, synthesisRequired } = planTerminalReply(env, st);
+      const { reasoningOverflow, continuationRequired, stallReport, synthesisRequired } = planTerminalReply(env, st);
 
-    await runLengthContinuation(env, st, followUps, { continuationRequired });
+      await runLengthContinuation(env, st, followUps, { continuationRequired });
 
-    const synthesisFailure = await runForcedSynthesis(
-      env,
-      st,
-      followUps,
-      { synthesisRequired, stallReport, reasoningOverflow },
-      checkChildContext,
-    );
-    if (synthesisFailure) return synthesisFailure;
+      const synthesisFailure = await runForcedSynthesis(
+        env,
+        st,
+        followUps,
+        { synthesisRequired, stallReport, reasoningOverflow },
+        checkChildContext,
+      );
+      if (synthesisFailure) return synthesisFailure;
 
-    return assembleWorkerResult(env, st, { synthesisRequired, stallReport });
+      return assembleWorkerResult(env, st, { synthesisRequired, stallReport });
+    } finally {
+      await usageTap.settle(WORKER_USAGE_SETTLE_MS);
+    }
   }
 
   /**

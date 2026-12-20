@@ -1,12 +1,13 @@
-// worker-step-telemetry.ts — one job: record what each worker step and the whole stream call
-// did and cost (subagent_step meter, tool_call/tool_result forensic rows, billed usage, llm-done).
+// worker-step-telemetry.ts — one job: record what each worker step and provider call did and
+// cost (subagent_step meter, tool_call/tool_result forensic rows, per-call billed usage, llm-done).
 
+import type { LanguageModelV3Usage, SharedV3ProviderMetadata } from "@ai-sdk/provider";
 import type { StreamTextOnFinishCallback, StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import { logInteraction } from "../storage/interaction-log.js";
 import { logger } from "../utils/logger.js";
-import { asNumber } from "./batch-utils";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
 import { buildSubAgentStepData, isSubAgentStepMeterEnabled } from "./subagent-step-meter.js";
+import { getProviderCallUsage } from "./tool-utils.js";
 import type { WorkerBilling, WorkerCallEnv, WorkerCallState } from "./worker-call-state.js";
 
 export interface WorkerStepTelemetry {
@@ -14,12 +15,39 @@ export interface WorkerStepTelemetry {
   onFinish: StreamTextOnFinishCallback<ToolSet>;
 }
 
-export function createWorkerStepTelemetry(
-  env: WorkerCallEnv,
-  st: WorkerCallState,
+/**
+ * Record ONE provider call's own `finish` usage (stream step or follow-up): add it to the
+ * runner's billed usage and write one `task` usage event. Called by the usage tap, once per
+ * provider stream that sent `finish`.
+ */
+export function recordWorkerCallUsage(
+  ctx: Pick<WorkerCallEnv, "deps" | "childRuntime" | "childProviderOptions">,
   billing: WorkerBilling,
-): WorkerStepTelemetry {
-  const { deps, prepared, childRuntime, subCallId, childProviderOptions } = env;
+  usage: LanguageModelV3Usage,
+  providerMetadata: SharedV3ProviderMetadata | undefined,
+): void {
+  const call = getProviderCallUsage(usage, providerMetadata);
+  const cacheReadTokens = call.cacheReadTokens ?? 0;
+  const cacheCreationTokens = call.cacheCreationTokens ?? 0;
+  const prev = billing.get();
+  billing.set({
+    modelId: ctx.childRuntime.modelId,
+    inputTokens: (prev?.inputTokens ?? 0) + (call.inputTokens ?? 0),
+    outputTokens: (prev?.outputTokens ?? 0) + (call.outputTokens ?? 0),
+    cachedInputTokens: (prev?.cachedInputTokens ?? 0) + cacheReadTokens,
+  });
+  ctx.deps.recordUsage(
+    { ...call, cacheReadTokens, cacheCreationTokens },
+    "task",
+    ctx.childRuntime.modelId,
+    // O1 — thread THIS sub-agent's providerOptions shape so the task event
+    // records its own shape, not whatever the mutable field last held.
+    extractProviderOptionsShape(ctx.childProviderOptions),
+  );
+}
+
+export function createWorkerStepTelemetry(env: WorkerCallEnv, st: WorkerCallState): WorkerStepTelemetry {
+  const { deps, prepared, childRuntime, subCallId } = env;
   // Per-step cache instrumentation: the aggregate `task` usage event only
   // reports one cache-hit % for the whole sub-agent run, so an 8% aggregate
   // can't be attributed to a step (is the growing prefix uncacheable, or does
@@ -89,31 +117,10 @@ export function createWorkerStepTelemetry(
         });
       }
     },
-    onFinish: ({ totalUsage, finishReason }) => {
-      const tu = totalUsage as Record<string, unknown>;
-      const details = tu.inputTokenDetails as Record<string, unknown> | undefined;
-      const raw = tu.raw as Record<string, unknown> | undefined;
-      const cacheReadTokens =
-        asNumber(tu.cachedInputTokens) ??
-        asNumber(details?.cacheReadTokens) ??
-        asNumber(raw?.prompt_cache_hit_tokens) ??
-        0;
-      const cacheCreationTokens =
-        asNumber(details?.cacheWriteTokens) ?? asNumber(raw?.cache_creation_input_tokens) ?? 0;
-      billing.set({
-        modelId: childRuntime.modelId,
-        inputTokens: (billing.get()?.inputTokens ?? 0) + (asNumber(tu.inputTokens) ?? 0),
-        outputTokens: (billing.get()?.outputTokens ?? 0) + (asNumber(tu.outputTokens) ?? 0),
-        cachedInputTokens: (billing.get()?.cachedInputTokens ?? 0) + cacheReadTokens,
-      });
-      deps.recordUsage(
-        { ...totalUsage, cacheReadTokens, cacheCreationTokens },
-        "task",
-        childRuntime.modelId,
-        // O1 — thread THIS sub-agent's providerOptions shape so the task event
-        // records its own shape, not whatever the mutable field last held.
-        extractProviderOptionsShape(childProviderOptions),
-      );
+    // Usage is NOT recorded here: onFinish never runs for a call the drain broke off and sees
+    // none of the follow-up calls. Each provider call records its own `finish` usage through
+    // the usage tap on the child model (recordWorkerCallUsage above, worker-usage-tap.ts).
+    onFinish: ({ finishReason }) => {
       // Task 2.6b — emit llm-done (agent-mode only).
       try {
         const _ar = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as

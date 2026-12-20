@@ -112,10 +112,18 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 40,
-              "inputTokens": 200,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 20,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -161,8 +169,22 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
           "output": "[Cancelled]",
         },
         "usage": {
-          "billed": undefined,
-          "recorded": [],
+          "billed": {
+            "cachedInputTokens": 20,
+            "inputTokens": 100,
+            "modelId": "mock-model",
+            "outputTokens": 10,
+          },
+          "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+          ],
         },
       }
     `);
@@ -235,8 +257,38 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
       Last failure: ENOENT: no such file",
         },
         "usage": {
-          "billed": undefined,
-          "recorded": [],
+          "billed": {
+            "cachedInputTokens": 60,
+            "inputTokens": 300,
+            "modelId": "mock-model",
+            "outputTokens": 30,
+          },
+          "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+          ],
         },
       }
     `);
@@ -280,8 +332,22 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
           "output": "Worker stopped after permission refusal: permission_required: read_file a.ts (denied). No automatic tool retry. The user can select /permissions auto|yolo or relaunch after repairing the approval channel; expired/denied requests are not renewed.",
         },
         "usage": {
-          "billed": undefined,
-          "recorded": [],
+          "billed": {
+            "cachedInputTokens": 20,
+            "inputTokens": 100,
+            "modelId": "mock-model",
+            "outputTokens": 10,
+          },
+          "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+          ],
         },
       }
     `);
@@ -352,10 +418,18 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 40,
-              "inputTokens": 200,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 20,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -375,6 +449,7 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         "events": [],
         "interactions": [],
         "logs": [
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker stream request failed",
         ],
         "prompts": [
@@ -412,6 +487,7 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
         ],
         "prompts": [
@@ -460,6 +536,7 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
           "info:orchestrator:Worker terminal reply boundary",
         ],
@@ -506,18 +583,26 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 0,
-            "inputTokens": 0,
+            "cachedInputTokens": 40,
+            "inputTokens": 200,
             "modelId": "mock-model",
-            "outputTokens": 0,
+            "outputTokens": 20,
           },
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 0,
-              "inputTokens": undefined,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": undefined,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -548,8 +633,10 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "interactions": [],
         "logs": [
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker provider stall",
           "info:orchestrator:Worker terminal reply boundary",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "error:orchestrator:[stream-runner] final synthesis failed",
         ],
         "prompts": [
@@ -594,18 +681,18 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 0,
-            "inputTokens": 0,
+            "cachedInputTokens": 20,
+            "inputTokens": 100,
             "modelId": "mock-model",
-            "outputTokens": 0,
+            "outputTokens": 10,
           },
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 0,
-              "inputTokens": undefined,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": undefined,
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -678,10 +765,18 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 40,
-              "inputTokens": 200,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 20,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -726,6 +821,7 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         "events": [],
         "interactions": [],
         "logs": [
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker stream request failed",
         ],
         "prompts": [
@@ -752,8 +848,22 @@ describe("StreamRunner.runStream golden — drain and exits", () => {
         ],
         "result": "throw:Error:wire boom",
         "usage": {
-          "billed": undefined,
-          "recorded": [],
+          "billed": {
+            "cachedInputTokens": 20,
+            "inputTokens": 100,
+            "modelId": "mock-model",
+            "outputTokens": 10,
+          },
+          "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+          ],
         },
         "wire": [
           "request:deepseek:mock-model:tools=read_file",

@@ -103,18 +103,34 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 40,
-            "inputTokens": 200,
+            "cachedInputTokens": 60,
+            "inputTokens": 300,
             "modelId": "mock-model",
-            "outputTokens": 20,
+            "outputTokens": 30,
           },
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 40,
-              "inputTokens": 200,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 20,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -187,12 +203,28 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 20,
-            "inputTokens": 100,
+            "cachedInputTokens": 60,
+            "inputTokens": 300,
             "modelId": "mock-model",
-            "outputTokens": 10,
+            "outputTokens": 30,
           },
           "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
             {
               "cacheCreationTokens": 0,
               "cacheReadTokens": 20,
@@ -225,6 +257,7 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         "interactions": [],
         "logs": [
           "info:orchestrator:Worker terminal reply boundary",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker synthesis request failed",
           "error:orchestrator:[stream-runner] length continuation failed",
         ],
@@ -341,18 +374,34 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 40,
-            "inputTokens": 200,
+            "cachedInputTokens": 60,
+            "inputTokens": 300,
             "modelId": "mock-model",
-            "outputTokens": 20,
+            "outputTokens": 30,
           },
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 40,
-              "inputTokens": 200,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 20,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -413,12 +462,20 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 20,
-            "inputTokens": 100,
+            "cachedInputTokens": 40,
+            "inputTokens": 200,
             "modelId": "mock-model",
-            "outputTokens": 10,
+            "outputTokens": 20,
           },
           "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
             {
               "cacheCreationTokens": 0,
               "cacheReadTokens": 20,
@@ -487,12 +544,20 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 20,
-            "inputTokens": 100,
+            "cachedInputTokens": 40,
+            "inputTokens": 200,
             "modelId": "mock-model",
-            "outputTokens": 10,
+            "outputTokens": 20,
           },
           "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
             {
               "cacheCreationTokens": 0,
               "cacheReadTokens": 20,
@@ -561,12 +626,20 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 20,
-            "inputTokens": 100,
+            "cachedInputTokens": 40,
+            "inputTokens": 200,
             "modelId": "mock-model",
-            "outputTokens": 10,
+            "outputTokens": 20,
           },
           "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
             {
               "cacheCreationTokens": 0,
               "cacheReadTokens": 20,
@@ -602,6 +675,7 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         "interactions": [],
         "logs": [
           "info:orchestrator:Worker terminal reply boundary",
+          "warn:orchestrator:Worker provider stream ended without a usage report",
           "warn:orchestrator:Worker synthesis request failed",
           "error:orchestrator:[stream-runner] final synthesis failed",
         ],
@@ -707,12 +781,20 @@ describe("StreamRunner.runStream golden — follow-up turns", () => {
         },
         "usage": {
           "billed": {
-            "cachedInputTokens": 20,
-            "inputTokens": 100,
+            "cachedInputTokens": 40,
+            "inputTokens": 200,
             "modelId": "mock-model",
-            "outputTokens": 10,
+            "outputTokens": 20,
           },
           "recorded": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
             {
               "cacheCreationTokens": 0,
               "cacheReadTokens": 20,
@@ -829,10 +911,26 @@ describe("StreamRunner.runStream golden — per-step prompts", () => {
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 60,
-              "inputTokens": 300,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 30,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],
@@ -946,10 +1044,34 @@ describe("StreamRunner.runStream golden — per-step prompts", () => {
           "recorded": [
             {
               "cacheCreationTokens": 0,
-              "cacheReadTokens": 80,
-              "inputTokens": 400,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
               "modelId": "mock-model",
-              "outputTokens": 40,
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
+              "source": "task",
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 20,
+              "inputTokens": 100,
+              "modelId": "mock-model",
+              "outputTokens": 10,
               "source": "task",
             },
           ],

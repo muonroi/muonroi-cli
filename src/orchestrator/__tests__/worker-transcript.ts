@@ -115,6 +115,8 @@ export interface WorkerScenario {
   interactionThrowsOn?: string;
   /** The agent runtime's emitEvent throws (after recording). */
   runtimeThrows?: boolean;
+  /** Sees every logger call WITH its context (the record keeps only `level:namespace:message`). */
+  onLog?: (level: string, ns: string, msg: string, ctx: unknown) => void;
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -239,12 +241,14 @@ export async function runWorkerGolden(s: WorkerScenario): Promise<WorkerGolden> 
   const callIds: string[] = [];
   const streams: Array<{ finishReason: PromiseLike<unknown> }> = [];
   const spies = [
-    vi.spyOn(logger, "file").mockImplementation((level, ns, msg) => {
+    vi.spyOn(logger, "file").mockImplementation((level, ns, msg, ctx) => {
       logs.push(`${level}:${ns}:${scrub(msg)}`);
+      s.onLog?.(level, ns, msg, ctx);
     }),
     ...(["debug", "info", "warn", "error"] as const).map((level) =>
-      vi.spyOn(logger, level).mockImplementation(((ns: string, msg: string) => {
+      vi.spyOn(logger, level).mockImplementation(((ns: string, msg: string, ctx?: unknown) => {
         logs.push(`${level}:${ns}:${scrub(msg)}`);
+        s.onLog?.(level, ns, msg, ctx);
       }) as never),
     ),
     vi.spyOn(loggerModule, "appendDiagnostic").mockImplementation((level, ns, msg) => {
