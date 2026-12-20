@@ -839,6 +839,11 @@ export async function* runStreamAttempt(
     return { kind: "done" };
   } finally {
     attempt.disposeProviderWatchdog?.();
-    await attempt.closeMcp?.().catch(() => {});
+    await attempt.closeMcp?.().catch((err: unknown) => {
+      // Best-effort cleanup: the attempt already ended; a failed MCP close must not mask its outcome.
+      logger.debug("orchestrator", "attempt finally: MCP client close failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   }
 }
