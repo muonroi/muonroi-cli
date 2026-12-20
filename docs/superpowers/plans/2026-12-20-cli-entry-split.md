@@ -281,3 +281,16 @@ tui-teardown 8, interactive 2, startup-onboarding 1 (`--update-baseline`, never 
 no change (141, OK). `bun run lint:reachability` (baseline 78903ae3) clean on every commit. Biome: no new diagnostics
 (the 9 warnings at base, measured on a temp copy of 78903ae3's entry — 7 `noExplicitAny`, `ProviderId`, `collect` — travel; `ProviderId` removed at 20).
 
+## Status
+
+Done 2026-12-20 on `refactor/cli-entry-split` (base develop 78903ae3): tasks 1-20, not pushed.
+Every move commit: tsc 0; goldens + cli suite 20 files / 189 tests green; silent-catch / hardcoded-ids OK;
+`lint:reachability` clean. Harness subsets (MUONROI_HARNESS_WORKERS=1, RETRY=0) at commits 11 (11 files /
+65 tests), 12 (3 / 46), 13 (3 / 9 passed, 1 skipped), 14 (5 / 19), 18 (mcp-integration 1 / 2) and after 20
+(council-plan-gate + undebated-gate-withdrawal 2 / 4); the full harness suite was not run (src/ui untouched).
+Full `bunx vitest run` (MUONROI_TEST_WORKERS=2) at 58464ef6: 1314 files passed, 7 skipped / 12967 tests
+passed, 1 expected fail, 20 skipped, 2 todo (the run before the fixture retarget: 1 file / 3 tests failed,
+askcard-parked-run). `bun run test:bun`: 18 pass / 0 fail. `bun run build`: OK; `bun build --compile
+./src/index.ts`: OK, binary `--smoke-boot-only` / `features ideal` / `usage pil --json` run. B1-B9 recorded,
+not fixed (next phase). Bisect hazard: commits 9df6d2df..26263510 carry the askcard fixture red.
+
