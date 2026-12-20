@@ -8,7 +8,6 @@ import {
   writeDebateInputs,
 } from "../council/debate-checkpoint.js";
 import { resolveDebateSummary } from "../council/debate-summary.js";
-import { logRunInteraction } from "../council/interaction-sink.js";
 import { buildCouncilCandidatePool, resolveLeaderModelDetailed, resolveParticipants } from "../council/leader.js";
 import { enforceMemberTierPolicy, pinnedMemberModels } from "../council/panel-select.js";
 import { phaseDone, phaseError, phaseStart } from "../council/phase-events.js";
@@ -23,7 +22,7 @@ import { readArtifact, writeArtifact } from "../flow/artifact-io.js";
 import { ensureRunScoped } from "../flow/hierarchy.js";
 import { renderResumeDigest, writeContextDoc, writeResearchDoc, writeSpecLayoutCheck } from "../flow/run-artifacts.js";
 import { DEFAULT_TOKEN_BUDGET, truncateToBudget } from "../pil/budget.js";
-import type { CouncilInfoCard, StreamChunk } from "../types/index.js";
+import type { StreamChunk } from "../types/index.js";
 import { isCouncilMultiProviderPreferred } from "../utils/settings.js";
 import { extractAssumptionsFromDebate, mergeAssumptions, renderLedgerSummary } from "./assumption-ledger.js";
 import { buildPriorContext } from "./cross-run-memory.js";
@@ -32,7 +31,14 @@ import { formatProjectContextForPrompt } from "./discovery-context-format.js";
 import { readProjectContext } from "./discovery-persistence.js";
 import { clarifiedSpecFromContext, runGatherPhase } from "./gather.js";
 import { formatLayoutConvention, type LayoutConvention, scanLayoutConvention } from "./layout-convention.js";
-import { createLoopDriverState } from "./loop-driver-env.js";
+import {
+  buildAssumptionsCard,
+  buildGatherCompleteCard,
+  buildReadyToSprintCard,
+  buildResearchSummaryCard,
+  buildWorkspaceDiscoveryCard,
+} from "./loop-driver-cards.js";
+import { createLoopDriverState, logLoopEvent } from "./loop-driver-env.js";
 import { recordPhaseEnd, recordPhaseStart } from "./phase-budget.js";
 import { additionalPrefills, auditAsContextBlock, auditRepo, type RepoAudit } from "./repo-audit.js";
 import { SEED_DIMENSIONS } from "./seed-questions.js";
@@ -48,45 +54,6 @@ import { enforceUndebatedCriteriaGate, undebatedHaltDetail } from "./undebated-c
 // driver's runDebate call site. The former loop-driver-local wrapper only wrapped
 // the debate llm and double-counted nothing else; recording at the source removes
 // both the leak and the risk of a double count here.
-
-/**
- * Best-effort interaction_logs writer for the loop-driver. Logs and continues on
- * failure so a broken DB never blocks the FSM. Rows go through `logRunInteraction`:
- * with a real chat `ctx.sessionId` they land in interaction_logs; without one (the
- * run id has no sessions row, so it is never a valid FK) they go to the sessionless
- * JSONL sink tagged with `runId`. `cols` carries fields that belong in real
- * columns rather than metadata_json.
- */
-function logLoopEvent(
-  ctx: DriverContext,
-  subtype: string,
-  data: Record<string, unknown>,
-  cols?: { model?: string; durationMs?: number },
-): void {
-  try {
-    const sid = { sessionId: ctx.sessionId, runId: ctx.runId };
-    // Stamp runId on every row so multi-run sessions can be demuxed during
-    // forensics — previously only route_decision carried this field. Caller
-    // overrides win if the payload already contained a runId.
-    const enriched = "runId" in data ? data : { ...data, runId: ctx.runId };
-    // `cols` promotes fields out of metadata_json into real columns so they are
-    // aggregatable in SQL. Without it every council_message row landed with
-    // duration_ms NULL, leaving `debate_complete` (the whole debate) as the only
-    // timed row — an aggregate that cannot name which speaker was slow.
-    logRunInteraction(sid, "council", {
-      eventSubtype: subtype,
-      data: enriched,
-      ...(cols?.model ? { model: cols.model } : {}),
-      ...(typeof cols?.durationMs === "number" ? { durationMs: cols.durationMs } : {}),
-    });
-  } catch (err) {
-    // Audit trail only — never block the FSM. Logged so a broken DB surfaces
-    // instead of silently emptying the forensics table. (No-Silent-Catch.)
-    console.error(
-      `[loop-driver] logLoopEvent failed for subtype "${subtype}": ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
 
 /**
  * Parse the scoping-synthesis completion into a ProductSpec.
@@ -154,92 +121,6 @@ export function clampTitle(raw: string, max: number): string {
   const lastSpace = hard.lastIndexOf(" ");
   const base = lastSpace >= Math.floor(max * 0.6) ? hard.slice(0, lastSpace) : hard;
   return base.replace(/[\s([{<"'.,;:–—-]+$/u, "").trim() || hard.trim();
-}
-
-function buildWorkspaceDiscoveryCard(d: DiscoveryResult, a: RepoAudit, priorRunCount: number): CouncilInfoCard | null {
-  const sections: CouncilInfoCard["sections"] = [];
-
-  if (!d.hasProject) {
-    sections.push({ heading: "Project", body: "Greenfield — no existing project manifest detected." });
-  } else if (d.prefilled.size === 0) {
-    sections.push({ heading: "Project", body: "Existing project detected; no dimensions auto-filled." });
-  } else {
-    const lines = d.evidence.map((ev) => `- ${ev.dim} ← ${ev.value} (from ${ev.source})`);
-    sections.push({ heading: "Auto-filled dimensions", body: lines.join("\n") });
-    sections.push({
-      heading: "Coverage",
-      body: `Skipping ${d.prefilled.size} clarification question${d.prefilled.size === 1 ? "" : "s"}.`,
-    });
-  }
-
-  if (a.hasProject) {
-    const bits: string[] = [`mode=${a.mode}`];
-    if (a.packageMeta?.name) bits.push(`pkg ${a.packageMeta.name}`);
-    bits.push(`src=${a.srcFileCount}`);
-    bits.push(`tests=${a.testFileCount}`);
-    if (a.testFramework) bits.push(`runner=${a.testFramework}`);
-    if (a.hasDocs) bits.push("docs ✓");
-    sections.push({ heading: "Repo audit", body: bits.join(" · ") });
-  }
-
-  if (priorRunCount > 0) {
-    sections.push({
-      heading: "Prior context",
-      body: `Loaded decisions from ${priorRunCount} earlier run${priorRunCount === 1 ? "" : "s"} on this workspace.`,
-    });
-  }
-
-  if (sections.length === 0) return null;
-  return { title: "Workspace Discovery", sections };
-}
-
-function buildGatherCompleteCard(fieldCount: number, unresolvedCount: number): CouncilInfoCard {
-  return {
-    title: "Project Context Captured",
-    sections: [
-      { heading: "Fields", body: `${fieldCount} dimension${fieldCount === 1 ? "" : "s"} captured.` },
-      {
-        heading: "Resolution",
-        body:
-          unresolvedCount === 0
-            ? "All seed dimensions resolved."
-            : `${unresolvedCount} dimension${unresolvedCount === 1 ? "" : "s"} still unresolved.`,
-      },
-    ],
-  };
-}
-
-function buildResearchSummaryCard(summaryText: string, findings?: string): CouncilInfoCard {
-  const sections: CouncilInfoCard["sections"] = [{ heading: "Summary", body: summaryText }];
-  if (findings?.trim()) {
-    sections.push({ heading: "Findings", body: findings.trim() });
-  }
-  return { title: "Research Summary", sections };
-}
-
-function buildAssumptionsCard(count: number, ledgerSummary: string): CouncilInfoCard {
-  return {
-    title: "Assumptions Recorded",
-    sections: [
-      { heading: "From research debate", body: `${count} assumption${count === 1 ? "" : "s"} extracted.` },
-      { heading: "Ledger", body: ledgerSummary },
-    ],
-  };
-}
-
-function buildReadyToSprintCard(productSpec: ProductSpec): CouncilInfoCard {
-  const mvp = (productSpec.mvp ?? []).map((m) => `- ${m}`).join("\n") || "- (none)";
-  return {
-    title: "Ready to Sprint",
-    sections: [
-      { heading: "Persona", body: productSpec.persona || "(unspecified)" },
-      { heading: "MVP", body: mvp },
-      {
-        heading: "Estimate",
-        body: `Sprints: ${productSpec.sprintEstimate ?? "?"}  ·  Cost: $${productSpec.costEstimate ?? "?"}`,
-      },
-    ],
-  };
 }
 
 export async function* runLoopDriver(ctx: DriverContext): AsyncGenerator<StreamChunk, DriverResult, unknown> {
