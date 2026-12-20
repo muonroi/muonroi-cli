@@ -38,6 +38,8 @@ import {
   readStoredToolArtifact,
   WRITTEN_PATHS_PER_JOB,
 } from "./delegation-artifacts.js";
+import * as Delivery from "./delegation-delivery.js";
+import type { DelegationHost } from "./delegation-host.js";
 import { appendMessage, formatWorkerMessages, MESSAGE_LIMITS, pendingQuestion } from "./delegation-mailbox.js";
 import {
   councilCostNotice,
@@ -109,6 +111,7 @@ import {
 } from "./worker-failure-recovery.js";
 
 export { readReviewArtifact, saveDelegationToolResult } from "./delegation-artifacts.js";
+export { STALE_DELIVERY_TURNS } from "./delegation-delivery.js";
 export {
   type DelegationLedgerEntry,
   type DelegationNotification,
@@ -135,52 +138,6 @@ export {
 } from "./delegation-views.js";
 
 /**
- * A saved result whose COMPLETE body reached main: inline in a completion
- * notice (`via: "notice"`, sequenced by consumption order) or as a
- * delegation_read that returned it to its end (`via: "read"`).
- */
-interface FullDelivery {
-  id: string;
-  resultVersion: string;
-  via: "notice" | "read";
-  seq: number;
-}
-
-/** One manager's delivery bookkeeping (in memory; the durable half lives on the job records). */
-interface DeliveryState {
-  /**
-   * Full deliveries waiting for a model turn to process them. The ACK exists to
-   * keep unprocessed results out of the working-context archive
-   * (working-context.ts outstanding-job protection and checkpoint replacement);
-   * a result the host delivered whole and a completed model turn read IS
-   * processed, so the host ACKs it ({@link acknowledgeProcessed}) instead of
-   * spending a model step on delegation_ack (147 calls in 4edc02516a92).
-   */
-  fullDeliveries: Map<string, FullDelivery>;
-  deliverySeq: number;
-  /**
-   * Delivered-but-unacknowledged jobs the stale-delivery guard watches
-   * ({@link ackStaleDeliveries}). `null` until first hydrated from disk, so a
-   * resumed session also covers deliveries made by an earlier process.
-   */
-  staleCandidates: Set<string> | null;
-  lastSweptTurnStart: string | undefined;
-}
-
-function createDeliveryState(): DeliveryState {
-  return { fullDeliveries: new Map(), deliverySeq: 0, staleCandidates: null, lastSweptTurnStart: undefined };
-}
-
-/**
- * Completed model turns after which a delivered, still-unacknowledged result
- * counts as processed. In c2fda568be6b all 23 ACKed jobs were ACKed within 1-2
- * completed turns of delivery (acknowledgedAt vs the turn rows). Of the 10
- * that never were, 7 had 18-33 completed turns after delivery and 3 had 0-1
- * (their wake turns errored), so 3 leaves margin over every observed ACK.
- */
-export const STALE_DELIVERY_TURNS = 3;
-
-/**
  * The runCouncil options a detached council takes from its stored brief
  * (src/index.ts). Only a brief that carries a language policy or an explicit
  * language gets a fixed output language (R35, fix round 2 N1).
@@ -200,142 +157,55 @@ export function councilBriefRunOptions(brief: NonNullable<StoredDelegation["coun
 }
 
 export class DelegationManager {
-  private readonly delivery: DeliveryState = createDeliveryState();
+  private readonly delivery: Delivery.DeliveryState = Delivery.createDeliveryState();
+  private readonly host: DelegationHost = {
+    getOwnerId: () => this.getOwnerId(),
+    jobPaths: () => this.jobPaths(),
+    jobPath: (id) => this.jobPath(id),
+    getById: (id) => this.getById(id),
+    canAccess: (record) => this.canAccess(record),
+    acknowledge: (id, version) => this.acknowledge(id, version),
+    isUnackedDelivery: (record) => this.isUnackedDelivery(record),
+    hydrateStaleCandidates: () => this.hydrateStaleCandidates(),
+    ackStaleDeliveries: (turnStartedAt) => this.ackStaleDeliveries(turnStartedAt),
+  };
 
   /** Watermark: notices consumed at or before this sequence were in a turn's starting prompt. */
   currentDeliverySeq(): number {
-    return this.delivery.deliverySeq;
+    return Delivery.currentDeliverySeq(this.delivery);
   }
 
-  private noteFullDelivery(id: string, resultVersion: string, via: FullDelivery["via"]): void {
-    if (process.env.MUONROI_BACKGROUND_CHILD === "1") return;
-    this.delivery.fullDeliveries.set(`${id}\n${resultVersion}`, {
-      id,
-      resultVersion,
-      via,
-      seq: ++this.delivery.deliverySeq,
-    });
+  private noteFullDelivery(id: string, resultVersion: string, via: Delivery.FullDelivery["via"]): void {
+    Delivery.noteFullDelivery(this.delivery, id, resultVersion, via);
   }
 
   private trackDelivered(id: string): void {
-    this.delivery.staleCandidates?.add(id);
+    Delivery.trackDelivered(this.delivery, id);
   }
 
   private isUnackedDelivery(record: StoredDelegation): boolean {
-    const owner = this.getOwnerId();
-    return (
-      !!owner &&
-      record.parentSessionId === owner &&
-      record.status !== "running" &&
-      !!record.resultVersion &&
-      record.deliveredVersion === record.resultVersion &&
-      record.acknowledgedVersion !== record.resultVersion
-    );
+    return Delivery.isUnackedDelivery(this.host, record);
   }
 
-  private async hydrateStaleCandidates(): Promise<Set<string>> {
-    if (this.delivery.staleCandidates) return this.delivery.staleCandidates;
-    // Publish the set before scanning so a delivery during the scan is tracked too.
-    const ids = new Set<string>();
-    this.delivery.staleCandidates = ids;
-    for (const jobPath of await this.jobPaths()) {
-      const record = await readRecord(jobPath);
-      if (record && this.isUnackedDelivery(record)) ids.add(record.id);
-    }
-    return ids;
+  private hydrateStaleCandidates(): Promise<Set<string>> {
+    return Delivery.hydrateStaleCandidates(this.host, this.delivery);
   }
 
-  /**
-   * Stale-delivery guard. Every other ACK path needs a signal (a whole inline
-   * body, a read to the result's end, a dossier read) and each one has a gap:
-   * failure notices carry no body, partial reads never reach the end, a
-   * restart drops the in-memory map. Without a backstop "outstanding" is
-   * permanent for a result the model already saw, and working-context keeps
-   * every turn that mentions it verbatim (c2fda568be6b: 10 of 33 jobs, ~830k
-   * tokens, compaction saved 0). A delivered result that
-   * {@link STALE_DELIVERY_TURNS} completed turns have started after, without
-   * being ACKed, counts as processed. Counted per turn on the job record, so
-   * it survives restarts. Returns the jobIds ACKed.
-   */
-  private async ackStaleDeliveries(turnStartedAt: string): Promise<string[]> {
-    if (process.env.MUONROI_BACKGROUND_CHILD === "1" || !this.getOwnerId()) return [];
-    // One count per turn: a turn can append more than once (tool-engine paths).
-    if (this.delivery.lastSweptTurnStart === turnStartedAt) return [];
-    this.delivery.lastSweptTurnStart = turnStartedAt;
-    const candidates = await this.hydrateStaleCandidates();
-    const acked: string[] = [];
-    for (const id of [...candidates]) {
-      const jobPath = await this.jobPath(id);
-      await withFileLock(jobPath, async () => {
-        const current = await readRecord(jobPath);
-        if (!current || !this.isUnackedDelivery(current)) {
-          candidates.delete(id);
-          return;
-        }
-        // Delivered after this turn's prompt was built: the turn could not have seen it.
-        if (!current.deliveredAt || current.deliveredAt > turnStartedAt) return;
-        const seen = (current.deliveredTurnsSeen ?? 0) + 1;
-        current.deliveredTurnsSeen = seen;
-        if (seen >= STALE_DELIVERY_TURNS) {
-          current.acknowledgedVersion = current.resultVersion;
-          current.acknowledgedAt ??= new Date().toISOString();
-          candidates.delete(id);
-          acked.push(id);
-          logger.file("info", "orchestrator", "Stale-delivery ACK: result seen by completed turns", {
-            id,
-            turns: seen,
-          });
-        }
-        await writeRecord(jobPath, current);
-      });
-    }
-    return acked;
+  private ackStaleDeliveries(turnStartedAt: string): Promise<string[]> {
+    return Delivery.ackStaleDeliveries(this.host, this.delivery, turnStartedAt);
   }
 
-  /**
-   * ACK every full delivery a completed model turn processed: notices consumed
-   * before that turn started (`visibleNoticeSeq`), and delegation_read results
-   * the turn's model saw (`readResultTexts`: tool-result texts followed by a
-   * later assistant step). Returns the acknowledged jobIds. Never throws.
-   */
-  async acknowledgeProcessed(
+  /** ACK every full delivery a completed model turn processed (delegation-delivery.ts). Never throws. */
+  acknowledgeProcessed(
     visibleNoticeSeq: number,
     readResultTexts: readonly string[],
     turnStartedAt?: string,
   ): Promise<string[]> {
-    const acked: string[] = [];
-    for (const [key, entry] of [...this.delivery.fullDeliveries]) {
-      const seen =
-        entry.via === "notice"
-          ? entry.seq <= visibleNoticeSeq
-          : readResultTexts.some((text) => text.includes(`jobId=${entry.id}\nresultVersion=${entry.resultVersion}\n`));
-      if (!seen) continue;
-      this.delivery.fullDeliveries.delete(key);
-      try {
-        const result = await this.acknowledge(entry.id, entry.resultVersion);
-        if (result.success) acked.push(entry.id);
-        else
-          logger.file("info", "orchestrator", "Auto-ACK skipped: result changed or not delivered to this owner", {
-            id: entry.id,
-            via: entry.via,
-            output: result.output,
-          });
-      } catch (err) {
-        logger.warn("orchestrator", "Auto-ACK of a processed delegation result failed", {
-          id: entry.id,
-          via: entry.via,
-          error: String(err),
-        });
-      }
-    }
-    if (turnStartedAt) {
-      try {
-        acked.push(...(await this.ackStaleDeliveries(turnStartedAt)));
-      } catch (err) {
-        logger.warn("orchestrator", "Stale-delivery ACK sweep failed", { error: String(err) });
-      }
-    }
-    return acked;
+    return Delivery.acknowledgeProcessed(this.host, this.delivery, visibleNoticeSeq, readResultTexts, turnStartedAt);
+  }
+
+  acknowledge(id: string, version: string): Promise<ToolResult> {
+    return Delivery.acknowledge(this.host, id, version);
   }
 
   async setPermissionMode(mode: import("../utils/permission-mode.js").PermissionMode): Promise<number> {
@@ -1175,7 +1045,7 @@ export class DelegationManager {
    * result (a helper receipt system message): it counts as processed after the
    * next model turn that starts with it, like an inline completion notice.
    */
-  async read(id: string, deliverToOwner = true, via: FullDelivery["via"] = "read"): Promise<string> {
+  async read(id: string, deliverToOwner = true, via: Delivery.FullDelivery["via"] = "read"): Promise<string> {
     return (await this.readResult(id, deliverToOwner, undefined, via)).output ?? "";
   }
 
@@ -1280,7 +1150,7 @@ export class DelegationManager {
     id: string,
     deliverToOwner = true,
     page?: { offset?: number; maxChars?: number },
-    deliveryVia: FullDelivery["via"] = "read",
+    deliveryVia: Delivery.FullDelivery["via"] = "read",
   ): Promise<ToolResult> {
     const record = await this.getById(id);
     if (!record) {
@@ -1429,33 +1299,6 @@ export class DelegationManager {
       });
       return { success: false, output: `artifact_refused: ${String(err)}` };
     }
-  }
-
-  async acknowledge(id: string, version: string): Promise<ToolResult> {
-    if (process.env.MUONROI_BACKGROUND_CHILD === "1")
-      return { success: false, output: "Only main may acknowledge owner results." };
-    const record = await this.getById(id);
-    if (!record) return { success: false, output: `Delegation "${id}" not found for this session.` };
-    const jobPath = await this.jobPath(id);
-    return withFileLock(jobPath, async () => {
-      const current = await loadDelegation(jobPath);
-      if (
-        !this.canAccess(current) ||
-        current.status === "running" ||
-        !version ||
-        current.resultVersion !== version ||
-        current.deliveredVersion !== version
-      ) {
-        return {
-          success: false,
-          output: `Cannot acknowledge "${id}": read the current completed result and supply its resultVersion.`,
-        };
-      }
-      current.acknowledgedVersion = version;
-      current.acknowledgedAt ??= new Date().toISOString();
-      await writeRecord(jobPath, current);
-      return { success: true, output: `Acknowledged jobId=${id} resultVersion=${version}.` };
-    });
   }
 
   async accept(input: DelegationAcceptanceInput): Promise<ToolResult> {
