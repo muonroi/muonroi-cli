@@ -148,7 +148,7 @@
   "src/self-qa/agentic-loop.ts": {
     "deepseek": 1
   },
-  "src/ui/use-app-logic.tsx": {
+  "src/ui/app-logic/hooks/use-model-credentials.ts": {
     "deepseek": 1,
     "zai": 1,
     "opencode-go": 1,

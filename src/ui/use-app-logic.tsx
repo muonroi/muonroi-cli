@@ -21,11 +21,9 @@
 // `src/ui/__tests__/strip-control-bytes.test.ts`, which also fails if a 0x00 byte
 // reappears anywhere under `src/`), so a default `rg` reads this file again.
 import * as path from "node:path";
-import type { AgentModeRuntime } from "@muonroi/agent-harness-opentui";
-import { useAgentInputBridge } from "@muonroi/agent-harness-opentui";
 import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import { type PasteEvent, parseKeypress } from "@opentui/core";
-import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useLiveState } from "./live-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getDefaultEEClient } from "../ee/intercept.js";
@@ -38,10 +36,7 @@ import type { SafetyOverrideVerdict } from "../orchestrator/safety-askcard.js";
 
 import { deriveHaltRecommendation } from "../product-loop/halt-recommendation.js";
 import type { HaltChunk, ProductStatusCardData } from "../product-loop/types.js";
-import type { ApiKeyPromptState } from "./modals/model-picker-modal.js";
-import { getConfiguredProviders } from "../providers/keychain.js";
 import type { ProviderId } from "../providers/types.js";
-import { statusBarStore, wireStatusBar } from "../state/status-bar-store.js";
 import { logUIInteraction } from "../storage/index.js";
 import type {
   AgentMode,
@@ -98,6 +93,8 @@ import { useModalEditorActions } from "./app-logic/hooks/use-modal-editor-action
 import { useProviderActions, useReasoningEffortActions } from "./app-logic/hooks/use-provider-actions.js";
 import { useScrollLock, useScrollLockActions } from "./app-logic/hooks/use-scroll-lock.js";
 import { useToasts } from "./app-logic/hooks/use-toasts.js";
+import { useRuntimeWiring } from "./app-logic/hooks/use-runtime-wiring.js";
+import { useModelCredentials } from "./app-logic/hooks/use-model-credentials.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -114,8 +111,6 @@ import { useRolePalette } from "./components/role-palette.js";
 import { usePairQuoteBuffer } from "./components/use-pair-quote-buffer.js";
 import { useAgentEditor } from "./hooks/use-agent-editor.js";
 import { useMcpEditor } from "./hooks/use-mcp-editor.js";
-import { useModelPicker } from "./hooks/use-model-picker.js";
-import { useSessionPicker } from "./hooks/use-session-picker.js";
 import { useTypeahead } from "./hooks/useTypeahead.js";
 import { buildMcpBrowseRows } from "./mcp-modal";
 import {
@@ -125,7 +120,6 @@ import {
   reconcileModalOpenOrder,
   resolveModalKeyboardOwner,
 } from "./modal-focus.js";
-import { resolvePickerProviders } from "./picker-providers.js";
 import { formatPlanAnswers, initialPlanQuestionsState, type PlanQuestionsState } from "./plan";
 import { buildScheduleBrowseRows } from "./schedule-modal";
 import { filterSlashMenuItems, SLASH_MENU_ITEMS, type SlashMenuItem } from "./slash/menu-items.js";
@@ -163,8 +157,7 @@ import type {
 
 export type { AppStartupConfig } from "./types.js";
 
-import { getCatalogProviderIds, getModelInfo, getModelsForProvider, isLoading, MODELS } from "../models/registry.js";
-import { getCustomProviders } from "../providers/custom/config.js";
+import { getModelInfo, isLoading, MODELS } from "../models/registry.js";
 import { buildAssistantEntry } from "./utils/format.js";
 import { isEscapeKey } from "./utils/modal.js";
 import { isStructuredStream, streamDisplayText } from "./streaming/display-transform.js";
@@ -189,15 +182,6 @@ const DEFAULT_MODEL = getCurrentModel();
 
 // AppStartupConfig, AppProps, ActiveTurnState extracted to ./types.ts
 
-// Splash UX: the curated primary providers surfaced in the picker. Other
-// providers (openai/anthropic/ollama) keep working programmatically when the
-// router picks them, but the user-facing picker hides them so the user cannot
-// enable a provider we are not actively maintaining UX for. NOTE: keep this in
-// sync with SPLASH_PROVIDERS in app.tsx — siliconflow/google were removed from
-// ProviderId, so they MUST NOT appear here (they render as dead "no key" chips).
-// Hoisted to module-level so React useEffect deps stay stable across renders.
-const SPLASH_PROVIDERS: readonly ProviderId[] = ["deepseek", "zai", "opencode-go", "xai"];
-
 export interface AppLogicProps {
   agent: Agent;
   startupConfig: any;
@@ -210,46 +194,8 @@ export function useAppLogic(props: AppLogicProps) {
   const { agent, startupConfig, initialMessage, onExit, onRelaunch } = props;
 
   const t = dark;
-  const renderer = useRenderer();
-  // Set initial status bar values synchronously before first render
-  useMemo(() => {
-    statusBarStore.setState({
-      provider: agent.getProviderId(),
-      model: agent.getModel(),
-      permission_mode: agent.effectivePermissionMode,
-    });
-  }, [agent.getModel, agent.getProviderId, agent.effectivePermissionMode]);
-  // Wire status bar subscriptions once at boot (Plan 06)
-  useEffect(
-    () =>
-      wireStatusBar(
-        agent.getExecutionRole() === "orchestrator"
-          ? () => ({ provider: agent.getProviderId(), model: agent.getModel() })
-          : undefined,
-      ),
-    [agent],
-  );
-
-  // Agent-mode: wire addPostProcessFn so each renderer pass triggers a registry
-  // snapshot → LiveFrame diff → JSONL write on fd 3.
-  const agentRuntime = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as AgentModeRuntime | undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: agentRuntime is a process-lifetime stable ref from globalThis; it never changes after App mounts
-  useEffect(() => {
-    if (!agentRuntime) return;
-    // Toast-only stub in normal interactive mode provides emitEvent but not
-    // capture/onCommand. Skip the post-process hook so renderer doesn't throw
-    // each frame (the resulting unhandledRejection kills the TUI).
-    if (typeof agentRuntime.capture !== "function") return;
-    const captureFrame = () => {
-      agentRuntime.capture();
-    };
-    renderer.addPostProcessFn(captureFrame);
-    return () => {
-      renderer.removePostProcessFn(captureFrame);
-    };
-  }, [renderer, agentRuntime]);
-  // Wire fd4 input bridge: translate agent JSONL ops → synthetic key events.
-  useAgentInputBridge(agentRuntime);
+  // Runtime wiring (app-logic/hooks/use-runtime-wiring.ts): the same contiguous run of hooks, same spot.
+  const { renderer, agentRuntime } = useRuntimeWiring({ agent });
 
   // Toast surface + harness event tap (app-logic/hooks/use-toasts.ts): the same contiguous run of hooks,
   // called at the same spot.
@@ -287,6 +233,7 @@ export function useAppLogic(props: AppLogicProps) {
   const dismissToast = useCallback(() => setActiveToast(null), []);
   // ─── /Phase 21 toast subscriber ────────────────────────────────────────────
 
+  // Model + credentials (app-logic/hooks/use-model-credentials.ts): the same contiguous run of hooks, same spot.
   const {
     model,
     setModel,
@@ -297,7 +244,6 @@ export function useAppLogic(props: AppLogicProps) {
     modelSearchQuery,
     setModelSearchQuery,
     configuredProviders,
-    setConfiguredProviders,
     disabledProviders,
     setDisabledProvidersState,
     defaultProvider,
@@ -311,123 +257,25 @@ export function useAppLogic(props: AppLogicProps) {
     providerChipIndexRef,
     reasoningEffortByModel,
     setReasoningEffortByModel,
-  } = useModelPicker(agent.getModel());
-  const {
     showSessionPicker,
     setShowSessionPicker,
     sessionPickerIndex,
     setSessionPickerIndex,
     sessionPickerIndexRef,
-    sessions: sessionPickerList,
-    setSessions: setSessionPickerList,
-  } = useSessionPicker();
-  const modelRef = useRef(model);
-
-  const [providersWithKey, setProvidersWithKey] = useState<ReadonlySet<ProviderId>>(() => new Set());
-  const refreshProvidersWithKey = useCallback(async () => {
-    try {
-      // Use the broader check: keychain + env vars + settings.json + OAuth.
-      // listStoredProviders only sees keychain, which falsely shows "no key"
-      // for users who set keys via env/settings.
-      // Custom providers are credentialed by their own variable (never the official key policy), so they
-      // join here and not in getConfiguredProviders, which feeds worker/council selection (non-goal).
-      const customWithKey = getCustomProviders()
-        .filter((p) => process.env[p.apiKeyEnv]?.trim())
-        .map((p) => p.name as ProviderId);
-      const configured = [...(await getConfiguredProviders()), ...customWithKey];
-      // Surface every credentialed provider that has catalog models (e.g. an
-      // OAuth-authenticated OpenAI) in the picker — not just the curated splash
-      // set. Previously configuredProviders stayed pinned to SPLASH_PROVIDERS,
-      // so OAuth providers worked at the routing layer but could never be
-      // selected in /models. Splash providers stay listed even with no key so
-      // the user can still press `k` to add one.
-      setConfiguredProviders(
-        resolvePickerProviders(
-          SPLASH_PROVIDERS,
-          configured,
-          (p) => getModelsForProvider(p).length > 0,
-          // Catalog-derived, so a provider that ships models is reachable in the
-          // picker BEFORE it has credentials. openai was invisible until signed
-          // in, and this picker is the only place to sign in — see
-          // resolvePickerProviders.
-          getCatalogProviderIds() as ProviderId[],
-        ),
-      );
-      setProvidersWithKey(new Set(configured));
-    } catch (err) {
-      // This resets every chip to "no key — press K". Silently, that reads as
-      // "the key I just set was not saved" when the credentials are in fact on
-      // disk and only the lookup failed — so say so instead of swallowing it.
-      console.error(
-        `[providers] credential lookup failed; chips will show no key: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-      setConfiguredProviders([...SPLASH_PROVIDERS]);
-      setProvidersWithKey(new Set());
-    }
-  }, [setConfiguredProviders]);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Paint the curated splash providers immediately, then replace with the
-    // resolved list (splash ∪ configured-with-models) once the async credential
-    // check completes. The modal shows a "(no key)" badge and lets the user
-    // press `k` to set a key without leaving the TUI.
-    setConfiguredProviders([...SPLASH_PROVIDERS]);
-    if (!cancelled) void refreshProvidersWithKey();
-    return () => {
-      cancelled = true;
-    };
-  }, [setConfiguredProviders, refreshProvidersWithKey]);
-
-  const [apiKeyPrompt, setApiKeyPrompt] = useState<ApiKeyPromptState | null>(null);
-
-  // ── OAuth subscription login (browser-based) for openai / xai ───────────
-  // A successful OAuth login keeps any stored API key as a backup.
-  // Runs the registry login() flow, which
-  // opens the browser and resolves when the loopback callback completes.
-  const [oauthProviders, setOAuthProviders] = useState<ReadonlySet<ProviderId>>(() => new Set());
-  const [oauthLogin, setOAuthLogin] = useState<{ provider: ProviderId; error: string | null } | null>(null);
-  const oauthCancelRef = useRef(false);
-  // Aborts the in-flight sign-in itself, not just the UI's interest in it —
-  // see cancelProviderOAuth.
-  const oauthAbortRef = useRef<AbortController | null>(null);
-
-  // Populate the OAuth-capable provider set once, from the OAuth registry.
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const { listOAuthProviderIds } = await import("../providers/auth/registry.js");
-        const ids = await listOAuthProviderIds();
-        if (alive) setOAuthProviders(new Set(ids as ProviderId[]));
-      } catch {
-        /* registry unavailable — no OAuth affordance */
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const cancelProviderOAuth = useCallback(() => {
-    oauthCancelRef.current = true;
-    // Esc used to close the card and leave the sign-in running: its loopback
-    // server kept port 1455/1457 for the full 5-minute callback timeout, so the
-    // next attempt could not bind and only restarting the CLI recovered it.
-    // Abort ends the flow, which closes the server and frees the port now.
-    oauthAbortRef.current?.abort();
-    oauthAbortRef.current = null;
-    setOAuthLogin(null);
-  }, []);
-
-  // Report the actual main model. Worker selection does not replace main.
-  useEffect(() => {
-    return statusBarStore.subscribe((s) => {
-      if (s.model) setModel(agent.getModel());
-    });
-  }, [agent, setModel]);
+    sessionPickerList,
+    setSessionPickerList,
+    modelRef,
+    providersWithKey,
+    refreshProvidersWithKey,
+    apiKeyPrompt,
+    setApiKeyPrompt,
+    oauthProviders,
+    oauthLogin,
+    setOAuthLogin,
+    oauthCancelRef,
+    oauthAbortRef,
+    cancelProviderOAuth,
+  } = useModelCredentials({ agent });
   const initialHasApiKey = agent.hasApiKey();
   const [hasApiKey, setHasApiKey] = useState(initialHasApiKey);
   const [messages, setMessages] = useState<ChatEntry[]>(() => groupToolEntries(agent.getChatEntries()));
@@ -2883,6 +2731,7 @@ export function useAppLogic(props: AppLogicProps) {
   );
   useKeyboard(handleKey);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setApiKeyPrompt is useModelCredentials' useState setter (stable); deps kept byte-identical (hook-contract test)
   const handlePaste = useCallback(
     (event: PasteEvent) => {
       // Built inside the memoized callback: the bindings this render captured (deps below decide staleness).
