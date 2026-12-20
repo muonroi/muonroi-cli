@@ -5,6 +5,7 @@
  * `approvalDigest()` / `getOwnerId()` are live reads (never cache them across an await).
  */
 import type { StoredDelegation } from "./delegation-store.js";
+import type { WriterLike } from "./worker-dispatch-guard.js";
 
 export interface DelegationHost {
   getOwnerId(): string | undefined;
@@ -17,4 +18,9 @@ export interface DelegationHost {
   hydrateStaleCandidates(): Promise<Set<string>>;
   ackStaleDeliveries(turnStartedAt: string): Promise<string[]>;
   reconcile(jobPath: string): Promise<StoredDelegation | null>;
+  getCwd(): string;
+  getStorageCwd(): string;
+  /** Live read of the manager's approval-controller digest (set by a mounted TUI). */
+  approvalDigest(): string | undefined;
+  runningWriters(): Promise<WriterLike[]>;
 }
