@@ -867,7 +867,15 @@ export class Agent {
           "modelId",
           "mode",
         ],
-        rw: ["sessionStartHookFired", "session", "sessionStore", "workspace", "_lastTurnToolChars", "_turnLoadOrdinal"],
+        rw: [
+          "sessionStartHookFired",
+          "session",
+          "sessionStore",
+          "workspace",
+          "_lastTurnToolChars",
+          "_turnLoadOrdinal",
+          "planContext",
+        ],
       },
       {
         fireHook: (...args) => this.fireHook(...args),

@@ -28,6 +28,8 @@ export interface SessionResetHost {
   workspace: WorkspaceInfo | null;
   _lastTurnToolChars: number;
   _turnLoadOrdinal: number;
+  /** The approved plan injected into the system prompt; it belongs to one session. */
+  planContext: string | null;
   readonly ownsSessionCost: boolean;
   readonly compaction: CompactionRunner;
   readonly _pinnedSeqs: Set<number>;
@@ -131,6 +133,10 @@ export function startNewSession(host: SessionResetHost): SessionSnapshot | null 
   // reason (re-read cap keyed by path) and had the identical gap.
   host._crossTurnDedup?.clear();
   host._readBudget?.clear();
+  // An approved plan belongs to the session that approved it. carryOverPlanContext keeps the
+  // held plan on a bare "continue", so without this reset a /clear'd session inherited the
+  // previous session's plan in its system prompt (plan-context-clear.test.ts).
+  host.planContext = null;
 
   if (!host.sessionStore) {
     host.conversation.clear();
