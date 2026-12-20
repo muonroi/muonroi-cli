@@ -114,7 +114,7 @@ unchanged" text (1), L6 waitResult abort text (1), L7 1000-capture limit (1).
 - [x] 3 delegation-store.ts (+ import repoints; DL↔mailbox / DL↔approval runtime cycles gone).
 - [x] 4 delegation-result-render.ts.
 - [x] 5 delegation-artifacts.ts.
-- [ ] 6 delegation-terminal.ts.
+- [x] 6 delegation-terminal.ts.
 - [ ] 7 delegation-views.ts [checkpoint: full vitest + harness subset].
 - [ ] 8 in place: host object + DeliveryState (`this.x` → `this.delivery.x`), no moves.
 - [ ] 9 delegation-delivery.ts.
