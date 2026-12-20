@@ -143,7 +143,7 @@ persisted and extracted.
 ## Outcome (2026-12-20)
 
 All 8 commits on `refactor/compaction-runner-split` (base develop 87ab4bf0, not pushed).
-compaction-runner.ts 1006 -> 458 lines; compactForContext 642 -> ~107 lines (driver).
+compaction-runner.ts 1006 -> 459 lines; compactForContext 642 -> ~107 lines (driver).
 
 | Commit | Module(s) | Lines | dimmed-zebra moved / non-moved (CR -, module +) |
 |---|---|---|---|
