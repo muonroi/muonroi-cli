@@ -220,3 +220,6 @@ export interface VerifyFixRoundContext {
 
 /** `dispatchFixRound`: the fixer's result, or stop (the round is already recorded). */
 export type FixDispatchOutcome = { kind: "stop" } | { kind: "dispatched"; fixResult: ToolResult };
+
+/** What a round step tells the driver: stop the loop, start the next round, or go on with this one. */
+export type VerifyFixStepOutcome = { kind: "stop" } | { kind: "next-round" } | { kind: "fall-through" };
