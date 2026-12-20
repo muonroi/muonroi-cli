@@ -78,29 +78,53 @@ council/routing and integrations/subagents are separate modules because each pai
      provider names (hypothesis: a custom `defaultProvider` is silently ignored).
   5. Misplaced JSDoc: the `getSubAgentBudgetChars` doc sits above `DEFAULT_PROJECT_DOC_MAX_BYTES`;
      the B4 threshold doc sits above `getTopLevelCompactWindowFraction`. Moved verbatim.
-  6. `apiBaseFor` imported but unused; `isModelPinnedByProject` reads the project file twice.
+  6. `apiBaseFor` imported but unused (the import disappeared in C5 when the import list was
+     rewritten); `isModelPinnedByProject` reads the project file twice (moved verbatim, unfixed).
   7. `scripts/bench/b4-budget-sim.ts:80` cites `settings.ts:1548-1561` (stale after the move;
      outside this change's file scope).
 
 ## Commits
 
-- [ ] C0 goldens: export-surface snapshot, gap goldens, spy-through-barrel probe (run first against a
-      throwaway barrel).
-- [ ] C1 settings-types.ts + hardcoded-ids allowlist key.
-- [ ] C2 settings-store.ts + settings-lsp.ts (store needs `mergeLspSettings`) + logging-boundary entry.
-- [ ] C3 settings-workspace.ts.
-- [ ] C4 delete dead `getCurrentSandboxSettings` (own commit), then settings-sandbox.ts.
-- [ ] C5 settings-provider-toggles.ts + settings-model.ts.
-- [ ] C6 settings-compaction.ts + settings-turn-runtime.ts.
-- [ ] C7 settings-council.ts + settings-routing.ts + settings-integrations.ts + settings-subagents.ts.
-- [ ] C8 settings.ts reduced to the barrel (+ names that must stay).
+Moved / non-moved = changed lines with `git show --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change` over src/utils/settings*.ts (blank lines ignored). Every
+non-moved line is a module header, an import, an `export *` line or the isNonNullObject copy.
 
-Per-commit gate: `bunx tsc --noEmit`; vitest over settings tests + every test that mocks or spies
-settings (`git grep -l -e 'utils/settings' -- '*.test.ts' '*.spec.ts'`) + `src/providers/custom/__tests__`
-+ logging-boundary; `lint:hardcoded-ids` (offline); `lint:silent-catch` (total never rises, 481 at
-fa1a0392); `lint:reachability --rev HEAD`; dimmed-zebra moved/non-moved report. End: full
-`bunx vitest run`, `bun run test:bun`. `MUONROI_TEST_WORKERS=2`.
+- [x] C0 6db34cc3 goldens: export surface, merge semantics, gap getters, spy-through-barrel probe.
+- [x] C1 ad629b53 settings-types.ts + hardcoded-ids allowlist key. 860 moved / 21 non-moved.
+- [x] C2 d6a09947 settings-store.ts + settings-lsp.ts + logging-boundary entry. 782 / 27.
+- [x] C3 397c393e settings-workspace.ts. 134 / 8.
+- [x] C4a fa390c44 delete dead getCurrentSandboxSettings (4 lines + 1 golden line).
+- [x] C4b a3a81a38 settings-sandbox.ts. 190 / 6.
+- [x] C5 a1450324 settings-provider-toggles.ts + settings-model.ts. 379 / 26.
+- [x] C6 2f822ddb settings-compaction.ts + settings-turn-runtime.ts. 880 / 14.
+- [x] C7 10e24689 settings-council.ts + settings-routing.ts + settings-integrations.ts +
+      settings-subagents.ts. 282 / 41.
+- [x] C8 ef1084a1 barrel header (comment only).
+
+Per-commit gate (all green at every commit): `bunx tsc --noEmit` 0; vitest over 122 files (every
+test that references utils/settings, settings tests, providers/custom/__tests__, logging-boundary;
+1156 tests, 1 skipped) with MUONROI_TEST_WORKERS=2; lint:hardcoded-ids offline OK; lint:silent-catch
+481 at every commit (481 at fa1a0392); `lint:reachability --rev HEAD` no findings.
 
 ## Status
 
-In progress.
+Done (C0-C8). Not pushed. End gate at ef1084a1 (MUONROI_TEST_WORKERS=2): full `bunx vitest run`
+1288 files passed / 7 skipped, 12572 tests passed, 1 expected fail, 20 skipped, 2 todo, exit 0;
+`bun run test:bun` 15 pass / 0 fail.
+
+- **Probe:** PASS. With settings.ts as `export * from "./settings-probe-impl.js"` over a verbatim copy
+  (uncommitted), the C0 goldens (23) passed and 120/121 gate files passed (1161 tests); the only failure
+  was logging-boundary listing the uncommitted impl file. vi.spyOn on the barrel namespace intercepts
+  calls from other modules that import from ../utils/settings.js (selectOrchestratorModel ->
+  isModelDisabled; providers/custom/config.ts -> loadUserSettings). Barrel design kept.
+- **Reachability finding:** `lint:reachability` cannot see test-only settings exports at all.
+  orchestrator.ts:601 does `import("../utils/settings.js")`; export-reachability.ts:486 treats a dynamic
+  import as consuming every name, and star re-exports carry that to every submodule. A trial move of
+  normalizeSandboxMode was not flagged. So the five test-only names stay in settings.ts unmoved:
+  resolveTelegramStreamSettings, resolveTelegramAudioInputSettings, isAutoCouncilClarifyEnabled,
+  isAutoCouncilSkipReasoning, normalizeSandboxMode. getCurrentSandboxSettings (zero callers) deleted.
+- **Not done (outside file scope):** scripts/bench/b4-budget-sim.ts:80 still cites settings.ts:1548-1561
+  (now settings-compaction.ts getTopLevelCompactKeepLast).
+- **Line counts:** settings.ts 1950 -> 79. Modules: types 453, store 270, lsp 171, workspace 79,
+  sandbox 109, provider-toggles 69, model 161, compaction 312, turn-runtime 166, council 70,
+  routing 41, integrations 32, subagents 54.
