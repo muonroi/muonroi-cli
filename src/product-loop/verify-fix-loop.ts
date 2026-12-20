@@ -79,13 +79,9 @@
 import type { StreamChunk } from "../types/index.js";
 import { getVerifyFixDeadlineMs, getVerifyFixFixerDeadlineMs, getVerifyFixRoundLimit } from "./verify-fix-config.js";
 import { bound, dispatchFixRound, hasFixerCapability, MAX_SUMMARY_CHARS } from "./verify-fix-fixer.js";
-import {
-  computeFailureKey,
-  deriveFailureIdentity,
-  isFailureKeyUndecidable,
-  verifyOutputOf,
-} from "./verify-fix-identity.js";
+import { computeFailureKey, deriveFailureIdentity, verifyOutputOf } from "./verify-fix-identity.js";
 import { recheckAfterFix, recheckAfterTimeout } from "./verify-fix-recheck.js";
+import { reverifyRound } from "./verify-fix-reverify.js";
 import { computeVerifyFixTrigger } from "./verify-fix-trigger.js";
 import type {
   RunVerifyFixLoopArgs,
@@ -95,7 +91,6 @@ import type {
   VerifyFixRoundContext,
   VerifyFixRoundRecord,
   VerifyFixStopReason,
-  VerifyPassOutcome,
 } from "./verify-fix-types.js";
 
 export {
@@ -300,86 +295,8 @@ export async function* runVerifyFixLoop(
     if (afterFix.kind === "stop") break;
     if (afterFix.kind === "next-round") continue;
 
-    let next: VerifyPassOutcome;
-    try {
-      next = yield* args.runVerifyPass(`fix-r${round}`);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[verify-fix-loop] re-verify threw (sprint ${args.sprintN}, round ${round}): ${message}`, {
-        stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3) : undefined,
-      });
-      rounds.push({
-        round,
-        failureKeyBefore: keyBefore,
-        fixerRan: true,
-        fixerSuccess: true,
-        fixerSummary: bound(fixResult.output?.trim() || "applied", MAX_SUMMARY_CHARS),
-        verifyVerdictAfter: st.cur.verifyVerdict,
-        failureKeyAfter: keyBefore,
-        passKind: "full",
-        roundElapsedMs: now() - roundClockStart,
-      });
-      st.stopReason = "error";
-      break;
-    }
-    st.cur = next;
-
-    const identityAfter = deriveFailureIdentity({
-      verifyVerdict: st.cur.verifyVerdict,
-      floorDelta: st.cur.floorDelta,
-      floorChecks: st.cur.floorChecks,
-      recipe: st.cur.recipeFromVerify,
-      verifyOutput: verifyOutputOf(st.cur.verifyResult),
-      structureCheck: st.cur.structureCheck,
-    });
-    const keyAfter = computeFailureKey(identityAfter);
-    // A `verify_verdict` identity with an empty errorSet produces the SAME key
-    // every round regardless of whether the underlying problem changed (plain
-    // narration carries no recognizable error code or test name) — a repeat of
-    // it is UNDECIDABLE, not proof of no progress. Recorded on the round so the
-    // artifact shows why the no-progress stop did not fire here.
-    const undecidable = isFailureKeyUndecidable(identityAfter);
-    rounds.push({
-      round,
-      failureKeyBefore: keyBefore,
-      fixerRan: true,
-      fixerSuccess: true,
-      fixerSummary: bound(fixResult.output?.trim() || "applied", MAX_SUMMARY_CHARS),
-      verifyVerdictAfter: st.cur.verifyVerdict,
-      failureKeyAfter: keyAfter,
-      ...(undecidable ? { noProgressUndecidable: true } : {}),
-      passKind: "full",
-      roundElapsedMs: now() - roundClockStart,
-    });
-
-    const stillTriggered = computeVerifyFixTrigger({
-      verifyVerdict: st.cur.verifyVerdict,
-      floorDelta: st.cur.floorDelta,
-      floorChecks: st.cur.floorChecks,
-      recipe: st.cur.recipeFromVerify,
-      verifyOutput: verifyOutputOf(st.cur.verifyResult),
-      structureCheck: st.cur.structureCheck,
-    });
-    if (!stillTriggered.shouldRun) {
-      yield { type: "content", content: `\n> [verify-fix] Round ${round}: re-verify passed.\n` };
-      st.stopReason = "pass";
-      break;
-    }
-
-    if (!undecidable && keyAfter === st.previousKey) {
-      yield {
-        type: "content",
-        content: `\n> [verify-fix] Round ${round}: no progress — the same failure persists; stopping.\n`,
-      };
-      st.stopReason = "no_progress";
-      break;
-    }
-    st.previousKey = keyAfter;
-
-    if (round === limit) {
-      yield { type: "content", content: `\n> [verify-fix] Round ${round}: round cap reached; stopping.\n` };
-      st.stopReason = "round_cap";
-    }
+    const reverified = yield* reverifyRound(env, st, rc, fixResult);
+    if (reverified.kind === "stop") break;
   }
 
   return { enabled: true, triggered: true, rounds, stopReason: st.stopReason, final: st.cur };
