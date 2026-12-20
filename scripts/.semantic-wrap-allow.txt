@@ -29,6 +29,7 @@ src/ui/components/prompt-box.tsx
 src/ui/app-view/modals-layer.tsx
 # Layout fragments composing already-wrapped surfaces (prompt box, status bar, toast, hero).
 src/ui/app-view/home-screen.tsx
+src/ui/app-view/chat-screen.tsx
 
 # Inline child components / primitives (no standalone observable identity needed).
 src/ui/components/council-leader-bubble.tsx

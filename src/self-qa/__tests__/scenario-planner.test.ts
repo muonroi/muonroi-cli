@@ -49,9 +49,11 @@ describe("scenario-planner", () => {
 
   describe("planScenarios", () => {
     it("submits a message before waiting for the conditional transcript log", () => {
-      const scenario = planScenarios({ diffFilesOverride: ["src/ui/app.tsx"], maxScenarios: 64 }).find(
-        (s) => s.id === "passive-log",
-      );
+      // The `log` Semantic node is rendered by app-view/transcript-log.tsx (moved out of app.tsx verbatim).
+      const scenario = planScenarios({
+        diffFilesOverride: ["src/ui/app-view/transcript-log.tsx"],
+        maxScenarios: 64,
+      }).find((s) => s.id === "passive-log");
       expect(scenario).toBeDefined();
       expect(scenario?.reachable).not.toBe(false);
       expect(scenario?.steps[0]).toMatchObject({ op: "wait_for", selector: "role=textbox", guard: true });
