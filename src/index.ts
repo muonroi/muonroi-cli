@@ -20,6 +20,7 @@ const packageJson = { version: PACKAGE_VERSION, description: PACKAGE_DESCRIPTION
 
 import { hydrateChatEnvFromKeychain } from "./chat/chat-keychain.js";
 import { breadcrumb, getLastBreadcrumb } from "./council/crash-breadcrumb.js";
+import { bootstrapBackgroundWorkerEE } from "./ee/intercept.js";
 import { setRenderSink } from "./ee/render.js";
 import {
   type CouncilAnswersFile,
@@ -833,6 +834,12 @@ async function loadMainCatalog(): Promise<void> {
   }
 }
 
+function logEEConfigLoadFailure(where: string, err: unknown): void {
+  logger.warn("ee", `EE config load failed (${where}); EE calls use the default endpoint`, {
+    error: err instanceof Error ? err.message : String(err),
+  });
+}
+
 async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
   let output = "";
   let agent: Agent | undefined;
@@ -853,6 +860,9 @@ async function runBackgroundDelegation(jobPath: string, options: CliOptions) {
   });
 
   try {
+    // Before anything can call getDefaultEEClient(): this branch skips the main boot's
+    // EE config load and the Orchestrator's _initFlow bootstrap (persistSession:false).
+    await bootstrapBackgroundWorkerEE();
     const delegation = await loadDelegation(jobPath);
     // Worker spend reaches only the cost log (persistSession=false); tag it so
     // `usage flow-metrics` attributes it exactly instead of by time window.
@@ -1366,7 +1376,7 @@ program
 
     // Bootstrap EE auth (loads serverBaseUrl + token from ~/.experience/config.json)
     const { loadEEAuthToken, getCachedServerBaseUrl } = await import("./ee/auth.js");
-    await loadEEAuthToken().catch(() => {});
+    await loadEEAuthToken().catch((err: unknown) => logEEConfigLoadFailure("boot", err));
 
     // First-run EE setup (interactive, once per install): if no EE server is
     // configured, offer to connect one + write ~/.experience/config.json so the
@@ -1377,7 +1387,7 @@ program
         if (loadUserSettings().eeSetupPrompted !== true && !getCachedServerBaseUrl()) {
           const { firstRunEESetup } = await import("./ee/ee-onboarding.js");
           const wrote = await firstRunEESetup();
-          if (wrote) await loadEEAuthToken().catch(() => {});
+          if (wrote) await loadEEAuthToken().catch((err: unknown) => logEEConfigLoadFailure("first-run setup", err));
           saveUserSettings({ eeSetupPrompted: true });
           // Skipping is a SNOOZE, not a permanent opt-out: the in-TUI connect
           // card re-offers after a few sessions (see src/ee/ee-connect.ts).
@@ -1614,7 +1624,7 @@ program
   .description("Run health checks for muonroi-cli dependencies and services")
   .action(async () => {
     const { loadEEAuthToken } = await import("./ee/auth.js");
-    await loadEEAuthToken().catch(() => {});
+    await loadEEAuthToken().catch((err: unknown) => logEEConfigLoadFailure("doctor", err));
     const { runDoctor, formatDoctorReport } = await import("./ops/doctor.js");
     const results = await runDoctor();
     console.log("\nmuonroi-cli doctor\n");

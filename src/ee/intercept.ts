@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import {
   getCachedAuthToken,
   getCachedServerBaseUrl,
@@ -152,6 +153,23 @@ export async function interceptWithDefaults(
 export async function bootstrapEEClient(home?: string): Promise<void> {
   await loadEEAuthToken({ home });
   _defaultClient = configuredClient();
+}
+
+/**
+ * EE init for a detached background worker (`--background-task-file`). The child
+ * returns before the main boot loads ~/.experience/config.json, and its Orchestrator
+ * runs with persistSession:false, so _initFlow's bootstrap never fires: the first
+ * getDefaultEEClient() then caches a localhost client for the whole process.
+ * bootstrapEEClient also rebuilds the default client, so one cached earlier is replaced.
+ */
+export async function bootstrapBackgroundWorkerEE(): Promise<void> {
+  try {
+    await bootstrapEEClient();
+  } catch (err) {
+    logger.warn("ee", "Background worker EE bootstrap failed; EE calls use the default endpoint", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 function configuredClient(): ReturnType<typeof createEEClient> {

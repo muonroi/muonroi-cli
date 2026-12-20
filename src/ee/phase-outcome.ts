@@ -17,6 +17,7 @@
  */
 
 import { classifyEeError, logEeFailure } from "../utils/ee-logger.js";
+import { getCachedAuthToken, getCachedServerBaseUrl } from "./auth.js";
 import type { CouncilJudgeResult } from "./judge.js";
 import type { Scope } from "./types.js";
 
@@ -78,11 +79,15 @@ export async function firePhaseOutcome(
   payload: PhaseOutcomePayload,
   opts: FirePhaseOutcomeOpts = {},
 ): Promise<PhaseOutcomeResult | null> {
-  const baseUrl = opts.baseUrl ?? DEFAULT_BASE;
+  // Explicit options win; otherwise the server and token from ~/.experience/config.json
+  // (callers such as council-step-finish pass neither). The cached token is only
+  // handed to the configured origin, never to an explicit baseUrl elsewhere.
+  const baseUrl = opts.baseUrl ?? getCachedServerBaseUrl() ?? DEFAULT_BASE;
+  const authToken = opts.authToken ?? getCachedAuthToken("full", baseUrl) ?? undefined;
   const f = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (opts.authToken) headers.Authorization = `Bearer ${opts.authToken}`;
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   try {
     const resp = await f(`${baseUrl}/api/phase-outcome`, {
