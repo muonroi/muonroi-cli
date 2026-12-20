@@ -43,7 +43,7 @@ export async function* dispatchProductLoop(
       }
       // `--force-council` must bypass the recipe auto-detect. Without this,
       // ANY recipe-bearing repo (package.json/*.csproj/…) routes to runMaintain
-      // here — BEFORE the forceCouncil checks below (:189 / :197) are ever
+      // here — BEFORE the forceCouncil checks below (hot-path guards) are ever
       // reached — so `/ideal --force-council` in an existing project was silently
       // downgraded to maint-edit (observed: route-decision forceCouncil:false,
       // path:maintain). Explicit --maintain above still wins over --force-council.
@@ -51,7 +51,7 @@ export async function* dispatchProductLoop(
       // complexity==="high" ALSO bypasses the recipe auto-detect. An
       // architectural change (migration, SDK removal, subsystem rewrite) in a
       // recipe-bearing repo must still earn the full Council — the very intent
-      // the complexity gate at :196-207 (and comment :188-195) documents. Before
+      // the complexity gate below (and its comment) documents. Before
       // this guard, that gate was dead code for any repo with a verify recipe
       // (real orchestrator ALWAYS wires detectVerifyRecipe), so a high-complexity
       // /ideal was silently downgraded to maint-edit and jumped straight to Edit

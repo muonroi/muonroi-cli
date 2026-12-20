@@ -97,7 +97,7 @@ export interface ProductLoopOptions {
    * sessions.id; passing runId there silently fails FK on STRICT bun:sqlite.
    */
   sessionId?: string;
-  /** S4 — see `DriverContext.abortSignal` (product-loop/types.ts). Forwarded through to every ctx build below. */
+  /** S4 — see `DriverContext.abortSignal` (product-loop/types.ts). Forwarded through to every DriverContext the drivers build. */
   abortSignal?: AbortSignal;
 }
 

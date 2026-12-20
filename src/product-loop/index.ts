@@ -1,8 +1,15 @@
+/**
+ * `/ideal` entry point. `runProductLoop` dispatches the request once
+ * (route-dispatch.ts) and announces the run's end exactly once, as the
+ * agent-runtime `run-finished` event: approved / halted / error from the
+ * result, `threw` from an escaping exception, `abandoned` when the consumer
+ * stops iterating. Everything a run DOES lives in the sibling modules.
+ *
+ * One job: the run envelope. Also re-exports the option/result types.
+ */
 import type { StreamChunk } from "../types/index.js";
-import { logger } from "../utils/logger.js";
 import type { ProductLoopOptions, ProductLoopResult, RunIdSink } from "./product-loop-options.js";
 import { dispatchProductLoop } from "./route-dispatch.js";
-import { readRunSpendUsd } from "./run-spend.js";
 
 export type { ProductLoopFlags, ProductLoopOptions, ProductLoopResult } from "./product-loop-options.js";
 
@@ -130,5 +137,3 @@ function emitRunFinished(payload: {
     );
   }
 }
-
-// ── Subcommands: status / resume / abort / ship ─────────────────────────────

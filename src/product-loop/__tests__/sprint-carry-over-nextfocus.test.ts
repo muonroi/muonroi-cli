@@ -4,7 +4,7 @@
  * `buildContinueFeedback` + S5/S6 must-fix items + residual plan deviations +
  * S3b unfinished tasks — see `sprint-runner.ts` Step 9) over the bare
  * `fix verify failures (last result: ...)` string it used to overwrite it
- * with. The phase-orchestrated path (`product-loop/index.ts` ~1666) already
+ * with. The phase-orchestrated path (`product-loop/phase-path.ts`) already
  * threads `nextFocus` correctly; this file pins the legacy path to the same
  * behavior.
  *

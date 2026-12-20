@@ -15,7 +15,7 @@
  * "verify": "ERROR"}`. The user was shown a halt card at that moment, took its
  * recommended option, and stopped the run — the digest was the surface that
  * disagreed. `/ideal resume` prints this line back to the user
- * (src/product-loop/index.ts:2214-2220), so it is an instruction, not a label.
+ * (src/product-loop/run-resume.ts), so it is an instruction, not a label.
  *
  * These tests drive the REAL `runSprint` (the same harness
  * `sprint-outcome-reason.test.ts` uses) and assert on what it writes into

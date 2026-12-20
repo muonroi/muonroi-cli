@@ -25,7 +25,7 @@
  *
  * These tests assert the seam invariants directly: no `done` escapes runSprint,
  * and a bailing planning council becomes a THROWN, accountable failure (which
- * product-loop/index.ts turns into a persisted sprint_halt + recovery card).
+ * the sprint drivers turn into a persisted sprint_halt + recovery card).
  */
 
 import { mkdtempSync, rmSync } from "node:fs";

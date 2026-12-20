@@ -347,7 +347,7 @@ describe("runMaintenanceTask — edit failure", () => {
 });
 
 // The edit stage consumes a nested `processMessageFn` turn and forwards its
-// chunks into the `/ideal` stream (product-loop/index.ts `yield* runMaintenanceTask`).
+// chunks into the `/ideal` stream (product-loop/run-maintain.ts `yield* runMaintenanceTask`).
 // A turn ends with `{type:"done"}` — normally (tool-engine.ts:4570) and when the
 // turn watchdog kills it (orchestrator.ts:3708-3709). The TUI ends its `/ideal`
 // for-await on the first `done` (use-app-logic.tsx:5277), so forwarding one tore

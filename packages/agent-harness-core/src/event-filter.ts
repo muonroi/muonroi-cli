@@ -40,7 +40,7 @@ export const LIFECYCLE_PRESET: ReadonlySet<EventKind> = new Set<EventKind>([
   // a driver on the default env would see the failure path announce itself and
   // the success path stay silent.
   "run-finished",
-  // Emitted at product-loop/index.ts on plan commit; a wake-at-milestone monitor
+  // Emitted by product-loop run-hot-path.ts / run-start.ts on plan commit; a wake-at-milestone monitor
   // must see it. Was previously dropped by this preset despite being emitted.
   "sprint-plan-committed",
   "route-decision",

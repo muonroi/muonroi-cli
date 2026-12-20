@@ -12,7 +12,7 @@
  *
  * This module is PURE OBSERVER — it never mutates sprint state or backlog.
  * It is wired into the product-loop event stream at the call site in
- * src/product-loop/index.ts (runPhasesPath / drainSprints).
+ * src/product-loop/chat-bridge.ts (`fireAutoReport`: hot path, run-start, sprint-drain).
  *
  * Model selection: always via pickCouncilTaskModel — zero hardcoded model ids.
  */

@@ -249,7 +249,7 @@ export async function* drainSprints(args: {
     // previous one failed. Only fall back to the bare summary string when
     // nextFocus is absent or empty — parity with the phase-orchestrated path
     // (`carryOver: prevSprint?.nextFocus ? { focus: prevSprint.nextFocus } :
-    // undefined` above), which already threads nextFocus correctly.
+    // undefined` in phase-path.ts), which already threads nextFocus correctly.
     carryOver = {
       focus:
         iter.nextFocus && iter.nextFocus.trim().length > 0

@@ -157,7 +157,7 @@ const ALLOWED_FIELDS: Record<EventKind, Record<string, FieldSpec>> = {
     ts: "pass",
   },
   // Emitted at the two points a sprint plan is committed:
-  // src/product-loop/index.ts:465-474 (source="auto") and :1051-1060
+  // src/product-loop/run-hot-path.ts (source="auto") and run-start.ts
   // (source="council"). Both spread the SAME six fields, so this entry is the
   // union as well as each site. Shape: protocol.ts:306-319.
   // `projectDir` is an ABSOLUTE PATH (protocol.ts:310-311) — capped + scrubbed,

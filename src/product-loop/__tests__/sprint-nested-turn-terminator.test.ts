@@ -262,7 +262,7 @@ describe("runSprint — a nested turn's `done` never ends the /ideal stream", ()
     expect(chunks.filter((c) => c.type === "done")).toHaveLength(0);
     expect(chunks.some((c) => c.type === "error" && c.content === WATCHDOG_ERROR.content)).toBe(true);
     // Stage failure, not a silent carry-on: the implementation phase closes
-    // `error` and runSprint throws, which product-loop/index.ts turns into a
+    // `error` and runSprint throws, which the sprint drivers turn into a
     // persisted sprint halt + the TUI recovery card.
     expect(stop).toBe("threw");
     expect(error?.message).toContain("Turn ended by watchdog");

@@ -292,7 +292,7 @@ export function buildUndebatedQuestion(undebated: readonly UndebatedCriterion[])
  *     `/ideal --resume <path>` is a different feature — the BB scaffold
  *     gate-failure handler in `src/scaffold/resume-from-gate-failures.ts`.
  *   - `run-finished{outcome:"halted"}` is real (`outcomeFromResult` maps
- *     `stage:"halted"`, `src/product-loop/index.ts:226`) but it is an
+ *     `stage:"halted"`, `src/product-loop/index.ts`) but it is an
  *     **agent-mode LiveEvent only** — `emitRunFinished` no-ops without
  *     `__muonroiAgentRuntime`, and it is never written to `interaction_logs`.
  *     It is what a harness observer sees; it is NOT what tells the human

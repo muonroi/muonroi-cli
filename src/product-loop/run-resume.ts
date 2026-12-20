@@ -80,7 +80,7 @@ export async function* runResume(
   // Past every guard above, so this run has a usable manifest and is not
   // aborted — i.e. it owns the workspace focus exactly as a fresh run does.
   //
-  // `runHotPath` (:444) and `runMaintain` (:761) already claimed the pointer;
+  // `runHotPath` (run-hot-path.ts) and `runMaintain` (run-maintain.ts) already claimed the pointer;
   // resume did NOT, and resume is the path a user takes when a session-boot
   // skeleton is holding the slot. Measured on `qa-platform`: `/ideal status`
   // reported "the next /ideal run takes the pointer over", the user then ran

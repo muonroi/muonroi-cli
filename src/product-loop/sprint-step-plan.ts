@@ -259,7 +259,7 @@ export async function* runPlanStage(
     });
     if (planBailed || planSynthesis.trim().length === 0) {
       // A sprint with no plan cannot implement anything. Fail loudly: the caller
-      // (product-loop/index.ts `catch` around runSprint) turns a throw into a
+      // (sprint-drain.ts / run-hot-path.ts `catch` around the sprint) turns a throw into a
       // persisted `sprint_halt`, a manifest verdict and the TUI recovery card —
       // a terminal state the driver can see. Previously this fell through with
       // `planSynthesis === ""` and the run continued (or, with the leaked `done`,

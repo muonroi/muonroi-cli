@@ -75,7 +75,7 @@ export async function* runRecordStage(
 
   // What would actually change this sprint's outcome. ONE derivation, read by
   // every surface below: the resume digest (which `/ideal resume` prints back —
-  // src/product-loop/index.ts:2214-2220), the transcript line the user reads at
+  // src/product-loop/run-resume.ts), the transcript line the user reads at
   // this moment, and the carry-over focus the next sprint is planned against.
   //
   // It replaces `Retry sprint ${sprintN}: ${describeVerdictFailure(verdict)}`,

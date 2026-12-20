@@ -106,7 +106,7 @@ describe("redactEvent — the six previously-unlisted kinds", () => {
 
 // ---------------------------------------------------------------------------
 // sprint-plan-committed — protocol.ts:306-319
-// emits: src/product-loop/index.ts:465-474, :1051-1060
+// emits: src/product-loop/run-hot-path.ts (auto), src/product-loop/run-start.ts (council)
 // ---------------------------------------------------------------------------
 
 describe("redactEvent — sprint-plan-committed", () => {

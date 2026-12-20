@@ -1,6 +1,6 @@
 /**
  * Defect 1, wiring half — exercises the REAL finalize block in
- * `runPhasesPath` (src/product-loop/index.ts), which is the code that wrote
+ * `runPhasesPath` (src/product-loop/phase-path.ts), which is the code that wrote
  * `verdict: {pass:true, score:1, reason:"phases_complete"}` as a literal.
  *
  * This path is default-ON in production (`MUONROI_PHASE_MODE !== "0"`) but every

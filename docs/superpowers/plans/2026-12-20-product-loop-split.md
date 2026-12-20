@@ -151,25 +151,25 @@ see the Result table.
 
 ## Tasks
 
-- [ ] 0 coverage + this plan (doc commit).
-- [ ] 1 test: goldens paths + phase (+ mutation checks).
-- [ ] 2 `product-loop-options.ts` (types + RunIdSink); index re-exports the types.
-- [ ] 3 `role-assignments.ts` (+ allowlist entry, repoint 2 tests).
-- [ ] 4 `maintenance-task.ts` + `run-maintain.ts` (repoint maintenance-task-synthesis.test.ts).
-- [ ] 5 `run-catalog.ts`.
-- [ ] 6 `run-inspect.ts`.
-- [ ] 7 `run-terminal-commands.ts`.
-- [ ] 8 `chat-bridge.ts` (chatEnvConfig, fireAutoReport).
-- [ ] 9 `council-handoff.ts`.
-- [ ] 10 `sprint-drain.ts` (full suite).
-- [ ] 11 `PhaseRunState` in place.
-- [ ] 12 closures → functions (createPhaseSprintRunner in IX; verdict awaiter + broadcast into chat-bridge).
-- [ ] 13 `phase-path.ts` (+ harness subset).
-- [ ] 14 `run-hot-path.ts`.
-- [ ] 15 `run-start.ts`.
-- [ ] 16 `run-resume.ts` (+ harness subset).
-- [ ] 17 `route-dispatch.ts` (full suite + harness subset).
-- [ ] 18 cleanup (stale comments, unused import, baselines, this plan's Result) + test:core + harness subset.
+- [x] 0 coverage + this plan (doc commit).
+- [x] 1 test: goldens paths + phase (+ mutation checks).
+- [x] 2 `product-loop-options.ts` (types + RunIdSink); index re-exports the types.
+- [x] 3 `role-assignments.ts` (+ allowlist entry, repoint 2 tests).
+- [x] 4 `maintenance-task.ts` + `run-maintain.ts` (repoint maintenance-task-synthesis.test.ts).
+- [x] 5 `run-catalog.ts`.
+- [x] 6 `run-inspect.ts`.
+- [x] 7 `run-terminal-commands.ts`.
+- [x] 8 `chat-bridge.ts` (chatEnvConfig, fireAutoReport).
+- [x] 9 `council-handoff.ts`.
+- [x] 10 `sprint-drain.ts` (full suite).
+- [x] 11 `PhaseRunState` in place.
+- [x] 12 closures → functions (createPhaseSprintRunner in IX; verdict awaiter + broadcast into chat-bridge).
+- [x] 13 `phase-path.ts` (+ harness subset).
+- [x] 14 `run-hot-path.ts`.
+- [x] 15 `run-start.ts`.
+- [x] 16 `run-resume.ts` (+ harness subset).
+- [x] 17 `route-dispatch.ts` (full suite + harness subset).
+- [x] 18 cleanup (stale comments, unused import, baselines, this plan's Result) + test:core + harness subset.
 - [ ] B1 fix (test-first) after commit 18.
 
 ## Bugs found (recorded, not fixed in move commits)
@@ -208,10 +208,79 @@ see the Result table.
 
 Line numbers are IX at ea88e309 and shift after each move: re-locate by symbol name.
 
-## Result
+## Result (executed 2026-12-20)
 
-(filled at commit 18)
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, src/product-loop production files, tests excluded).
+Non-moved lines are the declared substitutions: module headers/imports, `export` on moved
+declarations, call sites, the PhaseRunState routing (11), the closure wrappers (12) and the
+Mode C `buildMaintenanceTask` call/wrapper (4); biome re-sorted index.ts imports.
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 0 | 2e9a233a | plan (docs only) | - | - |
+| 1 | 3932747b | goldens paths 55 + phase 7 (test only) | - | - |
+| 2 | 36d996ab | product-loop-options.ts | +111 -111 | +15 -3 |
+| 3 | 1229cb03 | role-assignments.ts (+ allowlist, 2 tests repointed) | +100 -100 | +13 -2 |
+| 4 | d6c5176d | maintenance-task.ts + run-maintain.ts (1 test repointed) | +218 -217 | +14 -3 |
+| 5 | 387c4d9f | run-catalog.ts | +61 -61 | +15 -4 |
+| 6 | 0c2b4e09 | run-inspect.ts | +249 -249 | +23 -6 |
+| 7 | 35fab414 | run-terminal-commands.ts | +96 -96 | +21 -4 |
+| 8 | 0383455b | chat-bridge.ts (chatEnvConfig, fireAutoReport) | +54 -54 | +13 -3 |
+| 9 | 5b67535f | council-handoff.ts | +206 -206 | +24 -5 |
+| 10 | eaf379d3 | sprint-drain.ts (full suite) | +272 -272 | +26 -4 |
+| 11 | 74c3f86f | PhaseRunState in place | +0 -0 | +25 -14 |
+| 12 | 32bfb022 | closures -> createPhaseSprintRunner / createCustomerVerdictAwaiter / broadcastPhaseChunk | +140 -140 | +53 -2 |
+| 13 | be190348 | phase-path.ts (+ harness subset) | +279 -279 | +23 -4 |
+| 14 | 41e20b22 | run-hot-path.ts | +271 -271 | +21 -3 |
+| 15 | 616c568b | run-start.ts | +218 -218 | +15 -10 |
+| 16 | 1730fea9 | run-resume.ts (+ harness subset) | +263 -263 | +14 -2 |
+| 17 | 749e7d67 | route-dispatch.ts (full suite + harness subset) | +128 -128 | +13 -2 |
+| 18 | (this) | cleanup: stale comments, unused imports, index header, this Result | - | - |
+
+Mutation checks (commit 1, `pl-mutate.py`; each mutation applied to IX, the named tests must
+go red, bytes restored) — all 16 KILLED: routing (existing-repo `!== "high"` → `"medium"`),
+hot-path (halt `sprintsRun: 0` → 1), maintain (`pr.md` path), maintenance-task (criterion text),
+council-handoff (`targetEffortPerSprint: 8` → 9), sprint-drain (`no_progress` reason),
+phase-path (per-phase history reset removed), phase-halt-sentinel (`no_recipe` default),
+chat-bridge (terminal `x` → abort), chat-bridge-env (log text, 27 goldens), run-inspect
+("Resume Digest:"), run-terminal (`force_shipped`), run-resume (crashed `nextSprint`),
+run-catalog (sort order), role-assignments (disabled-provider skip removed;
+role-assignment-disabled-provider), envelope (`abandoned`; run-finished-emit).
+
+Deviations from the design, each for a measured reason:
+- The design's chat-bridge mutation/coverage cannot exercise a configured chat client under
+  vitest (B7); the goldens pin the logged `Cannot find module '../chat/factory.js'` line instead,
+  which also guards that the CJS specifier did not change when it moved.
+- `createPhaseSprintRunner` stayed in phase-path.ts (it is the phase path's adapter, not chat);
+  the verdict awaiter takes `leader: LeaderLike` (the resolver's own type) instead of the
+  closure's inferred object type.
+- protocol.ts:306 was in the stale-comment list but is still true (`runProductLoop` is still in
+  src/product-loop/index.ts); left unchanged. Also fixed: positional "above"/"below" comments that
+  crossed a module boundary (sprint-drain, phase-path, product-loop-options) and five test/source
+  comments that named index.ts for code that moved (sprint-step-plan, task-runner.test,
+  run-verdict-finalize.test, sprint-nested-turn-terminator.test, sprint-plan-council-bail.test).
+- The unused `logger` and `readRunSpendUsd` imports (unused at base; biome noUnusedImports
+  warnings) were kept in index.ts until this commit and removed here.
+
+Sizes: index.ts 2719 -> 139 (runProductLoop 63 lines). Modules: phase-path 298, sprint-drain 295,
+run-hot-path 291, run-resume 276, run-inspect 268, run-start 230, council-handoff 228,
+run-maintain 182, chat-bridge 162, route-dispatch 140, product-loop-options 123,
+run-terminal-commands 115, role-assignments 111, run-catalog 75, maintenance-task 49.
+Largest functions: drainSprints 270, runHotPath 262, runResume 250, runStart 214; none over 300
+(runPhasesPath 301 -> 160).
+
+Baselines: silent-catch total 485 throughout (index.ts 26 -> 0: route-dispatch 2, run-hot-path 5,
+run-maintain 3, run-start 4, council-handoff 2, sprint-drain 5, phase-path 1,
+run-terminal-commands 2, run-resume 1, role-assignments 1; `--update-baseline`, never `--force`).
+Hardcoded-ids: `{"xai":1}` moved to role-assignments.ts. Reachability `--rev HEAD` clean on
+every commit. Biome: no new diagnostics on touched files (format checked with LF).
 
 ## Status
 
-In progress on `refactor/product-loop-split` (base develop ea88e309).
+Moves done 2026-12-20 on `refactor/product-loop-split` (base develop ea88e309): tasks 0-18.
+Every move commit: tsc 0; `src/product-loop` + 3 orchestrator tests 194 files / 2049 tests green
+(goldens 62/62 unchanged). Full `bunx vitest run` (MUONROI_TEST_WORKERS=2) at commits 10 and 17:
+1283 files passed, 7 skipped / 12552 tests passed, 1 expected fail, 19 skipped, 2 todo. Harness
+subset (MUONROI_HARNESS_WORKERS=1, RETRY=0) at commits 13, 16, 17: 10 files / 98 tests green.
+Pending: B1 fix, final full verification.

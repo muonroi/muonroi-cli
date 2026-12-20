@@ -250,7 +250,7 @@ function createPhaseSprintRunner(
     // S1: runSprintTracked wraps runSprint verbatim (every yielded chunk,
     // including halt, is forwarded unchanged) and registers the sprint in
     // sprint-plan.json + moves tasks.json statuses around it — see
-    // sprint-tracking.ts. Shared with the legacy drainSprints call site above.
+    // sprint-tracking.ts. Shared with the legacy drainSprints call site (sprint-drain.ts).
     const inner = runSprintTracked({
       sprintN: sc.sprintN,
       ctx,
