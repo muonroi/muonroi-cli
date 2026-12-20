@@ -11,12 +11,8 @@
 // Must not import tool-engine.ts or message-processor.ts.
 
 import type { ToolSet } from "ai";
-import { breadcrumb } from "../council/crash-breadcrumb.js";
 import { resolveMaxOutputTokensParam } from "../providers/runtime.js";
-import { wireDebug } from "../providers/wire-debug.js";
 import type { StreamChunk } from "../types/index";
-import { setLoopBreadcrumb } from "../utils/event-loop-monitor.js";
-import { abortableStream } from "../utils/llm-deadline.js";
 import { logger } from "../utils/logger.js";
 import {
   getTopLevelCompactHysteresis,
@@ -34,6 +30,7 @@ import type { TaskContext } from "./task-context.js";
 import { projectTaskContext } from "./task-context.js";
 import { compactBeforeAttempt } from "./tool-engine-attempt-setup.js";
 import type { ToolEngineArgs } from "./tool-engine-deps.js";
+import { drainMainStream } from "./tool-engine-drain.js";
 import { runAttemptEpilogue } from "./tool-engine-epilogue.js";
 import { type FinalizeContext, finalizeResponse } from "./tool-engine-finalize.js";
 import { runPostDrainTransitions } from "./tool-engine-post-drain.js";
@@ -54,7 +51,7 @@ import {
 } from "./tool-engine-state.js";
 import { buildAttemptStopPolicy } from "./tool-engine-stop-when.js";
 import { logStreamStart, startMainStream } from "./tool-engine-stream-call.js";
-import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
+import type { StreamPartContext } from "./tool-engine-stream-parts.js";
 import { buildAttemptTools } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
 import { createPlanStallReprompt } from "./tool-engine-watchdog.js";
@@ -327,7 +324,6 @@ export async function* runStreamAttempt(
     if (started.kind === "done") return { kind: "done" };
     const { result, stall, providerSignal } = started;
 
-    const _wireProviderIdTop = turn.runtime.modelInfo?.provider ?? "unknown";
     const partCx: StreamPartContext = {
       deps,
       signal,
@@ -348,71 +344,17 @@ export async function* runStreamAttempt(
       providerOpts,
       userWriteAheadSeq,
     };
-    for await (const part of abortableStream(result.fullStream, providerSignal, `provider stream ${_topCallId}`, {
-      type: "abort",
-    })) {
-      // AI SDK emits start before doStream resolves; this is not a provider byte.
-      const providerPart = part.type !== "start" && part.type !== "start-step" && part.type !== "abort";
-      if (providerPart) {
-        if (attempt.chunksThisAttempt === 0)
-          breadcrumb("mainStream.firstProviderPart", {
-            sessionId: deps.session?.id,
-            callId: _topCallId,
-            partType: part.type,
-          });
-        stall.pet();
-      }
-      // Breadcrumb the chunk type: if the loop blocks while draining the
-      // stream, this says which part kind we were handling when it froze.
-      setLoopBreadcrumb(`stream:${String(part.type ?? "unknown")}`);
-      // Count only real content parts. The watchdog abort itself surfaces
-      // as an "abort" part — counting it would defeat the TTFB-stall gate
-      // (a frozen-before-first-byte stall yields ONLY the abort part).
-      if (providerPart) {
-        attempt.chunksThisAttempt++;
-        attempt.chunksThisStep++;
-      }
-      // SDK can prepare the next request before its previous step tail is drained.
-      if (part.type === "finish-step") attempt.chunksThisStep = 0;
-      if (signal.aborted) {
-        yield { type: "content", content: "\n\n[Cancelled]" };
-        break;
-      }
-
-      if (wireDebug.enabled) {
-        wireDebug.logChunk(_wireProviderIdTop, String(part.type ?? "unknown"), {
-          hasText:
-            typeof (part as { text?: string }).text === "string" ? (part as { text: string }).text.length : undefined,
-          hasReasoning:
-            typeof (part as unknown as { reasoning?: string }).reasoning === "string"
-              ? (part as unknown as { reasoning: string }).reasoning.length
-              : undefined,
-        });
-        if (part.type === "error") {
-          wireDebug.logError(_wireProviderIdTop, (part as { error?: unknown }).error);
-        }
-      }
-
-      // Terminal part of the ENTIRE multi-step turn (AI SDK v6 emits exactly
-      // one `finish` after every step's `finish-step`; it carries the final
-      // finishReason/totalUsage). onFinish has already run by now (usage
-      // recorded + llm-done emitted, and result.response is resolved), so
-      // there is nothing left to drain. Some providers — observed live:
-      // xai/grok-composer-2.5-fast — emit `finish` but then never CLOSE the
-      // fullStream async iterator, so `for await` would block on the next
-      // `.next()` until the turn watchdog fires (up to MUONROI_TURN_IDLE_MS).
-      // Breaking on `finish` finalizes the turn immediately instead. Safe:
-      // `finish` is strictly last, so this can never truncate a multi-step
-      // turn (per-step boundaries are `finish-step`, handled by fall-through).
-      if (part.type === "finish") {
-        break;
-      }
-
-      const outcome = yield* handleStreamPart(part, turn, attempt, stream, partCx);
-      if (outcome.kind === "restart") return { kind: "restart" };
-      if (outcome.kind === "end") return { kind: "done" };
-    }
-    stall.dispose(); // stream drained normally — stop the stall watchdog
+    const drained = yield* drainMainStream(turn, attempt, stream, {
+      deps,
+      signal,
+      stall,
+      providerSignal,
+      result,
+      _topCallId,
+      partCx,
+    });
+    if (drained.kind === "restart") return { kind: "restart" };
+    if (drained.kind === "end") return { kind: "done" };
 
     const drainCx: FinalizeContext = {
       ...partCx,
