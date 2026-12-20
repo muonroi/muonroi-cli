@@ -4,7 +4,9 @@
  * prototype and instance spies on the manager keep intercepting every internal call, and
  * `approvalDigest()` / `getOwnerId()` are live reads (never cache them across an await).
  */
-import type { StoredDelegation } from "./delegation-store.js";
+import type { TaskRequest, ToolResult } from "../types/index";
+import type { PlanReviewBinding, PlanReviewDispatch } from "../workflow/async-plan-review.js";
+import type { StartDelegationOptions, StoredDelegation } from "./delegation-store.js";
 import type { WriterLike } from "./worker-dispatch-guard.js";
 
 export interface DelegationHost {
@@ -13,7 +15,7 @@ export interface DelegationHost {
   jobPath(id: string): Promise<string>;
   getById(id: string): Promise<StoredDelegation | null>;
   canAccess(record: StoredDelegation): boolean;
-  acknowledge(id: string, version: string): Promise<import("../types/index").ToolResult>;
+  acknowledge(id: string, version: string): Promise<ToolResult>;
   isUnackedDelivery(record: StoredDelegation): boolean;
   hydrateStaleCandidates(): Promise<Set<string>>;
   ackStaleDeliveries(turnStartedAt: string): Promise<string[]>;
@@ -23,4 +25,19 @@ export interface DelegationHost {
   /** Live read of the manager's approval-controller digest (set by a mounted TUI). */
   approvalDigest(): string | undefined;
   runningWriters(): Promise<WriterLike[]>;
+  startPlanRevalidation(
+    cwd: string,
+    request: PlanReviewDispatch,
+    options: StartDelegationOptions,
+    signal?: AbortSignal,
+  ): Promise<ToolResult>;
+  spawnWorker(
+    request: TaskRequest,
+    options: StartDelegationOptions,
+    kind?: "task" | "council",
+    council?: StoredDelegation["council"],
+    planReview?: PlanReviewBinding,
+    planRevalidation?: StoredDelegation["planRevalidation"],
+  ): Promise<ToolResult>;
+  jobPathForRecord(record: StoredDelegation): string;
 }
