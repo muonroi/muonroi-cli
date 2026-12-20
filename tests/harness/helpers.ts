@@ -279,8 +279,9 @@ export async function waitForDelegation(
  * lifecycle (clarify card, S1 launch card, undebated-criteria gate and its
  * withdrawal) only runs for an infrastructure-role Agent. The same commit added
  * `tests/integration/fixtures/askcard-infrastructure-entry.mjs` for exactly
- * this purpose — test-only: a Bun loader plugin rewrites the entry's Agent
- * import; there is no production flag or env override. Specs that pin a
+ * this purpose — test-only: a Bun loader plugin rewrites the Agent import of
+ * the interactive boot (src/cli/entry/interactive.ts); there is no production
+ * flag or env override. Specs that pin a
  * retained-lifecycle mechanism with no user-facing equivalent reuse it, with
  * their assertions unchanged, next to a block asserting the user-facing contract.
  */

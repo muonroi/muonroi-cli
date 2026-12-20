@@ -101,7 +101,7 @@ afterEach(async () => {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** Construct the Agent exactly like src/index.ts runBackgroundDelegation's council branch. */
+/** Construct the Agent exactly like runBackgroundDelegation's council branch (src/cli/entry/background-delegation.ts). */
 function detachedCouncilAgent(apiKey: string): Agent {
   return new Agent(apiKey, undefined, getTestModelForProvider("openai", "fast"), 1, {
     persistSession: false,

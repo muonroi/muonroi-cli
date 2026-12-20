@@ -99,7 +99,7 @@ export interface VisualCaptureHook {
 /**
  * Create a visual-capture hook. `getRenderer` is a late-bound accessor because
  * the OpenTUI renderer is constructed AFTER the agent-mode runtime (which owns
- * this hook) — see src/index.ts attachRenderer wiring.
+ * this hook) — see the attachRenderer wiring in muonroi-cli src/cli/entry/interactive.ts.
  */
 export function createVisualCaptureHook(getRenderer: () => RendererLike | undefined): VisualCaptureHook {
   let lastHash: string | undefined;

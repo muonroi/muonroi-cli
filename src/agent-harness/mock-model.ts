@@ -577,7 +577,7 @@ export function toolCallStream(opts: {
 /**
  * Loaded fixture handle. Extends the basic MockModelHandle with the optional
  * provider-quirk simulation fields parsed out of the fixture file. The caller
- * (e.g. src/index.ts mock-llm wiring) is expected to assign these to the
+ * (e.g. the mock-llm wiring in src/cli/entry/harness-seams.ts) is expected to assign these to the
  * `__muonroiMock*` globals atomically so `resolveModelRuntime` sees a
  * consistent picture.
  */
@@ -771,7 +771,7 @@ function buildFixtureError(raw: unknown): Error {
 export async function loadMockModelFromDir(dir: string): Promise<LoadedMockModelHandle | null> {
   // Diagnostic logging path. Without these messages, every failure mode
   // (directory missing, no .json files, malformed JSON, no `model` block)
-  // returns `null` silently — and the caller in src/index.ts used to swallow
+  // returns `null` silently — and the caller (now src/cli/entry/harness-seams.ts) used to swallow
   // it, leaving the orchestrator to fall back to the real provider with a
   // fake API key. Result: dump file contains `[]`, cost-leak specs fail
   // with "expected 0 to be greater than or equal to 3" with no clue why.

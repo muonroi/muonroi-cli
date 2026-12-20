@@ -73,8 +73,8 @@ export function installProcessGuards(): void {
   // `unhandledRejection` having fired. Only sync work is legal in an `exit`
   // handler, which is exactly what a breadcrumb append is.
   //
-  // CAVEAT, already known in this file (see the mock-recording dump wiring
-  // further down): on Windows + bun, `process.on("exit")` callbacks have been
+  // CAVEAT, already known in the entry (see the mock-recording dump wiring in
+  // harness-seams.ts): on Windows + bun, `process.on("exit")` callbacks have been
   // observed NOT to run when `process.exit()` is called from deep async chains.
   // So this record is confirmatory, not the primary evidence — the always-on
   // breadcrumb trail is. An exit record that is MISSING while breadcrumbs exist
@@ -96,8 +96,8 @@ export function installProcessGuards(): void {
   // — i.e. when nobody else has deliberately taken the signal over. With the TUI
   // mounted, the abort-only SIGINT handler registered before mountTUI is a second
   // listener, so we correctly leave it alone and the session survives Ctrl+C.
-  // Conventional 128+signum exit codes; the mock-recording wiring further down
-  // this file already uses 130/143 for SIGINT/SIGTERM, so this matches.
+  // Conventional 128+signum exit codes; the mock-recording wiring in
+  // harness-seams.ts already uses 130/143 for SIGINT/SIGTERM, so this matches.
   const SIGNAL_EXIT_CODES: Partial<Record<NodeJS.Signals, number>> = {
     SIGHUP: 129,
     SIGINT: 130,

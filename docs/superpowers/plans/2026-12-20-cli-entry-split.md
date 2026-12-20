@@ -133,31 +133,31 @@ render sink (only a mounted TUI sets `_activeEeYield`) → covered by the harnes
 
 ## Tasks
 
-- [ ] 1 coverage + this plan (doc commit).
-- [ ] 2 test: goldens (+ mutation checks).
-- [ ] 3 `process-guards.ts`.
-- [ ] 4 `ee-render-sink.ts`.
-- [ ] 5 `freeze-diagnostics.ts`.
-- [ ] 6 `boot-exit.ts` + `catalog-boot.ts`.
-- [ ] 7 `run-config.ts` (+ the startup-key, model-check and step-limit blocks out of the action).
-- [ ] 8 `headless.ts`.
-- [ ] 9 `background-delegation.ts`.
-- [ ] 10 `tui-teardown.ts`.
-- [ ] 11 `interactive.ts` + `package-info.ts` (+ harness subset).
-- [ ] 12 `harness-seams.ts`.
-- [ ] 13 `startup-onboarding.ts`.
-- [ ] 14 `root-command.ts`.
-- [ ] 15 `commands-system.ts`.
-- [ ] 16 `commands-credentials.ts`.
-- [ ] 17 `commands-usage.ts`.
-- [ ] 18 `commands-tooling.ts` (`entryUrl`).
-- [ ] 19 `commands-product.ts`.
-- [ ] 20 cleanup (stale comments / docs naming IX for moved code, baselines, this plan's Result) + full
+- [x] 1 coverage + this plan (doc commit).
+- [x] 2 test: goldens (+ mutation checks).
+- [x] 3 `process-guards.ts`.
+- [x] 4 `ee-render-sink.ts`.
+- [x] 5 `freeze-diagnostics.ts`.
+- [x] 6 `boot-exit.ts` + `catalog-boot.ts`.
+- [x] 7 `run-config.ts` (+ the startup-key, model-check and step-limit blocks out of the action).
+- [x] 8 `headless.ts`.
+- [x] 9 `background-delegation.ts`.
+- [x] 10 `tui-teardown.ts`.
+- [x] 11 `interactive.ts` + `package-info.ts` (+ harness subset).
+- [x] 12 `harness-seams.ts`.
+- [x] 13 `startup-onboarding.ts`.
+- [x] 14 `root-command.ts`.
+- [x] 15 `commands-system.ts`.
+- [x] 16 `commands-credentials.ts`.
+- [x] 17 `commands-usage.ts`.
+- [x] 18 `commands-tooling.ts` (`entryUrl`).
+- [x] 19 `commands-product.ts`.
+- [x] 20 cleanup (stale comments / docs naming IX for moved code, baselines, this plan's Result) + full
   suite + `test:bun` + harness + `bun run build`.
 
 Per commit: `bunx tsc --noEmit`; goldens + `src/cli` + `cli-flags.spec` + `headless-exit-code` +
 `export.test` + `tools-server.smoke` (MUONROI_TEST_WORKERS=2); `lint:silent-catch`; `lint:hardcoded-ids`;
-`lint:reachability --rev HEAD`; biome on touched files.
+`lint:reachability`; biome on touched files.
 
 ## Bugs found (recorded, NOT fixed — refactor phase)
 
@@ -193,3 +193,91 @@ Per commit: `bunx tsc --noEmit`; goldens + `src/cli` + `cli-flags.spec` + `headl
 5. `bun build --compile ./src/index.ts` still succeeds (CI build-smoke, husky pre-push).
 
 Line numbers are IX at 78903ae3 and shift after each move: re-locate by symbol name.
+
+## Result (executed 2026-12-20)
+
+Moved vs non-moved +/- lines per commit (`git diff --color-moved=dimmed-zebra
+--color-moved-ws=allow-indentation-change`, `src/index.ts` + `src/cli/entry`, tests excluded). Non-moved
+lines are the declared substitutions: module headers / imports, `export`, wrapper signatures and their
+call sites, re-based dynamic imports, entry imports left unused by a move, and biome re-wrapping a line
+the extra indentation pushed past 120 columns (commits 14, 16, 17, 19).
+
+| # | commit | subject | moved | non-moved |
+|---|---|---|---|---|
+| 1 | 87a54714 | plan (docs only) | - | - |
+| 2 | 5e62143c | goldens: tree probe + 43 scenarios (test only) | - | - |
+| 3 | 488cd454 | process-guards.ts | +121 -120 | +23 -11 |
+| 4 | b8f84bf3 | ee-render-sink.ts | +18 -18 | +13 -3 |
+| 5 | 6252cb24 | freeze-diagnostics.ts | +72 -72 | +13 -7 |
+| 6 | 221c4ff9 | boot-exit.ts + catalog-boot.ts | +50 -50 | +26 -11 |
+| 7 | b1ab5c32 | run-config.ts (+ startup key, model check) | +92 -92 | +43 -21 |
+| 8 | 35e5ee3d | headless.ts | +91 -91 | +18 -11 |
+| 9 | 961f57a9 | background-delegation.ts | +249 -249 | +29 -17 |
+| 10 | aff095e4 | tui-teardown.ts | +198 -198 | +24 -0 |
+| 11 | 9df6d2df | interactive.ts + package-info.ts | +206 -206 | +38 -22 |
+| 12 | dc7c80db | harness-seams.ts | +136 -136 | +13 -2 |
+| 13 | 1c1f5080 | startup-onboarding.ts | +64 -64 | +20 -10 |
+| 14 | 186e3181 | root-command.ts | +161 -161 | +35 -21 |
+| 15 | 1f3c8759 | commands-system.ts | +106 -106 | +30 -13 |
+| 16 | dc4e8fc6 | commands-credentials.ts | +121 -121 | +28 -14 |
+| 17 | df83ef8a | commands-usage.ts | +129 -129 | +26 -9 |
+| 18 | 9ae0e2e8 | commands-tooling.ts (`entryUrl`) | +167 -167 | +21 -10 |
+| 19 | 26263510 | commands-product.ts | +57 -57 | +16 -4 |
+| 20 | (this) | cleanup: cross-module positional comments, dead JSDoc, unused import, docs, this Result | - | - |
+
+Mutation checks (commit 2, `mutate.py`, CI=1, `src/index.ts` bytes restored after each): 31 of 33 KILLED —
+guards (SIGTERM registration, unhandledRejection / uncaught lines, exit breadcrumb flag), exitBootError
+prefix, chdir text, council-answers exit code, requireApiKey text, model list length, step-limit text,
+verify message-args, smoke line, headless text prelude, mock-llm exit 78, background missing-model / no-key
+text, root option description, `keys list` description, help after-text, models context formatter,
+features error path, self-verify exit code, share message, ee stop-local exit code, export-transcripts
+label, `keys set-chat` text, `usage pil` default. SURVIVED: headless JSON tail flush (the flush yields
+nothing for the fixture) and the task-summary argument (`completeDelegation` derives it from the output);
+replaced by "JSON chunk stdout write" and "task output" mutations, both KILLED.
+`mcp-driver` anchoring (not reachable by a golden): a scratch MCP probe launched the driver from a temp cwd
+outside the repo -> `tui.start` ok:true, `tui.capabilities`, `tui.stop` ok; with `entryUrl` pointed at
+`commands-tooling.ts` the same probe times out on `tui.start` (the probe discriminates).
+
+Deviations from the plan, each for a measured reason:
+- The step-limit block (`explicitStepLimit`) stayed in the root action (declared substitution 4 listed an
+  `explicitStepLimitFrom`): 8 lines of dispatch argument validation that read `program`; the action is
+  121 lines without extracting it.
+- `setActiveEeYield` is re-exported with `export … from` instead of import-then-export: the reachability
+  lint does not follow import-then-export and flagged the new export as a dead twin (commit 4).
+- Commit 8's body states moved +86 -86 / non-moved +22 -14, counted before the import clean-up was
+  staged; the committed diff is the +91 -91 / +18 -11 in the table.
+- Commit 16 was re-cut once before committing: the first cut used the next `program` line as its end and
+  swallowed the features/usage/tooling registrations (tsc + goldens failed); the work tree was restored
+  to HEAD and the cut re-anchored on `registerFeaturesCommand(program);`.
+- Cleanup also removes `import type { ProviderId }` (unused at base 78903ae3, biome noUnusedImports) and the
+  orphan "First-run wizard" JSDoc + "Provider console URLs" comment (B5), and updates comments naming
+  `src/index.ts` for moved code: process-guards / interactive / commands-tooling cross-module references,
+  `src/council/crash-breadcrumb.ts`, `src/agent-harness/mock-model.ts`, agent-harness-opentui
+  `agent-mode.ts` / `visual-capture.ts`, `council-oauth-init.test.ts`, REPO_DEEP_MAP.md.
+- **Missed source pin (fixed in commit 20, NOT in the move commit):** `tests/integration/fixtures/
+  askcard-infrastructure-entry.mjs` (used by `askcard-parked-run.test.ts` and, via
+  `tests/harness/helpers.ts` `infrastructureRoleSpawn`, by `council-plan-gate.spec` / `undebated-gate-
+  withdrawal.spec`) is a Bun loader plugin that rewrites the `import { Agent } from "./orchestrator/
+  orchestrator"` line of the file it is pointed at. The pre-move grep looked for path strings, `readFileSync`
+  and `vi.mock`, not for a source-text regex, so it missed it; from commit 11 (Agent construction moved to
+  `interactive.ts`) to 20 those three files were red (full suite at the cleanup tree: 1 file / 3 tests
+  failed, "Askcard fixture could not locate the entry's Agent import"). Commit 20 points the plugin at
+  `src/cli/entry/interactive.ts` and its `../../orchestrator/orchestrator` import; after it
+  askcard-parked-run 3/3 and the two harness specs 4/4 pass. Bisect note: commits 11-19 carry this red.
+- Left as they are: `src/utils/stderr-mirror.ts:62` (names `src/index.ts` as the failure-sink installer; it
+  is `utils/logging-bootstrap.ts`, already stale at base and not moved code), `src/utils/format-rejection.ts`
+  (historical reference), docs/cost/* (historical design notes).
+
+Sizes: `src/index.ts` 2209 -> 40 lines (largest function `startInteractive` 397 / root action 360 -> none:
+the entry has no functions). Modules: background-delegation 276, interactive 223, tui-teardown 220,
+root-command 192, commands-tooling 186, commands-usage 153, commands-credentials 147, harness-seams 147,
+process-guards 140, commands-system 132, run-config 121, headless 106, freeze-diagnostics 84,
+startup-onboarding 82, commands-product 71, boot-exit 52, ee-render-sink 28, catalog-boot 17,
+package-info 11. Largest functions: runBackgroundDelegation 247, createTuiExitHandlers 210,
+startInteractive 200, registerToolingCommands 177, registerRootCommand 163 (its action 121); none over 300.
+
+Baselines: silent-catch total 477 throughout; `src/index.ts` 12 -> 0, moved catches: run-config 1,
+tui-teardown 8, interactive 2, startup-onboarding 1 (`--update-baseline`, never `--force`). Hardcoded-ids:
+no change (141, OK). `bun run lint:reachability` (baseline 78903ae3) clean on every commit. Biome: no new diagnostics
+(the 9 warnings at base, measured on a temp copy of 78903ae3's entry — 7 `noExplicitAny`, `ProviderId`, `collect` — travel; `ProviderId` removed at 20).
+

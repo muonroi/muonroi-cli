@@ -12,7 +12,6 @@ import { registerUsageCommands } from "./cli/entry/commands-usage.js";
 import { installEeRenderSink } from "./cli/entry/ee-render-sink.js";
 import { installProcessGuards, setTuiActive } from "./cli/entry/process-guards.js";
 import { registerRootCommand } from "./cli/entry/root-command.js";
-import type { ProviderId } from "./providers/types.js";
 import { appendCrashLog } from "./utils/crash-log.js";
 
 // Hydrate chat secrets (no-op now: secrets live in the environment/env-store)
@@ -21,25 +20,21 @@ await hydrateChatEnvFromKeychain();
 installProcessGuards();
 installEeRenderSink();
 
-// Moved to src/utils/crash-log.ts so the sink can be covered by a test that
-// reads the written bytes back — importing THIS file runs `program.parse()`.
-// Re-exported so existing importers (src/ui/app.tsx, src/ui/slash/export.ts)
-// keep resolving it from here.
+// Re-exported so existing importers keep resolving them from here
+// (src/ui/use-app-logic.tsx: setActiveEeYield, src/ui/slash/export.ts:
+// appendCrashLog). appendCrashLog itself lives in src/utils/crash-log.ts so
+// its sink can be tested — importing THIS file runs `program.parse()`.
 export { setActiveEeYield } from "./cli/entry/ee-render-sink.js";
 export { appendCrashLog, setTuiActive };
 
+// Registration order is the order `--help` lists the commands in.
 registerRootCommand(program);
-
 registerSystemCommands(program);
-
 registerCredentialCommands(program);
-
 registerFeaturesCommand(program);
-
 registerUsageCommands(program);
-
+// mcp-driver anchors its child TUI entry to THIS file.
 registerToolingCommands(program, import.meta.url);
-
 registerProductCommands(program);
 
 program.parse();

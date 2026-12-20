@@ -25,7 +25,7 @@
  *       candidate an elapsed time (see `tracedGenerateWithFallback`).
  *   G3  No record the process ended. → `getLastBreadcrumb()` (no argument —
  *       the process-global tail) feeds the `process.on("exit")` / signal
- *       records in `src/index.ts`.
+ *       records in `src/cli/entry/process-guards.ts`.
  *   G4  A V8/JSC fatal (OOM) bypasses every JS handler. → every line carries
  *       `process.memoryUsage()`. A heap/RSS series that climbs right up to the
  *       last written line is how an OOM is CONFIRMED or EXCLUDED after the
@@ -216,7 +216,7 @@ function sessionKey(id: string | undefined): string {
  * The most recent breadcrumb, or null.
  *
  * With no argument this is the PROCESS-GLOBAL tail — what the `process.on
- * ("exit")` / signal records in `src/index.ts` want, since they report on the
+ * ("exit")` / signal records in `src/cli/entry/process-guards.ts` want, since they report on the
  * process as a whole and no session owns that question.
  *
  * With a session id it is that session's own tail, which is what anything

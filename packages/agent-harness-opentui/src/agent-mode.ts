@@ -54,7 +54,7 @@ export type AgentModeRuntime = {
   now: () => number;
   /**
    * Attach the OpenTUI renderer once it exists (constructed AFTER this runtime
-   * — see src/index.ts). Enables VisualFrame capture of the real cell grid.
+   * — see muonroi-cli src/cli/entry/interactive.ts). Enables VisualFrame capture of the real cell grid.
    */
   attachRenderer: (renderer: RendererLike) => void;
   /** Tear down: close streams, dispose idle detector. */

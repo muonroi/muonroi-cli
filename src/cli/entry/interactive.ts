@@ -21,13 +21,6 @@ import { packageJson } from "./package-info.js";
 import { setTuiActive } from "./process-guards.js";
 import { createTuiExitHandlers } from "./tui-teardown.js";
 
-/**
- * First-run wizard: prompts for API key interactively when none is configured.
- * Output goes to stderr so it doesn't pollute piped stdout.
- * Returns the trimmed key or null if user cancels / stdin is not a TTY.
- */
-// Provider console URLs are sourced from providers/capabilities.ts via ProviderCapabilities.consoleSignupURL().
-
 export async function startInteractive(
   apiKey: string | undefined,
   baseURL: string,
@@ -41,7 +34,7 @@ export async function startInteractive(
   injectHaltSprint = false,
 ) {
   // ── Plan 00-07 boot order ──────────────────────────────────────────────────
-  // 1. redactor.installGlobalPatches() — already at top of file (line 6).
+  // 1. redactor.installGlobalPatches() — historical; the entry (src/index.ts) loads utils/logging-bootstrap first.
   // 2. loadConfig + loadUsage (validates storage paths, logs usage cap state).
   const [config, usage] = await Promise.all([loadConfig(), loadUsage()]);
   void config; // Phase 0: plumbed but not yet surfaced in TUI status bar (TUI-05, Phase 1).
@@ -97,7 +90,7 @@ export async function startInteractive(
   process.on("SIGINT", () => {
     orchestratorAbort.abort("SIGINT");
     // OpenTUI will receive its own SIGINT / Ctrl+C via exitOnCtrlC:false;
-    // onExit below handles the cleanup sequence.
+    // onExit (tui-teardown.ts) handles the cleanup sequence.
   });
 
   // ── Construct Agent (opens SQLite, loads transcript, wires abort + pending) ─
@@ -186,8 +179,8 @@ export async function startInteractive(
   }
 
   // The TUI now owns the terminal — route fatal-handler behaviour away from
-  // process.exit(1) (see the unhandledRejection handler above). Cleared in
-  // restoreTerminalSync() the moment we begin tearing the terminal back down.
+  // process.exit(1) (see the unhandledRejection handler in process-guards.ts). Cleared in
+  // restoreTerminalSync() (tui-teardown.ts) the moment we begin tearing the terminal back down.
   setTuiActive(true);
 
   // Armed only once the TUI owns the terminal: this hunts a freeze of the
