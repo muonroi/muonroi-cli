@@ -18,10 +18,9 @@ import { wireDebug } from "../providers/wire-debug.js";
 import { logInteraction } from "../storage/index.js";
 import { persistSessionExperience } from "../storage/session-experience-store.js";
 import type { StreamChunk } from "../types/index";
-import { isBackgroundAutoWakeEnabled } from "../utils/background-jobs.js";
 import { setLoopBreadcrumb } from "../utils/event-loop-monitor.js";
 import { abortableStream } from "../utils/llm-deadline.js";
-import { isTuiActive, logger } from "../utils/logger.js";
+import { logger } from "../utils/logger.js";
 import {
   getTopLevelCompactHysteresis,
   getTopLevelCompactKeepLast,
@@ -30,8 +29,6 @@ import {
 } from "../utils/settings";
 import type { createPlanReviewBudget } from "../workflow/review-budget.js";
 import { ownedCompletionScope } from "./completion-scope.js";
-import { isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
-import { createNoProgressGuard } from "./no-progress-guard.js";
 import { createPromptMeasurer } from "./prompt-breakdown.js";
 import { MAX_LLM_CALLS_PER_TURN } from "./prompts";
 import { extractProviderOptionsShape } from "./provider-options-shape.js";
@@ -50,7 +47,12 @@ import { runPostDrainTransitions } from "./tool-engine-post-drain.js";
 import { createPrepareStep } from "./tool-engine-prepare-step.js";
 import { createPromptCapture } from "./tool-engine-prompt-capture.js";
 import { handleAttemptError } from "./tool-engine-recovery.js";
-import { assembleRequestMessages, assembleRequestSystem, buildRequestProviderOptions } from "./tool-engine-request.js";
+import {
+  assembleRequestMessages,
+  assembleRequestSystem,
+  buildRequestProviderOptions,
+  resolveToolChoice,
+} from "./tool-engine-request.js";
 import {
   type AttemptState,
   newAttemptState,
@@ -58,13 +60,12 @@ import {
   type StreamCallState,
   type TurnState,
 } from "./tool-engine-state.js";
-import { createDynamicStopWhen, createLoopCapAsk } from "./tool-engine-stop-when.js";
+import { buildAttemptStopPolicy } from "./tool-engine-stop-when.js";
 import { handleStreamPart, type StreamPartContext } from "./tool-engine-stream-parts.js";
 import { logTelemetryFailure } from "./tool-engine-support.js";
 import { buildAttemptTools } from "./tool-engine-tools.js";
 import { resolveTurnMaxOutputTokens } from "./tool-engine-turn-setup.js";
 import { armProviderWatchdog, createPlanStallReprompt } from "./tool-engine-watchdog.js";
-import { createToolLoopCapPredicate, resolveTurnStepLimits } from "./tool-loop-cap.js";
 import { getStepNumber, getUsage } from "./tool-utils";
 import { pingTurnProgress } from "./turn-progress.js";
 
@@ -275,72 +276,21 @@ export async function* runStreamAttempt(
         ? _topMessagesForCall
         : projectTaskContext(_topMessagesForCall, taskContext, deps.executionRole),
     );
-    // Closure-mutable cap for the tool-loop askcard rescue.
-    // Phase 1 (SAMR) skips the dynamic cap (it's a single-step path).
-    // Algorithm extracted to ./tool-loop-cap.ts so it can be unit-tested.
-    // Normal chat: soft cap `maxToolRounds` + hard cap `hardMaxToolRounds`.
-    // Inside an `/ideal` run both are Infinity (user decision: no limits) and
-    // the turn instead stops when N consecutive steps only repeat calls this
-    // loop already made with the same result (no-progress-guard.ts).
-    const _stepLimits = resolveTurnStepLimits({
-      maxToolRounds: Math.max(1, deps.maxToolRounds - turn.emptyFinalSpentSteps),
-      hardMaxToolRounds: Math.max(1, deps.hardMaxToolRounds - turn.emptyFinalSpentSteps),
-    });
-    const _noProgress = _stepLimits.stopOnNoProgress ? createNoProgressGuard() : null;
-    const _endTurnAfterDispatch =
-      deps.executionRole === "orchestrator" &&
-      deps.hasWakePoll === true &&
-      isEndTurnAfterDispatchEnabled() &&
-      isBackgroundAutoWakeEnabled() &&
-      isTuiActive();
-    const _baseDynamicStopWhen = createToolLoopCapPredicate({
-      initialCap: _stepLimits.softCap,
-      ask: createLoopCapAsk(turn, {
-        deps,
-        provider,
-        system,
-        signal,
-        TOOL_LIMIT_AUTO_RECOVER_CAP,
-        MAX_AGENT_LOOP_DECISIONS,
-      }),
-      // Phase 5 BUG-H — thread the resolved natural ceiling down so the
-      // pattern askcard can pick a context-aware default action (continue
-      // early in the run, stop once we're past 50% of the natural budget).
-      naturalCeiling: _naturalCeiling,
-    });
-    const { _ceilingSessionId, dynamicStopWhen } = createDynamicStopWhen(turn, stream, {
+    const { _stepLimits, _ceilingSessionId, dynamicStopWhen } = buildAttemptStopPolicy(turn, stream, {
       deps,
+      provider,
+      system,
+      signal,
       tools,
       planReviewBudget,
-      _baseDynamicStopWhen,
-      _noProgress,
-      _endTurnAfterDispatch,
-      _stepLimits,
+      TOOL_LIMIT_AUTO_RECOVER_CAP,
+      MAX_AGENT_LOOP_DECISIONS,
       _stepCeiling,
       _naturalCeiling,
       _ceilingTaskType,
       _ceilingSize,
     });
-    // BUG-A fix — when this turn carries an empty tool set (the
-    // chitchat optimization at line ~1107 drops all schemas), AI SDK
-    // sends `tools:[], tool_choice:undefined` to the provider. DeepSeek
-    // V4 Flash sees prior `tool_call`/`tool_result` parts still in the
-    // messages history (the previous turn used 20 tools) and the
-    // model stays in agent-mode — but with no schema to call, it
-    // falls back to its NATIVE DSML markup syntax and emits that as
-    // plain text. AI SDK does not parse the native format, so the
-    // markup leaks straight to the TUI as garbage and the turn
-    // produces no useful output. Setting `toolChoice:"none"` is the
-    // canonical way to tell the model "you cannot call tools this
-    // turn" so it emits text-only. Verified by stream_start telemetry
-    // on sessions 002df4014cb4 (leak) + fc19b4daee20 (leak): both had
-    // toolCount=0 + toolChoice=undefined on chitchat continuation.
-    const _toolsAreEmpty = Object.keys(tools as Record<string, unknown>).length === 0;
-    const _finalToolChoice: "auto" | "none" | undefined = _toolsAreEmpty
-      ? "none"
-      : _hasResponseTools && turnCaps.supportsClientTools(turn.runtime.modelInfo)
-        ? "auto"
-        : undefined;
+    const { _toolsAreEmpty, _finalToolChoice } = resolveToolChoice(turn, { tools, _hasResponseTools, turnCaps });
     // BUG-C telemetry — record tool availability + toolChoice at the
     // call site so future regressions show up in telemetry not in TUI.
     try {

@@ -9,16 +9,18 @@ import type { StopCondition, ToolSet } from "ai";
 import { shouldHaltOnResponseTool } from "../pil/index.js";
 import { generateTextStreamed } from "../providers/streamed-generate.js";
 import { logInteraction } from "../storage/index.js";
-import { logger } from "../utils/logger.js";
-import type { PlanReviewBudget } from "../workflow/review-budget.js";
+import { isBackgroundAutoWakeEnabled } from "../utils/background-jobs.js";
+import { isTuiActive, logger } from "../utils/logger.js";
+import type { createPlanReviewBudget, PlanReviewBudget } from "../workflow/review-budget.js";
 import { hasPendingCouncilConvene } from "./council-request.js";
-import { type DispatchStepLike, explicitEndTurnDispatch } from "./dispatch-only-turn.js";
+import { type DispatchStepLike, explicitEndTurnDispatch, isEndTurnAfterDispatchEnabled } from "./dispatch-only-turn.js";
+import { createNoProgressGuard } from "./no-progress-guard.js";
 import { incSessionStep } from "./scope-ceiling.js";
 import type { MessageProcessorDeps, ToolEngineArgs } from "./tool-engine-deps.js";
 import type { StreamCallState, TurnState } from "./tool-engine-state.js";
 import { logTelemetryFailure } from "./tool-engine-support.js";
 import { shouldAutoRecoverToolLimit } from "./tool-limit-auto-recover.js";
-import type { resolveTurnStepLimits, ToolLoopCapAsk } from "./tool-loop-cap.js";
+import { createToolLoopCapPredicate, resolveTurnStepLimits, type ToolLoopCapAsk } from "./tool-loop-cap.js";
 
 /** The tool-loop cap's `ask`: decides "continue" or "stop" when the cap trips. */
 export function createLoopCapAsk(
@@ -312,4 +314,90 @@ export function createDynamicStopWhen(
     return false;
   }) as unknown as StopCondition<typeof tools>;
   return { _ceilingSessionId, dynamicStopWhen };
+}
+
+/**
+ * The attempt's stop policy (attempt split, docs/superpowers/plans/2026-12-20-tool-engine-attempt-split.md):
+ * step limits, the no-progress guard, end-turn-after-dispatch and the dynamic stopWhen over
+ * the tool-loop cap. Moved verbatim from runStreamAttempt.
+ */
+export function buildAttemptStopPolicy(
+  turn: TurnState,
+  stream: StreamCallState,
+  cx: {
+    deps: MessageProcessorDeps;
+    provider: ToolEngineArgs["provider"];
+    system: ToolEngineArgs["system"];
+    signal: ToolEngineArgs["signal"];
+    tools: ToolSet;
+    planReviewBudget: ReturnType<typeof createPlanReviewBudget>;
+    TOOL_LIMIT_AUTO_RECOVER_CAP: number;
+    MAX_AGENT_LOOP_DECISIONS: ToolEngineArgs["MAX_AGENT_LOOP_DECISIONS"];
+    _stepCeiling: ToolEngineArgs["_stepCeiling"];
+    _naturalCeiling: ToolEngineArgs["_naturalCeiling"];
+    _ceilingTaskType: ToolEngineArgs["_ceilingTaskType"];
+    _ceilingSize: ToolEngineArgs["_ceilingSize"];
+  },
+) {
+  const {
+    deps,
+    provider,
+    system,
+    signal,
+    tools,
+    planReviewBudget,
+    TOOL_LIMIT_AUTO_RECOVER_CAP,
+    MAX_AGENT_LOOP_DECISIONS,
+    _stepCeiling,
+    _naturalCeiling,
+    _ceilingTaskType,
+    _ceilingSize,
+  } = cx;
+  // Closure-mutable cap for the tool-loop askcard rescue.
+  // Phase 1 (SAMR) skips the dynamic cap (it's a single-step path).
+  // Algorithm extracted to ./tool-loop-cap.ts so it can be unit-tested.
+  // Normal chat: soft cap `maxToolRounds` + hard cap `hardMaxToolRounds`.
+  // Inside an `/ideal` run both are Infinity (user decision: no limits) and
+  // the turn instead stops when N consecutive steps only repeat calls this
+  // loop already made with the same result (no-progress-guard.ts).
+  const _stepLimits = resolveTurnStepLimits({
+    maxToolRounds: Math.max(1, deps.maxToolRounds - turn.emptyFinalSpentSteps),
+    hardMaxToolRounds: Math.max(1, deps.hardMaxToolRounds - turn.emptyFinalSpentSteps),
+  });
+  const _noProgress = _stepLimits.stopOnNoProgress ? createNoProgressGuard() : null;
+  const _endTurnAfterDispatch =
+    deps.executionRole === "orchestrator" &&
+    deps.hasWakePoll === true &&
+    isEndTurnAfterDispatchEnabled() &&
+    isBackgroundAutoWakeEnabled() &&
+    isTuiActive();
+  const _baseDynamicStopWhen = createToolLoopCapPredicate({
+    initialCap: _stepLimits.softCap,
+    ask: createLoopCapAsk(turn, {
+      deps,
+      provider,
+      system,
+      signal,
+      TOOL_LIMIT_AUTO_RECOVER_CAP,
+      MAX_AGENT_LOOP_DECISIONS,
+    }),
+    // Phase 5 BUG-H — thread the resolved natural ceiling down so the
+    // pattern askcard can pick a context-aware default action (continue
+    // early in the run, stop once we're past 50% of the natural budget).
+    naturalCeiling: _naturalCeiling,
+  });
+  const { _ceilingSessionId, dynamicStopWhen } = createDynamicStopWhen(turn, stream, {
+    deps,
+    tools,
+    planReviewBudget,
+    _baseDynamicStopWhen,
+    _noProgress,
+    _endTurnAfterDispatch,
+    _stepLimits,
+    _stepCeiling,
+    _naturalCeiling,
+    _ceilingTaskType,
+    _ceilingSize,
+  });
+  return { _stepLimits, _ceilingSessionId, dynamicStopWhen };
 }

@@ -286,3 +286,35 @@ export function assembleRequestMessages(
   );
   return { requestHistory, historyScope, historyReplay, _topMessagesForCall };
 }
+
+/**
+ * The attempt's tool choice (attempt split, docs/superpowers/plans/2026-12-20-tool-engine-attempt-split.md).
+ * Moved verbatim from runStreamAttempt.
+ */
+export function resolveToolChoice(
+  turn: TurnState,
+  cx: { tools: ToolSet; _hasResponseTools: ToolEngineArgs["_hasResponseTools"]; turnCaps: ProviderCapabilities },
+): { _toolsAreEmpty: boolean; _finalToolChoice: "auto" | "none" | undefined } {
+  const { tools, _hasResponseTools, turnCaps } = cx;
+  // BUG-A fix — when this turn carries an empty tool set (the
+  // chitchat optimization at line ~1107 drops all schemas), AI SDK
+  // sends `tools:[], tool_choice:undefined` to the provider. DeepSeek
+  // V4 Flash sees prior `tool_call`/`tool_result` parts still in the
+  // messages history (the previous turn used 20 tools) and the
+  // model stays in agent-mode — but with no schema to call, it
+  // falls back to its NATIVE DSML markup syntax and emits that as
+  // plain text. AI SDK does not parse the native format, so the
+  // markup leaks straight to the TUI as garbage and the turn
+  // produces no useful output. Setting `toolChoice:"none"` is the
+  // canonical way to tell the model "you cannot call tools this
+  // turn" so it emits text-only. Verified by stream_start telemetry
+  // on sessions 002df4014cb4 (leak) + fc19b4daee20 (leak): both had
+  // toolCount=0 + toolChoice=undefined on chitchat continuation.
+  const _toolsAreEmpty = Object.keys(tools as Record<string, unknown>).length === 0;
+  const _finalToolChoice: "auto" | "none" | undefined = _toolsAreEmpty
+    ? "none"
+    : _hasResponseTools && turnCaps.supportsClientTools(turn.runtime.modelInfo)
+      ? "auto"
+      : undefined;
+  return { _toolsAreEmpty, _finalToolChoice };
+}
