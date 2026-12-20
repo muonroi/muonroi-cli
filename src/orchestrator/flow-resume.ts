@@ -20,6 +20,7 @@ import { bootstrapEEClient } from "../ee/intercept.js";
 import { getSection } from "../flow/parser.js";
 import { createRun, getActiveRunId, loadRun, setActiveRunId } from "../flow/run-manager.js";
 import { ensureFlowDir, FLOW_DIR_NAME } from "../flow/scaffold.js";
+import { logger } from "../utils/logger.js";
 
 /**
  * Load the Resume Digest from the active run's state.md.
@@ -78,14 +79,23 @@ export async function initSessionFlowRun(host: SessionFlowRunHost): Promise<void
     const run = await createRun(flowDir);
     await setActiveRunId(flowDir, run.id);
     host._activeRunId = run.id;
-  } catch {
+  } catch (err) {
+    // Fail-open: the session runs without a flow run; say why instead of silently dropping it.
+    logger.warn("orchestrator", "initSessionFlowRun: flow run setup failed; continuing without one", {
+      cwd: host.bash.getCwd(),
+      error: err instanceof Error ? err.message : String(err),
+    });
     host._activeRunId = null;
   }
 
   // Load resume digest for PIL context injection (fail-open).
   try {
     host._resumeDigest = await loadFlowResumeDigest(host.bash.getCwd());
-  } catch {
+  } catch (err) {
+    logger.warn("orchestrator", "initSessionFlowRun: resume digest load failed; starting without it", {
+      cwd: host.bash.getCwd(),
+      error: err instanceof Error ? err.message : String(err),
+    });
     host._resumeDigest = null;
   }
 }

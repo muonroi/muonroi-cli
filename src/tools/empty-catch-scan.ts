@@ -60,9 +60,10 @@ const EMPTY_CATCH_RE = new RegExp(
   String.raw`\bcatch\b\s*(?:\([^()]*\)\s*)?(?:when\s*\([^()]*\)\s*)?\{${EMPTY_BODY}\}`,
   "g",
 );
-// `.catch(() => {})`, `.catch((_e) => undefined)`, `.catch(function () {})`.
+// `.catch(() => {})`, `.catch((_e) => undefined)`, `.catch(function () {})` — also with the
+// trailing comma a formatter adds when it breaks the handler onto its own line.
 const EMPTY_PROMISE_CATCH_RE = new RegExp(
-  String.raw`\.catch\(\s*(?:async\s*)?(?:(?:\(\s*[\w$]*\s*(?::\s*[\w$]+)?\s*\)|[\w$]+)\s*=>\s*(?:\{${EMPTY_BODY}\}|undefined|void 0)|function\s*[\w$]*\s*\([^()]*\)\s*\{${EMPTY_BODY}\})\s*\)`,
+  String.raw`\.catch\(\s*(?:async\s*)?(?:(?:\(\s*[\w$]*\s*(?::\s*[\w$]+)?\s*\)|[\w$]+)\s*=>\s*(?:\{${EMPTY_BODY}\}|undefined|void 0)|function\s*[\w$]*\s*\([^()]*\)\s*\{${EMPTY_BODY}\})\s*,?\s*\)`,
   "g",
 );
 

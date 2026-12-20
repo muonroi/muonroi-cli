@@ -24,6 +24,7 @@ describe("scanAddedSilentCatches — brace languages", () => {
     ["p.catch(() => {});", "empty-promise-catch"],
     ["p.catch((_e) => undefined);", "empty-promise-catch"],
     ["p.catch(function () {});", "empty-promise-catch"],
+    ["p.catch(\n  () => {},\n);", "empty-promise-catch"],
   ])("flags %j", (code, kind) => {
     const w = scanNew("a.ts", `${code}\n`);
     expect(w).toHaveLength(1);
