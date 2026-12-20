@@ -13,21 +13,13 @@
  * so they still go through the Agent's methods.
  */
 
-import type { ModelMessage } from "ai";
-import { recordArtifact } from "../ee/artifact-cache.js";
 import { getDefaultEEClient, getLastSurfacedState, updateLastSurfacedState } from "../ee/intercept.js";
 import { getTenantId } from "../ee/tenant.js";
 import { emitTranscriptToDisk } from "../ee/transcript-emit.js";
 import type { executeEventHooks } from "../hooks/index";
 import type { PostCompactHookInput, PreCompactHookInput } from "../hooks/types";
 import { statusBarStore } from "../state/status-bar-store.js";
-import {
-  appendCompaction,
-  getNextMessageSequence,
-  loadRawTranscript,
-  logInteraction,
-  setLatestCompactionShrink,
-} from "../storage/index.js";
+import { getNextMessageSequence, loadRawTranscript, logInteraction } from "../storage/index.js";
 import type { BashTool } from "../tools/bash";
 import type { SessionInfo, UsageSource } from "../types/index";
 import { appendDecisionLog } from "../usage/decision-log.js";
@@ -44,7 +36,6 @@ import {
   type CompactionSettings,
   createCompactionSummaryMessage,
   estimateConversationTokens,
-  extractUserContent,
   getCompactionSummaryText,
   isCompactionSummaryMessage,
   isCompactionThrash,
@@ -55,8 +46,8 @@ import {
   retainOriginalUserRequest,
   shouldCompactContext,
 } from "./compaction";
-import { enforceCompactionBudget, type PersistedShrinkSpec, toSeqRanges } from "./compaction-budget.js";
 import { prepareCompactionCut } from "./compaction-preparation.js";
+import { rebuildCompactedView } from "./compaction-rebuild.js";
 import { billCompactionSummary, summarizeCompaction } from "./compaction-summarizer.js";
 import type { CompactionView } from "./compaction-view.js";
 import { projectCompactionSource } from "./compaction-working-set.js";
@@ -67,7 +58,6 @@ import {
   isDelegationLedgerMessage,
 } from "./delegation-ledger.js";
 import type { DelegationManager } from "./delegations";
-import { reinjectTaggedSessionStartAcrossCompaction } from "./message-processor.js";
 import type { ExecutionRole } from "./orchestration-policy.js";
 
 export interface CompactionRunnerHost {
@@ -150,7 +140,7 @@ export class CompactionRunner implements CompactionView {
   get modelId(): string {
     return this.host.getModelId();
   }
-  private get _pinnedSeqs(): Set<number> {
+  get _pinnedSeqs(): Set<number> {
     return this.host.getPinnedSeqs();
   }
   private get executionRole(): ExecutionRole {
@@ -200,7 +190,7 @@ export class CompactionRunner implements CompactionView {
    * is not a main session, nothing is live, or the registry cannot be read.
    * Never throws: a ledger fault must not block the compaction it follows.
    */
-  private async loadCompactionDelegations(): Promise<Awaited<ReturnType<DelegationManager["ledgerSnapshot"]>>> {
+  async loadCompactionDelegations(): Promise<Awaited<ReturnType<DelegationManager["ledgerSnapshot"]>>> {
     if (this.executionRole !== "orchestrator" || process.env.MUONROI_BACKGROUND_CHILD === "1") return [];
     try {
       return await this.delegations.ledgerSnapshot();
@@ -382,159 +372,18 @@ export class CompactionRunner implements CompactionView {
     const { summaryModelId, usedMechanicalSummary } = summarized;
     const summary = billCompactionSummary(this, preparation, summarized);
 
-    // Highest seq the live view knew about; rows appended later (the working
-    // receipt below, the next turns) are outside the persisted shrink spec.
-    const throughSeq = getNextMessageSequence(this.session.id) - 1;
-    const seqsBeforeCompaction = this.conversation.seqs().filter((seq): seq is number => seq !== null);
-    const tailSeqs = [...verbatimTail]
-      .map((m) => this.conversation.seqAt(this.conversation.indexOf(m)))
-      .filter((seq): seq is number => seq !== null);
-    appendCompaction(
-      this.session.id,
-      firstKeptSeq,
+    const budget = await rebuildCompactedView(this, {
       summary,
-      preparation.tokensBefore,
-      workingReceipt && typeof workingReceipt.content === "string" ? workingReceipt.content : undefined,
-    );
-
-    // Re-inject pinned user messages that were about to be summarized away.
-    // Pinned seqs that are still inside keptMessages don't need re-injection.
-    const keptSeqSet = new Set(keptSeqs.filter((s): s is number => s !== null));
-    const pinnedReinjections: ModelMessage[] = [];
-    for (const seq of [...this._pinnedSeqs].sort((a, b) => a - b)) {
-      if (keptSeqSet.has(seq)) continue;
-      const idx = this.conversation.indexOfSeq(seq);
-      if (idx < 0) {
-        // Pinned seq no longer present (shouldn't happen, but stay defensive).
-        this._pinnedSeqs.delete(seq);
-        continue;
-      }
-      const original = this.conversation.view()[idx];
-      if (!original || original.role !== "user") continue;
-      const text = extractUserContent(original.content).trim();
-      if (!text) continue;
-      pinnedReinjections.push({
-        role: "system",
-        content: `[Pinned user message — kept verbatim across compaction]\n${text}`,
-      });
-    }
-
-    // Round 3 (MEDIUM, G1-adjacent): the tagged SessionStart system message
-    // (SESSION_START_SYSTEM_TAG — message-processor.ts) is NOT a "pinned
-    // user message" — the mechanism just above only ever looks at
-    // `role === "user"` — so compaction's kept-tail window had no reason to
-    // preserve it. A tagged message that fell outside that window (the
-    // ordinary case: it is injected once, at/near session start, so any
-    // compaction far enough into a session summarizes it away like any
-    // other old message) lost the exact tag string that is the ONLY thing
-    // a later `--resume` can find-and-replace on — the resumed process then
-    // injects a fresh briefing with no tagged copy left to replace, and the
-    // round-2 G1 fix's own guarantee (exactly one tagged message) quietly
-    // stopped holding for any session that had ever compacted. Carried
-    // verbatim here, the same way a pinned user message is, right after the
-    // compaction summary — see `reinjectTaggedSessionStartAcrossCompaction`'s
-    // doc comment for the "already in the kept tail" no-duplicate case.
-    const taggedSessionStartReinjection = reinjectTaggedSessionStartAcrossCompaction(
-      this.conversation.view(),
-      preparation.keptMessages,
-    );
-
-    // Host-carried live delegation state (session 4edc02516a92, compaction
-    // id=343): placed right after the summary, independent of what the
-    // summarizer chose to keep. See delegation-ledger.ts.
-    const ledgerText = formatDelegationLedger(await this.loadCompactionDelegations());
-    const delegationLedger = ledgerText ? createDelegationLedgerMessage(ledgerText) : null;
-
-    // Host-built head messages are not persisted rows (seq null); kept messages keep
-    // their seqs. Built as [message, seq] pairs and unzipped once, so a reorder of
-    // the head cannot shift a seq onto the wrong message.
-    const hostHead: ModelMessage[] = [
-      createCompactionSummaryMessage(summary),
-      ...(delegationLedger ? [delegationLedger] : []),
-      ...(workingReceipt && !preparation.keptMessages.includes(workingReceipt) ? [workingReceipt] : []),
-      ...(originalRequest ? [originalRequest] : []),
-      ...(taggedSessionStartReinjection ? [taggedSessionStartReinjection] : []),
-      ...pinnedReinjections,
-    ];
-    const rebuilt: Array<[ModelMessage, number | null]> = [
-      ...hostHead.map((m): [ModelMessage, number | null] => [m, null]),
-      ...preparation.keptMessages.map((m, i): [ModelMessage, number | null] => [m, keptSeqs[i] ?? null]),
-    ];
-    this.conversation.restore(
-      rebuilt.map(([m]) => m),
-      rebuilt.map(([, seq]) => seq),
-    );
-
-    // Size guarantee, independent of whether a summarizer worked: protections
-    // choose which turns stay, never that their bulk stays (compaction-budget.ts
-    // has the session c2fda568be6b evidence: 41 compactions, nearly all saved 0).
-    const headCount = this.conversation.length - preparation.keptMessages.length;
-    const windowRoom = contextWindow - settings.reserveTokens;
-    const tailBudget = settings.keepRecentTokens * 3;
-    const pinnedKept = new Set<ModelMessage>(
-      this.conversation.view().filter((_, i) => {
-        const seq = this.conversation.seqAt(i);
-        return seq !== null && seq !== undefined && this._pinnedSeqs.has(seq);
-      }),
-    );
-    const budget = enforceCompactionBudget(this.conversation.view(), {
-      systemPrompt: system,
-      softBudgetTokens: windowRoom > 0 ? Math.min(Math.floor(windowRoom * 0.5), tailBudget) : tailBudget,
-      hardBudgetTokens: windowRoom > 0 ? Math.floor(windowRoom * 0.8) : 0,
-      headCount,
-      tail: verbatimTail,
-      neverDrop: pinnedKept,
-      persistArtifact: (toolCallId, toolName, fullContent) => recordArtifact(toolCallId, toolName, fullContent),
+      preparation,
+      keptSeqs,
+      firstKeptSeq,
+      verbatimTail,
+      workingReceipt,
+      originalRequest,
+      system,
+      contextWindow,
+      settings,
     });
-    if (budget.level > 0) {
-      this.conversation.rebuild(budget.messages, budget.sourceIndices);
-      logger.file("info", "orchestrator", "[compaction] host budget pass shrank retained history", {
-        level: budget.level,
-        tokensBefore: budget.tokensBefore,
-        tokensAfter: budget.tokensAfter,
-        stubbedToolResults: budget.stubbedToolResults,
-        strippedReasoningParts: budget.strippedReasoningParts,
-        truncatedTexts: budget.truncatedTexts,
-        droppedMessages: budget.droppedMessages,
-      });
-    }
-
-    // Make the retained set durable. appendCompaction persisted only
-    // first_kept_seq, so a reload brought back every row from there on
-    // (c2fda568be6b: first_kept_seq stuck at 23, history re-inflated to 988k
-    // tokens). The spec records which rows this view no longer holds and which
-    // level of shrink applied; the canonical message rows stay untouched.
-    try {
-      const retainedSeqs = new Set(this.conversation.seqs().filter((seq): seq is number => seq !== null));
-      const droppedSeqs = seqsBeforeCompaction.filter(
-        (seq) => seq >= firstKeptSeq && !retainedSeqs.has(seq) && !this._pinnedSeqs.has(seq),
-      );
-      if (budget.level > 0 || droppedSeqs.length > 0) {
-        const currentTurnIndex = this.conversation
-          .view()
-          .map((m) => m.role)
-          .lastIndexOf("user");
-        const currentTurnSeqs = this.conversation
-          .seqs()
-          .slice(Math.max(0, currentTurnIndex))
-          .filter((seq): seq is number => seq !== null);
-        const spec: PersistedShrinkSpec = {
-          v: 1,
-          throughSeq,
-          level: budget.level,
-          tailFromSeq: tailSeqs.length ? Math.min(...tailSeqs) : null,
-          currentTurnFromSeq: currentTurnSeqs.length ? Math.min(...currentTurnSeqs) : throughSeq + 1,
-          droppedRanges: toSeqRanges(droppedSeqs),
-        };
-        setLatestCompactionShrink(this.session.id, spec);
-      }
-    } catch (err) {
-      // The live view is already bounded; only the reload loses the shrink.
-      logger.warn("orchestrator", "[compaction] persisting the retained-set spec failed; reload will re-inflate", {
-        sessionId: this.session.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
 
     // EE anti-mù (Phase 1 of docs/ee-anti-mu-compaction-plan.md): immediately extract the fresh structured checkpoint summary
     // so pilContext / layer3 search / ee.query can recall exact prior ✔ DONE items + progress for the rest of this long session
