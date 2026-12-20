@@ -25,14 +25,12 @@ import type { KeyEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui
 import { type PasteEvent, parseKeypress } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getDefaultEEClient } from "../ee/intercept.js";
 import type { CompactProgress } from "../flow/compaction/progress.js";
 import { setActiveEeYield } from "../index.js";
 import type { Agent } from "../orchestrator/orchestrator";
 
 import type { PlanQuestion } from "../types/index";
 import { MODES } from "../types/index";
-import { copyTextToHostClipboard, readTextFromHostClipboard } from "../utils/host-clipboard";
 import {
   backgroundWakeLabel,
   buildBackgroundWakePrompt,
@@ -47,10 +45,6 @@ import {
   getSteerInjectionEnabled,
   getTelegramBotToken,
   loadUserSettings,
-  type McpServerConfig,
-  type SandboxMode,
-  type SandboxSettings,
-  saveMcpServers,
   saveUserSettings,
 } from "../utils/settings";
 import { checkForUpdate, runUpdate, type UpdateCheckResult } from "../utils/update-checker";
@@ -87,6 +81,9 @@ import { useComposerState } from "./app-logic/hooks/use-composer-state.js";
 import { useFileMentions } from "./app-logic/hooks/use-file-mentions.js";
 import { useModeActions } from "./app-logic/hooks/use-mode-actions.js";
 import { useViewSelectors } from "./app-logic/hooks/use-view-selectors.js";
+import { useSandboxWalletActions } from "./app-logic/hooks/use-sandbox-wallet-actions.js";
+import { useExit } from "./app-logic/hooks/use-exit.js";
+import { useClipboardMouse } from "./app-logic/hooks/use-clipboard-mouse.js";
 import { type KeyCtx, routeKey } from "./app-logic/keys/route.js";
 import { createTurnCoordinator } from "./app-logic/telegram-remnant.js";
 import { type AutopilotCtx, runIdealAutopilotStep } from "./app-logic/turn/autopilot.js";
@@ -109,9 +106,7 @@ import {
 } from "./modal-focus.js";
 import { formatPlanAnswers, initialPlanQuestionsState } from "./plan";
 import type { SlashMenuItem } from "./slash/menu-items.js";
-import { getCompactTuiSelectionText } from "./terminal-selection-text";
 import { dark } from "./theme";
-import { sanitizeSecretInput } from "./utils/secret-input.js";
 import "./slash/route.js";
 import "./slash/optimize.js";
 import "./slash/discuss.js";
@@ -759,54 +754,23 @@ export function useAppLogic(props: AppLogicProps) {
     subAgents,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setMcpServers is a stable useState setter from useMcpEditor hook
-  const syncStoredMcpServers = useCallback((servers: McpServerConfig[]) => {
-    setMcpServers(servers);
-    saveMcpServers(servers);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramAgentsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  const applySandboxMode = useCallback(
-    (next: SandboxMode) => {
-      agent.setSandboxMode(next);
-      for (const telegramAgent of telegramAgentsRef.current.values()) {
-        telegramAgent.setSandboxMode(next);
-      }
-      setSandboxModeState(next);
-      // sandboxMode settings removed — sandbox will be redesigned later
-    },
-    [agent],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: telegramAgentsRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  const applySandboxSettings = useCallback(
-    (next: SandboxSettings) => {
-      agent.setSandboxSettings(next);
-      for (const telegramAgent of telegramAgentsRef.current.values()) {
-        telegramAgent.setSandboxSettings(next);
-      }
-      setSandboxSettingsState(next);
-      // sandbox settings removed — sandbox will be redesigned later
-    },
-    [agent],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setSandboxSettingsEditBuffer, setSandboxSettingsEditing, setShowSandboxPicker: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const openSandboxPicker = useCallback(() => {
-    setSandboxSettingsFocusIndex(0);
-    setSandboxSettingsEditing(null);
-    setSandboxSettingsEditBuffer("");
-    setShowSandboxPicker(true);
-  }, [setSandboxSettingsFocusIndex]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setShowWalletPicker, setWalletDisplayInfo, setWalletSettings: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const openWalletPicker = useCallback(() => {
-    setWalletFocusIndex(0);
-    setWalletSettings({});
-    setShowWalletPicker(true);
-    // Wallet UI disabled — Stripe billing pending.
-    setWalletDisplayInfo({ address: null, ethBalance: null, usdcBalance: null });
-  }, [setWalletFocusIndex]);
+  // Sandbox/wallet actions (app-logic/hooks/use-sandbox-wallet-actions.ts): same contiguous run, same spot.
+  const { syncStoredMcpServers, applySandboxMode, applySandboxSettings, openSandboxPicker, openWalletPicker } =
+    useSandboxWalletActions({
+      agent,
+      setMcpServers,
+      setSandboxModeState,
+      setSandboxSettingsEditBuffer,
+      setSandboxSettingsEditing,
+      setSandboxSettingsFocusIndex,
+      setSandboxSettingsState,
+      setShowSandboxPicker,
+      setShowWalletPicker,
+      setWalletDisplayInfo,
+      setWalletFocusIndex,
+      setWalletSettings,
+      telegramAgentsRef,
+    });
 
   // Provider/model actions (app-logic/hooks/use-provider-actions.ts): the same contiguous run of hooks, same spot.
   const {
@@ -1081,130 +1045,24 @@ export function useAppLogic(props: AppLogicProps) {
     telegramSubagentUnsubsRef,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: bridgeRef is a stable setter/ref/callback from useTelegramRemnantState; deps kept byte-identical (hook-contract test)
-  const handleExit = useCallback(() => {
-    // Best-effort EE session-end reconciliation (fire-and-forget)
-    try {
-      const { getDefaultEEClient: getEE, getLastSurfacedState: getSurfaced } = require("../ee/intercept.js");
-      const { surfacedIds, timestamp } = getSurfaced();
-      const ee = getEE();
-      const cwd = agent.getCwd();
+  // Exit (app-logic/hooks/use-exit.ts): same contiguous run, same spot.
+  const { handleExit } = useExit({ agent, bridgeRef, onExit });
 
-      // Prompt-stale: mark surfaced suggestions as stale on session end
-      if (surfacedIds.length > 0) {
-        ee.promptStale({
-          state: { surfacedIds, timestamp },
-          nextPromptMeta: { trigger: "session-end" as const, cwd, tenantId: "local" },
-        }).catch(() => {});
-      }
-    } catch {
-      // Swallow all errors — exit must never fail due to EE
-    }
-
-    void bridgeRef.current?.stop();
-    bridgeRef.current = null;
-    onExit?.();
-  }, [onExit, agent]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: setCopyFlashId: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const showCopyBanner = useCallback(() => {
-    setCopyFlashId((n) => n + 1);
-  }, []);
-
-  /** Match OpenCode: OSC 52 + real OS clipboard; used from keyboard and root onMouseUp. */
-  const copyTuiSelectionToHost = useCallback((): boolean => {
-    if (!renderer.hasSelection) return false;
-    const sel = renderer.getSelection();
-    const text = sel ? getCompactTuiSelectionText(sel) : "";
-    if (!text) return false;
-    renderer.copyToClipboardOSC52(text);
-    copyTextToHostClipboard(text);
-    renderer.clearSelection();
-    showCopyBanner();
-    return true;
-  }, [renderer, showCopyBanner]);
-
-  // Double-click tracking: detect fast consecutive clicks at roughly the same
-  // position and copy any terminal-level word selection (like Claude Code / Codex CLI).
-  const lastClickRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
-
-  // When a modal popup with a text input is open (MCP needs-key card, EE connect
-  // card, or the API-key modal), that input must OWN focus: a mouse click
-  // anywhere — or a bracketed paste that the composer intercepts — must route to
-  // it, never fall through to the composer behind the modal. Reads refs (not
-  // state) so it is stale-closure safe inside the mouse/paste callbacks. Returns
-  // the active modal's input renderable, or null when the composer is the
-  // legitimate focus target. (`apiKeyPrompt` is a non-textarea credential prompt
-  // whose paste is already special-cased in handlePaste and is focus-independent.)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: eeConnectInputRef, eeConnectVisibleRef, needsKeyQueueRef, needsKeyModeRef, eeConnectModeRef, needsKeyInputRef are stable setter/ref/callback from useSetupCardsState; deps kept byte-identical (hook-contract test)
-  const getActiveModalInput = useCallback((): TextareaRenderable | null => {
-    if (needsKeyQueueRef.current.length > 0 && needsKeyModeRef.current === "input") return needsKeyInputRef.current;
-    if (eeConnectVisibleRef.current && eeConnectModeRef.current === "input") return eeConnectInputRef.current;
-    if (showApiKeyModalRef.current) return apiKeyInputRef.current;
-    return null;
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const handleRootMouseUp = useCallback(
-    (event?: { button?: number; type?: string; x?: number; y?: number }) => {
-      // Right-click semantics:
-      //   - With selection → copy (same as left).
-      //   - Without selection → paste clipboard text into the input buffer.
-      // Left/middle-click keep the prior copy-on-release-with-selection behavior.
-      const isRightClick = event?.button === 2;
-      if (isRightClick) {
-        const copied = copyTuiSelectionToHost();
-        if (!copied) {
-          // Route a right-click paste into the open modal input (secret →
-          // sanitize to strip newlines) rather than the composer behind it.
-          const modalInput = getActiveModalInput();
-          const ta = modalInput ?? inputRef.current;
-          const raw = readTextFromHostClipboard();
-          const text = modalInput ? sanitizeSecretInput(raw) : raw;
-          if (ta && text) {
-            const current = ta.plainText || "";
-            const insertAt = typeof ta.cursorOffset === "number" ? ta.cursorOffset : current.length;
-            const next = current.slice(0, insertAt) + text + current.slice(insertAt);
-            ta.setText(next);
-            try {
-              ta.cursorOffset = insertAt + text.length;
-            } catch {
-              /* noop */
-            }
-          }
-        }
-        (getActiveModalInput() ?? inputRef.current)?.focus();
-        return;
-      }
-
-      // Double-click detection: left-click within 400ms and within 5 cells of last click
-      const now = Date.now();
-      const ex = event?.x ?? -1;
-      const ey = event?.y ?? -1;
-      const last = lastClickRef.current;
-      const isDoubleClick = now - last.time < 400 && Math.abs(ex - last.x) <= 5 && Math.abs(ey - last.y) <= 5;
-      lastClickRef.current = { time: now, x: ex, y: ey };
-
-      if (isDoubleClick) {
-        // On double-click, the terminal emulator may select the word under cursor.
-        // Give the terminal a tick to populate the selection, then copy.
-        setTimeout(() => {
-          copyTuiSelectionToHost();
-        }, 10);
-      } else {
-        copyTuiSelectionToHost();
-      }
-      // Never steal focus back to the composer while a modal input is open —
-      // re-assert the modal input so typing/paste stay inside it.
-      (getActiveModalInput() ?? inputRef.current)?.focus();
-    },
-    [copyTuiSelectionToHost, getActiveModalInput],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: inputRef.current: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
-  const handleRootMouseDown = useCallback(() => {
-    setTimeout(() => (getActiveModalInput() ?? inputRef.current)?.focus(), 0);
-  }, [getActiveModalInput]);
+  // Clipboard + root mouse (app-logic/hooks/use-clipboard-mouse.ts): same contiguous run, same spot.
+  const { showCopyBanner, copyTuiSelectionToHost, getActiveModalInput, handleRootMouseUp, handleRootMouseDown } =
+    useClipboardMouse({
+      apiKeyInputRef,
+      eeConnectInputRef,
+      eeConnectModeRef,
+      eeConnectVisibleRef,
+      inputRef,
+      needsKeyInputRef,
+      needsKeyModeRef,
+      needsKeyQueueRef,
+      renderer,
+      setCopyFlashId,
+      showApiKeyModalRef,
+    });
 
   // Single entry point for running a self-update, shared by the /update command,
   // the startup UpdateModal's Enter, and a click on the "Update available"
