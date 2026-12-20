@@ -545,6 +545,24 @@ Plan + bug list: `docs/superpowers/plans/2026-12-20-tool-engine-attempt-split.md
 | `tool-engine-step-seal.ts` | `finalizeStep`, once per step: steers, annotations, capture + assert, fold + cache markers |
 | `tool-engine-state.ts` | TurnState / AttemptState / StreamCallState (+ factories) and StepCx |
 
+### compaction — compactForContext (split 2026-12-20, one job per module)
+
+`compaction-runner.ts` holds the delegation-ledger carry, the post-turn trigger and the
+`compactForContext` driver (session guard, proposer gate, stats + status bar, phase order). The phases
+read the runner through `CompactionView` — its late-bound accessors over `CompactionRunnerHost` — so
+Agent spies (getContextProtection, fireHook, recordUsage, delegations.*) still intercept. Golden:
+`__tests__/compaction-runner-golden.test.ts` (ordered side-effect trace). Plan:
+`docs/superpowers/plans/2026-12-20-compaction-runner-split.md`.
+
+| Module | Job |
+|---|---|
+| `compaction-view.ts` | the CompactionView contract (types only) |
+| `compaction-working-set.ts` | working-set projection + newest receipt; pruning-only exit (context_pruning row) |
+| `compaction-preparation.ts` | cut point, protected evidence, stale ledger/receipt scrub, checkpoint ledger, original request |
+| `compaction-summarizer.ts` | compact → main → mechanical summary chain; usage + cost rows (billCompactionSummary, sync) |
+| `compaction-rebuild.ts` | appendCompaction, host head + kept tail, budget pass, durable shrink spec |
+| `compaction-notices.ts` | EE promptStale/extract, transcript snapshot, Pre/PostCompact hooks, interaction log |
+
 ### buildLeaderAssessorRunner (message-processor.ts:414-427)
 
 ```ts

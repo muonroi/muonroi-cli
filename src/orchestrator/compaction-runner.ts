@@ -1,13 +1,18 @@
 /**
  * Context compaction of an Agent (moved from orchestrator.ts, Agent split phase 2):
- * the delegation-ledger carry, compactForContext and the post-turn trigger.
+ * the delegation-ledger carry, the compactForContext driver and the post-turn trigger.
+ *
+ * compactForContext keeps the session guard, the proposer gate, the stats + status bar and
+ * the order of its phases; the phases live in compaction-working-set, -preparation,
+ * -summarizer, -rebuild and -notices.ts (docs/superpowers/plans/2026-12-20-compaction-runner-split.md)
+ * and read this runner through CompactionView (compaction-view.ts).
  *
  * The Agent creates one lazily and keeps compactForContext, postTurnCompact,
  * carryDelegationLedgerAfterCompaction and restoreDelegationLedgerIfPending as
  * one-line delegators (tests call and spy them). The state the bodies read stays on
- * the Agent: the private accessors below are late-bound views over the host, so
- * the moved bodies read `this.session`, `this.conversation`, ... exactly as they did,
- * and a test-time swap of an Agent field or a spy on an Agent method is seen here.
+ * the Agent: the accessors below (public where CompactionView names them) are late-bound
+ * views over the host, so the bodies read `this.session`, `this.conversation`, ... at use
+ * time, and a test-time swap of an Agent field or a spy on an Agent method is seen here.
  * postTurnCompact and the ledger restore call back through the host
  * (`this.host.compactForContext`, `this.host.carryDelegationLedgerAfterCompaction`)
  * so they still go through the Agent's methods.

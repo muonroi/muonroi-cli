@@ -108,21 +108,22 @@ every fail-open path. Remaining gaps: 473 (unreachable), 482/486 (the sub-sessio
 | `compaction-rebuild.ts` | Persist the compaction and rebuild the live view: host head, kept tail, budget pass, durable shrink spec. | C10-C13 |
 | `compaction-notices.ts` | Tell the outside world a compaction happens: EE stale/extract, transcript snapshot, Pre/PostCompact hooks, interaction log. | C6, C14, C16, C17 |
 
-The driver keeps C1, the calls in order, C4 (proposer), 468-469 (keptSeqs, firstKeptSeq), C15 and the
-flag. Line 691 (`reconcileCheckpointSummary` of the produced summary) ends the summarizer: the
-summary it returns is the one persisted and extracted.
+The driver keeps C1, the calls in order, C4 (proposer), ledger snapshot #1, 468-469 (keptSeqs,
+firstKeptSeq), C15 and the flag. Line 691 (`reconcileCheckpointSummary` of the produced summary) ends
+the summarizer's synchronous billing step (`billCompactionSummary`): the summary it returns is the one
+persisted and extracted.
 
 ## Tasks
 
-- [ ] 1. docs: this plan (charters + confirmed coverage).
-- [ ] 2. test: compaction-runner golden + mutation checks.
-- [ ] 3. compaction-view.ts + compaction-working-set.ts (C2, C3).
-- [ ] 4. compaction-preparation.ts (C5).
-- [ ] 5. compaction-summarizer.ts (470-508, C8, C9, 691) + repoint the compaction-consult.spec.ts
+- [x] 1. docs: this plan (charters + confirmed coverage).
+- [x] 2. test: compaction-runner golden + mutation checks.
+- [x] 3. compaction-view.ts + compaction-working-set.ts (C2, C3).
+- [x] 4. compaction-preparation.ts (C5).
+- [x] 5. compaction-summarizer.ts (470-508, C8, C9, 691) + repoint the compaction-consult.spec.ts
       source pin (assertion text unchanged). Harness subset.
-- [ ] 6. compaction-rebuild.ts (C10-C13).
-- [ ] 7. compaction-notices.ts (C6, C14, C16, C17).
-- [ ] 8. docs: CR header, REPO_DEEP_MAP, plan outcome. Full suites + harness.
+- [x] 6. compaction-rebuild.ts (C10-C13).
+- [x] 7. compaction-notices.ts (C6, C14, C16, C17).
+- [x] 8. docs: CR header, REPO_DEEP_MAP, plan outcome. Full suites + harness.
 
 ## Bugs (recorded, not fixed)
 
@@ -139,6 +140,43 @@ summary it returns is the one persisted and extracted.
 6. Unchecked: whether the `proposeCompaction` call is billed (compaction.ts:83+ has no recordUsage /
    appendCostLog; it may be metered by the gate stage "compaction").
 
+## Outcome (2026-12-20)
+
+All 8 commits on `refactor/compaction-runner-split` (base develop 87ab4bf0, not pushed).
+compaction-runner.ts 1006 -> 458 lines; compactForContext 642 -> ~107 lines (driver).
+
+| Commit | Module(s) | Lines | dimmed-zebra moved / non-moved (CR -, module +) |
+|---|---|---|---|
+| 2fbdeec0 | plan | — | — |
+| 0432d3d9 | compaction-runner-golden.test.ts + .snap | 561 | 9 scenarios; 15/15 mutations killed |
+| b978dbac | compaction-view.ts, compaction-working-set.ts | 31 (final), 72 | 25 / -14 |
+| 8be4cab2 | compaction-preparation.ts | 101 | 53 / -3 |
+| a29e36cf | compaction-summarizer.ts (+ consult.spec pin) | 288 | 218 / -23 |
+| bb31ffef | compaction-rebuild.ts | 217 | 125 / -40 |
+| b76471e8 | compaction-notices.ts | 174 | 88-92 / -27 |
+| (docs) | CR header, REPO_DEEP_MAP, this outcome | — | — |
+
+Every move was also checked by reverse substitution (`view.` -> `this.`, `view.session!.id` ->
+`this.session.id`, `view.compactionIteration` -> `this._compactionStats.count + 1`) against the
+parent's compaction-runner.ts (scratch cr-subst.py): what remains are headers, imports, types,
+signatures, destructures, tagged returns and the declared changes in each commit message.
+Longest new function: summarizeCompaction, 181 lines. New silent catches: 0 (repo total 478 = baseline).
+
+Findings:
+- An `await` of an extracted async function adds a microtask before the caller resumes. With the
+  summarizer's billing inside the async function, the golden's fail-open scenario saw the
+  fire-and-forget "cost-log append for compaction failed" log move BEFORE appendCompaction. Fixed by
+  making `billCompactionSummary` synchronous (called in the same synchronous segment as the rebuild's
+  appendCompaction) and by having the hook functions RETURN the hook promise so the driver keeps the
+  single `await`. A throwaway probe (mechanical path + fail-fast cost log) produced the same trace on
+  8be4cab2 and after the change. In production the cost log rejects only after async fs I/O, so the
+  unsplit and split orders agree anyway; the golden pins the stricter order.
+- `getCompactionSettings`' sub-session `require("../storage/db.js")` fails under vitest (Node); every
+  golden trace pins the observed debug log, as the phase-4 golden did.
+- Remaining uncovered: CR:473 (unreachable second session guard inside the sub-session lookup) and the
+  sub-session lookup failing (482/486) — now compaction-summarizer.ts.
+- Bugs 1-6 above are unchanged (refactor only).
+
 ## Status
 
-In progress.
+Done: commits 1-8 landed; full suites and harness results are in the commit-8 message.
