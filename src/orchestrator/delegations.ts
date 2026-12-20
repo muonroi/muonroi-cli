@@ -3,7 +3,6 @@ import { promises as fs } from "fs";
 import path from "path";
 import type { DelegationRun, TaskRequest, ToolResult } from "../types/index";
 import type { DelegationAcceptanceInput } from "../types/index.js";
-import { withFileLock } from "../utils/file-lock.js";
 import { logger } from "../utils/logger.js";
 import type {
   CompletedPlanReview,
@@ -17,6 +16,7 @@ import * as Delivery from "./delegation-delivery.js";
 import * as Dispatch from "./delegation-dispatch.js";
 import type { DelegationHost } from "./delegation-host.js";
 import { pendingQuestion } from "./delegation-mailbox.js";
+import * as OwnerApprovals from "./delegation-owner-approvals.js";
 import * as OwnerMessaging from "./delegation-owner-messaging.js";
 import * as OwnerReads from "./delegation-owner-reads.js";
 import * as PlanRevalidation from "./delegation-plan-revalidation-dispatch.js";
@@ -26,12 +26,10 @@ import {
   type DelegationLedgerEntry,
   type DelegationNotification,
   ensureDelegationsDir,
-  loadDelegation,
   readDelegationFiles,
   readRecord,
   type StartDelegationOptions,
   type StoredDelegation,
-  writeRecord,
 } from "./delegation-store.js";
 import {
   excerpt,
@@ -40,13 +38,7 @@ import {
   VERIFY_EVIDENCE_JOBS,
   workerAnswer,
 } from "./delegation-views.js";
-import {
-  applyWorkerPermissionMode,
-  decideWorkerApproval,
-  pendingWorkerApprovals,
-  WORKER_APPROVAL_LIMITS,
-  type WorkerApprovalView,
-} from "./worker-approval.js";
+import type { WorkerApprovalView } from "./worker-approval.js";
 import type { WriterLike } from "./worker-dispatch-guard.js";
 import { attemptedWritePaths } from "./worker-failure-recovery.js";
 
@@ -166,24 +158,10 @@ export class DelegationManager {
     return Delivery.acknowledge(this.host, id, version);
   }
 
-  async setPermissionMode(mode: import("../utils/permission-mode.js").PermissionMode): Promise<number> {
-    let updated = 0;
-    for (const jobPath of await this.jobPaths())
-      await withFileLock(jobPath, async () => {
-        const record = await loadDelegation(jobPath);
-        if (
-          !this.getOwnerId() ||
-          record.parentSessionId !== this.getOwnerId() ||
-          record.status !== "running" ||
-          record.kind === "council"
-        )
-          return;
-        applyWorkerPermissionMode(record, mode);
-        await writeRecord(jobPath, record);
-        updated++;
-      });
-    return updated;
+  setPermissionMode(mode: import("../utils/permission-mode.js").PermissionMode): Promise<number> {
+    return OwnerApprovals.setPermissionMode(this.host, mode);
   }
+
   private approvalControllerDigest: string | undefined;
   /** Called only by a mounted live TUI. Headless agents never advertise approval. */
   setApprovalController(active: boolean): void {
@@ -192,46 +170,14 @@ export class DelegationManager {
       : undefined;
   }
 
-  async pollApprovals(): Promise<WorkerApprovalView[]> {
-    const digest = this.approvalControllerDigest;
-    if (!digest || !this.getOwnerId()) return [];
-    const pending: WorkerApprovalView[] = [];
-    for (const jobPath of await this.jobPaths()) {
-      try {
-        await withFileLock(jobPath, async () => {
-          const record = await loadDelegation(jobPath);
-          if (
-            this.approvalControllerDigest !== digest ||
-            record.parentSessionId !== this.getOwnerId() ||
-            record.status !== "running" ||
-            record.approvalController?.digest !== digest ||
-            !(Date.parse(record.approvalController.expiresAt) > Date.now())
-          )
-            return;
-          record.approvalController.expiresAt = new Date(Date.now() + WORKER_APPROVAL_LIMITS.leaseMs).toISOString();
-          await writeRecord(jobPath, record);
-          pending.push(...pendingWorkerApprovals(record));
-        });
-      } catch (err) {
-        // One wedged job (e.g. a lock whose holder died) must not hide the
-        // approvals of every other job, nor reject the whole snapshot poll.
-        logger.warn("orchestrator", "Worker approval poll skipped a job", { jobPath, error: String(err) });
-      }
-    }
-    return pending;
+  pollApprovals(): Promise<WorkerApprovalView[]> {
+    return OwnerApprovals.pollApprovals(this.host);
   }
 
-  async decideApproval(view: WorkerApprovalView, approved: boolean): Promise<void> {
-    if (!this.approvalControllerDigest || !this.getOwnerId())
-      throw new Error("Worker approval requires the live owning TUI.");
-    await decideWorkerApproval(
-      await this.jobPath(view.jobId),
-      this.getOwnerId()!,
-      this.approvalControllerDigest,
-      view,
-      approved,
-    );
+  decideApproval(view: WorkerApprovalView, approved: boolean): Promise<void> {
+    return OwnerApprovals.decideApproval(this.host, view, approved);
   }
+
   constructor(
     private readonly getCwd: () => string,
     private readonly getOwnerId: () => string | undefined = () => undefined,
