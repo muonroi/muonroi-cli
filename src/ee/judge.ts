@@ -78,7 +78,7 @@ export function fireFeedback(ctx: JudgeContext): void {
 }
 
 export interface CouncilJudgeResult {
-  confidence: number;   // 0–1
+  confidence: number; // 0–1
   verdict: "pass" | "fail" | "needs_review";
   reason: string;
 }
@@ -92,7 +92,7 @@ export interface CouncilJudgeResult {
  */
 export async function judgeCouncilOutcome(synthesis: string): Promise<CouncilJudgeResult> {
   try {
-    // Heuristic scoring (deterministic � no LLM):
+    // Heuristic scoring (deterministic, no LLM):
     // +0.3 for synthesis length >= 200 chars (substantive)
     // +0.2 for at least one citation pattern ([file:], [url], [REFUTED via])
     // +0.2 for recommended action present (look for "Recommendation" or "recommend")

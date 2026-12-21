@@ -36,6 +36,9 @@ if [ -n "$SEMANTIC_MATCH" ]; then
   }
 fi
 
+echo "[pre-push] size, fan-out and cognitive complexity"
+bun run lint:size || exit 1
+
 # ---------------------------------------------------------------------------
 # Gate 1b — No Silent Catch ratchet (~1s). Per-file counts of silent error
 # handlers in production src may only hold or drop against

@@ -70,6 +70,19 @@ levels. When you touch a **watched surface** also run self-verify:
 Full manual (driver API, event-driven specs, selector grammar, MCP `tui.*` path, transports,
 known caveats, env knobs): **`docs/agent-harness/HARNESS-GUIDE.md`**.
 
+## Prevent god objects
+
+Run `bun run lint:size` before pushing. The pre-push hook and required Harness job enforce the same
+limits for production TypeScript in `src/`. Keep files at or below 1,000 lines, functions at or below
+300 lines, distinct static runtime imports at or below 18 per file, and Biome cognitive complexity
+at or below 44 per function. Type-only imports do not count. Tests and declarations are excluded.
+
+Each existing excess in `scripts/.size-ratchet-baseline.json` is an individual ceiling for that metric.
+A new method inside an oversized file has no allowance. Split by responsibility when a check fails.
+After reducing or removing an excess, run `bun run lint:size --update-baseline` and commit the smaller
+baseline. The PR check rejects new, raised or stale allowances. A renamed or moved item gets no
+automatic exception. Open a PR before integration so the required Harness and perf checks both run.
+
 ## When you finish a feature (pre-PR checklist)
 
 1. `bunx tsc --noEmit` (0 errors)
