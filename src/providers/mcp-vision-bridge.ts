@@ -14,6 +14,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import {
+  type ExtractedImage,
+  extractBase64Images,
+  guessMediaType,
+  isLikelyBase64Image,
+  recordBridgedDescription,
+  stripBase64FromOutput,
+} from "./image-payloads.js";
+import {
   callVisionBackend,
   formatNativeVisionObservation,
   formatNativeVisionUnavailable,
@@ -22,6 +30,12 @@ import {
   type VisionTaskKind,
   wrapAnalyzerInstructions,
 } from "./vision-backend.js";
+import {
+  buildContextualPrompt,
+  buildFollowUpPrompt,
+  type ImageContext,
+  UI_LAYOUT_SCHEMA_HINT,
+} from "./vision-prompts.js";
 import { needsVisionProxy } from "./vision-proxy.js";
 import {
   askVisionSession,
@@ -31,57 +45,13 @@ import {
   openVisionSession,
 } from "./vision-session.js";
 
-const IMAGE_CACHE_MAX = 20;
-const IMAGE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+export { scrubImagePayloadsInMessages } from "./image-payloads.js";
+export { UI_LAYOUT_SCHEMA_HINT } from "./vision-prompts.js";
 
-/**
- * Hard cap on a single tool-result output before persisting to history.
- *
- * Picked from observed pain: a `directory_tree` of node_modules (2.6MB) plus a
- * `bash` recursive find (1.3MB) in the same session pushed the next turn past
- * the 1M-token window. 200KB ≈ 50K tokens — large enough to carry useful
- * structured output (test results, schema dumps, big logs) but small enough
- * that ten of them in history won't overflow even a 512K-token model.
- *
- * Tunable via env so power users can widen for offline analysis sessions.
- */
-const TOOL_OUTPUT_MAX_BYTES = (() => {
-  const raw = process.env.MUONROI_TOOL_OUTPUT_MAX_BYTES;
-  const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-  return Number.isFinite(parsed) && parsed > 1024 ? parsed : 200_000;
-})();
-const TOOL_OUTPUT_HEAD_BYTES = Math.floor(TOOL_OUTPUT_MAX_BYTES * 0.7);
-const TOOL_OUTPUT_TAIL_BYTES = Math.floor(TOOL_OUTPUT_MAX_BYTES * 0.2);
+const IMAGE_CACHE_MAX = 20;
+const IMAGE_CACHE_TTL_MS = 15 * 60 * 1000;
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".tiff", ".tif"]);
-
-/**
- * Structured layout schema returned for `design` context.
- * Downstream agents consume this JSON directly instead of re-parsing markdown.
- * Kept embedded in the prompt (not strict JSON-schema mode) for cross-provider portability.
- */
-export const UI_LAYOUT_SCHEMA_HINT = `{
-  "viewport": { "width": number, "height": number, "deviceClass": "mobile" | "tablet" | "desktop" },
-  "tokens": {
-    "colors": [{ "name": string, "hex": string, "role": "primary" | "secondary" | "accent" | "bg" | "fg" | "border" | "muted" }],
-    "typography": [{ "role": "heading" | "body" | "caption" | "label", "fontFamily": string, "sizePx": number, "weight": number }],
-    "spacingScalePx": number[],
-    "radiusScalePx": number[]
-  },
-  "layout": { "type": "stack" | "grid" | "flex" | "absolute", "direction": "row" | "column", "gapPx": number, "columns": number | null },
-  "components": [{
-    "id": string,
-    "role": "button" | "input" | "card" | "nav" | "header" | "footer" | "image" | "icon" | "text" | "list" | "modal" | "tabs" | "table" | "chart" | "container" | "other",
-    "label": string,
-    "text": string | null,
-    "bbox": { "x": number, "y": number, "w": number, "h": number },
-    "style": { "bgHex": string | null, "fgHex": string | null, "borderHex": string | null, "radiusPx": number | null, "shadow": string | null },
-    "state": "default" | "hover" | "active" | "disabled" | "focus" | "error",
-    "children": string[]
-  }],
-  "hierarchy": [{ "level": 1 | 2 | 3, "text": string, "componentId": string }],
-  "notes": string[]
-}`;
 
 const MIME_MAP: Record<string, string> = {
   ".png": "image/png",
@@ -190,30 +160,6 @@ export interface McpVisionBridgeResult {
   proxied: boolean;
   description?: string;
   cachedImageIds?: string[];
-}
-
-/**
- * Vision descriptions keyed by toolCallId. The streaming chunk handler bridges
- * `tr.output` for the live UI, but the AI SDK's `response.messages` contains
- * its own tool-result entries with the raw image bytes. Persisting those would
- * leave the next turn with `[image data removed]` and NO description, since
- * scrubImagePayloadsInMessages only strips bytes — it doesn't know what the
- * vision model said. We stash the description here at bridge-time so the scrub
- * pass can re-inject it.
- *
- * Trimmed opportunistically (LRU-ish) to keep this from leaking memory across
- * a long-running session.
- */
-const bridgedDescriptions = new Map<string, string>();
-const BRIDGED_DESCRIPTIONS_MAX = 64;
-
-function recordBridgedDescription(toolCallId: string | undefined, description: string): void {
-  if (!toolCallId) return;
-  if (bridgedDescriptions.size >= BRIDGED_DESCRIPTIONS_MAX) {
-    const firstKey = bridgedDescriptions.keys().next().value;
-    if (firstKey) bridgedDescriptions.delete(firstKey);
-  }
-  bridgedDescriptions.set(toolCallId, description);
 }
 
 /**
@@ -494,15 +440,6 @@ Never invent visual details. Cached images: up to ${IMAGE_CACHE_MAX}, ${IMAGE_CA
 // Keep backward compat export
 export const getPlaywrightGuidanceForTextOnly = getVisionGuidanceForTextOnly;
 
-// ---------------------------------------------------------------------------
-// Image context detection — tailors analysis prompts to the image type
-// ---------------------------------------------------------------------------
-
-interface ImageContext {
-  type: "web-screenshot" | "code" | "diagram" | "design" | "terminal" | "generic" | "user-query";
-  hint?: string;
-}
-
 function detectImageContext(toolName: string, _output: unknown): ImageContext {
   const base = extractBaseName(toolName);
 
@@ -600,147 +537,6 @@ function trySvgFastPath(images: ExtractedImage[], context: ImageContext): string
   return observation;
 }
 
-function buildContextualPrompt(imageCount: number, context: ImageContext): string {
-  const plural = imageCount > 1 ? `${imageCount} images` : "the image";
-
-  const base = `Analyze ${plural} for a software developer using a CLI tool. `;
-
-  switch (context.type) {
-    case "web-screenshot":
-      return (
-        base +
-        [
-          "This is a web browser screenshot. Focus on:",
-          "",
-          "## Page Structure",
-          "- Page title, URL if visible",
-          "- Main layout sections (header, nav, sidebar, content, footer)",
-          "- Current page state (loading, loaded, error, modal open)",
-          "",
-          "## Interactive Elements (CRITICAL for automation)",
-          "- All buttons: label, state (enabled/disabled), approximate position",
-          "- All form inputs: label, type, current value, placeholder",
-          "- All links: text, destination if visible",
-          "- Dropdowns, checkboxes, radio buttons, toggles",
-          "- Any clickable or interactive element",
-          "",
-          "## Text Content",
-          "- All visible text, organized by section",
-          "- Error messages or alerts (HIGHLIGHT prominently)",
-          "- Form validation messages, toast notifications",
-          "",
-          "## Visual State",
-          "- Active/focused element, disabled elements",
-          "- Loading indicators, progress bars",
-          "- Scroll position (more content below/right?)",
-          "- Overlays, modals, popups blocking interaction",
-          "",
-          "## Targeting Hints",
-          "- Suggest text patterns or roles for key elements",
-          "- Note elements that need scrolling to reach",
-          "",
-          "Be precise. Use markdown. For each interactive element, describe how to target it.",
-        ].join("\n")
-      );
-
-    case "design":
-      return [
-        `Analyze ${plural} as a UI/UX design contract for a software developer who CANNOT see the image.`,
-        "The output will be consumed by another AI agent to recreate or redesign this UI, so precision matters more than prose.",
-        "",
-        "Return ONLY a single JSON object matching this exact shape (no markdown, no commentary, no code fences):",
-        UI_LAYOUT_SCHEMA_HINT,
-        "",
-        "Extraction rules:",
-        "- bbox: pixel coordinates relative to the visible image (origin top-left). Estimate when unsure but never omit.",
-        "- Colors: use 6-digit lowercase hex (#rrggbb). Sample dominant pixel, do not guess by name.",
-        "- Typography sizePx: estimate from cap-height in pixels. Round to nearest 2.",
-        "- spacingScalePx / radiusScalePx: list the DISTINCT values you observed, sorted ascending.",
-        "- components[]: every visible interactive or content element. Use stable IDs like 'btn_signup', 'input_email'.",
-        "- children[]: array of component IDs nested inside this component (containers/cards/nav).",
-        "- hierarchy[]: visual reading order of headings — level=1 for hero/page title, 2 for section, 3 for sub.",
-        "- text: the EXACT visible string. null only when the component has no text (icon-only).",
-        "- notes[]: short strings for things the schema cannot capture — gradients, illustrations, motion cues, brand mood.",
-        "",
-        "If a field is genuinely not determinable, use null. Never invent values to fill the schema.",
-      ].join("\n");
-
-    case "code":
-      return (
-        base +
-        [
-          "This image contains code or a code editor. Focus on:",
-          "- Transcribe ALL visible code EXACTLY as shown",
-          "- Note the programming language",
-          "- Highlight any syntax errors, warnings, or linting markers",
-          "- Describe any error indicators (red underlines, gutter icons)",
-          "- Note file name/path if visible",
-          "- Note line numbers if visible",
-        ].join("\n")
-      );
-
-    case "terminal":
-      return (
-        base +
-        [
-          "This is a terminal or console output. Focus on:",
-          "- Transcribe ALL visible text EXACTLY",
-          "- Highlight error messages, warnings, stack traces",
-          "- Note the command that was run if visible",
-          "- Note exit codes, status indicators",
-          "- Describe the overall state (success, failure, in-progress)",
-        ].join("\n")
-      );
-
-    case "diagram":
-      return (
-        base +
-        [
-          "This is a technical diagram. Focus on:",
-          "- Diagram type (flowchart, sequence, architecture, ER, etc.)",
-          "- All nodes/boxes and their labels",
-          "- All connections/arrows and their labels/directions",
-          "- The flow of data or control",
-          "- Any groupings or boundaries",
-          "- Legend or annotations if present",
-          "Describe the diagram as structured text that can be recreated.",
-        ].join("\n")
-      );
-
-    default: {
-      const hint = context.hint ? `\nContext: ${context.hint}` : "";
-      return (
-        base +
-        [
-          `Provide a comprehensive analysis:${hint}`,
-          "- Describe what the image shows overall",
-          "- Transcribe any visible text exactly",
-          "- Note colors, layout, and important visual details",
-          "- If it's a UI: list interactive elements and how to target them",
-          "- If it contains code: transcribe it exactly",
-          "- If it's a diagram: describe the structure and connections",
-          "- If it's a photo/graphic: describe relevant details for the developer's context",
-          "Be precise — the developer cannot see this image and relies entirely on your description.",
-        ].join("\n")
-      );
-    }
-  }
-}
-
-function buildFollowUpPrompt(question: string, imageCount: number): string {
-  const plural = imageCount > 1 ? `${imageCount} images` : "the image";
-  return [
-    `You are a vision model. Look at ${plural} provided below and answer the developer's question based on what you actually see.`,
-    "",
-    `Question: ${question}`,
-    "",
-    "Answer the specific question directly. Be precise about visual details.",
-    "If the question is about a UI element, describe how to target it (text, role, selector).",
-    "For text in the image, transcribe exactly.",
-    "Do NOT refuse on the basis of being text-only — you have full vision capability for this request.",
-  ].join("\n");
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -753,248 +549,6 @@ function extractBaseName(toolName: string): string {
 export function isImageFile(filePath: string): boolean {
   const ext = extname(filePath).toLowerCase();
   return IMAGE_EXTENSIONS.has(ext);
-}
-
-interface ExtractedImage {
-  base64: string;
-  mediaType: string;
-  source: string;
-}
-
-function extractBase64Images(output: unknown): ExtractedImage[] {
-  const images: ExtractedImage[] = [];
-  const str = typeof output === "string" ? output : JSON.stringify(output ?? "");
-
-  // Data URIs
-  const dataUriRegex = /data:(image\/[a-z+]+);base64,([A-Za-z0-9+/=]{100,})/g;
-  let match: RegExpExecArray | null;
-  while ((match = dataUriRegex.exec(str)) !== null) {
-    images.push({ base64: match[2], mediaType: match[1], source: "data-uri" });
-  }
-
-  // Raw base64 in object fields
-  if (images.length === 0 && typeof output === "object" && output !== null) {
-    walkObject(output, (key, value) => {
-      if (typeof value === "string" && value.length > 500 && isLikelyBase64Image(value)) {
-        images.push({ base64: value, mediaType: guessMediaType(value), source: key });
-      }
-    });
-  }
-
-  return images;
-}
-
-function walkObject(obj: unknown, visitor: (key: string, value: unknown) => void, prefix = ""): void {
-  if (obj === null || obj === undefined || typeof obj !== "object") return;
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    visitor(path, value);
-    if (typeof value === "object" && value !== null) walkObject(value, visitor, path);
-  }
-}
-
-function isLikelyBase64Image(str: string): boolean {
-  if (str.startsWith("iVBORw0KGgo")) return true; // PNG
-  if (str.startsWith("/9j/")) return true; // JPEG
-  if (str.startsWith("UklGR")) return true; // WebP
-  if (str.startsWith("R0lGODlh") || str.startsWith("R0lGODdh")) return true; // GIF
-  return /^[A-Za-z0-9+/]{500,}={0,2}$/.test(str.slice(0, 600));
-}
-
-function guessMediaType(base64: string): string {
-  if (base64.startsWith("iVBORw0KGgo")) return "image/png";
-  if (base64.startsWith("/9j/")) return "image/jpeg";
-  if (base64.startsWith("UklGR")) return "image/webp";
-  if (base64.startsWith("R0lGODlh") || base64.startsWith("R0lGODdh")) return "image/gif";
-  return "image/png";
-}
-
-/**
- * Walk an arbitrary message tree and replace any oversized base64 string
- * leaves (typically Playwright screenshot payloads) with a stable placeholder.
- * Used by the orchestrator to scrub `response.messages` BEFORE persisting,
- * so 1.5MB image bytes don't end up baked into the conversation history
- * (which would overflow the next turn's context window).
- */
-export function scrubImagePayloadsInMessages<T>(messages: T[]): T[] {
-  if (!Array.isArray(messages) || messages.length === 0) return messages;
-  return messages.map((m) => {
-    const stripped = stripBase64FromOutput(m);
-    injectVisionDescriptions(stripped);
-    capOversizedToolOutputs(stripped);
-    return stripped as T;
-  });
-}
-
-/**
- * Truncate any tool-result whose serialized output exceeds TOOL_OUTPUT_MAX_BYTES.
- *
- * Runs AFTER vision description injection so a bridged screenshot keeps its
- * description (the description text is small; only raw byte payloads get hit).
- * Keeps head + tail so common patterns survive — top of a directory listing,
- * tail of a stack trace, both ends of a diff. Adds a marker explaining how to
- * retrieve more so the model can follow up with a targeted bash/read call
- * instead of asking for the whole thing again.
- */
-function capOversizedToolOutputs(msg: unknown): void {
-  if (!msg || typeof msg !== "object") return;
-  const m = msg as { role?: unknown; content?: unknown };
-  if (m.role !== "tool" || !Array.isArray(m.content)) return;
-
-  for (const part of m.content as Array<Record<string, unknown>>) {
-    if (!part || typeof part !== "object" || part.type !== "tool-result") continue;
-    if (part._sizeCapped === true) continue;
-
-    const out = part.output;
-    // Shape A: AI SDK v5 content envelope { type: "content", value: [...] }
-    if (
-      out &&
-      typeof out === "object" &&
-      (out as Record<string, unknown>).type === "content" &&
-      Array.isArray((out as Record<string, unknown>).value)
-    ) {
-      const value = (out as { value: Array<Record<string, unknown>> }).value;
-      for (const v of value) {
-        if (v && typeof v === "object" && v.type === "text" && typeof v.text === "string") {
-          v.text = capString(v.text, String(part.toolName ?? "tool"));
-        }
-      }
-      part._sizeCapped = true;
-      continue;
-    }
-
-    // Shape B: { type: "text", value: "..." } (some MCP shims)
-    if (
-      out &&
-      typeof out === "object" &&
-      (out as Record<string, unknown>).type === "text" &&
-      typeof (out as Record<string, unknown>).value === "string"
-    ) {
-      (out as Record<string, unknown>).value = capString(
-        (out as { value: string }).value,
-        String(part.toolName ?? "tool"),
-      );
-      part._sizeCapped = true;
-      continue;
-    }
-
-    // Shape C: plain string output
-    if (typeof out === "string") {
-      (part as Record<string, unknown>).output = capString(out, String(part.toolName ?? "tool"));
-      part._sizeCapped = true;
-      continue;
-    }
-
-    // Shape D: arbitrary object — measure JSON size, replace whole thing if too big.
-    if (out && typeof out === "object") {
-      let serialized: string;
-      try {
-        serialized = JSON.stringify(out);
-      } catch {
-        continue;
-      }
-      if (Buffer.byteLength(serialized, "utf8") > TOOL_OUTPUT_MAX_BYTES) {
-        (part as Record<string, unknown>).output = capString(serialized, String(part.toolName ?? "tool"));
-        part._sizeCapped = true;
-      }
-    }
-  }
-}
-
-function capString(text: string, toolName: string): string {
-  const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes <= TOOL_OUTPUT_MAX_BYTES) return text;
-
-  const head = Buffer.from(text, "utf8").subarray(0, TOOL_OUTPUT_HEAD_BYTES).toString("utf8");
-  const tail = Buffer.from(text, "utf8")
-    .subarray(bytes - TOOL_OUTPUT_TAIL_BYTES)
-    .toString("utf8");
-  const omitted = bytes - TOOL_OUTPUT_HEAD_BYTES - TOOL_OUTPUT_TAIL_BYTES;
-  const marker =
-    `\n\n[... ${omitted.toLocaleString()} bytes truncated by muonroi-cli ` +
-    `(${toolName} output ${bytes.toLocaleString()}B > cap ${TOOL_OUTPUT_MAX_BYTES.toLocaleString()}B). ` +
-    `Re-run with narrower scope or use bash head/tail/sed -n to retrieve specific ranges.]\n\n`;
-  return `${head}${marker}${tail}`;
-}
-
-/**
- * For any tool-result part in this message whose toolCallId we bridged,
- * append the vision description as a text part. Without this, the AI SDK's
- * persisted message only carries the placeholder "[image data removed]" — the
- * primary model loses ALL visual context on subsequent turns and starts
- * calling ask_vision_proxy in confusion.
- *
- * Tolerant of unknown shapes; bails silently if the message isn't a tool message.
- */
-function injectVisionDescriptions(msg: unknown): void {
-  if (!msg || typeof msg !== "object") return;
-  const m = msg as { role?: unknown; content?: unknown };
-  if (m.role !== "tool" || !Array.isArray(m.content)) return;
-
-  for (const part of m.content as Array<Record<string, unknown>>) {
-    if (!part || typeof part !== "object") continue;
-    if (part.type !== "tool-result") continue;
-    const callId = typeof part.toolCallId === "string" ? part.toolCallId : undefined;
-    if (!callId) continue;
-    const description = bridgedDescriptions.get(callId);
-    if (!description) continue;
-
-    // Already injected (idempotent — scrub may run twice in retry paths).
-    if (part._visionInjected === true) continue;
-
-    const out = part.output;
-    // AI SDK v5 shape: output: { type: "content", value: [{type:"text"|"image"...}] }
-    if (
-      out &&
-      typeof out === "object" &&
-      (out as Record<string, unknown>).type === "content" &&
-      Array.isArray((out as Record<string, unknown>).value)
-    ) {
-      const value = (out as { value: Array<Record<string, unknown>> }).value;
-      value.push({ type: "text", text: `\n${description}\n` });
-    } else if (typeof out === "string") {
-      (part as Record<string, unknown>).output = `${out}\n\n${description}`;
-    } else if (out && typeof out === "object") {
-      (out as Record<string, unknown>)._visionDescription = description;
-    } else {
-      (part as Record<string, unknown>).output = description;
-    }
-    part._visionInjected = true;
-  }
-}
-
-function stripBase64FromOutput(output: unknown): unknown {
-  if (typeof output === "string") {
-    let cleaned = output.replace(
-      /data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]{100,}/g,
-      "[image data removed — see vision description below]",
-    );
-    cleaned = cleaned.replace(
-      /(?:^|")\s*[A-Za-z0-9+/]{500,}={0,2}\s*(?:"|$)/g,
-      '"[image data removed — see vision description below]"',
-    );
-    return cleaned;
-  }
-  if (typeof output === "object" && output !== null) {
-    const clone = JSON.parse(JSON.stringify(output));
-    walkAndStrip(clone);
-    return clone;
-  }
-  return output;
-}
-
-function walkAndStrip(obj: Record<string, unknown>): void {
-  // Thinking/signatures and provider metadata are opaque replay state, not
-  // screenshot bytes (session d78d41cab2b8, error event 53830).
-  if (obj.type === "reasoning") return;
-  for (const [key, value] of Object.entries(obj)) {
-    if (key === "providerOptions" || key === "providerMetadata") continue;
-    if (typeof value === "string" && value.length > 500 && isLikelyBase64Image(value)) {
-      obj[key] = "[image data removed — see vision description below]";
-    } else if (typeof value === "object" && value !== null) {
-      walkAndStrip(value as Record<string, unknown>);
-    }
-  }
 }
 
 function wrapWithFallback(output: unknown, imageCount: number): unknown {

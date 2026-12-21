@@ -1,5 +1,39 @@
 import type { ModelMessage } from "ai";
 import type { LspDiagnosticFile } from "../lsp/types";
+import type {
+  CouncilPhaseEvent,
+  CouncilPreflightData,
+  CouncilQuestionData,
+  CouncilQuestionWithdrawnData,
+  CouncilStatusData,
+} from "./council-events.js";
+import type { CouncilInfoCard, CouncilMessage, CouncilMetaPatch, CouncilRoundRecord } from "./council-messages.js";
+
+export type {
+  CouncilOptionKind,
+  CouncilPhaseEvent,
+  CouncilPhaseKind,
+  CouncilPhaseState,
+  CouncilPreflightData,
+  CouncilQuestionData,
+  CouncilQuestionOption,
+  CouncilQuestionPhase,
+  CouncilQuestionWithdrawnData,
+  CouncilStatusData,
+  CouncilStatusPhase,
+  CouncilStatusState,
+} from "./council-events.js";
+export type {
+  CouncilInfoCard,
+  CouncilInfoCardSection,
+  CouncilMessage,
+  CouncilMessageKind,
+  CouncilMetaPatch,
+  CouncilPanelLedgerEntry,
+  CouncilRoundRecord,
+  CouncilStanceMark,
+  CouncilStanceRow,
+} from "./council-messages.js";
 
 export interface FileDiff {
   filePath: string;
@@ -414,186 +448,6 @@ export interface StructuredResponse {
   data: Record<string, unknown>;
 }
 
-export type CouncilQuestionPhase =
-  /**
-   * Design S1 — the launch configurator, shown once the panel is resolved and
-   * before the first token is spent. Reuses the askcard shell rather than
-   * adding a card component, so the keyboard wiring is the one already proven.
-   */
-  | "council-setup"
-  | "clarify"
-  | "preflight"
-  | "plan-confirm"
-  | "post-debate"
-  /**
-   * D3/Task 8 — shown after "implement" is chosen on the post-debate card, once
-   * the planner has drafted `.planning/PLAN.md` and the debate panel has
-   * reviewed it (buildPostPlanCard). Distinct from "plan-confirm", which is the
-   * older council_preflight review of the flat pre-debate ActionPlan.
-   */
-  | "post-plan"
-  | "pil-interview"
-  | "pil-acceptance"
-  | "tool-loop-cap"
-  | "safety-override"
-  | "ask-user";
-
-export type CouncilOptionKind = "choice" | "freetext" | "chat";
-
-export interface CouncilQuestionOption {
-  label: string;
-  description?: string;
-  value: string;
-  kind: CouncilOptionKind;
-  /** Model-driven: if true, picking this cancels the whole interaction (discovery) */
-  isCancel?: boolean;
-  /** Model-driven: if true, picking this triggers a re-interview round (discovery) */
-  isAdjust?: boolean;
-}
-
-export interface CouncilQuestionData {
-  questionId: string;
-  question: string;
-  context?: string;
-  /** @deprecated use options[] */
-  suggestions?: string[];
-  isRequired: boolean;
-  phase?: CouncilQuestionPhase;
-  options?: CouncilQuestionOption[];
-  defaultIndex?: number;
-  /**
-   * 1-based position of this question within the round's askable set, and how
-   * many will be asked in total — rendered as a "2 / 3" counter beside the
-   * phase chip. Clarify asks up to `getMaxInterviewQuestions()` questions and a
-   * user answering the first one currently cannot tell whether they are one
-   * question from the debate or four.
-   *
-   * `questionTotal` counts only questions that will actually be PUT to the
-   * user: seed questions auto-filled from project discovery are skipped
-   * silently, so counting them would promise interactions that never arrive.
-   * Both absent → the counter is suppressed.
-   */
-  questionIndex?: number;
-  questionTotal?: number;
-}
-
-/**
- * A previously-opened `council_question` that its waiter has GIVEN UP on —
- * the deadline elapsed, the run aborted, or an error tore the turn down
- * before an answer arrived. The UI must withdraw the matching card the
- * instant this arrives (never leave it on screen looking live when nothing
- * is listening any more) and show `notice` in its place.
- *
- * See `undebated-criteria-gate.ts`'s timeout branch for the canonical
- * producer and `use-app-logic.tsx`'s `council_question` chunk handlers for
- * the consumer.
- */
-export interface CouncilQuestionWithdrawnData {
-  /** The `CouncilQuestionData.questionId` this withdraws. */
-  questionId: string;
-  /** Stable machine code naming why the waiter stopped waiting. */
-  reason: "timeout" | "aborted" | "run_ended" | "error";
-  /** Human-readable text to show in place of the withdrawn card. */
-  notice: string;
-}
-
-export type CouncilStatusPhase =
-  | "clarify"
-  | "panel_select"
-  | "plan_debate"
-  | "research"
-  | "opening"
-  | "exchange"
-  | "evaluate"
-  | "synthesis"
-  | "summary";
-
-export type CouncilStatusState = "start" | "tick" | "done" | "error";
-
-export interface CouncilStatusData {
-  statusId: string;
-  state: CouncilStatusState;
-  phase: CouncilStatusPhase;
-  label: string;
-  detail?: string;
-  role?: string;
-  elapsedMs?: number;
-  /** Client-side first-seen stamp (upsertStatus), back-dated by the emitted elapsedMs. Drives live-ticking elapsed. */
-  startedAt?: number;
-  tokensIn?: number;
-  tokensOut?: number;
-  /**
-   * Push-based stream liveness (additive, optional). `elapsedMs` alone cannot
-   * prove a council call is alive: the tick generator only advances when the
-   * CONSUMER pulls, so a round awaiting its pairs via Promise.all freezes it.
-   * These two come from the token stream itself — `streamedChars` counts text +
-   * reasoning deltas since the phase began, and `lastDeltaAgeMs` is the age of
-   * the most recent delta. Growing chars / small age = SLOW BUT ALIVE; static
-   * chars + growing age = genuinely STUCK.
-   */
-  streamedChars?: number;
-  lastDeltaAgeMs?: number;
-  errorMessage?: string;
-}
-
-/** High-level lifecycle event for a council phase. Drives the phase timeline UI. */
-export type CouncilPhaseKind =
-  | "clarification"
-  | "clarification_round"
-  | "preflight"
-  | "debate_plan"
-  | "research"
-  | "opening"
-  | "round"
-  | "evaluation"
-  | "mid_research"
-  | "grounding_verify"
-  | "summary"
-  | "synthesis"
-  | "action_plan"
-  /**
-   * Sprint stage emitted by sprint-runner — one of planning/implementation/
-   * verification/judgment. label distinguishes the stage. Used so the user
-   * can see what sprint-runner is doing instead of a silent "## Sprint N" header.
-   */
-  | "sprint_stage";
-
-export type CouncilPhaseState = "active" | "done" | "error";
-
-export interface CouncilPhaseEvent {
-  /** Stable id for upserts; e.g. "phase:research", "phase:round-1". */
-  phaseId: string;
-  kind: CouncilPhaseKind;
-  state: CouncilPhaseState;
-  label: string;
-  detail?: string;
-  elapsedMs?: number;
-  errorMessage?: string;
-  /** Monotonic ordering hint; ties broken by insertion order. */
-  sequence?: number;
-  /**
-   * Epoch-ms timestamp when the phase entered "active". When set on an
-   * "active" event, the timeline UI computes a live-ticking elapsed display
-   * (no need to keep sending elapsedMs updates from the emitter). Set
-   * automatically by `phaseStart` in council/phase-events.ts.
-   */
-  startedAt?: number;
-}
-
-export interface CouncilPreflightData {
-  preflightId: string;
-  problemStatement: string;
-  constraints: string[];
-  successCriteria: string[];
-  scope: string;
-  participants: Array<{ role: string; model: string }>;
-  researchNeeded: boolean;
-  /** True when the working directory has no source code — research should prefer internet. */
-  repoEmpty?: boolean;
-  /** True when the user can override the research decision after approving the brief. */
-  researchOverridable?: boolean;
-}
-
 export interface ExperienceWarningData {
   confidence: number;
   message: string;
@@ -610,235 +464,6 @@ export interface ExperienceInjectedData {
   scoreFloor: number;
   taskType?: string;
   domain?: string;
-}
-
-export type CouncilMessageKind = "debate" | "leader" | "synthesis" | "research";
-
-export interface CouncilInfoCardSection {
-  heading: string;
-  body: string;
-}
-
-export interface CouncilInfoCard {
-  title: string;
-  sections: CouncilInfoCardSection[];
-}
-
-/**
- * Incremental council metadata for the context rail (P3). Emitted as one or more
- * `council_meta` chunks — the leader/panel/researchMode/costAware fields come
- * from the council entrypoint, the round budget/ceiling from inside runDebate
- * (locals invisible to the entrypoint). The UI upsert-merges each patch into a
- * single `councilMeta` object, so any subset of fields may be present.
- */
-/**
- * One debate round's lifecycle record for the round-grouped transcript (P5/P6).
- * Emitted as `council_round` chunks: a `running` record at round start, then a
- * `done` record (guaranteed on every loop exit) carrying the outcome. The UI
- * upsert-merges by `round` (running → done overwrite).
- */
-export interface CouncilRoundRecord {
-  round: number;
-  state: "running" | "done";
-  /** This round's focus, carried from the prior round's `nextRoundFocus`. */
-  topic?: string;
-  /**
-   * C2 — the C1-selected item id this round argued (`DebatableItem.id`),
-   * when the debate was scoped to argue one item per round
-   * (`CouncilConfig.perRoundFocus`). Absent on an unscoped, whole-plan round,
-   * or on a round beyond the scoped item list (a leader-granted extension
-   * past every item falls back to arguing the whole plan).
-   */
-  itemId?: string;
-  /** Role labels of the participants active this round. */
-  participants: string[];
-  /** Number of debate pairs exchanged this round. */
-  pairCount: number;
-  /**
-   * How many debate turns this round will produce if every pair completes —
-   * emitted by the round loop, which is the only place that knows it (each pair
-   * speaks twice, and disabled pairs are already filtered out). The UI needs a
-   * denominator for "3 of 5 turns" and cannot derive one: `participants.length`
-   * happens to match only for some panel sizes, and guessing it would put a
-   * wrong progress bar in front of a user deciding whether to wait.
-   */
-  turnsExpected?: number;
-  /** True when this round is beyond the leader's original planned budget. */
-  emergent: boolean;
-  /** Leader-evaluated criteria met / total (absent until the round is done). */
-  criteriaMet?: number;
-  criteriaTotal?: number;
-  /** Leader's one-sentence decision reason. */
-  leaderReason?: string;
-  /** What the leader / engine decided at the end of this round. */
-  leaderDecision?: "continue" | "stop" | "extend" | "aborted" | "circuit-break" | "eval-unavailable";
-  /** Topic the leader set for the NEXT round (drives the overview). */
-  nextRoundFocus?: string;
-  /**
-   * B5 — the leader's pre-round DIRECTIVE for this round (goal + criteria still
-   * unmet going in). Captured on the round record so it survives into the
-   * post-debate conclusion card, not only the ephemeral live directive bubble —
-   * otherwise a user who looks away during the debate never sees the leader
-   * conduct the round. Present only when the conductor is on + criteria pinned.
-   */
-  directive?: string;
-  /**
-   * This round's per-criterion stance snapshot — the data behind the round
-   * receipt's "Locked this round" / "Still open" blocks. Same rows the rail and
-   * Ctrl+T matrix render, frozen at the moment this round was graded so a later
-   * round cannot rewrite what this one actually settled.
-   */
-  stanceRows?: CouncilStanceRow[];
-  /**
-   * The PREVIOUS round's aligned met-set, index-aligned to the pinned criteria.
-   * Exists solely for the consensus delta (`0/4 → 2/4 · +2`): without it the
-   * receipt can show the running total but not this round's contribution, and a
-   * round that moved nothing looks identical to one that moved everything.
-   * Absent on round 1 (nothing was met going in).
-   */
-  prevCriteriaMet?: boolean[];
-  /**
-   * C2b — indices into the pinned criteria list (`ClarifiedSpec.successCriteria`)
-   * that this round's leader evaluation did NOT address. Their status/evidence
-   * in this round's aggregate (`criteriaMet`, `stanceRows`) was carried forward
-   * unchanged from the prior round rather than freshly judged — see
-   * `alignCriteriaField` in `src/council/debate.ts`. Lets a reader tell "still
-   * met" apart from "not looked at" instead of both looking identical. Absent
-   * when no criterion needed carrying this round (every pinned criterion had a
-   * match, or this is round 1 — no prior to carry from).
-   */
-  carriedCriteria?: number[];
-}
-
-/**
- * Incremental council metadata for the context rail (P3). Emitted as one or more
- * `council_meta` chunks — the leader/panel/researchMode/costAware fields come
- * from the council entrypoint, the round budget/ceiling from inside runDebate
- * (locals invisible to the entrypoint). The UI upsert-merges each patch into a
- * single `councilMeta` object, so any subset of fields may be present.
- */
-/**
- * One panelist's position on a criterion, mirrored from the council layer's
- * `StanceMark` so UI components never import council internals.
- *
- *   "+" supports · "-" opposes · "~" conditional · null has not spoken
- */
-export type CouncilStanceMark = "+" | "-" | "~" | null;
-
-/**
- * One row of the stance matrix — a success criterion plus where each panelist
- * stands on it. Emitted per round on `council_meta` after the leader's
- * evaluation, so the rail and the Ctrl+T matrix answer "what is actually
- * blocking convergence" without an extra model call.
- *
- * Invariant: `stances` carries an entry for EVERY current panelist. A panelist
- * who has not argued the criterion maps to `null` — the renderer prints `·`.
- * A row the leader failed to grade arrives with every value `null` rather than
- * being dropped, so an un-gradeable criterion can never render as agreement.
- */
-export interface CouncilStanceRow {
-  criterion: string;
-  met: boolean;
-  /** Per-role stance, keyed by the participant role label. */
-  stances: Record<string, CouncilStanceMark>;
-  /** One-line reason the panel is split (contested rows only). */
-  split?: string;
-  /**
-   * True when the leader marked this criterion settleable only by building —
-   * not by further debate (mirrors `LeaderEvaluation.criteriaStatus[].deferred`
-   * in `council/types.ts`). R4a: persisted here so downstream gates (e.g. the
-   * undebated-criteria gate) CAN see it; carrying the flag through does not by
-   * itself change what any gate decides — see `src/council/stance.ts`.
-   */
-  deferred?: boolean;
-}
-
-/**
- * Per-speaker run ledger entry backing the rail's panel block: how many turns a
- * panelist has taken and what those turns cost.
- *
- * `usd` is REAL spend accumulated from each debate call's usage callback priced
- * through the model catalog — not an estimate. It is 0 until that panelist's
- * first turn settles, and stays 0 for a model with no catalog pricing (rather
- * than inventing a number).
- */
-export interface CouncilPanelLedgerEntry {
-  role: string;
-  /** Model that spoke for this role, when known. */
-  model?: string;
-  /** Completed turns this run. */
-  turns: number;
-  /** Accumulated real spend in USD. */
-  usd: number;
-}
-
-export interface CouncilMetaPatch {
-  /** The debate topic / question under discussion (shown at the top of the rail). */
-  topic?: string;
-  /** Leader model id driving the debate. */
-  leader?: string;
-  /** Panel member role labels. */
-  panel?: string[];
-  /** Planned round budget resolved for this debate. */
-  roundBudget?: number;
-  /** Hard ceiling rounds may extend to (emergent rounds). */
-  roundCeiling?: number;
-  /** Research mode enabled for this debate. */
-  researchMode?: boolean;
-  /** Cost-aware budgeting active. */
-  costAware?: boolean;
-  /**
-   * The pinned outcome criteria the debate is graded against (the user-owned
-   * `ClarifiedSpec.successCriteria`). Emitted once after clarify so the rail can
-   * show the OUTCOME the debate is chasing — fixes "criteria met là gì tôi không
-   * biết". Stable for the whole debate.
-   */
-  successCriteria?: string[];
-  /**
-   * Per-criterion met status, index-aligned to `successCriteria`. Upsert-merged
-   * and refreshed after each round's leader evaluation so the rail shows live
-   * ✓/○ against the pinned criteria. Length matches `successCriteria`.
-   */
-  criteriaMet?: boolean[];
-  /**
-   * Per-criterion stance rows from the latest leader evaluation — the data
-   * behind the rail's inline "who is on which side" sigils and the Ctrl+T
-   * stance matrix. Index-aligned to `successCriteria`. Replaced wholesale each
-   * round (not merged per-row), so a criterion the panel flipped on shows the
-   * CURRENT split rather than a union of every round's positions.
-   */
-  stanceRows?: CouncilStanceRow[];
-  /**
-   * Per-speaker turns + real spend. Replaced wholesale on each patch — the
-   * emitter owns the running totals, so the UI never has to accumulate.
-   */
-  panelLedger?: CouncilPanelLedgerEntry[];
-}
-
-export interface CouncilMessage {
-  kind: CouncilMessageKind;
-  speaker: { role: string; model: string };
-  partner?: { role: string }; // debate turns only
-  round?: number; // debate / leader only
-  // Leader-only (B5 conductor). "directive" = pre-round steering the leader
-  // issues BEFORE the exchanges (round goal + which criteria are still unmet);
-  // "verdict" = post-round grading AFTER the eval. Absent → a plain leader eval.
-  phase?: "directive" | "verdict";
-  text: string; // raw markdown body
-  toolCalls?: { name: string }[];
-  attempts?: number; // >1 → "recovered on retry" badge
-  failureReason?: string; // present → render inline skipped line, not a bubble
-  runId?: string; // reserved for future multi-session demux
-  /**
-   * Wall-clock of THIS speaker's LLM call, including retries.
-   *
-   * Without it the only timed council rows are `debate_complete` (the whole
-   * debate, measured at 87s..1128s) and `council_summary` — aggregates that
-   * cannot say WHICH model burned the time, so every latency diagnosis is
-   * guesswork. Persisted to `interaction_logs.duration_ms` alongside the
-   * `speakerModel` this row already carries, making the bottleneck queryable.
-   */
-  durationMs?: number;
 }
 
 export interface StreamChunk {

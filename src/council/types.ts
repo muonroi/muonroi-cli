@@ -3,6 +3,27 @@ import type { ZodType } from "zod";
 import type { ProcessMessageObserver } from "../orchestrator/agent-options.js";
 import type { CouncilPanelLedgerEntry, CouncilStanceRow, TaskRequest, ToolResult } from "../types/index.js";
 import type { ModelRole } from "../utils/settings.js";
+import type { IntentKind } from "./intent-policy.js";
+
+export {
+  ANALYSIS_INTENT_KINDS,
+  coerceIntentKind,
+  IMPLEMENTATION_INTENT_KINDS,
+  type IntentKind,
+  isDefaultEligiblePostDebateAction,
+  isImplementationKind,
+} from "./intent-policy.js";
+export {
+  buildPhaseOutcomeEnvelope,
+  type CouncilDegradationKind,
+  type CouncilFailureClass,
+  type CouncilTransitionAction,
+  type CouncilTrustLevel,
+  type EnhancedCouncilOutcome,
+  type PhaseOutcomeEnvelope,
+  type PostDebateActionId,
+  resolvePhaseOutcomeTransition,
+} from "./phase-outcome.js";
 
 /**
  * Bridge to the orchestrator's isolated sub-agent runner (runTaskRequest). When
@@ -357,81 +378,6 @@ export interface ActionPlan {
   // deleted `generate_plan` for being dead.
 }
 
-// ── Council Outcome (extends existing for backward compat) ───────────────────
-
-/**
- * Bounded output-intent kind. The leader LLM selects FROM this vocabulary; an
- * out-of-set value is coerced to "evaluation" at the planner/consumer boundary
- * (see coerceIntentKind). This makes "drifted intent" unrepresentable at the
- * type level — three prior bugs (bab91d29, 5c18d1d5, 12d3022b) all branched on
- * a free-form string the model emitted and the code trusted.
- *
- * Two clusters:
- *   - ANALYSIS kinds — the synthesis IS the deliverable; never a build mandate:
- *     decision | evaluation | investigation | resolve_question
- *   - IMPLEMENTATION kinds — carry an "original task" forward through the build
- *     workflow: implementation_plan | action_items
- */
-export type IntentKind =
-  | "decision"
-  | "evaluation"
-  | "investigation"
-  | "resolve_question"
-  | "implementation_plan"
-  | "action_items";
-
-/** Analysis-shape kinds. Synthesis is self-contained — no build carry-forward. */
-export const ANALYSIS_INTENT_KINDS = new Set<IntentKind>([
-  "decision",
-  "evaluation",
-  "investigation",
-  "resolve_question",
-]);
-
-/** Implementation-shape kinds. The post-debate flow may carry the conclusion forward. */
-export const IMPLEMENTATION_INTENT_KINDS = new Set<IntentKind>(["implementation_plan", "action_items"]);
-
-/**
- * Coerce any LLM-emitted value into a valid IntentKind. Unknown / empty / non-string
- * → "evaluation" (the safe analysis default — never a build mandate). Call this at
- * every boundary where untrusted model output becomes an IntentKind.
- */
-export function coerceIntentKind(raw: unknown): IntentKind {
-  if (typeof raw !== "string") return "evaluation";
-  const trimmed = raw.trim();
-  return ANALYSIS_INTENT_KINDS.has(trimmed as IntentKind) || IMPLEMENTATION_INTENT_KINDS.has(trimmed as IntentKind)
-    ? (trimmed as IntentKind)
-    : "evaluation";
-}
-
-/** True for implementation-shape kinds (the post-debate flow may carry forward). */
-export function isImplementationKind(kind: IntentKind): boolean {
-  return IMPLEMENTATION_INTENT_KINDS.has(kind);
-}
-
-/**
- * Amendment A1 (2026-08-07, session 947db934b573) — may `action` be the
- * post-debate DEFAULT selection under the locked `kind`?
- *
- * This is a DEFAULT-eligibility check only — never a filter. The ruling is
- * "not default", not "not offered": an action this returns false for must
- * stay visible in the option list (the model-first option policy exists so a
- * debate can surface build work the user did not know to ask for — see
- * session 8191ecaee149 — and suppressing the option would re-break that).
- *
- * Derived from the existing ANALYSIS/IMPLEMENTATION_INTENT_KINDS split via
- * isImplementationKind — no new hardcoded kind list. "implement" is the only
- * build action in PostDebateActionId, so it is the only action gated: for an
- * analysis-shape kind (the synthesis IS the deliverable, never a build
- * mandate) it is not default-eligible; for an implementation-shape kind, or
- * for every other action id (including the context-only "refine" /
- * "retry_synthesis" values index.ts adds), it is.
- */
-export function isDefaultEligiblePostDebateAction(kind: IntentKind, action: string): boolean {
-  if (action !== "implement") return true;
-  return isImplementationKind(kind);
-}
-
 /**
  * Output shape proposed by the leader LLM per topic.
  * Drives both the synthesis JSON schema and the human-readable Markdown sections.
@@ -469,146 +415,6 @@ export interface DebatePlan {
    */
   plannedRounds?: number;
 }
-
-export interface EnhancedCouncilOutcome {
-  /** Authoritative intent kind — bounded by {@link IntentKind}. Source: debatePlan.outputShape.kind. */
-  type: IntentKind;
-  summary: string;
-  /** Dynamic sections — keys mirror {@link OutputShape.sections}. */
-  sections?: Record<string, unknown>;
-  // Back-compat fields. Synthesizer fills whichever match the shape.
-  agreed?: string[];
-  tradeoffs?: string[];
-  recommendation?: string;
-  actionItems?: string[];
-  planUpdate?: string;
-  resolvedQuestion?: { question: string; answer: string };
-  plan?: ActionPlan;
-  /**
-   * Model-first post-debate options. The leader synthesis picks 2-4 actions
-   * from the wired handler vocabulary that FIT this debate's intent (a bug
-   * investigation vs an evaluation vs a plan warrant different follow-ups),
-   * ordered best-first. Rendered as the post-debate askcard instead of the
-   * old fixed "accept / research / apply" template. Empty/absent → index.ts
-   * falls back to the deterministic option set.
-   */
-  nextActions?: Array<{ action: PostDebateActionId; label: string; reason?: string }>;
-}
-
-export type CouncilTrustLevel = "high" | "degraded" | "invalidated";
-export type CouncilFailureClass = "none" | "synthesis_failed" | "partial_panel" | "criteria_unmet" | "ungrounded";
-export type CouncilDegradationKind = "partial_panel" | "accepted_open_criteria" | "evidence_gap";
-export type CouncilTransitionAction = "continue" | "degrade" | "hard_stop";
-
-export interface PhaseOutcomeEnvelope {
-  outcome: EnhancedCouncilOutcome | null;
-  trustLevel: CouncilTrustLevel;
-  failureClass: CouncilFailureClass;
-  degradationKinds: CouncilDegradationKind[];
-  canContinueNominally: boolean;
-  decisionBasis: "debate" | "fallback" | "none";
-  visibilityMessage?: string;
-}
-
-export function buildPhaseOutcomeEnvelope(input: {
-  outcome: EnhancedCouncilOutcome | null;
-  synthesisFailReason?: string;
-  participantCount: number;
-  activeCount: number;
-  evidenceDensity?: number;
-  taggedClaims?: number;
-  unmetCriteriaCount?: number;
-  acceptedEscalation?: boolean;
-}): PhaseOutcomeEnvelope {
-  if (!input.outcome) {
-    return {
-      outcome: input.outcome,
-      trustLevel: "invalidated",
-      failureClass: "synthesis_failed",
-      degradationKinds: [],
-      canContinueNominally: false,
-      decisionBasis: "none",
-      visibilityMessage: input.synthesisFailReason
-        ? `Council could not produce a validated structured outcome: ${input.synthesisFailReason}`
-        : "Council could not produce a validated structured outcome.",
-    };
-  }
-
-  const degradationKinds: CouncilDegradationKind[] = [];
-  let failureClass: CouncilFailureClass = "none";
-
-  if (input.activeCount < input.participantCount) {
-    degradationKinds.push("partial_panel");
-    failureClass = "partial_panel";
-  }
-  if ((input.unmetCriteriaCount ?? 0) > 0 && input.acceptedEscalation) {
-    degradationKinds.push("accepted_open_criteria");
-    failureClass = failureClass === "none" ? "criteria_unmet" : failureClass;
-  }
-  if ((input.taggedClaims ?? 0) > 0 && (input.evidenceDensity ?? 0) <= 0) {
-    degradationKinds.push("evidence_gap");
-    failureClass = failureClass === "none" ? "ungrounded" : failureClass;
-  }
-
-  const trustLevel: CouncilTrustLevel = degradationKinds.length > 0 ? "degraded" : "high";
-  const notes: string[] = [];
-  if (degradationKinds.includes("partial_panel")) {
-    notes.push("one or more panelists failed, so the decision was synthesized from a partial panel");
-  }
-  if (degradationKinds.includes("accepted_open_criteria")) {
-    notes.push("the debate ended with accepted open success criteria");
-  }
-  if (degradationKinds.includes("evidence_gap")) {
-    notes.push("grounding stayed weak: tagged claims were not backed by confirmed evidence");
-  }
-
-  return {
-    outcome: input.outcome,
-    trustLevel,
-    failureClass,
-    degradationKinds,
-    canContinueNominally: trustLevel === "high",
-    decisionBasis: degradationKinds.length > 0 ? "fallback" : "debate",
-    visibilityMessage: notes.length > 0 ? `Decision quality degraded: ${notes.join("; ")}.` : undefined,
-  };
-}
-
-export function resolvePhaseOutcomeTransition(
-  envelope: PhaseOutcomeEnvelope,
-  requestedAction: PostDebateActionId | "retry_synthesis" | "refine" | "" | undefined,
-): CouncilTransitionAction {
-  if (envelope.trustLevel === "invalidated") return "hard_stop";
-  // `!requestedAction` already covers both "" and undefined — an explicit
-  // `=== ""` after it is a dead branch (TS2367).
-  if (!requestedAction || requestedAction === "save_exit" || requestedAction === "ask_followup") {
-    return "continue";
-  }
-  if (requestedAction === "retry_synthesis" || requestedAction === "refine") {
-    return envelope.trustLevel === "high" ? "continue" : "degrade";
-  }
-  return envelope.canContinueNominally ? "continue" : "degrade";
-}
-
-/**
- * Post-debate actions the leader may recommend. Bounded to handlers wired in
- * index.ts's post-debate switch — the model selects/orders/labels FROM this
- * vocabulary, it cannot invent new actions. Context-only actions
- * (retry_synthesis on failure, refine on empty sections) are added by index.ts,
- * not the model.
- */
-export type PostDebateActionId =
-  | "ask_followup"
-  | "implement"
-  | "save_exit"
-  /**
-   * Persist the outcome and hand control back to the session with the synthesis
-   * enriched into the message history (appendCompletedTurn), so the agent keeps
-   * working on the ORIGINAL task using the debate's trusted conclusion as
-   * context. The right default for a pure discussion / hard-problem debate whose
-   * deliverable is the conclusion itself. Behaves like save_exit at the handler
-   * level (falls through to persistence) — the distinction is intent + framing.
-   */
-  | "continue_session";
 
 // ── Config ───────────────────────────────────────────────────────────────────
 

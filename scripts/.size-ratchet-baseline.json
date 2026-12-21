@@ -1,19 +1,7 @@
 {
   "files": {
-    "src/council/clarifier.ts": 1101,
-    "src/council/prompts.ts": 1212,
-    "src/council/types.ts": 1173,
     "src/orchestrator/orchestrator.ts": 1980,
-    "src/orchestrator/prompts.ts": 1260,
-    "src/pil/llm-classify.ts": 1005,
-    "src/product-loop/goal-contradiction-gate.ts": 1341,
-    "src/product-loop/verify-baseline.ts": 1087,
-    "src/providers/mcp-vision-bridge.ts": 1028,
-    "src/scaffold/init-new.ts": 1691,
-    "src/tools/git-safety.ts": 1349,
-    "src/types/index.ts": 1140,
-    "src/ui/use-app-logic.tsx": 1673,
-    "src/verify/recipes.ts": 1084
+    "src/ui/use-app-logic.tsx": 1673
   },
   "functions": {
     "src/council/clarifier.ts::runClarification": 373,
