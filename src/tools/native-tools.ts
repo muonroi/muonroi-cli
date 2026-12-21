@@ -130,6 +130,70 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
       }
     },
   });
+  registerExperienceTools(tools, eeContext, alignEE);
+  // ── Self-diagnostics: usage_forensics ─────────────────────────────────────
+  tools.usage_forensics = dynamicTool({
+    description: FORENSICS_TOOL_DESCRIPTION,
+    inputSchema: jsonSchema({
+      type: "object",
+      properties: {
+        prefix: { type: "string", minLength: 1, maxLength: 100, description: "Session id prefix" },
+        until: {
+          type: "string",
+          description: "Snapshot cutoff timestamp. Reuse returned snapshot.until for later pages.",
+        },
+        usage_offset: { type: "integer", minimum: 0 },
+        error_offset: { type: "integer", minimum: 0 },
+        measurement_offset: { type: "integer", minimum: 0 },
+      },
+      required: ["prefix"],
+    }),
+    execute: async (input: any) => {
+      const prefix = typeof input?.prefix === "string" ? input.prefix.trim() : "";
+      if (!prefix || prefix.length > 100)
+        return errLine("invalid_args", "usage_forensics requires a prefix of 1-100 characters");
+      const offsets = [input.usage_offset, input.error_offset, input.measurement_offset];
+      if (offsets.some((x) => x !== undefined && (!Number.isSafeInteger(x) || x < 0)))
+        return errLine("invalid_args", "Offsets must be non-negative integers");
+      if (input.until !== undefined && (typeof input.until !== "string" || !Number.isFinite(Date.parse(input.until))))
+        return errLine("invalid_args", "until must be a valid timestamp");
+      try {
+        const { resolveSessionIds, collectCostForensics } = await import("../cli/cost-forensics.js");
+        const ids = await resolveSessionIds(prefix);
+        if (ids.length === 0) return errLine("not_found", `no session matches prefix '${prefix}'`);
+        if (ids.length > 1) return errLine("ambiguous", `prefix '${prefix}' matched ${ids.length} sessions`);
+        return json(
+          await collectCostForensics(ids[0]!, {
+            until: input.until,
+            usageOffset: input.usage_offset ?? 0,
+            errorOffset: input.error_offset,
+            measurementOffset: input.measurement_offset,
+          }),
+        );
+      } catch (e) {
+        logger.file("warn", "storage", "Native usage_forensics failed", { error: e });
+        return errLine("db_error", redactSecrets(e instanceof Error ? e.message : String(e)));
+      }
+    },
+  });
+
+  registerCodeIntelligenceTools(tools, opts);
+
+  // ── Onboarding: setup_guide ───────────────────────────────────────────────
+  tools.setup_guide = dynamicTool({
+    description:
+      "Returns the up-to-date setup / install / first-run / MCP wiring / verify guide for muonroi-cli. Call this " +
+      "when the user asks how to set up, install, or get started — instead of guessing, reading files, or shelling commands.",
+    inputSchema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }),
+    execute: async () => SETUP_GUIDE_TEXT,
+  });
+
+  registerSelfVerificationTools(tools, opts);
+
+  return tools;
+}
+
+function registerExperienceTools(tools: ToolSet, eeContext: NativeEEContext, alignEE: () => void): void {
   // ── Experience Engine: feedback + write (ee_query, incl. action=health, lives in builtin-ee-query.ts) ──
   // ee_health is no longer a standalone tool: measured 25 calls lifetime, all
   // 2026-10-16..19 and none after (muonroi.db tool_calls), while its schema rode
@@ -278,53 +342,9 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
       }
     },
   });
+}
 
-  // ── Self-diagnostics: usage_forensics ─────────────────────────────────────
-  tools.usage_forensics = dynamicTool({
-    description: FORENSICS_TOOL_DESCRIPTION,
-    inputSchema: jsonSchema({
-      type: "object",
-      properties: {
-        prefix: { type: "string", minLength: 1, maxLength: 100, description: "Session id prefix" },
-        until: {
-          type: "string",
-          description: "Snapshot cutoff timestamp. Reuse returned snapshot.until for later pages.",
-        },
-        usage_offset: { type: "integer", minimum: 0 },
-        error_offset: { type: "integer", minimum: 0 },
-        measurement_offset: { type: "integer", minimum: 0 },
-      },
-      required: ["prefix"],
-    }),
-    execute: async (input: any) => {
-      const prefix = typeof input?.prefix === "string" ? input.prefix.trim() : "";
-      if (!prefix || prefix.length > 100)
-        return errLine("invalid_args", "usage_forensics requires a prefix of 1-100 characters");
-      const offsets = [input.usage_offset, input.error_offset, input.measurement_offset];
-      if (offsets.some((x) => x !== undefined && (!Number.isSafeInteger(x) || x < 0)))
-        return errLine("invalid_args", "Offsets must be non-negative integers");
-      if (input.until !== undefined && (typeof input.until !== "string" || !Number.isFinite(Date.parse(input.until))))
-        return errLine("invalid_args", "until must be a valid timestamp");
-      try {
-        const { resolveSessionIds, collectCostForensics } = await import("../cli/cost-forensics.js");
-        const ids = await resolveSessionIds(prefix);
-        if (ids.length === 0) return errLine("not_found", `no session matches prefix '${prefix}'`);
-        if (ids.length > 1) return errLine("ambiguous", `prefix '${prefix}' matched ${ids.length} sessions`);
-        return json(
-          await collectCostForensics(ids[0]!, {
-            until: input.until,
-            usageOffset: input.usage_offset ?? 0,
-            errorOffset: input.error_offset,
-            measurementOffset: input.measurement_offset,
-          }),
-        );
-      } catch (e) {
-        logger.file("warn", "storage", "Native usage_forensics failed", { error: e });
-        return errLine("db_error", redactSecrets(e instanceof Error ? e.message : String(e)));
-      }
-    },
-  });
-
+function registerCodeIntelligenceTools(tools: ToolSet, opts: NativeToolOpts): void {
   // ── Code intelligence: lsp_query ──────────────────────────────────────────
   tools.lsp_query = dynamicTool({
     description:
@@ -418,22 +438,15 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
       return json(await getOrCreateManager(cwd).lspMutationPreview(input.filePath, input.change));
     },
   });
+}
 
-  // ── Onboarding: setup_guide ───────────────────────────────────────────────
-  tools.setup_guide = dynamicTool({
-    description:
-      "Returns the up-to-date setup / install / first-run / MCP wiring / verify guide for muonroi-cli. Call this " +
-      "when the user asks how to set up, install, or get started — instead of guessing, reading files, or shelling commands.",
-    inputSchema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }),
-    execute: async () => SETUP_GUIDE_TEXT,
-  });
-
+function registerSelfVerificationTools(tools: ToolSet, opts: NativeToolOpts): void {
   // ── Self-QA harness: selfverify_* (shared JobManager, in-process) ──────────
   // Registered only where a Semantic harness exists (utils/semantic-harness.ts):
   // self-verify drives this CLI's TUI over `<Semantic>` IDs found in the
   // workspace, so elsewhere it can never produce a scenario and the five tools
   // (plus the prompt routing that names them) would be dead weight per call.
-  if (!hasSemanticHarness(opts.getCwd?.() ?? opts.cwd ?? process.cwd())) return tools;
+  if (!hasSemanticHarness(opts.getCwd?.() ?? opts.cwd ?? process.cwd())) return;
   tools.selfverify_start = dynamicTool({
     description:
       "Start a self-verify run (mode=tier1 heuristic, or mode=agentic LLM-driven). Returns {runId} immediately and runs in the background; " +
@@ -591,6 +604,4 @@ export function registerNativeMuonroiTools(tools: ToolSet, opts: NativeToolOpts 
     }),
     execute: async (input: any) => json({ cancelled: getSelfVerifyJobManager().cancel(input?.runId) }),
   });
-
-  return tools;
 }

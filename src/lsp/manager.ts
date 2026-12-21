@@ -1,6 +1,7 @@
 import { readFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import { logger } from "../utils/logger.js";
 import { createRuntimeLspDefinitions, type RuntimeLspServerDefinition } from "./builtins";
 import { createLspClientSession, type LspClientSession } from "./client";
 import type {
@@ -307,6 +308,49 @@ export function createWorkspaceLspManager(
     clients.clear();
   }
 
+  const { waitForDiagnostics, impactOfChange, lspMutationPreview, lspBeforeGrep } = createChangeAnalysis(
+    clients,
+    getClientsForFile,
+  );
+
+  return {
+    touchFile,
+    syncFile,
+    query,
+    close,
+    waitForDiagnostics,
+    impactOfChange,
+    lspMutationPreview,
+    lspBeforeGrep,
+  };
+}
+
+/** Normalize language-server positions to the one-based tool contract. */
+function appendReferenceLocations(rawReferences: LspLocation[], refs: unknown[]): void {
+  if (Array.isArray(refs)) {
+    for (const ref of refs) {
+      const r = ref as {
+        uri?: string;
+        range?: { start: { line: number; character: number }; end: { line: number; character: number } };
+      };
+      if (r?.uri && r?.range) {
+        rawReferences.push({
+          uri: r.uri,
+          range: {
+            start: { line: r.range.start.line + 1, character: r.range.start.character + 1 },
+            end: { line: r.range.end.line + 1, character: r.range.end.character + 1 },
+          },
+        });
+      }
+    }
+  }
+}
+
+/** Assess a change against live diagnostics and references from the workspace client pool. */
+function createChangeAnalysis(
+  clients: Map<string, Promise<ManagedClient | null>>,
+  getClientsForFile: (filePath: string) => Promise<ManagedClient[]>,
+) {
   // ── Sprint 1: impact/readiness contract (SLICE1-BUILD-NOTE.md) ─────────────
 
   const TOKEN_BUDGET_CAP = 500; // hard cap (spec §49-54)
@@ -472,24 +516,11 @@ export function createWorkspaceLspManager(
           context: { includeDeclaration: true },
         };
         const refs = await record.client.sendRequest<unknown[]>("textDocument/references", params);
-        if (Array.isArray(refs)) {
-          for (const ref of refs) {
-            const r = ref as {
-              uri?: string;
-              range?: { start: { line: number; character: number }; end: { line: number; character: number } };
-            };
-            if (r?.uri && r?.range) {
-              rawReferences.push({
-                uri: r.uri,
-                range: {
-                  start: { line: r.range.start.line + 1, character: r.range.start.character + 1 },
-                  end: { line: r.range.end.line + 1, character: r.range.end.character + 1 },
-                },
-              });
-            }
-          }
-        }
-      } catch {
+        appendReferenceLocations(rawReferences, refs);
+      } catch (err) {
+        logger.debug("integration", "[lsp] reference query failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         // Individual reference query failure: continue with partial results
       }
     }
@@ -508,7 +539,10 @@ export function createWorkspaceLspManager(
       let refPath: string;
       try {
         refPath = fileURLToPath(ref.uri);
-      } catch {
+      } catch (err) {
+        logger.debug("integration", "[lsp] invalid reference URI", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         continue;
       }
       if (seenFiles.has(refPath)) continue;
@@ -553,17 +587,7 @@ export function createWorkspaceLspManager(
     }
     return { kind: "enrich", enrichWith: result };
   }
-
-  return {
-    touchFile,
-    syncFile,
-    query,
-    close,
-    waitForDiagnostics,
-    impactOfChange,
-    lspMutationPreview,
-    lspBeforeGrep,
-  };
+  return { waitForDiagnostics, impactOfChange, lspMutationPreview, lspBeforeGrep };
 }
 
 class LspRequestTimeoutError extends Error {

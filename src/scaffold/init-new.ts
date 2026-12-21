@@ -268,7 +268,8 @@ function rootPackageJson(projectName: string, hasClient: boolean): string {
 // Main scaffolder
 // ---------------------------------------------------------------------------
 
-export async function initNewProject(opts: InitNewOptions): Promise<InitNewResult> {
+/** Resolve the destination and filesystem adapter before any project writes. */
+function prepareProject(opts: InitNewOptions) {
   const { projectName, feStack, projectsRoot } = opts;
 
   // 1. Validate project name.
@@ -290,6 +291,53 @@ export async function initNewProject(opts: InitNewOptions): Promise<InitNewResul
   if (fsOps.exists(projectDir)) {
     throw new Error(`Project directory already exists: ${projectDir}`);
   }
+  return { projectName, feStack, root, projectDir, fsOps };
+}
+
+/** Explain a missing template using the currently installed SDK and template versions. */
+function assertTemplateApplied(opts: InitNewOptions, usedDotnetTemplate: boolean): void {
+  if (!usedDotnetTemplate) {
+    if (opts.bbTemplate) {
+      const dotnetVersion = detectDotnet() ?? "(not detected)";
+      const sdkMajor = parseDotnetMajor(dotnetVersion);
+      const required = getMinSdkMajor(opts.bbTemplate.nugetId);
+      const installed = detectInstalledBBTemplates();
+      const templateInstalled = installed.has(opts.bbTemplate.nugetId);
+      const sdkTooOld = sdkMajor !== null && required !== null && sdkMajor < required;
+      // Plan 23-fix — distinguish the three real failure modes instead of
+      // unconditionally claiming the SDK is too old. The original bug surfaced
+      // on a machine running SDK 9.0.313 against a template requiring 9.0:
+      // the message said "requires SDK 9.0+; you have 9.0.313" which is
+      // self-contradictory.
+      let hint: string;
+      if (sdkTooOld) {
+        hint =
+          `→ Template ${opts.bbTemplate.shortName} requires .NET SDK ${required}.0+; you have ${dotnetVersion}.\n` +
+          `  Install SDK ${required}.0 from https://dotnet.microsoft.com/download/dotnet/${required}.0`;
+      } else if (!templateInstalled) {
+        hint =
+          `→ Template ${opts.bbTemplate.shortName} (${opts.bbTemplate.nugetId}@${opts.bbTemplate.version}) is not installed.\n` +
+          `  Install it manually then press Retry:\n` +
+          `    dotnet new install ${opts.bbTemplate.nugetId}@${opts.bbTemplate.version}\n` +
+          `  Verify NuGet feeds with: dotnet nuget list source`;
+      } else {
+        // Template is installed and SDK is new enough — the `dotnet new`
+        // invocation itself failed for another reason. Most common causes:
+        // restore conflict, locked output dir, project name collision.
+        hint =
+          `→ Template ${opts.bbTemplate.shortName} is installed but \`dotnet new\` failed.\n` +
+          `  Common causes: existing files in target dir, restore conflict, or assembly-name collision.\n` +
+          `  Run manually to see the underlying error:\n` +
+          `    dotnet new ${opts.bbTemplate.shortName} -n <Name> -o <dir>`;
+      }
+      throw new Error(`Scaffold failed: dotnet template ${opts.bbTemplate.shortName} could not be applied.\n${hint}`);
+    }
+    // No bbTemplate provided → FE-only project, skip BE scaffold entirely.
+  }
+}
+
+export async function initNewProject(opts: InitNewOptions): Promise<InitNewResult> {
+  const { projectName, feStack, root, projectDir, fsOps } = prepareProject(opts);
 
   const hasClient = feStack !== "none";
   const filesWritten: string[] = [];
@@ -538,44 +586,7 @@ export async function initNewProject(opts: InitNewOptions): Promise<InitNewResul
     }
   }
 
-  if (!usedDotnetTemplate) {
-    if (opts.bbTemplate) {
-      const dotnetVersion = detectDotnet() ?? "(not detected)";
-      const sdkMajor = parseDotnetMajor(dotnetVersion);
-      const required = getMinSdkMajor(opts.bbTemplate.nugetId);
-      const installed = detectInstalledBBTemplates();
-      const templateInstalled = installed.has(opts.bbTemplate.nugetId);
-      const sdkTooOld = sdkMajor !== null && required !== null && sdkMajor < required;
-      // Plan 23-fix — distinguish the three real failure modes instead of
-      // unconditionally claiming the SDK is too old. The original bug surfaced
-      // on a machine running SDK 9.0.313 against a template requiring 9.0:
-      // the message said "requires SDK 9.0+; you have 9.0.313" which is
-      // self-contradictory.
-      let hint: string;
-      if (sdkTooOld) {
-        hint =
-          `→ Template ${opts.bbTemplate.shortName} requires .NET SDK ${required}.0+; you have ${dotnetVersion}.\n` +
-          `  Install SDK ${required}.0 from https://dotnet.microsoft.com/download/dotnet/${required}.0`;
-      } else if (!templateInstalled) {
-        hint =
-          `→ Template ${opts.bbTemplate.shortName} (${opts.bbTemplate.nugetId}@${opts.bbTemplate.version}) is not installed.\n` +
-          `  Install it manually then press Retry:\n` +
-          `    dotnet new install ${opts.bbTemplate.nugetId}@${opts.bbTemplate.version}\n` +
-          `  Verify NuGet feeds with: dotnet nuget list source`;
-      } else {
-        // Template is installed and SDK is new enough — the `dotnet new`
-        // invocation itself failed for another reason. Most common causes:
-        // restore conflict, locked output dir, project name collision.
-        hint =
-          `→ Template ${opts.bbTemplate.shortName} is installed but \`dotnet new\` failed.\n` +
-          `  Common causes: existing files in target dir, restore conflict, or assembly-name collision.\n` +
-          `  Run manually to see the underlying error:\n` +
-          `    dotnet new ${opts.bbTemplate.shortName} -n <Name> -o <dir>`;
-      }
-      throw new Error(`Scaffold failed: dotnet template ${opts.bbTemplate.shortName} could not be applied.\n${hint}`);
-    }
-    // No bbTemplate provided → FE-only project, skip BE scaffold entirely.
-  }
+  assertTemplateApplied(opts, usedDotnetTemplate);
 
   // 7. Scaffold FE client.
   if (feStack === "react") {

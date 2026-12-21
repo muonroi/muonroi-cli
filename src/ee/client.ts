@@ -510,6 +510,29 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
       }
     },
 
+    ...knowledgeMethods(baseUrl, f, headers, opts),
+    ...contextMethods(baseUrl, f, headers, authToken),
+  };
+}
+
+function knowledgeMethods(
+  baseUrl: string,
+  f: typeof fetch,
+  headers: (token?: string) => Record<string, string>,
+  opts: CreateEEClientOpts,
+): Pick<
+  EEClient,
+  | "stats"
+  | "graph"
+  | "timeline"
+  | "gates"
+  | "evolve"
+  | "sharePrinciple"
+  | "importPrinciple"
+  | "routeTask"
+  | "routeHistory"
+> {
+  return {
     // ─── P2: Knowledge visibility endpoints ───────────────────────────────────
     async stats(since?: string): Promise<EEStatsResponse | null> {
       try {
@@ -520,7 +543,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEStatsResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.stats", classifyEeError(err), err);
         return null;
       }
     },
@@ -533,7 +557,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEGraphResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.graph", classifyEeError(err), err);
         return null;
       }
     },
@@ -546,7 +571,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EETimelineResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.timeline", classifyEeError(err), err);
         return null;
       }
     },
@@ -559,7 +585,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEGatesResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.gates", classifyEeError(err), err);
         return null;
       }
     },
@@ -574,7 +601,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEEvolveResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.evolve", classifyEeError(err), err);
         return null;
       }
     },
@@ -589,7 +617,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEShareResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.sharePrinciple", classifyEeError(err), err);
         return null;
       }
     },
@@ -604,7 +633,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEImportResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.importPrinciple", classifyEeError(err), err);
         return null;
       }
     },
@@ -620,7 +650,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as RouteTaskResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.routeTask", classifyEeError(err), err);
         return null;
       }
     },
@@ -635,11 +666,21 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as RouteHistoryResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.routeHistory", classifyEeError(err), err);
         return null;
       }
     },
+  };
+}
 
+function contextMethods(
+  baseUrl: string,
+  f: typeof fetch,
+  headers: (token?: string) => Record<string, string>,
+  authToken: CreateEEClientOpts["authToken"],
+): Pick<EEClient, "search" | "recall" | "user" | "brainProxy" | "pilContext"> {
+  return {
     // ─── Semantic search ────────────────────────────────────────────────────
     async search(
       query: string,
@@ -659,7 +700,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EESearchResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.search", classifyEeError(err), err);
         return null;
       }
     },
@@ -751,7 +793,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return (await resp.json()) as EEUserResponse;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.user", classifyEeError(err), err);
         return null;
       }
     },
@@ -788,7 +831,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         const data = (await resp.json()) as { ok?: boolean; result?: string | null };
         if (!data.ok || typeof data.result !== "string") return null;
         return data.result;
-      } catch {
+      } catch (err) {
+        logEeFailure("client.brainProxy", classifyEeError(err), err);
         return null;
       }
     },
@@ -812,7 +856,8 @@ export function createEEClient(opts: CreateEEClientOpts = {}): EEClient {
         });
         if (!resp.ok) return null;
         return await resp.json();
-      } catch {
+      } catch (err) {
+        logEeFailure("client.pilContext", classifyEeError(err), err);
         return null;
       }
     },
