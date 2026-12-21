@@ -74,10 +74,14 @@ const SCENARIOS: Record<string, () => CliScenario> = {
   "missing --council-answers file": () => ({
     args: ["-p", "hi", "-k", "FAKE", "--council-answers", "<CWD>/answers.json"],
   }),
+  // The single-response fixture tests CLI output. Background discovery can
+  // outlive PONG and emit cancellation diagnostics while the child exits.
   "headless text with mock LLM": () => ({
+    env: { MUONROI_PIL_DISCOVERY: "0" },
     args: ["-p", "Reply PONG", "-k", "FAKE", "--mock-llm", MOCK_ANSWERED, "--max-tool-rounds", "3"],
   }),
   "headless json with mock LLM": () => ({
+    env: { MUONROI_PIL_DISCOVERY: "0" },
     args: ["-p", "Reply PONG", "-k", "FAKE", "--mock-llm", MOCK_ANSWERED, "--format", "json"],
   }),
   "background job without a model": () => ({
