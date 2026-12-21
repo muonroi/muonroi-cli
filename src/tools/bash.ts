@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "child_process";
-import { createReadStream, createWriteStream, existsSync } from "fs";
+import { createReadStream, existsSync } from "fs";
 import { mkdtemp, open, stat, unlink } from "fs/promises";
 import os from "os";
 import path from "path";
@@ -465,19 +465,30 @@ export class BashTool {
       const tmpDir = await this.ensureTmpDir();
       const id = nextBgId++;
       const logPath = path.join(tmpDir, `bg-${id}.log`);
-      const logStream = createWriteStream(logPath, { flags: "a" });
-
       const { binary, args } = this.spawnInvocation(prepared.command);
-      const child = spawn(binary, args, {
-        cwd: this.cwd,
-        detached: false,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, FORCE_COLOR: "0" },
-        windowsHide: true,
-      });
-
-      child.stdout?.pipe(logStream);
-      child.stderr?.pipe(logStream);
+      // Either pipe could end the shared writer before the other drained. Give
+      // both channels the same file descriptor so exit has no queued JS writes.
+      const log = await open(logPath, "wx");
+      let child: ChildProcess;
+      try {
+        child = spawn(binary, args, {
+          cwd: this.cwd,
+          detached: false,
+          stdio: ["ignore", log.fd, log.fd],
+          env: { ...process.env, FORCE_COLOR: "0" },
+          windowsHide: true,
+        });
+      } finally {
+        // Spawn duplicates the descriptor. Release our copy without yielding
+        // before the child error and exit listeners are registered.
+        void log.close().catch((err: unknown) => {
+          logger.warn("orchestrator", "bash.startBackground: closing parent log handle failed", {
+            id,
+            logPath,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
 
       const entry: BackgroundProcess = {
         id,
@@ -494,12 +505,15 @@ export class BashTool {
       child.on("exit", (code) => {
         entry.alive = false;
         entry.exitCode = code;
-        logStream.end();
       });
 
-      child.on("error", () => {
+      child.on("error", (err) => {
         entry.alive = false;
-        logStream.end();
+        logger.warn("orchestrator", "bash.startBackground: child process error", {
+          id,
+          pid: entry.pid,
+          error: err.message,
+        });
       });
 
       this.bgProcesses.set(id, entry);
@@ -516,6 +530,7 @@ export class BashTool {
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      logger.warn("orchestrator", "bash.startBackground: launch failed", { error: msg });
       return { success: false, output: `Failed to start background process: ${msg}` };
     }
   }

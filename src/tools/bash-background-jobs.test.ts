@@ -46,12 +46,29 @@ describe("BashTool background exit notices", () => {
     await waitFor(() => bash.getBackgroundProcessStates()[processJobKey(id, pid)]?.state !== "running");
     expect(bash.getBackgroundProcessStates()[processJobKey(id, pid)]).toEqual({ state: "done", exitCode: 0 });
 
-    // The log stream flushes on exit — give it a beat before reading the tail.
-    await new Promise((r) => setTimeout(r, 100));
     const notices = await bash.consumeExitNotifications();
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(`Background process finished: id ${id}`);
     expect(notices[0]).toContain("hello-from-bg");
+    expect(await bash.consumeExitNotifications()).toEqual([]);
+  });
+
+  it("includes both output streams in the first notice even if one channel is delayed", async () => {
+    const bash = makeBash();
+    const { id, pid } = startedProcess(
+      (await bash.startBackground(`node -e "console.log('first-output'); console.error('final-diagnostic')"`)).output,
+    );
+    // Force exit before the piped stdout has drained, as observed in CI job 156555249370.
+    const child = (
+      bash as unknown as { bgProcesses: Map<number, import("./bash.js").BackgroundProcess> }
+    ).bgProcesses.get(id)!.child;
+    child.stdout?.pause();
+    child.once("exit", () => child.stdout?.resume());
+    await waitFor(() => bash.getBackgroundProcessStates()[processJobKey(id, pid)]?.state !== "running");
+    const notices = await bash.consumeExitNotifications();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.split("Last output:")[1]).toContain("first-output");
+    expect(notices[0]?.split("Last output:")[1]).toContain("final-diagnostic");
     expect(await bash.consumeExitNotifications()).toEqual([]);
   });
 
