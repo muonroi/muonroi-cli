@@ -20,6 +20,7 @@ import {
   loadSessionChainTranscriptState,
   revertLatestCompaction,
 } from "../../storage/transcript.js";
+import { WORKING_CONTEXT_TAG, WorkingContext } from "../working-context.js";
 
 vi.mock("../compaction.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../compaction.js")>();
@@ -121,6 +122,45 @@ const compact = (a: { compactForContext: (...args: unknown[]) => Promise<boolean
   );
 
 describe("a reloaded session holds the same bounded history as the live compacted one", () => {
+  it("carries gaps across two compactions with a retained first turn and replaces the receipt", async () => {
+    const a = makeAgent();
+    const id = a.session.id as string;
+    const state = a.getConversationForTest();
+    const original = loadRawTranscript(id);
+    const working = new WorkingContext(id, a.bash.getCwd(), original);
+    working.update({
+      action: "update",
+      expected_revision: 0,
+      task_id: "work",
+      goal: "Finish",
+      keep_tool_ids: ["call_0"],
+    });
+    const append = (messages: ModelMessage[]) => {
+      const seqs = appendMessages(id, messages);
+      state.restore([...state.view(), ...messages], [...state.seqs(), ...seqs]);
+    };
+    append([{ role: "system", content: `${WORKING_CONTEXT_TAG}\n${JSON.stringify(working.snapshot())}` }]);
+    const first = state.seqAt(0);
+    const middle = state.seqAt(4);
+    for (let round = 0; round < 2; round++) {
+      if (round) append(Array.from({ length: 12 }, (_, i) => turn(40 + i)).flat());
+      expect(await a.compactForContext("deepseek", "sys", 160000, new AbortController().signal, undefined, true)).toBe(
+        true,
+      );
+      expect(state.seqs()).toContain(first);
+      expect(state.seqs()).not.toContain(middle);
+      const reloaded = loadSessionChainTranscriptState(id);
+      expect(reloaded.seqs).not.toContain(middle);
+      expect(
+        reloaded.messages.filter((m) => m.role === "system" && m.content.startsWith(WORKING_CONTEXT_TAG)),
+      ).toHaveLength(1);
+    }
+    revertLatestCompaction(id);
+    expect(loadSessionChainTranscriptState(id).seqs).not.toContain(middle);
+    revertLatestCompaction(id);
+    expect(loadSessionChainTranscriptState(id).messages.slice(0, original.length)).toEqual(original);
+  }, 30000);
+
   it("compact -> reload keeps size bounded and aligned with the live view", async () => {
     const a = makeAgent();
     const sessionId = a.session.id as string;

@@ -67,12 +67,13 @@ export async function rebuildCompactedView(
   const tailSeqs = [...verbatimTail]
     .map((m) => view.conversation.seqAt(view.conversation.indexOf(m)))
     .filter((seq): seq is number => seq !== null);
-  appendCompaction(
+  const persisted = appendCompaction(
     view.session!.id,
     firstKeptSeq,
     summary,
     preparation.tokensBefore,
     workingReceipt && typeof workingReceipt.content === "string" ? workingReceipt.content : undefined,
+    { returnRetention: true },
   );
 
   // Re-inject pinned user messages that were about to be summarized away.
@@ -123,9 +124,8 @@ export async function rebuildCompactedView(
   const ledgerText = formatDelegationLedger(await view.loadCompactionDelegations());
   const delegationLedger = ledgerText ? createDelegationLedgerMessage(ledgerText) : null;
 
-  // Host-built head messages are not persisted rows (seq null); kept messages keep
-  // their seqs. Built as [message, seq] pairs and unzipped once, so a reorder of
-  // the head cannot shift a seq onto the wrong message.
+  // Only the working receipt has a persisted row in the head. Track its
+  // actual seq so the next compaction can retire it when replacing it.
   const hostHead: ModelMessage[] = [
     createCompactionSummaryMessage(summary),
     ...(delegationLedger ? [delegationLedger] : []),
@@ -135,7 +135,10 @@ export async function rebuildCompactedView(
     ...pinnedReinjections,
   ];
   const rebuilt: Array<[ModelMessage, number | null]> = [
-    ...hostHead.map((m): [ModelMessage, number | null] => [m, null]),
+    ...hostHead.map((m): [ModelMessage, number | null] => [
+      m,
+      m === workingReceipt ? (persisted?.receiptSeq ?? null) : null,
+    ]),
     ...preparation.keptMessages.map((m, i): [ModelMessage, number | null] => [m, keptSeqs[i] ?? null]),
   ];
   view.conversation.restore(
@@ -184,9 +187,9 @@ export async function rebuildCompactedView(
   // level of shrink applied; the canonical message rows stay untouched.
   try {
     const retainedSeqs = new Set(view.conversation.seqs().filter((seq): seq is number => seq !== null));
-    const droppedSeqs = seqsBeforeCompaction.filter(
-      (seq) => seq >= firstKeptSeq && !retainedSeqs.has(seq) && !view._pinnedSeqs.has(seq),
-    );
+    const droppedSeqs = seqsBeforeCompaction
+      .concat(persisted?.previousDroppedSeqs ?? [])
+      .filter((seq) => seq >= firstKeptSeq && !retainedSeqs.has(seq) && !view._pinnedSeqs.has(seq));
     if (budget.level > 0 || droppedSeqs.length > 0) {
       const currentTurnIndex = view.conversation
         .view()

@@ -51,6 +51,33 @@ const partsOf = (message: ModelMessage): Array<Record<string, unknown>> =>
 const isCheckpoint = (m: ModelMessage) =>
   m.role === "system" && typeof m.content === "string" && m.content.startsWith("[Context checkpoint summary]\n");
 
+// Session 4603f902403c retained 14 complete historical turns solely for
+// encrypted replay. Retire the whole chain only when the host summarizes it.
+// Ordinary projection and split turns still require the original metadata.
+function isReplayOnlyHistory(turn: Turn, history: ReadonlySet<ModelMessage>): boolean {
+  if (turn.protected.length !== 1 || turn.protected[0] !== "media-or-signed-reasoning") return false;
+  if (turn.messages[0]?.role !== "user") return false;
+  return turn.messages.every((message) => {
+    if (!history.has(message) || (message.role === "assistant" && message.providerOptions)) return false;
+    return partsOf(message).every((part) => {
+      if (part.type === "image" || part.type === "file") return false;
+      if (part.type !== "reasoning") return true;
+      if (part.text !== "" || "signature" in part || "encryptedContent" in part) return false;
+      const options = Object.values(part.providerOptions ?? {});
+      return options.length > 0 && options.every(isEncryptedReplay);
+    });
+  });
+}
+
+function isEncryptedReplay(value: unknown): boolean {
+  if (!value || typeof value !== "object" || !("reasoningEncryptedContent" in value)) return false;
+  return (
+    typeof value.reasoningEncryptedContent === "string" &&
+    value.reasoningEncryptedContent.length > 0 &&
+    Object.keys(value).every((key) => key === "itemId" || key === "reasoningEncryptedContent")
+  );
+}
+
 /** Explicit relevance decisions. No semantic search, execution, or policy authorization. */
 export class WorkingContext {
   private state: WorkingContextState;
@@ -537,19 +564,21 @@ export class WorkingContext {
       ]),
     ];
   }
-  retainedMessages(messages: readonly ModelMessage[]): Set<ModelMessage> {
-    const keep = this.turns(messages).filter((t) =>
-      t.protected.some((p) =>
-        [
-          "retained-dependency-or-evidence",
-          "user-pin-or-folded-policy",
-          "outstanding-job",
-          "media-or-signed-reasoning",
-          "incomplete-or-cross-turn-tool-pair",
-          "protection-unavailable",
-          "preserve-full-context",
-        ].includes(p),
-      ),
+  retainedMessages(messages: readonly ModelMessage[], summaryHistory?: ReadonlySet<ModelMessage>): Set<ModelMessage> {
+    const keep = this.turns(messages).filter(
+      (t) =>
+        !(summaryHistory && isReplayOnlyHistory(t, summaryHistory)) &&
+        t.protected.some((p) =>
+          [
+            "retained-dependency-or-evidence",
+            "user-pin-or-folded-policy",
+            "outstanding-job",
+            "media-or-signed-reasoning",
+            "incomplete-or-cross-turn-tool-pair",
+            "protection-unavailable",
+            "preserve-full-context",
+          ].includes(p),
+        ),
     );
     return new Set([
       ...keep.flatMap((t) => t.messages),

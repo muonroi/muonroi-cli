@@ -181,6 +181,7 @@ export function prepareCompaction(
   messages: ModelMessage[],
   systemPrompt: string,
   settings: CompactionSettings,
+  retain?: (history: ReadonlySet<ModelMessage>) => ReadonlySet<ModelMessage>,
 ): PreparedCompaction | null {
   const previousSummary = getCompactionSummaryText(messages[0]) ?? undefined;
   const boundaryStart = previousSummary ? 1 : 0;
@@ -192,20 +193,23 @@ export function prepareCompaction(
   const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptIndex;
   const rawHistory = messages.slice(boundaryStart, Math.max(boundaryStart, historyEnd));
   const rawTurnPrefix = cutPoint.isSplitTurn ? messages.slice(cutPoint.turnStartIndex, cutPoint.firstKeptIndex) : [];
+  if (!rawHistory.length && !rawTurnPrefix.length) return null;
+  // Dedup clones tool results. Decide retention by original identity first,
+  // so a retained result neither leaks into nor shadows a summarized result.
+  const retained = retain?.(new Set(rawHistory));
+  const summarize = (m: ModelMessage) => !retained?.has(m);
   // Shared dedup state — second occurrence of a duplicate tool-result gets stubbed
   // even when the first occurrence is in the history slice and the second in the prefix.
   const dedupState = new Set<string>();
-  const messagesToSummarize = dedupToolResultsWithState(rawHistory, dedupState);
-  const turnPrefixMessages = dedupToolResultsWithState(rawTurnPrefix, dedupState);
+  const messagesToSummarize = dedupToolResultsWithState(rawHistory.filter(summarize), dedupState);
+  const turnPrefixMessages = dedupToolResultsWithState(rawTurnPrefix.filter(summarize), dedupState);
   // keptMessages stay verbatim — they live in the active conversation, not the summarize prompt.
-  const keptMessages = messages.slice(cutPoint.firstKeptIndex);
+  const keptMessages = retained
+    ? messages.filter((m, i) => i >= cutPoint.firstKeptIndex || retained.has(m))
+    : messages.slice(cutPoint.firstKeptIndex);
   const tokensBefore = estimateConversationTokens(systemPrompt, messages);
 
   if (keptMessages.length === 0) {
-    return null;
-  }
-
-  if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0) {
     return null;
   }
 

@@ -43,6 +43,10 @@ export async function pollApprovals(host: DelegationHost): Promise<WorkerApprova
   const pending: WorkerApprovalView[] = [];
   for (const jobPath of await host.jobPaths()) {
     try {
+      // Local job paths span sessions. Skip foreign locks, then recheck
+      // ownership under the lock before renewing any lease.
+      const initial = await loadDelegation(jobPath);
+      if (initial.parentSessionId !== host.getOwnerId()) continue;
       await withFileLock(jobPath, async () => {
         const record = await loadDelegation(jobPath);
         if (

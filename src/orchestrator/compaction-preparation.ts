@@ -48,11 +48,19 @@ export function prepareCompactionCut(
       .filter((entry) => entry.acknowledged && entry.resultVersion)
       .map((entry) => `${entry.id}:${entry.resultVersion}`),
   );
+  // The host rebuilds the receipt separately. Leaving it at index zero
+  // hides the previous checkpoint from prepareCompaction.
   const keepCheckpointInput = (message: ModelMessage) =>
+    message !== workingReceipt &&
     !isOriginalRequestMessage(message) &&
     !(message.role === "system" && acknowledged.has(delegationNoticeIdentity(message.content) ?? ""));
   const compactableMessages = sourceMessages.filter(keepCheckpointInput);
-  const preparation = prepareCompaction(compactableMessages, system, settings);
+  const preparation = prepareCompaction(
+    compactableMessages,
+    system,
+    settings,
+    pruningEnabled ? (history) => working.retainedMessages(sourceMessages, history) : undefined,
+  );
   if (!preparation) {
     logger.file("info", "orchestrator", "[compaction] nothing older than the kept tail to summarize", {
       // Key names avoid "token": the file logger redacts any key matching it.
@@ -65,14 +73,7 @@ export function prepareCompactionCut(
   }
   // The contiguous suffix the cut point chose — anything kept beyond it is
   // kept only by a protection, and is what enforceCompactionBudget shrinks first.
-  const verbatimTail = new Set<ModelMessage>(preparation.keptMessages);
-  if (pruningEnabled) {
-    const protectedEvidence = working.retainedMessages(sourceMessages);
-    const kept = new Set([...preparation.keptMessages, ...protectedEvidence]);
-    preparation.messagesToSummarize = preparation.messagesToSummarize.filter((m) => !protectedEvidence.has(m));
-    preparation.turnPrefixMessages = preparation.turnPrefixMessages.filter((m) => !protectedEvidence.has(m));
-    preparation.keptMessages = compactableMessages.filter((m) => kept.has(m));
-  }
+  const verbatimTail = new Set(compactableMessages.slice(preparation.firstKeptIndex));
   // A ledger from an earlier compaction is a stale registry snapshot: never
   // feed it to the summarizer (it would launder old job state into the new
   // summary) and never keep it — a fresh one is re-emitted below.

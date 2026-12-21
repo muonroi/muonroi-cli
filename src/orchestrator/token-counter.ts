@@ -10,7 +10,14 @@
  * silently fall back so compaction never crashes on a token estimate.
  */
 
-import { encode as encodeCl100k } from "gpt-tokenizer";
+import { createHash } from "node:crypto";
+import { encode as encodeCl100k, setMergeCacheSize } from "gpt-tokenizer";
+
+// Replaying session 4603f902403c on Bun spent up to 8.7s per pass churning
+// the encoder's 100k-entry merge cache on high-entropy reasoning metadata.
+setMergeCacheSize(0);
+const MAX_CACHED_COUNTS = 2048;
+const baseCounts = new Map<string, number>();
 
 let useFallback = false;
 let providerHint: string | null = null;
@@ -85,6 +92,18 @@ function bpeLength(text: string): number {
   return total;
 }
 
+function cachedBpeLength(text: string): number {
+  // Keep only digests and counts. A message can be cloned or mutated between
+  // passes. Hash its actual UTF-16 code units, including unpaired surrogates.
+  const key = createHash("sha256").update(text, "utf16le").digest("hex");
+  const cached = baseCounts.get(key);
+  if (cached !== undefined) return cached;
+  const count = bpeLength(text);
+  if (baseCounts.size >= MAX_CACHED_COUNTS) baseCounts.clear();
+  baseCounts.set(key, count);
+  return count;
+}
+
 /**
  * Best-effort token count for a single string.
  * Returns 0 for empty input. Falls back to chars/4 if the tokenizer throws.
@@ -93,7 +112,7 @@ export function countTokens(text: string): number {
   if (!text) return 0;
   if (useFallback) return fallbackCharCount(text);
   try {
-    const base = bpeLength(text);
+    const base = cachedBpeLength(text);
     const mult = multiplierFor(providerHint);
     return mult === 1 ? base : Math.ceil(base * mult);
   } catch (err) {

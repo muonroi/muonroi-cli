@@ -123,6 +123,23 @@ describe("parent-owned delegations", () => {
     expect(await owner.pollApprovals()).toEqual([]);
     expect((await mod.loadDelegation(job)).approvalController?.expiresAt).toBe(new Date(0).toISOString());
   });
+  it("polls approvals and notices without opening another session's job lock", async () => {
+    const job = seed();
+    const other = new mod.DelegationManager(
+      () => cwd,
+      () => "main-b",
+    );
+    other.setApprovalController(true);
+    const open = vi.spyOn(fs.promises, "open");
+    try {
+      expect(await other.pollApprovals()).toEqual([]);
+      expect(await other.consumeNotifications()).toEqual([]);
+      expect(open.mock.calls.filter(([file]) => file === `${job}.lock`)).toHaveLength(0);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("another session cannot consume the owner's notification", async () => {
     const job = seed();
     const other = new mod.DelegationManager(

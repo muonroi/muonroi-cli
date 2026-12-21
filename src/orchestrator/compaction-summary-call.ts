@@ -271,6 +271,12 @@ export async function generateCompactionSummary(
   const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, settings, checkpointLedger } =
     preparation;
 
+  // The host may still need a budget pass when every old turn is protected.
+  // With no new history, regenerating the checkpoint can only rewrite it.
+  if (previousSummary?.trim() && !messagesToSummarize.length && !turnPrefixMessages.length) {
+    return { summary: previousSummary, usage: emptyUsage() };
+  }
+
   if (checkpointLedger) {
     const guidance =
       "Write a historical checkpoint of durable decisions, completed work, paths and exact evidence IDs. " +

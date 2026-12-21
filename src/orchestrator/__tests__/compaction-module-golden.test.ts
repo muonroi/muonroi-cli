@@ -560,6 +560,24 @@ describe("compaction golden: generateCompactionSummary", () => {
     return { out, unconsumedReplies: g.replies.length, trace: [...g.trace] };
   };
 
+  it("reuses the checkpoint without a model call when all remaining turns are protected", async () => {
+    const prep = prepareCompaction(history(dup), "sys", settings)!;
+    const previousSummary = "## Goal\nKeep the prior decisions";
+    const result = await run(
+      {
+        ...prep,
+        previousSummary,
+        checkpointLedger: { workingRevision: 2 },
+        messagesToSummarize: [],
+        turnPrefixMessages: [],
+      },
+      [{ text: "## Goal\nUnwanted rewrite" }],
+    );
+    expect(result.unconsumedReplies).toBe(1);
+    expect(result.trace).toEqual([]);
+    expect(result.out).toMatchObject({ summary: previousSummary, usage: { promptTokens: 0, completionTokens: 0 } });
+  });
+
   it("plain, update, custom focus, meta budget, usage with steps and cache", async () => {
     const split = prepareCompaction(history(dup), "sys", settings)!;
     const plain: PreparedCompaction = { ...split, isSplitTurn: false, turnPrefixMessages: [] };

@@ -62,14 +62,31 @@ export function loadLatestCompaction(sessionId: string): PersistedCompaction | n
   return toPersistedCompaction(row);
 }
 
+// The live view no longer contains the previous checkpoint's omissions.
+// Only carry explicit drops. A gap can also be a row written by another
+// process. Bound the work to real rows even for a malformed range.
+function previousDrops(sessionId: string, firstKeptSeq: number): number[] {
+  const shrink = loadLatestCompaction(sessionId)?.shrink;
+  if (!shrink?.droppedRanges.length) return [];
+  const rows = getDatabase().prepare("SELECT seq FROM messages WHERE session_id = ? AND seq BETWEEN ? AND ?");
+  return shrink.droppedRanges.flatMap(([from, to]) => {
+    const start = Math.max(firstKeptSeq, from);
+    const end = Math.min(shrink.throughSeq, to);
+    if (start > end) return [];
+    return (rows.all(sessionId, start, end) as { seq: number }[]).map((row) => row.seq);
+  });
+}
+
 export function appendCompaction(
   sessionId: string,
   firstKeptSeq: number,
   summary: string,
   tokensBefore: number,
   retainedContext?: string,
-): void {
-  withTransaction((db) => {
+  options?: { returnRetention: boolean },
+): { previousDroppedSeqs: number[]; receiptSeq: number | null } | undefined {
+  return withTransaction((db) => {
+    const previousDroppedSeqs = options?.returnRetention ? previousDrops(sessionId, firstKeptSeq) : undefined;
     db.prepare(`
       INSERT INTO compactions (session_id, first_kept_seq, summary, tokens_before, created_at)
       VALUES (?, ?, ?, ?, ?)
@@ -81,7 +98,8 @@ export function appendCompaction(
       WHERE id = ?
     `).run(new Date().toISOString(), sessionId);
     // Commit the host-selected working set with the compaction, not only in live memory.
-    if (retainedContext) appendSystemMessage(sessionId, retainedContext);
+    const receiptSeq = retainedContext ? appendSystemMessage(sessionId, retainedContext) : null;
+    return previousDroppedSeqs ? { previousDroppedSeqs, receiptSeq } : undefined;
   });
 }
 

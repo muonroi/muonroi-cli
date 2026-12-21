@@ -241,7 +241,8 @@ export async function consumeNotifications(
 
   for (const jobPath of files) {
     try {
-      await host.reconcile(jobPath);
+      const initial = await host.reconcile(jobPath);
+      if (initial && initial.parentSessionId !== host.getOwnerId()) continue;
       await withFileLock(jobPath, async () => {
         const record = await readRecord(jobPath);
         if (record && record.parentSessionId === host.getOwnerId() && persistDelivery) {
