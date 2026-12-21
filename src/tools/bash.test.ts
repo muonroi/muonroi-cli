@@ -48,10 +48,11 @@ describe("BashTool non-sandbox behavior", () => {
 
   it("splits `cd <dir> && <cmd>` and runs <cmd> in the new cwd (session 127140a47b56 regression)", async () => {
     const root = makeTempDir("muonroi-bash-cdchain-");
-    const bash = new BashTool(os.tmpdir());
-    const echoCmd = process.platform === "win32" ? "echo split-ok" : "echo split-ok";
-    const quoted = process.platform === "win32" ? `"${root}"` : root;
-    const result = await bash.execute(`cd ${quoted} && ${echoCmd}`);
+    fs.writeFileSync(path.join(root, "cwd-marker.txt"), "split-ok");
+    // Exercise a real child without starting a login shell on Windows.
+    const bash = new BashTool(os.tmpdir(), process.platform === "win32" ? { shellSettings: { kind: "cmd" } } : {});
+    const read = bash.getResolvedShell().isPosix ? "cat" : "type";
+    const result = await bash.execute(`cd "${root}" && ${read} cwd-marker.txt`);
     expect(result.success).toBe(true);
     expect(result.output ?? "").toContain("split-ok");
     expect(bash.getCwd()).toBe(root);
