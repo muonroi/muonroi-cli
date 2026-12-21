@@ -22,6 +22,8 @@ export function fileExists(cwd: string, file: string): boolean {
 }
 
 export function readTextFile(cwd: string, file: string): string | null {
+  // Discovery probes optional markers for several ecosystems in the same directory.
+  if (!fileExists(cwd, file)) return null;
   try {
     return fs.readFileSync(path.join(cwd, file), "utf8");
   } catch (err) {
