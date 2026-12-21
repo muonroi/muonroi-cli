@@ -3,7 +3,7 @@
     "src/council/clarifier.ts": 1101,
     "src/council/prompts.ts": 1212,
     "src/council/types.ts": 1173,
-    "src/orchestrator/orchestrator.ts": 1999,
+    "src/orchestrator/orchestrator.ts": 1980,
     "src/orchestrator/prompts.ts": 1260,
     "src/pil/llm-classify.ts": 1005,
     "src/product-loop/goal-contradiction-gate.ts": 1341,
@@ -12,8 +12,7 @@
     "src/scaffold/init-new.ts": 1691,
     "src/tools/git-safety.ts": 1349,
     "src/types/index.ts": 1140,
-    "src/ui/app-logic/hooks/use-key-routing.ts": 1008,
-    "src/ui/use-app-logic.tsx": 1904,
+    "src/ui/use-app-logic.tsx": 1673,
     "src/verify/recipes.ts": 1084
   },
   "functions": {
@@ -34,7 +33,6 @@
     "src/tools/native-tools.ts::registerNativeMuonroiTools": 509,
     "src/ui/app-logic/flows/ideal-run.ts::runIdealFlow": 409,
     "src/ui/app-logic/hooks/use-agent-prompts.ts::useAgentPrompts": 303,
-    "src/ui/app-logic/hooks/use-key-routing.ts::useKeyRouting": 636,
     "src/ui/app-logic/hooks/use-live-turn-ui.ts::useLiveTurnUi": 421,
     "src/ui/app-logic/hooks/use-modal-editor-actions.ts::useModalEditorActions": 369,
     "src/ui/app-logic/hooks/use-setup-cards.ts::useSetupCardsWiring": 359,
@@ -47,13 +45,13 @@
     "src/ui/components/init-new-form-card.tsx::InitNewFormCard": 316,
     "src/ui/components/prompt-box.tsx::PromptBoxView": 301,
     "src/ui/modals/model-picker-modal.tsx::ModelPickerModal": 323,
-    "src/ui/use-app-logic.tsx::useAppLogic": 1765,
+    "src/ui/use-app-logic.tsx::useAppLogic": 1534,
     "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool": 326,
     "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool.execute": 307
   },
   "imports": {
     "src/council/llm-research.ts": 19,
-    "src/orchestrator/orchestrator.ts": 63,
+    "src/orchestrator/orchestrator.ts": 62,
     "src/orchestrator/stream-runner.ts": 37,
     "src/orchestrator/tool-engine-attempt.ts": 22,
     "src/orchestrator/tool-engine-tools.ts": 27,

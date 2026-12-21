@@ -178,6 +178,7 @@ export function useAppLogic(props: AppLogicProps) {
   // ─── /Phase 21 toast subscriber ────────────────────────────────────────────
 
   // Model + credentials (app-logic/hooks/use-model-credentials.ts): the same contiguous run of hooks, same spot.
+  const modelCredentials = useModelCredentials({ agent });
   const {
     model,
     setModel,
@@ -197,15 +198,12 @@ export function useAppLogic(props: AppLogicProps) {
     modelPickerFocus,
     setModelPickerFocus,
     providerChipIndex,
-    setProviderChipIndex,
-    providerChipIndexRef,
     reasoningEffortByModel,
     setReasoningEffortByModel,
     showSessionPicker,
     setShowSessionPicker,
     sessionPickerIndex,
     setSessionPickerIndex,
-    sessionPickerIndexRef,
     sessionPickerList,
     setSessionPickerList,
     modelRef,
@@ -218,8 +216,7 @@ export function useAppLogic(props: AppLogicProps) {
     setOAuthLogin,
     oauthCancelRef,
     oauthAbortRef,
-    cancelProviderOAuth,
-  } = useModelCredentials({ agent });
+  } = modelCredentials;
   // Transcript + live-stream state (app-logic/hooks/use-transcript-state.ts): same contiguous run, same spot.
   const {
     initialHasApiKey,
@@ -245,6 +242,7 @@ export function useAppLogic(props: AppLogicProps) {
   } = useTranscriptState({ agent });
   modelRef.current = model;
   // Sandbox/mode + wallet picker state (app-logic/hooks/use-sandbox-wallet-state.ts): same run, same spot.
+  const sandboxWalletState = useSandboxWalletState({ agent });
   const {
     sandboxMode,
     setSandboxModeState,
@@ -256,7 +254,6 @@ export function useAppLogic(props: AppLogicProps) {
     setSandboxSettingsState,
     sandboxSettingsFocusIndex,
     setSandboxSettingsFocusIndex,
-    sandboxSettingsFocusIndexRef,
     sandboxSettingsEditing,
     setSandboxSettingsEditing,
     sandboxSettingsEditBuffer,
@@ -267,20 +264,20 @@ export function useAppLogic(props: AppLogicProps) {
     setWalletSettings,
     walletFocusIndex,
     setWalletFocusIndex,
-    walletFocusIndexRef,
     walletDisplayInfo,
     setWalletDisplayInfo,
-  } = useSandboxWalletState({ agent });
+  } = sandboxWalletState;
   // Approval card + main-agent approval queue (app-logic/hooks/use-approval-queue.ts): same run, same spot.
+  const approvalQueue = useApprovalQueue({ agent });
   const {
     pendingPaymentApproval,
     setPendingPaymentApproval,
-    pendingPaymentApprovalRef,
     toolApprovalQueueRef,
     workerApprovalDecisionsRef,
     workerApprovalScrollRef,
-  } = useApprovalQueue({ agent });
+  } = approvalQueue;
   // Council view state (app-logic/hooks/use-council-view-state.ts): the same contiguous run of hooks, same spot.
+  const councilViewState = useCouncilViewState();
   const {
     councilStatuses,
     interCardHeartbeatRef,
@@ -298,13 +295,6 @@ export function useAppLogic(props: AppLogicProps) {
     setPreflightCardStateSync,
     pendingCouncilQuestion,
     pendingCouncilPreflight,
-    councilCardStateRef,
-    councilMessagesRef,
-    setCouncilTodoExpanded,
-    setCouncilTranscriptExpanded,
-    setStanceCell,
-    setStanceMatrixOpen,
-    stanceMatrixOpenRef,
     toggleTurnExpanded,
     councilCardState,
     councilMessages,
@@ -316,10 +306,11 @@ export function useAppLogic(props: AppLogicProps) {
     expandedTurns,
     councilPhases,
     preflightCardState,
-  } = useCouncilViewState();
+  } = councilViewState;
   // Non-null only while a /compact is in flight; drives CompactProgressCard.
   const [compactRun, setCompactRun] = useState<{ progress: CompactProgress; startedAt: number } | null>(null);
   // Council rounds/meta state (app-logic/hooks/use-council-view-state.ts): the same contiguous run, same spot.
+  const councilRoundsState = useCouncilRoundsState({ councilStatuses });
   const {
     setCouncilInfoCards,
     setCouncilMeta,
@@ -331,21 +322,19 @@ export function useAppLogic(props: AppLogicProps) {
     councilTopicRef,
     applyCouncilMetaPatch,
     applyCouncilRound,
-    councilRoundsRef,
-    councilStatusesRef,
-    stanceDimsRef,
     councilInfoCards,
     councilMeta,
     councilConvene,
     councilRounds,
     selectedRound,
     councilPlaceholders,
-  } = useCouncilRoundsState({ councilStatuses });
+  } = councilRoundsState;
 
   const resolveStyle = useRolePalette();
   const getSide = usePairSideMap();
   const { store: storeQuote, getPartnerLast } = usePairQuoteBuffer();
   // /ideal recovery state (app-logic/hooks/use-ideal-recovery.ts): same contiguous run, same spot.
+  const idealRecoveryState = useIdealRecoveryState();
   const {
     productStatus,
     setProductStatus,
@@ -353,13 +342,11 @@ export function useAppLogic(props: AppLogicProps) {
     setActiveHaltCard,
     haltSelectedIndex,
     setHaltSelectedIndex,
-    haltSelectedIndexRef,
     lastProductSprintNRef,
     initNewForm,
     setInitNewForm,
-    initNewFormRef,
     lastInitNewStepRef,
-  } = useIdealRecoveryState();
+  } = idealRecoveryState;
 
   // Inter-card heartbeat (app-logic/hooks/use-inter-card-heartbeat.ts): same contiguous run, same spot.
   const { clearInterCardHeartbeat, startInterCardHeartbeat } = useInterCardHeartbeat({
@@ -380,6 +367,7 @@ export function useAppLogic(props: AppLogicProps) {
   // Council status reaper (app-logic/hooks/use-council-status-reaper.ts): same contiguous run, same spot.
   useCouncilStatusReaper({ councilDoneAtRef, councilStatuses, setCouncilStatuses });
   // Turn + session state (app-logic/hooks/use-turn-session-state.ts): same contiguous run, same spot.
+  const turnSessionState = useTurnSessionState({ agent, messages });
   const {
     activeToolCalls,
     setActiveToolCalls,
@@ -395,8 +383,9 @@ export function useAppLogic(props: AppLogicProps) {
     sessionId,
     setSessionId,
     sessionTree,
-  } = useTurnSessionState({ agent, messages });
+  } = turnSessionState;
   // Composer state (app-logic/hooks/use-composer-state.ts): same contiguous run, same spot.
+  const composerState = useComposerState();
   const {
     showApiKeyModal,
     setShowApiKeyModal,
@@ -406,7 +395,6 @@ export function useAppLogic(props: AppLogicProps) {
     showSlashMenuRef,
     setShowSlashMenuSync,
     slashMenuIndex,
-    setSlashMenuIndex,
     slashSearchQuery,
     setSlashSearchQuery,
     btwState,
@@ -433,7 +421,7 @@ export function useAppLogic(props: AppLogicProps) {
     inputHistoryRef,
     historyIndexRef,
     historyDraftRef,
-  } = useComposerState();
+  } = composerState;
   const scrollRef = useRef<ScrollBoxRenderable>(null);
   // Scroll-lock state (app-logic/hooks/use-scroll-lock.ts): the same contiguous run of hooks, same spot.
   const {
@@ -451,16 +439,17 @@ export function useAppLogic(props: AppLogicProps) {
   // (decided in app.tsx where terminal width is known).
   const [railVisible, setRailVisible] = useState(true);
   // Scroll-lock actions (app-logic/hooks/use-scroll-lock.ts): the same contiguous run of hooks, same spot.
-  const { isPinnedExactly, clearScrollLock, engageScrollLock, scrollToBottom, scrollToBottomForced, noteStreamGrowth } =
-    useScrollLockActions({
-      lockedAtCountRef,
-      lockedAwayRef,
-      messageCountRef,
-      newSinceLockRef,
-      scrollRef,
-      setNewSinceLock,
-      setScrollLockedAway,
-    });
+  const scrollLockActions = useScrollLockActions({
+    lockedAtCountRef,
+    lockedAwayRef,
+    messageCountRef,
+    newSinceLockRef,
+    scrollRef,
+    setNewSinceLock,
+    setScrollLockedAway,
+  });
+  const { isPinnedExactly, clearScrollLock, scrollToBottom, scrollToBottomForced, noteStreamGrowth } =
+    scrollLockActions;
   const { width, height } = useTerminalDimensions();
   const processedInitial = useRef(false);
   const contentAccRef = useRef("");
@@ -497,6 +486,7 @@ export function useAppLogic(props: AppLogicProps) {
   const activeTurnRef = useRef<ActiveTurnState | null>(null);
   const coordinatorRef = useRef(createTurnCoordinator());
   // Telegram remnant state (app-logic/hooks/use-telegram-remnant.ts): same contiguous run, same spot.
+  const telegramRemnantState = useTelegramRemnantState();
   const {
     telegramAgentsRef,
     telegramEntryCountsRef,
@@ -519,8 +509,9 @@ export function useAppLogic(props: AppLogicProps) {
     connectModalIndex,
     telegramPairError,
     telegramTokenError,
-  } = useTelegramRemnantState();
+  } = telegramRemnantState;
   // Setup-card state (app-logic/hooks/use-setup-cards.ts): the same contiguous run of hooks, same spot.
+  const setupCardsState = useSetupCardsState();
   const {
     needsKeyQueueRef,
     needsKeyQueue,
@@ -562,7 +553,8 @@ export function useAppLogic(props: AppLogicProps) {
     eeConnectError,
     lspSetupDetected,
     lspSetupStatuses,
-  } = useSetupCardsState();
+  } = setupCardsState;
+  const mcpEditor = useMcpEditor();
   const {
     showMcpModal,
     setShowMcpModal,
@@ -584,7 +576,7 @@ export function useAppLogic(props: AppLogicProps) {
     setMcpEditorError,
     editingMcpId,
     setEditingMcpId,
-  } = useMcpEditor();
+  } = mcpEditor;
   const showMcpModalRef = useRef(false);
   const showMcpEditorRef = useRef(false);
   const mcpLabelRef = useRef<TextareaRenderable>(null);
@@ -596,16 +588,7 @@ export function useAppLogic(props: AppLogicProps) {
   const mcpEnvRef = useRef<TextareaRenderable>(null);
 
   // Setup-card wiring (app-logic/hooks/use-setup-cards.ts): the same contiguous run of hooks, same spot.
-  const {
-    activateEeConnectAction,
-    activateNeedsKeyAction,
-    advanceNeedsKeyQueue,
-    confirmLspSetupSelection,
-    dismissEeConnectCard,
-    dismissLspSetupCard,
-    submitEeConnectToken,
-    submitNeedsKeyKey,
-  } = useSetupCardsWiring({
+  const setupCardsWiring = useSetupCardsWiring({
     eeConnectIndex,
     eeConnectIndexRef,
     eeConnectInputRef,
@@ -645,6 +628,8 @@ export function useAppLogic(props: AppLogicProps) {
     setNeedsKeyMode,
     setNeedsKeyQueue,
   });
+  const { submitEeConnectToken, submitNeedsKeyKey } = setupCardsWiring;
+  const agentEditor = useAgentEditor();
   const {
     showAgentsModal,
     setShowAgentsModal,
@@ -676,7 +661,7 @@ export function useAppLogic(props: AppLogicProps) {
     setScheduleSearchQuery,
     scheduleModalIndex,
     setScheduleModalIndex,
-  } = useAgentEditor();
+  } = agentEditor;
   const showAgentsModalRef = useRef(false);
   const showAgentsEditorRef = useRef(false);
   const subagentNameRef = useRef<TextareaRenderable>(null);
@@ -696,19 +681,7 @@ export function useAppLogic(props: AppLogicProps) {
   const { cycleMode } = useModeActions({ activePlan, agent, mode, setModel, setModeState });
 
   // View selectors (app-logic/hooks/use-view-selectors.ts): same contiguous run, same spot.
-  const {
-    modeInfo,
-    modelInfo,
-    contextStats,
-    filteredModels,
-    filteredModelIds,
-    filteredSlashItems,
-    slashInputIsMatched,
-    mcpRows,
-    mcpEditorFields,
-    agentRows,
-    scheduleRows,
-  } = useViewSelectors({
+  const viewSelectors = useViewSelectors({
     agent,
     agentsSearchQuery,
     configuredProviders,
@@ -728,6 +701,17 @@ export function useAppLogic(props: AppLogicProps) {
     streamContent,
     subAgents,
   });
+  const {
+    modeInfo,
+    modelInfo,
+    contextStats,
+    filteredModels,
+    filteredSlashItems,
+    slashInputIsMatched,
+    mcpRows,
+    agentRows,
+    scheduleRows,
+  } = viewSelectors;
 
   // Sandbox/wallet actions (app-logic/hooks/use-sandbox-wallet-actions.ts): same contiguous run, same spot.
   const { syncStoredMcpServers, applySandboxMode, applySandboxSettings, openSandboxPicker, openWalletPicker } =
@@ -748,14 +732,7 @@ export function useAppLogic(props: AppLogicProps) {
     });
 
   // Provider/model actions (app-logic/hooks/use-provider-actions.ts): the same contiguous run of hooks, same spot.
-  const {
-    setReasoningEfforts,
-    setAsDefaultProvider,
-    startProviderOAuth,
-    submitProviderKey,
-    toggleProviderEnabled,
-    toggleModelDisabled,
-  } = useProviderActions({
+  const providerActions = useProviderActions({
     agent,
     apiKeyPrompt,
     oauthAbortRef,
@@ -771,6 +748,7 @@ export function useAppLogic(props: AppLogicProps) {
     setOAuthLogin,
     setReasoningEffortByModel,
   });
+  const { setReasoningEfforts } = providerActions;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: pasteBlocksRef, setPasteBlocks: returned by extracted app-logic hooks (stable setters/refs); deps kept byte-identical (hook-contract test)
   const replacePasteBlocks = useCallback((next: PasteBlock[]) => {
@@ -782,17 +760,7 @@ export function useAppLogic(props: AppLogicProps) {
   const { adjustModelReasoningEffort } = useReasoningEffortActions({ reasoningEffortByModel, setReasoningEfforts });
 
   // Modal open/edit actions (app-logic/hooks/use-modal-actions.ts): the same contiguous run of hooks, same spot.
-  const {
-    snapshotMcpEditorDraft,
-    openAgentsModal,
-    openMcpModal,
-    openScheduleModal,
-    deleteSavedMcp,
-    editSavedMcp,
-    openCatalogMcp,
-    openMcpEditor,
-    toggleSavedMcp,
-  } = useModalActions({
+  const modalActions = useModalActions({
     agent,
     mcpArgsRef,
     mcpCommandRef,
@@ -828,8 +796,16 @@ export function useAppLogic(props: AppLogicProps) {
     setSubAgents,
     syncStoredMcpServers,
   });
+  const { snapshotMcpEditorDraft, openAgentsModal, openMcpModal, openScheduleModal } = modalActions;
 
   // Background jobs + /jobs modal state (app-logic/hooks/use-background-jobs.ts): same contiguous run, same spot.
+  const backgroundJobs = useBackgroundJobs({
+    activeToolCalls,
+    agent,
+    messages,
+    setPendingPaymentApproval,
+    workerApprovalDecisionsRef,
+  });
   const {
     refreshBackgroundSnapshot,
     setJobsModalIndex,
@@ -838,28 +814,11 @@ export function useAppLogic(props: AppLogicProps) {
     showJobsModal,
     jobRows,
     jobsModalIndex,
-    showJobsModalRef,
     agentActivities,
     jobsExpandedId,
-  } = useBackgroundJobs({
-    activeToolCalls,
-    agent,
-    messages,
-    setPendingPaymentApproval,
-    workerApprovalDecisionsRef,
-  });
+  } = backgroundJobs;
   // Modal editor/save actions (app-logic/hooks/use-modal-editor-actions.ts): the same contiguous run, same spot.
-  const {
-    openJobsModal,
-    cycleMcpEditorTransport,
-    openSubagentEditor,
-    removeEditingSubagent,
-    removeSchedule,
-    showScheduleDetails,
-    stopBackgroundJob,
-    submitMcpEditor,
-    submitSubagentEditor,
-  } = useModalEditorActions({
+  const modalEditorActions = useModalEditorActions({
     DEFAULT_MODEL,
     agent,
     agentsEditorModelIndex,
@@ -913,6 +872,7 @@ export function useAppLogic(props: AppLogicProps) {
     subAgents,
     syncStoredMcpServers,
   });
+  const { openJobsModal, submitMcpEditor, submitSubagentEditor } = modalEditorActions;
 
   // Live-turn streaming UI (app-logic/hooks/use-live-turn-ui.ts): the same contiguous run of hooks, same spot.
   const {
@@ -1364,17 +1324,7 @@ export function useAppLogic(props: AppLogicProps) {
   });
 
   // Plan panel + /btw dismiss (app-logic/hooks/use-plan-panel.ts): same contiguous run, same spot.
-  const {
-    showPlanPanel,
-    planQuestions,
-    isSinglePlan,
-    planTabCount,
-    isPlanConfirmTab,
-    dismissPlan,
-    submitPlanAnswers,
-    handlePlanSelect,
-    dismissBtw,
-  } = usePlanPanel({
+  const planPanel = usePlanPanel({
     activePlan,
     btwAbortRef,
     btwStateRef,
@@ -1385,264 +1335,83 @@ export function useAppLogic(props: AppLogicProps) {
     setBtwState,
     setPqs,
   });
+  const { showPlanPanel, planQuestions } = planPanel;
 
   // Key routing (app-logic/hooks/use-key-routing.ts): same contiguous run, same spot.
   useKeyRouting({
-    activateEeConnectAction,
-    activateNeedsKeyAction,
-    activeHaltCard,
+    modelCredentials,
+    sandboxWalletState,
+    approvalQueue,
+    councilViewState,
+    councilRoundsState,
+    idealRecoveryState,
+    turnSessionState,
+    composerState,
+    scrollLockActions,
+    telegramRemnantState,
+    setupCardsState,
+    mcpEditor,
+    setupCardsWiring,
+    agentEditor,
+    viewSelectors,
+    providerActions,
+    modalActions,
+    backgroundJobs,
+    modalEditorActions,
+    planPanel,
     activeTurnRef,
     adjustModelReasoningEffort,
-    advanceNeedsKeyQueue,
     agent,
-    agentRows,
     agentRuntime,
-    agentsEditorField,
-    agentsModalIndex,
-    apiKeyPrompt,
     applySandboxMode,
     applySandboxSettings,
-    askUserResolversRef,
     beginTelegramFromConnect,
-    btwState,
-    cancelProviderOAuth,
     clearInterCardHeartbeat,
-    clearScrollLock,
     closeApiKeyModal,
     closeApprovalEvent,
-    configuredProviders,
-    confirmLspSetupSelection,
-    connectModalIndex,
     copyTuiSelectionToHost,
-    councilCardStateRef,
-    councilMessagesRef,
-    councilRoundsRef,
-    councilStatusesRef,
-    councilSteerModeRef,
-    cycleMcpEditorTransport,
     cycleMode,
-    deleteSavedMcp,
-    dismissBtw,
-    dismissEeConnectCard,
-    dismissLspSetupCard,
-    dismissPlan,
-    editingSubagent,
-    editSavedMcp,
-    eeConnectModeRef,
-    eeConnectVisibleRef,
-    engageScrollLock,
-    filteredModelIds,
-    filteredSlashItems,
-    haltSelectedIndex,
-    haltSelectedIndexRef,
     handleCommand,
     handleExit,
-    handlePlanSelect,
     handleSlashMenuSelect,
-    historyDraftRef,
-    historyIndexRef,
-    initNewForm,
-    initNewFormRef,
-    inputHistoryRef,
-    inputRef,
     interruptActiveRun,
-    isPinnedExactly,
-    isPlanConfirmTab,
     isProcessing,
     isProcessingRef,
-    isSinglePlan,
-    jobRows,
-    jobsModalIndex,
     lastIdealIdeaRef,
-    lspSetupCursorRef,
-    lspSetupModeRef,
-    lspSetupSelectedRef,
-    lspSetupVisibleRef,
-    mcpEditorField,
-    mcpEditorFields,
-    mcpModalIndex,
-    mcpRows,
     messages,
     modalOpenOrderRef,
-    model,
-    modelPickerFocus,
-    modelPickerIndex,
-    needsKeyModeRef,
-    needsKeyQueueRef,
-    oauthLogin,
-    oauthProviders,
     onRelaunch,
     openApiKeyModal,
-    openCatalogMcp,
-    openMcpEditor,
-    openSubagentEditor,
     originalIdealPromptRef,
-    pasteBlocksRef,
-    pasteCounterRef,
-    pendingCouncilPreflight,
-    pendingCouncilQuestionRef,
-    pendingPaymentApproval,
-    pendingPaymentApprovalRef,
-    planQuestions,
-    planTabCount,
     pointToExistingForm,
-    pqs,
-    pqsRef,
-    preflightCardStateRef,
     processMessage,
     processMessageRef,
-    providerChipIndex,
-    providerChipIndexRef,
-    providersWithKey,
     pushToast,
     queuedMessagesRef,
-    refreshBackgroundSnapshot,
-    removeEditingSubagent,
-    removeSchedule,
     replacePasteBlocks,
     runScaffoldAttempt,
     runUpdateFromUi,
-    safetyOverrideResolversRef,
-    sandboxMode,
-    sandboxSettings,
-    sandboxSettingsEditBuffer,
-    sandboxSettingsEditing,
-    sandboxSettingsFocusIndex,
-    sandboxSettingsFocusIndexRef,
-    scheduleModalIndex,
-    scheduleRows,
     scrollRef,
-    scrollToBottom,
-    scrollToBottomForced,
-    sessionId,
-    sessionPickerIndex,
-    sessionPickerIndexRef,
-    sessionPickerList,
-    setActiveHaltCard,
-    setAgentsEditorError,
-    setAgentsEditorField,
-    setAgentsEditorModelIndex,
-    setAgentsModalIndex,
-    setAgentsSearchQuery,
-    setApiKeyPrompt,
-    setAsDefaultProvider,
-    setConnectModalIndex,
-    setCouncilCardStateSync,
     setCouncilProgress,
-    setCouncilSteerMode,
-    setCouncilTodoExpanded,
-    setCouncilTranscriptExpanded,
-    setEditingMcpId,
-    setEditingSubagent,
-    setEeConnectError,
-    setEeConnectIndex,
-    setEeConnectMode,
-    setExpandedMessages,
-    setHaltSelectedIndex,
-    setInitNewForm,
-    setJobsExpandedId,
-    setJobsModalIndex,
-    setLspSetupCursor,
-    setLspSetupSelected,
-    setMcpEditorError,
-    setMcpEditorField,
-    setMcpModalIndex,
-    setMcpSearchQuery,
     setMessages,
-    setModel,
-    setModelPickerFocus,
-    setModelPickerIndex,
-    setModelSearchQuery,
-    setNeedsKeyError,
-    setNeedsKeyIndex,
-    setNeedsKeyMode,
-    setPendingCouncilPreflight,
-    setPendingCouncilQuestionSync,
-    setPendingPaymentApproval,
     setPointToExistingForm,
-    setPqs,
-    setPreflightCardStateSync,
-    setProviderChipIndex,
     setQueuedMessages,
     setRailVisible,
-    setSandboxSettingsEditBuffer,
-    setSandboxSettingsEditing,
-    setSandboxSettingsFocusIndex,
-    setScheduleModalIndex,
-    setScheduleSearchQuery,
-    setSelectedRound,
-    setSessionPickerIndex,
-    setShowAgentsEditor,
-    setShowAgentsModal,
-    setShowConnectModal,
-    setShowJobsModal,
-    setShowMcpEditor,
-    setShowMcpModal,
-    setShowModelPicker,
-    setShowSandboxPicker,
-    setShowScheduleModal,
-    setShowSessionPicker,
-    setShowSlashMenuSync,
-    setShowTelegramPairModal,
-    setShowTelegramTokenModal,
     setShowUpdateModal,
-    setShowWalletPicker,
-    setSlashMenuIndex,
-    setSlashSearchQuery,
-    setStanceCell,
-    setStanceMatrixOpen,
-    setTelegramPairError,
-    setTelegramTokenError,
     settleToolApproval,
-    setWalletFocusIndex,
-    setWalletSettings,
     showAgentsEditorRef,
     showAgentsModalRef,
     showApiKeyModalRef,
-    showConnectModalRef,
-    showJobsModalRef,
     showMcpEditorRef,
     showMcpModalRef,
-    showModelPicker,
-    showPlanPanel,
-    showSandboxPicker,
-    showScheduleDetails,
     showScheduleModalRef,
-    showSessionPicker,
-    showSlashMenuRef,
-    showTelegramPairModalRef,
-    showTelegramTokenModalRef,
     showUpdateModalRef,
-    showWalletPicker,
-    slashMenuIndex,
-    slashSearchQuery,
-    stanceDimsRef,
-    stanceMatrixOpenRef,
     startInterCardHeartbeat,
-    startProviderOAuth,
     startupConfig,
-    stopBackgroundJob,
     submitApiKey,
-    submitEeConnectToken,
-    submitMcpEditor,
-    submitNeedsKeyKey,
-    submitPlanAnswers,
-    submitProviderKey,
-    submitSubagentEditor,
     submitTelegramPair,
     submitTelegramToken,
-    toggleModelDisabled,
-    toggleProviderEnabled,
-    toggleSavedMcp,
-    toggleTurnExpanded,
-    toolLoopCapResolversRef,
     typeaheadRef,
-    walletDisplayInfo,
-    walletFocusIndex,
-    walletFocusIndexRef,
-    walletSettings,
-    workerApprovalDecisionsRef,
-    workerApprovalScrollRef,
   });
 
   // Composer paste + submit (app-logic/hooks/use-composer-submit.ts): same contiguous run, same spot.

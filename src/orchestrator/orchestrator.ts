@@ -12,12 +12,7 @@ import { getModelInfo, normalizeModelId } from "../models/registry.js";
 import { discoveryFailureHint } from "../providers/custom/discover.js";
 import { detectProviderForModel, type resolveModelRuntime } from "../providers/runtime.js";
 import type { ProviderId } from "../providers/types.js";
-import {
-  loadSessionChainTranscriptState,
-  persistApprovedPlan,
-  recordUsageEvent,
-  SessionStore,
-} from "../storage/index.js";
+import { loadSessionChainTranscriptState, persistApprovedPlan, SessionStore } from "../storage/index.js";
 import { BashTool } from "../tools/bash";
 import { type ScheduleDaemonStatus, ScheduleManager, type StoredSchedule } from "../tools/schedule";
 import type {
@@ -36,7 +31,7 @@ import type {
 } from "../types/index";
 import { CacheBreakTracker } from "../usage/cache-break.js";
 import type { BackgroundJobSnapshot } from "../utils/background-jobs.js";
-import { isTuiActive, logger } from "../utils/logger.js";
+import { logger } from "../utils/logger.js";
 import type { PermissionMode } from "../utils/permission-mode.js";
 import {
   type CustomSubagentConfig,
@@ -111,7 +106,6 @@ import {
 } from "./interactive-handlers.js";
 import { lateBound, lateBoundOn, liveFields } from "./late-bound.js";
 import type { MessageProcessorDeps } from "./message-processor.js";
-import { lastPersistedSeq } from "./message-seq.js";
 import type { ModelBindingHost } from "./model-binding.js";
 import * as modelBinding from "./model-binding.js";
 import {
@@ -145,9 +139,10 @@ import type { TurnHost } from "./turn-host.js";
 import { withTurnLogging } from "./turn-logging.js";
 import type { TurnRunnerDepsBase } from "./turn-runner-deps.js";
 import { reportTurnToolLoad, type TurnToolLoadHost } from "./turn-tool-load.js";
-import { applyUsageAccounting } from "./usage-accounting.js";
+import type { UsageAccountingInput } from "./usage-accounting.js";
+import { recordAgentUsage } from "./usage-recorder.js";
 import { detectVerifyRecipeWith } from "./verify-recipe-detect.js";
-import { surfaceWorkerGrounding } from "./worker-grounding.js";
+import { sendWorkerMessage, waitForWorker } from "./worker-messaging.js";
 
 export { fallbackTitle } from "./session-title.js";
 
@@ -997,13 +992,7 @@ export class Agent {
   }
 
   private recordUsage(
-    usage?: {
-      totalTokens?: number;
-      inputTokens?: number;
-      outputTokens?: number;
-      cacheReadTokens?: number;
-      cacheCreationTokens?: number;
-    },
+    usage?: UsageAccountingInput["usage"],
     source: UsageSource = "message",
     model = this.modelId,
     /**
@@ -1018,66 +1007,52 @@ export class Agent {
     providerOptionsShape?: string | null,
   ): void {
     if (!usage) return;
-    if (this.session) {
-      const pilActive = source === "message" ? this._pilActive : false;
-      const enrichmentDelta = source === "message" ? this._pilEnrichmentDelta : 0;
-      // Attribute usage to the most recent persisted message — this lets
-      // per-prompt cost analysis work (was null hardcoded → impossible).
-      const lastSeq = lastPersistedSeq(this.conversation.seqs());
-      // Phase O1 — providerOptions shape (types only, no values) attached
-      // to every usage event so post-mortem can answer "what provider
-      // options did this billed call carry?". Prefer the explicitly-threaded
-      // shape (correct per-event, immune to the clear + task interleaving);
-      // fall back to the mutable field only when the caller passed nothing
-      // (title / other), which is cleared below so they record null, not stale.
-      const resolvedShape = providerOptionsShape !== undefined ? providerOptionsShape : this._lastProviderOptionsShape;
-      recordUsageEvent(this.session.id, source, model, usage, lastSeq, pilActive, enrichmentDelta, resolvedShape);
-      if (source === "message") {
-        this._pilActive = false;
-        this._pilEnrichmentDelta = 0;
-        this._lastProviderOptionsShape = null;
-      }
-    }
-    // Phase D — surfaced for harness E2E verification. Mirror the recorded usage
-    // event onto the agent-mode sidechannel so spec processes can assert on
-    // cacheReadTokens / cacheCreationTokens normalization without poking at the
-    // child's sqlite. Best-effort, only fires when agent-mode runtime is set.
-    try {
-      const rt = (globalThis as Record<string, unknown>).__muonroiAgentRuntime as
-        | { emitEvent?: (e: unknown) => void }
-        | undefined;
-      if (rt?.emitEvent) {
-        const lastSeqForEvent = this.session ? lastPersistedSeq(this.conversation.seqs()) : null;
-        rt.emitEvent({
-          t: "event",
-          kind: "usage",
-          source,
-          model,
-          inputTokens: usage.inputTokens,
-          outputTokens: usage.outputTokens,
-          cacheReadTokens: usage.cacheReadTokens,
-          cacheCreationTokens: usage.cacheCreationTokens,
-          messageSeq: lastSeqForEvent,
-        });
-      }
-    } catch (err) {
-      // best-effort: do not let sidechannel failures interrupt usage recording
-      logger.debug("orchestrator", "recordUsage: agent-mode usage sidechannel emit failed", {
-        source,
-        model,
-        error: (err as Error)?.message,
-      });
-    }
-    if (source === "message") this.observeCacheBreak(usage, model);
-    applyUsageAccounting({
+    // Partial owners also call this method. Read fields only when that event needs them.
+    const owner = this;
+    recordAgentUsage(
+      {
+        get session() {
+          return owner.session;
+        },
+        get conversation() {
+          return owner.conversation;
+        },
+        get _pilActive() {
+          return owner._pilActive;
+        },
+        get _pilEnrichmentDelta() {
+          return owner._pilEnrichmentDelta;
+        },
+        get _lastProviderOptionsShape() {
+          return owner._lastProviderOptionsShape;
+        },
+        get providerId() {
+          return owner.providerId;
+        },
+        get executionRole() {
+          return owner.executionRole;
+        },
+        get modelId() {
+          return owner.modelId;
+        },
+        get ownsSessionCost() {
+          return owner.ownsSessionCost;
+        },
+        get _lastPromptBreakdown() {
+          return owner._lastPromptBreakdown;
+        },
+        resetMessageAttribution: () => {
+          this._pilActive = false;
+          this._pilEnrichmentDelta = 0;
+          this._lastProviderOptionsShape = null;
+        },
+        observeCacheBreak: (event, billedModel) => this.observeCacheBreak(event, billedModel),
+      },
       usage,
       source,
       model,
-      providerId: this.providerId,
-      displayModel: this.executionRole === "orchestrator" ? this.modelId : model,
-      ownsSessionCost: this.ownsSessionCost,
-      breakdown: source === "message" ? (this._lastPromptBreakdown ?? undefined) : undefined,
-    });
+      providerOptionsShape,
+    );
   }
 
   /** The next top-level call follows a deliberate history rewrite; its cache miss is expected. */
@@ -1278,14 +1253,11 @@ export class Agent {
     return delegationSurface.readDelegation(this.delegationHost(), id, artifact);
   }
 
-  private async waitForDelegation(id: string, signal?: AbortSignal): Promise<ToolResult> {
-    const result = await this.delegations.waitResult(id, signal);
-    if (result.success && result.output?.includes("status=running")) await this.consumeBackgroundNotifications();
-    surfaceWorkerGrounding(result.output, id);
-    return result;
+  private waitForDelegation(id: string, signal?: AbortSignal): Promise<ToolResult> {
+    return waitForWorker(this.delegations, () => this.consumeBackgroundNotifications(), id, signal);
   }
 
-  private async sendDelegation(
+  private sendDelegation(
     id: string,
     message: string,
     replyTo: string | undefined,
@@ -1293,21 +1265,30 @@ export class Agent {
     signal?: AbortSignal,
     writeScope?: string[],
   ): Promise<ToolResult> {
-    if (
-      this.executionRole !== "orchestrator" ||
-      (this._helperParentSessionId && this.session?.id !== this._helperParentSessionId)
-    )
-      return { success: false, output: "Only the owning main may send worker instructions/replies." };
-    const sent = await this.delegations.sendMessage(
+    const owner = this;
+    return sendWorkerMessage(
+      {
+        get executionRole() {
+          return owner.executionRole;
+        },
+        get _helperParentSessionId() {
+          return owner._helperParentSessionId;
+        },
+        get session() {
+          return owner.session;
+        },
+        get delegations() {
+          return owner.delegations;
+        },
+        waitForDelegation: (workerId, abort) => this.waitForDelegation(workerId, abort),
+      },
       id,
       message,
       replyTo,
       toolCallId,
-      ...(writeScope !== undefined ? [writeScope] : []),
+      signal,
+      writeScope,
     );
-    if (!sent.success || !replyTo?.trim() || isTuiActive()) return sent;
-    const next = await this.waitForDelegation(id, signal);
-    return { ...next, output: `${sent.output}\n\n${next.output}` };
   }
 
   /** Delivery watermark at the start of the current model turn (see consumeNotificationsForTurn). */
