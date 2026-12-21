@@ -6,7 +6,6 @@
   "functions": {
     "src/council/clarifier.ts::runClarification": 373,
     "src/council/plan-phase.ts::runPlanReview": 325,
-    "src/hooks/index.ts::executeEventHooks": 428,
     "src/orchestrator/council-flows.ts::runCouncilV2Flow": 304,
     "src/orchestrator/council-flows.ts::runProductLoopFlow": 393,
     "src/pil/layer3-ee-injection.ts::layer3EeInjection": 357,
@@ -21,17 +20,13 @@
     "src/ui/app-logic/hooks/use-modal-editor-actions.ts::useModalEditorActions": 369,
     "src/ui/app-logic/hooks/use-setup-cards.ts::useSetupCardsWiring": 359,
     "src/ui/app-logic/keys/askcard.ts::handleAskcardKey": 302,
-    "src/ui/app-logic/turn/run-turn.ts::runTurn": 570,
-    "src/ui/app-logic/turn/run-turn.ts::runTurn.<coordinatorRef.current.run>": 470,
-    "src/ui/app-view/council-rail-model.ts::deriveCouncilRailModel": 337,
+    "src/ui/app-logic/turn/run-turn.ts::runTurn": 388,
     "src/ui/app-view/modals-layer.tsx::ModalsLayer": 365,
     "src/ui/app-view/transcript-log.tsx::TranscriptLog": 475,
     "src/ui/components/init-new-form-card.tsx::InitNewFormCard": 316,
     "src/ui/components/prompt-box.tsx::PromptBoxView": 301,
     "src/ui/modals/model-picker-modal.tsx::ModelPickerModal": 323,
-    "src/ui/use-app-logic.tsx::useAppLogic": 1534,
-    "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool": 326,
-    "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool.execute": 307
+    "src/ui/use-app-logic.tsx::useAppLogic": 1534
   },
   "imports": {
     "src/council/llm-research.ts": 19,
@@ -64,7 +59,7 @@
     "src/ee/project-identity.ts::resolveEERepository": 49,
     "src/headless/output.ts::createHeadlessJsonlEmitter.consumeChunk": 54,
     "src/headless/output.ts::formatStructuredResponseText": 71,
-    "src/hooks/index.ts::executeEventHooks": 129,
+    "src/hooks/index.ts::executeEventHooks": 90,
     "src/orchestrator/batch-turn-runner.ts::BatchTurnRunner.run": 98,
     "src/orchestrator/batch-utils.ts::toBatchChatMessages": 78,
     "src/orchestrator/compaction-proposal.ts::parseCompactionProposal": 45,
@@ -144,8 +139,8 @@
     "src/ui/app-logic/keys/pickers.ts::handleSandboxPickerKey": 81,
     "src/ui/app-logic/keys/plan-questions.ts::handlePlanQuestionsKey": 84,
     "src/ui/app-logic/keys/slash-menu.ts::handleSlashMenuKey": 60,
-    "src/ui/app-logic/turn/run-turn.ts::runTurn.<coordinatorRef.current.run>": 212,
-    "src/ui/app-view/council-rail-model.ts::deriveCouncilRailModel": 111,
+    "src/ui/app-logic/turn/run-turn.ts::runTurn.<coordinatorRef.current.run>": 101,
+    "src/ui/app-view/council-rail-model.ts::deriveCouncilRailModel": 66,
     "src/ui/components/council-conclusion-card.tsx::parseConclusion": 67,
     "src/ui/components/council-round-group.tsx::CouncilRoundGroup": 52,
     "src/ui/components/message-view.tsx::MessageViewImpl": 128,
@@ -161,7 +156,7 @@
     "src/ui/utils/agent-activities.ts::toActivity": 61,
     "src/workflow/plan-council.ts::runPlanCouncil": 151,
     "src/workflow/workflow-tools-plan-review.ts::buildFlowPlanReviewTool.execute": 163,
-    "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool.execute": 136,
+    "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool.execute": 77,
     "src/workflow/workflow-tools-verify.ts::buildFlowVerifyTool.execute.verifyCouncilBlocked": 61
   }
 }

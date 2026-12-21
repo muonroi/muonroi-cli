@@ -1,3 +1,4 @@
+import { createTaskListEvents } from "./task-list-events.js";
 /**
  * turn/run-turn.ts — one job: run one agent turn for the UI: claim the processing flag and a run id,
  * stream the agent's chunks into the live transcript (text, reasoning, tool calls and results, council and
@@ -5,13 +6,9 @@
  * turn (interrupt, errors, follow-up queue) when the stream ends.
  */
 import * as path from "node:path";
+import { createCouncilTurnHandlers } from "./council-events.js";
 import type { RunTurnCtx } from "./run-turn-ctx.js";
-import { makePairKey } from "../../components/bubble-layout.js";
-import { upsertPhase } from "../../components/council-phase-timeline.js";
-import { initialCardState } from "../../components/council-question-card.js";
-import { upsertStatus } from "../../components/council-status-list.js";
-import { mapCouncilStatusToSpeakerEvent } from "../../council-harness-event.js";
-import { buildAssistantEntry, buildPreflightQuestion, buildUserEntry } from "../../utils/format.js";
+import { buildAssistantEntry, buildUserEntry } from "../../utils/format.js";
 import { groupToolEntries } from "../../utils/group-tool-entries.js";
 import { recordInternalExperience } from "../../utils/internal-activity.js";
 import { deliberateCompact } from "../../../flow/compaction/index.js";
@@ -93,11 +90,32 @@ export async function runTurn(
     taskListClearTimerRef,
   } = ctx;
   if (!text.trim() || isProcessingRef.current) return;
-  if (taskListClearTimerRef.current) {
-    clearTimeout(taskListClearTimerRef.current);
-    taskListClearTimerRef.current = null;
-  }
+  const taskList = createTaskListEvents({ setTaskListSnapshot, taskListClearTimerRef });
+  taskList.cancelDismissal();
   setTaskListSnapshot(null);
+  const council = createCouncilTurnHandlers({
+    setPendingCouncilQuestionSync,
+    setCouncilCardStateSync,
+    agentRuntime,
+    agent,
+    pendingCouncilQuestionRef,
+    clearInterCardHeartbeat,
+    applyLocalAssistantDelta,
+    setPendingCouncilPreflight,
+    setPreflightCardStateSync,
+    setCouncilMessages,
+    storeQuote,
+    setCouncilPlaceholders,
+    setCouncilInfoCards,
+    applyCouncilMetaPatch,
+    applyCouncilRound,
+    resolveStyle,
+    getSide,
+    t,
+    councilDoneAtRef,
+    setCouncilStatuses,
+    setCouncilPhases,
+  });
   const runId = ++activeRunIdRef.current;
   const isStale = () => activeRunIdRef.current !== runId;
   isProcessingRef.current = true;
@@ -230,177 +248,15 @@ export async function runTurn(
             }
             break;
           case "council_question":
-            if (chunk.councilQuestion) {
-              process.stderr.write(`[app.tsx] RECEIVED council_question: ${chunk.councilQuestion.questionId}\n`);
-              const cq = chunk.councilQuestion;
-              // Render the card via dedicated state — do NOT bleed text into
-              // the assistant stream (that caused the freetext-soup look).
-              // Sync ref + React state — ref is checked by the key handler
-              // so a fast harness Enter after the askcard-open event lands
-              // even before React commits (mirror of councilCardStateRef).
-              setPendingCouncilQuestionSync(cq);
-              setCouncilCardStateSync(initialCardState(cq));
-              // Task 2.3 — emit askcard-open harness event (agent-mode only).
-              try {
-                agentRuntime?.emitEvent({
-                  t: "event",
-                  kind: "askcard-open",
-                  questionId: cq.questionId,
-                  question: cq.question,
-                  phase: cq.phase ?? "clarify",
-                  optionCount: cq.options?.length ?? 0,
-                  defaultIndex: cq.defaultIndex,
-                });
-              } catch {
-                /* best-effort */
-              }
-              logUIInteraction(agent.getSessionId() ?? undefined, {
-                subtype: "askcard_open",
-                data: {
-                  questionId: cq.questionId,
-                  question: cq.question,
-                  phase: cq.phase ?? "clarify",
-                  optionCount: cq.options?.length ?? 0,
-                  defaultIndex: cq.defaultIndex,
-                  optionLabels: cq.options?.map((o) => o.label),
-                  recommendedLabel: cq.options?.[cq.defaultIndex ?? 0]?.label,
-                },
-              });
-            }
-            break;
           case "council_question_withdrawn":
-            // The waiter that opened a card gave up before an answer
-            // arrived (timeout/abort/error). Withdraw it the instant this
-            // arrives — never leave a card on screen that looks live while
-            // nothing is listening behind it (session 697419024ec8: a card
-            // sat 46 minutes past its own timeout and a late answer
-            // vanished with no trace once it finally came in).
-            if (chunk.councilQuestionWithdrawn) {
-              const cqw = chunk.councilQuestionWithdrawn;
-              if (pendingCouncilQuestionRef.current?.questionId === cqw.questionId) {
-                setPendingCouncilQuestionSync(null);
-                setCouncilCardStateSync(null);
-                clearInterCardHeartbeat();
-              }
-              applyLocalAssistantDelta(`\n  ⚠ ${cqw.notice}\n`);
-              try {
-                agentRuntime?.emitEvent({
-                  t: "event",
-                  kind: "askcard-withdrawn",
-                  questionId: cqw.questionId,
-                  reason: cqw.reason,
-                  notice: cqw.notice,
-                });
-              } catch {
-                /* best-effort */
-              }
-              logUIInteraction(agent.getSessionId() ?? undefined, {
-                subtype: "askcard_withdrawn",
-                data: { questionId: cqw.questionId, reason: cqw.reason, notice: cqw.notice },
-              });
-            }
-            break;
           case "council_preflight":
-            if (chunk.councilPreflight) {
-              applyLocalAssistantDelta(chunk.content || "");
-              setPendingCouncilPreflight(chunk.councilPreflight);
-              setPreflightCardStateSync(initialCardState(buildPreflightQuestion(chunk.councilPreflight)));
-            }
-            break;
           case "council_message":
-            if (chunk.councilMessage) {
-              const cm = chunk.councilMessage;
-              setCouncilMessages((prev) => [...prev, cm]);
-              if (cm.kind === "debate" && cm.partner) {
-                const pairKey = makePairKey(cm.speaker.role, cm.partner.role);
-                storeQuote(pairKey, cm.speaker.role, cm.text);
-                setCouncilPlaceholders((prev) => {
-                  const next = new Map(prev);
-                  for (const [id, p] of next) {
-                    if (p.role === cm.speaker.role) next.delete(id);
-                  }
-                  return next;
-                });
-              }
-            }
-            break;
           case "council_info_card":
-            if (chunk.councilInfoCard) {
-              const card = chunk.councilInfoCard;
-              setCouncilInfoCards((prev) => [...prev, card]);
-            }
-            break;
           case "council_meta":
-            if (chunk.councilMeta) applyCouncilMetaPatch(chunk.councilMeta);
-            break;
           case "council_round":
-            if (chunk.councilRound) applyCouncilRound(chunk.councilRound);
-            break;
           case "council_status":
-            if (chunk.councilStatus) {
-              const cs = chunk.councilStatus;
-              // Placeholder "composing…" bubbles only make sense for debate
-              // speaker turns (opening/exchange) that later swap for a real
-              // CouncilMessageBubble. For clarify/plan/research/evaluate/
-              // synthesis the live status line already covers it, so a
-              // placeholder there is redundant noise at council start.
-              if (cs.state === "start" && cs.label && (cs.phase === "opening" || cs.phase === "exchange")) {
-                const placeholderRole = cs.label;
-                const isLeader = /^leader\b/i.test(placeholderRole);
-                const styleForRole = isLeader ? null : resolveStyle(placeholderRole);
-                const side: "left" | "right" = isLeader
-                  ? "left"
-                  : getSide(`placeholder::${placeholderRole}`, placeholderRole);
-                setCouncilPlaceholders((prev) => {
-                  const next = new Map(prev);
-                  next.set(cs.statusId, {
-                    role: placeholderRole,
-                    side,
-                    color: styleForRole?.color ?? t.councilLeaderBorder,
-                    variant: isLeader ? "leader" : "participant",
-                    detail: cs.detail,
-                  });
-                  return next;
-                });
-              }
-              if (cs.state === "done" || cs.state === "error") {
-                councilDoneAtRef.current.set(cs.statusId, Date.now());
-                setCouncilPlaceholders((prev) => {
-                  const next = new Map(prev);
-                  next.delete(cs.statusId);
-                  return next;
-                });
-              }
-              setCouncilStatuses((prev) => upsertStatus(prev, cs));
-              // Task 2.2b — emit council-speaker harness event (agent-mode only).
-              // Carries state:"tick" + elapsedMs so a harness poller can tell
-              // a long-running research phase (alive) from a hung one.
-              try {
-                agentRuntime?.emitEvent(mapCouncilStatusToSpeakerEvent(cs));
-              } catch {
-                /* best-effort */
-              }
-            }
-            break;
           case "council_phase":
-            if (chunk.councilPhase) {
-              const cp = chunk.councilPhase;
-              setCouncilPhases((prev) => upsertPhase(prev, cp));
-              // Task 2.2 — emit council-step harness event (agent-mode only).
-              try {
-                agentRuntime?.emitEvent({
-                  t: "event",
-                  kind: "council-step",
-                  phaseId: cp.phaseId,
-                  phaseKind: cp.kind,
-                  state: cp.state,
-                  label: cp.label,
-                  elapsedMs: cp.elapsedMs,
-                });
-              } catch {
-                /* best-effort */
-              }
-            }
+            council[chunk.type](chunk);
             break;
           case "error":
             turnHadError = true;
@@ -436,51 +292,10 @@ export async function runTurn(
             }
             break;
           case "task_list_update":
-            if (chunk.taskListSnapshot) {
-              // Clear any pending auto-collapse — a fresh update means the
-              // agent is still working, even if the previous snapshot was
-              // already 100% done.
-              if (taskListClearTimerRef.current) {
-                clearTimeout(taskListClearTimerRef.current);
-                taskListClearTimerRef.current = null;
-              }
-              setTaskListSnapshot(chunk.taskListSnapshot);
-              // Auto-collapse 2s after 100% completion so finished lists
-              // don't linger on screen.
-              const c = chunk.taskListSnapshot.counts;
-              if (c.total > 0 && c.completed === c.total) {
-                taskListClearTimerRef.current = setTimeout(() => {
-                  setTaskListSnapshot(null);
-                  taskListClearTimerRef.current = null;
-                }, 2000);
-              }
-            }
+            if (chunk.taskListSnapshot) taskList.update(chunk.taskListSnapshot);
             break;
           case "done":
-            if (turnHadError) {
-              break;
-            }
-            // Auto-complete any remaining non-completed todos when the turn ends.
-            // Models often write the initial todo list but forget to call todo_write
-            // again with all items marked "completed" at the end of the task.
-            // This synthetic update marks every item completed and starts the 2s
-            // auto-hide timer — same UX as if the model had done it explicitly.
-            setTaskListSnapshot((prev) => {
-              if (!prev) return prev;
-              const allDone = prev.items.every((it) => it.status === "completed");
-              if (allDone) return prev; // nothing to do
-              const items = prev.items.map((it) =>
-                it.status === "completed" ? it : { ...it, status: "completed" as const },
-              );
-              const total = items.length;
-              // Schedule auto-hide after 2s (same as explicit 100% completion path)
-              if (taskListClearTimerRef.current) clearTimeout(taskListClearTimerRef.current);
-              taskListClearTimerRef.current = setTimeout(() => {
-                setTaskListSnapshot(null);
-                taskListClearTimerRef.current = null;
-              }, 2000);
-              return { items, counts: { completed: total, inProgress: 0, pending: 0, total }, ts: Date.now() };
-            });
+            if (!turnHadError) taskList.complete();
             break;
         }
       }

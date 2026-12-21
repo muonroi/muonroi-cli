@@ -47,6 +47,7 @@ import { fireTrajectoryEvent } from "../ee/session-trajectory.js";
 import { getTenantId } from "../ee/tenant.js";
 import type { InterceptResponse, PostToolOutcome, Scope } from "../ee/types.js";
 import { logInteraction } from "../storage/interaction-log.js";
+import { logger } from "../utils/logger.js";
 import type {
   AggregatedHookResult,
   HookInput,
@@ -121,7 +122,10 @@ export async function executeEventHooks(
         capturedWarnings.push(typeof chunk === "string" ? chunk : ((chunk as { content?: string }).content ?? ""));
         try {
           originalSink(chunk);
-        } catch {
+        } catch (err) {
+          logger.debug("ee", "[hooks] forward warning failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
           /* TUI sink fail-open — never block intercept */
         }
       });
@@ -146,7 +150,10 @@ export async function executeEventHooks(
           .map((m) => ({ collection: m.collection ?? "", pointId: m.principle_uuid }))
           .filter((ref) => ref.collection && ref.pointId);
         if (refs.length > 0) phaseTracker.recordIntercept(refs);
-      } catch {
+      } catch (err) {
+        logger.debug("ee", "[hooks] track intercepted principles failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         /* fail-open */
       }
 
@@ -184,99 +191,16 @@ export async function executeEventHooks(
             );
           }
         }
-      } catch {
-        /* fail-open */
-      }
-
-      // P0 trajectory log — append-only, fire-and-forget.
-      const sid = preInput.session_id;
-      if (sid) {
-        fireTrajectoryEvent({
-          ts: new Date().toISOString(),
-          sessionId: sid,
-          kind: "intercept",
-          toolName: input.tool_name,
-          decision: r.decision,
-          matchCount,
-          matchIds,
-          ...(r.reason ? { reason: r.reason } : {}),
+      } catch (err) {
+        logger.debug("ee", "[hooks] observe pre-tool state failed", {
+          error: err instanceof Error ? err.message : String(err),
         });
-        if (matchCount > 0) {
-          fireTrajectoryEvent({
-            ts: new Date().toISOString(),
-            sessionId: sid,
-            kind: "warning_surfaced",
-            toolName: input.tool_name,
-            principleIds: matchIds,
-          });
-        }
-      }
-
-      // EE detail log: what EE decided and what warnings were surfaced
-      try {
-        const sid = (input as PreToolUseHookInput).session_id;
-        if (sid) {
-          const matches = r.matches ?? [];
-          // r.decision can be empty when the server short-circuits (budget cap,
-          // read-only fast-path, missing embedding). Use a stable fallback so
-          // analytics queries can group these without losing rows.
-          const subtype = typeof r.decision === "string" && r.decision.trim().length > 0 ? r.decision : "no-decision";
-          logInteraction(sid, "ee_intercept", {
-            eventSubtype: subtype,
-            data: {
-              phase: "pre_tool",
-              role: "guardian",
-              toolName: input.tool_name,
-              decision: r.decision,
-              matchCount: matches.length,
-              matches: matches.map((m) => ({
-                id: m.principle_uuid,
-                confidence: m.confidence,
-                message: m.message.slice(0, 120),
-                expectedBehavior: m.expectedBehavior ?? null,
-              })),
-              reason: r.reason ?? null,
-              noise_risk: matches.length > 0 && matches.every((m) => m.confidence < 0.5),
-            },
-          });
-        }
-      } catch {
         /* fail-open */
       }
 
-      const eeMatches = (r.matches ?? []).map((m) => ({
-        id: m.principle_uuid,
-        toolName: input.tool_name,
-        message: m.message,
-        why: m.why,
-        confidence: m.confidence,
-      }));
+      recordInterceptEvidence(preInput, r, matchCount, matchIds);
 
-      // No EE recall-feedback nag here: additionalContexts are yielded to the UI
-      // as transcript content (tool-engine.ts), so it rendered as if the
-      // assistant wrote it. The model gets its own nag via refreshRecallNag
-      // (message-processor.ts).
-      if (r.decision === "block") {
-        return {
-          blocked: true,
-          blockingErrors: [{ command: "ee:intercept", stderr: r.reason ?? "ee-blocked" }],
-          preventContinuation: true,
-          stopReason: r.reason ?? "ee-blocked",
-          additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
-          decision: "block",
-          results: [],
-          eeMatches,
-        };
-      }
-      return {
-        blocked: false,
-        blockingErrors: [],
-        preventContinuation: false,
-        additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
-        decision: "approve",
-        results: [],
-        eeMatches,
-      };
+      return interceptResult(preInput, r, capturedWarnings);
     }
 
     if (input.hook_event_name === "PostToolUse") {
@@ -295,7 +219,10 @@ export async function executeEventHooks(
             evidence: retry.evidence,
           };
         }
-      } catch {
+      } catch (err) {
+        logger.debug("ee", "[hooks] observe successful tool failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         /* fail-open */
       }
 
@@ -313,52 +240,7 @@ export async function executeEventHooks(
         tenantId: getTenantId(),
       };
 
-      // EE detail log: judge classification and agent feedback behavior.
-      // Phase 5 F5 — skip the write when EE produced ZERO warnings for this
-      // tool call. 5-baseline measurements showed ~100% of ee_judge rows
-      // came from hadWarnings=false / agent_response_to_ee="no_warning_present"
-      // — pure logging noise, no signal. We only persist the judge event when
-      // there were warnings to evaluate against.
-      try {
-        const sid = (input as PostToolUseHookInput).session_id;
-        if (sid) {
-          const classification = judge(judgeCtx);
-          const matches = _lastWarningResponse?.matches ?? [];
-          const hadWarnings = matches.length > 0;
-          if (!hadWarnings) {
-            // F5 skip — no warnings, no judge row.
-          } else
-            logInteraction(sid, "ee_judge", {
-              eventSubtype: classification,
-              data: {
-                phase: "post_tool",
-                role: "judge",
-                toolName: input.tool_name,
-                classification,
-                hadWarnings,
-                matchCount: matches.length,
-                cwdMatched: judgeCtx.cwdMatchedAtPretool,
-                outcomeSuccess: true,
-                agent_response_to_ee: hadWarnings
-                  ? classification === "FOLLOWED"
-                    ? "agent_complied"
-                    : classification === "IGNORED"
-                      ? "agent_overrode"
-                      : "no_relevant_warning"
-                  : "no_warning_present",
-                noise_analysis: hadWarnings
-                  ? {
-                      all_low_confidence: matches.every((m) => m.confidence < 0.5),
-                      forced_feedback_on_noise:
-                        matches.some((m) => m.confidence < 0.3) && classification !== "IRRELEVANT",
-                    }
-                  : null,
-              },
-            });
-        }
-      } catch {
-        /* fail-open */
-      }
+      recordToolJudgment(postInput, judgeCtx);
 
       _lastWarningResponse = null; // reset after use — prevents cross-turn contamination
       await posttool(
@@ -394,7 +276,10 @@ export async function executeEventHooks(
           success: true,
           ...(richOutcome.verifyResult ? { verifyResult: richOutcome.verifyResult } : {}),
         });
-      } catch {
+      } catch (err) {
+        logger.debug("ee", "[hooks] record successful tool phase failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         /* fail-open */
       }
       // STALE-02/STALE-03: fire-and-forget per-turn prompt-stale reconciliation
@@ -409,7 +294,10 @@ export async function executeEventHooks(
       // P0 native observation: mark detector entry as failure (no retry detection on failure).
       try {
         getMistakeDetector().recordPostTool(failInput.tool_name, false);
-      } catch {
+      } catch (err) {
+        logger.debug("ee", "[hooks] observe failed tool failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         /* fail-open */
       }
 
@@ -427,45 +315,7 @@ export async function executeEventHooks(
         tenantId: getTenantId(),
       };
 
-      // EE detail log: judge classification on tool failure.
-      // F5 — same suppression: skip when EE issued no warning. A tool failure
-      // without a pre-warning is signal for OTHER systems (verify-failure
-      // tracker etc.), not for the EE judge log.
-      try {
-        const sid = failInput.session_id;
-        if (sid) {
-          const classification = judge(judgeCtx);
-          const matches = _lastWarningResponse?.matches ?? [];
-          const hadWarnings = matches.length > 0;
-          if (!hadWarnings) {
-            // F5 skip
-          } else
-            logInteraction(sid, "ee_judge", {
-              eventSubtype: classification,
-              data: {
-                phase: "post_tool_failure",
-                role: "judge",
-                toolName: failInput.tool_name,
-                classification,
-                hadWarnings,
-                matchCount: matches.length,
-                cwdMatched: judgeCtx.cwdMatchedAtPretool,
-                outcomeSuccess: false,
-                errorPreview: failInput.error?.slice(0, 120) ?? null,
-                agent_response_to_ee: hadWarnings ? "tool_failed_after_warning" : "tool_failed_no_warning",
-                noise_analysis: hadWarnings
-                  ? {
-                      all_low_confidence: matches.every((m) => m.confidence < 0.5),
-                      forced_feedback_on_noise:
-                        matches.some((m) => m.confidence < 0.3) && classification !== "IRRELEVANT",
-                    }
-                  : null,
-              },
-            });
-        }
-      } catch {
-        /* fail-open */
-      }
+      recordToolJudgment(failInput, judgeCtx);
 
       _lastWarningResponse = null; // reset after use — prevents cross-turn contamination
       await posttool(
@@ -500,7 +350,10 @@ export async function executeEventHooks(
           success: false,
           ...(failOutcome.verifyResult ? { verifyResult: failOutcome.verifyResult } : {}),
         });
-      } catch {
+      } catch (err) {
+        logger.debug("ee", "[hooks] record failed tool phase failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
         /* fail-open */
       }
       // STALE-02/STALE-03: fire-and-forget per-turn prompt-stale reconciliation
@@ -510,9 +363,162 @@ export async function executeEventHooks(
 
     // All other event names: allow by default (Phase 1 EE-02+ extends coverage)
     return emptyResult();
-  } catch {
+  } catch (err) {
+    logger.debug("ee", "[hooks] dispatch event failed", { error: err instanceof Error ? err.message : String(err) });
     // EE errors must never crash the orchestrator
     return emptyResult();
+  }
+}
+
+type InterceptOutcome = Awaited<ReturnType<typeof interceptWithDefaults>>;
+
+/** Append the pre-tool trajectory and account for the warnings shown to the user. */
+function recordInterceptEvidence(
+  input: PreToolUseHookInput,
+  r: InterceptOutcome,
+  matchCount: number,
+  matchIds: string[],
+): void {
+  // P0 trajectory log — append-only, fire-and-forget.
+  const sid = input.session_id;
+  if (sid) {
+    fireTrajectoryEvent({
+      ts: new Date().toISOString(),
+      sessionId: sid,
+      kind: "intercept",
+      toolName: input.tool_name,
+      decision: r.decision,
+      matchCount,
+      matchIds,
+      ...(r.reason ? { reason: r.reason } : {}),
+    });
+    if (matchCount > 0) {
+      fireTrajectoryEvent({
+        ts: new Date().toISOString(),
+        sessionId: sid,
+        kind: "warning_surfaced",
+        toolName: input.tool_name,
+        principleIds: matchIds,
+      });
+    }
+  }
+
+  // EE detail log: what EE decided and what warnings were surfaced
+  try {
+    const sid = input.session_id;
+    if (sid) {
+      const matches = r.matches ?? [];
+      // r.decision can be empty when the server short-circuits (budget cap,
+      // read-only fast-path, missing embedding). Use a stable fallback so
+      // analytics queries can group these without losing rows.
+      const subtype = typeof r.decision === "string" && r.decision.trim().length > 0 ? r.decision : "no-decision";
+      logInteraction(sid, "ee_intercept", {
+        eventSubtype: subtype,
+        data: {
+          phase: "pre_tool",
+          role: "guardian",
+          toolName: input.tool_name,
+          decision: r.decision,
+          matchCount: matches.length,
+          matches: matches.map((m) => ({
+            id: m.principle_uuid,
+            confidence: m.confidence,
+            message: m.message.slice(0, 120),
+            expectedBehavior: m.expectedBehavior ?? null,
+          })),
+          reason: r.reason ?? null,
+          noise_risk: matches.length > 0 && matches.every((m) => m.confidence < 0.5),
+        },
+      });
+    }
+  } catch (err) {
+    logger.debug("ee", "[hooks] record intercept evidence failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    /* fail-open */
+  }
+}
+
+/** Translate an intercept into the tool authorization and context seen by the agent. */
+function interceptResult(
+  input: PreToolUseHookInput,
+  r: InterceptOutcome,
+  capturedWarnings: string[],
+): AggregatedHookResult {
+  const eeMatches = (r.matches ?? []).map((m) => ({
+    id: m.principle_uuid,
+    toolName: input.tool_name,
+    message: m.message,
+    why: m.why,
+    confidence: m.confidence,
+  }));
+
+  // No EE recall-feedback nag here: additionalContexts are yielded to the UI
+  // as transcript content (tool-engine.ts), so it rendered as if the
+  // assistant wrote it. The model gets its own nag via refreshRecallNag
+  // (message-processor.ts).
+  if (r.decision === "block") {
+    return {
+      blocked: true,
+      blockingErrors: [{ command: "ee:intercept", stderr: r.reason ?? "ee-blocked" }],
+      preventContinuation: true,
+      stopReason: r.reason ?? "ee-blocked",
+      additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
+      decision: "block",
+      results: [],
+      eeMatches,
+    };
+  }
+  return {
+    blocked: false,
+    blockingErrors: [],
+    preventContinuation: false,
+    additionalContexts: [...capturedWarnings, ...(r.suggestions ?? [])],
+    decision: "approve",
+    results: [],
+    eeMatches,
+  };
+}
+
+/** Record a judgment only for an actual warning. Both outcomes share the same noise measurements. */
+function recordToolJudgment(input: PostToolUseHookInput | PostToolUseFailureHookInput, judgeCtx: JudgeContext): void {
+  try {
+    const sid = input.session_id;
+    if (!sid) return;
+    const classification = judge(judgeCtx);
+    const matches = _lastWarningResponse?.matches ?? [];
+    if (!matches.length) return;
+    const failed = input.hook_event_name === "PostToolUseFailure";
+    logInteraction(sid, "ee_judge", {
+      eventSubtype: classification,
+      data: {
+        phase: failed ? "post_tool_failure" : "post_tool",
+        role: "judge",
+        toolName: input.tool_name,
+        classification,
+        hadWarnings: true,
+        matchCount: matches.length,
+        cwdMatched: judgeCtx.cwdMatchedAtPretool,
+        outcomeSuccess: !failed,
+        ...(failed ? { errorPreview: input.error?.slice(0, 120) ?? null } : {}),
+        agent_response_to_ee: failed
+          ? "tool_failed_after_warning"
+          : classification === "FOLLOWED"
+            ? "agent_complied"
+            : classification === "IGNORED"
+              ? "agent_overrode"
+              : "no_relevant_warning",
+        noise_analysis: {
+          all_low_confidence: matches.every((m) => m.confidence < 0.5),
+          forced_feedback_on_noise: matches.some((m) => m.confidence < 0.3) && classification !== "IRRELEVANT",
+        },
+      },
+    });
+  } catch (err) {
+    logger.debug("ee", "[hooks] record tool judgment failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    // The tool outcome is authoritative even if telemetry cannot be written.
   }
 }
 

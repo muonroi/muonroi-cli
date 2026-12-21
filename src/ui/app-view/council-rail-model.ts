@@ -70,26 +70,7 @@ export function deriveCouncilRailModel(params: CouncilRailModelInput) {
     stanceMatrixOpen,
     width,
   } = params;
-  // Live council progress line (shared by the classic Progress row and the
-  // planning stage block).
-  const roundBudget = typeof councilMeta?.roundBudget === "number" ? councilMeta.roundBudget : undefined;
-  let councilProgressLine: string | null = null;
-  if (councilRounds.length > 0) {
-    const last = councilRounds[councilRounds.length - 1];
-    const parts = [roundBudget ? `Round ${last.round}/${roundBudget}` : `Round ${last.round}`];
-    if (last.state === "running") parts.push("running");
-    if (typeof last.criteriaTotal === "number" && last.criteriaTotal >= 0) {
-      parts.push(`${last.criteriaMet ?? 0}/${last.criteriaTotal} met`);
-    }
-    if (last.state === "done") {
-      if (last.leaderDecision === "stop") {
-        parts.push(roundBudget && last.round < roundBudget ? "converged — stopped early" : "converged");
-      } else if (last.leaderDecision && last.leaderDecision !== "eval-unavailable") {
-        parts.push(last.leaderDecision);
-      }
-    }
-    councilProgressLine = parts.join(" · ");
-  }
+  const { councilProgressLine, roundBudget } = describeRoundProgress({ councilMeta, councilRounds });
 
   // Council surface layout resolved early so the fixed rail META can shed the
   // per-criterion outcome rows into the scrollable DETAIL region (two-pane only)
@@ -263,45 +244,9 @@ export function deriveCouncilRailModel(params: CouncilRailModelInput) {
     "Cost-aware",
   ]);
   const runConfigRows = railRows.filter((r) => RUN_CONFIG_LABELS.has(r.label));
-  // Stance rows come from the leader's per-round grading. Before the first
-  // evaluation lands there are none — fall back to the pinned criteria with an
-  // EMPTY stance map so the rail still lists what the debate is graded against
-  // and every panelist reads as "has not spoken" (never as agreement).
-  const scoreboardStanceRows: CouncilStanceRow[] = councilMeta?.stanceRows?.length
-    ? councilMeta.stanceRows
-    : outcomeCriteria.map((c, i) => ({ criterion: c, met: !!outcomeMet[i], stances: {} }));
-  const councilLedger = councilMeta?.panelLedger ?? [];
-  // Roster for the sigil columns: prefer the roles that have actually spoken
-  // (ledger order == first-seen order == palette slot order), falling back to
-  // the announced panel before the first turn settles.
-  const scoreboardRoster =
-    councilLedger.length > 0
-      ? councilLedger.filter((e) => e.role !== "leader").map((e) => e.role)
-      : (councilMeta?.panel ?? []);
-  // Who has already spoken in the LIVE round — drives "Next decision".
-  const liveRoundNumber = councilLastRound?.state === "running" ? councilLastRound.round : null;
-  const liveRoundTurns =
-    liveRoundNumber === null ? [] : councilMessages.filter((m) => m.kind === "debate" && m.round === liveRoundNumber);
-  const spokenThisRound =
-    liveRoundNumber === null ? [] : Array.from(new Set(liveRoundTurns.map((m) => m.speaker.role)));
-  // 2A header — position against the plan + turns landed this round. Sourced
-  // from the round's own phase event, the only place carrying a start stamp.
-  const liveRoundStartedAt =
-    liveRoundNumber === null
-      ? null
-      : (councilPhases.find((p) => p.phaseId === `phase:round-${liveRoundNumber}`)?.startedAt ?? null);
-  const scoreboardProgress =
-    liveRoundNumber === null || !councilLastRound
-      ? null
-      : {
-          round: liveRoundNumber,
-          budget: councilMeta?.roundBudget ?? null,
-          ceiling: councilMeta?.roundCeiling ?? null,
-          emergent: councilLastRound.emergent,
-          startedAt: liveRoundStartedAt,
-          turnsDone: liveRoundTurns.length,
-          turnsExpected: councilLastRound.turnsExpected ?? null,
-        };
+  const { scoreboardStanceRows, councilLedger, scoreboardRoster, spokenThisRound, scoreboardProgress } =
+    deriveScoreboard({ councilMeta, councilMessages, councilPhases }, outcomeCriteria, outcomeMet, councilLastRound);
+
   const runConfigSummary = [
     sessionId ? sessionId.slice(0, 12) : null,
     councilMeta?.leader ?? model ?? null,
@@ -309,35 +254,12 @@ export function deriveCouncilRailModel(params: CouncilRailModelInput) {
   ]
     .filter(Boolean)
     .join(" · ");
-  // Panelists who ended the run still opposing — the conclusion card's Dissent
-  // section. Derived from the SAME stance rows the rail and matrix render, so
-  // the verdict cannot claim a consensus the matrix contradicts.
-  const councilDissent = collectDissent(scoreboardStanceRows, scoreboardRoster);
-  // S4 — the selected cell and the passage behind it. Clamped HERE as well as in
-  // the reducer, because the roster can shrink between keypresses (a panelist
-  // dropped by the circuit breaker) and a stale column would read another
-  // panelist's stance under the wrong name.
-  const stanceSelection =
-    stanceMatrixOpen && scoreboardStanceRows.length > 0 && scoreboardRoster.length > 0
-      ? {
-          row: Math.max(0, Math.min(stanceCell.row, scoreboardStanceRows.length - 1)),
-          col: Math.max(0, Math.min(stanceCell.col, scoreboardRoster.length - 1)),
-        }
-      : null;
-  const stanceQuote = stanceSelection
-    ? pickStanceQuote({
-        criterion: scoreboardStanceRows[stanceSelection.row]?.criterion ?? "",
-        role: scoreboardRoster[stanceSelection.col] ?? "",
-        mark: scoreboardStanceRows[stanceSelection.row]?.stances[scoreboardRoster[stanceSelection.col] ?? ""] ?? null,
-        turns: councilMessages
-          .filter((m) => m.kind === "debate")
-          .map((m) => ({ role: m.speaker.role, text: m.text, round: m.round, model: m.speaker.model })),
-      })
-    : null;
-  // Roles holding an unresolved objection on ANY criterion — marks their turns
-  // `◐ contested` in the transcript, so the disagreement is visible where it was
-  // argued rather than only in the rail's aggregate.
-  const contestedRoles = new Set(councilDissent.map((d) => d.role));
+  const { councilDissent, stanceSelection, stanceQuote, contestedRoles } = deriveStanceSelection(
+    { stanceMatrixOpen, stanceCell, councilMessages },
+    scoreboardStanceRows,
+    scoreboardRoster,
+  );
+
   // 2C — the "While you were away" band. Only armed while the transcript is
   // scroll-locked away AND a council is live: outside those two, "what changed"
   // is not a question the user has.
@@ -403,4 +325,125 @@ export function deriveWatchlistEntries(params: WatchlistEntriesInput) {
     : [];
 
   return { watchlistEntries };
+}
+
+function describeRoundProgress({
+  councilMeta,
+  councilRounds,
+}: Pick<CouncilRailModelInput, "councilMeta" | "councilRounds">) {
+  // Live council progress line (shared by the classic Progress row and the
+  // planning stage block).
+  const roundBudget = typeof councilMeta?.roundBudget === "number" ? councilMeta.roundBudget : undefined;
+  let councilProgressLine: string | null = null;
+  if (councilRounds.length > 0) {
+    const last = councilRounds[councilRounds.length - 1];
+    const parts = [roundBudget ? `Round ${last.round}/${roundBudget}` : `Round ${last.round}`];
+    if (last.state === "running") parts.push("running");
+    if (typeof last.criteriaTotal === "number" && last.criteriaTotal >= 0) {
+      parts.push(`${last.criteriaMet ?? 0}/${last.criteriaTotal} met`);
+    }
+    if (last.state === "done") {
+      if (last.leaderDecision === "stop") {
+        parts.push(roundBudget && last.round < roundBudget ? "converged — stopped early" : "converged");
+      } else if (last.leaderDecision && last.leaderDecision !== "eval-unavailable") {
+        parts.push(last.leaderDecision);
+      }
+    }
+    councilProgressLine = parts.join(" · ");
+  }
+
+  return { councilProgressLine, roundBudget };
+}
+
+function deriveScoreboard(
+  {
+    councilMeta,
+    councilMessages,
+    councilPhases,
+  }: Pick<CouncilRailModelInput, "councilMeta" | "councilMessages" | "councilPhases">,
+  outcomeCriteria: string[],
+  outcomeMet: boolean[],
+  councilLastRound: CouncilRoundRecord | null,
+) {
+  // Stance rows come from the leader's per-round grading. Before the first
+  // evaluation lands there are none — fall back to the pinned criteria with an
+  // EMPTY stance map so the rail still lists what the debate is graded against
+  // and every panelist reads as "has not spoken" (never as agreement).
+  const scoreboardStanceRows: CouncilStanceRow[] = councilMeta?.stanceRows?.length
+    ? councilMeta.stanceRows
+    : outcomeCriteria.map((c, i) => ({ criterion: c, met: !!outcomeMet[i], stances: {} }));
+  const councilLedger = councilMeta?.panelLedger ?? [];
+  // Roster for the sigil columns: prefer the roles that have actually spoken
+  // (ledger order == first-seen order == palette slot order), falling back to
+  // the announced panel before the first turn settles.
+  const scoreboardRoster =
+    councilLedger.length > 0
+      ? councilLedger.filter((e) => e.role !== "leader").map((e) => e.role)
+      : (councilMeta?.panel ?? []);
+  // Who has already spoken in the LIVE round — drives "Next decision".
+  const liveRoundNumber = councilLastRound?.state === "running" ? councilLastRound.round : null;
+  const liveRoundTurns =
+    liveRoundNumber === null ? [] : councilMessages.filter((m) => m.kind === "debate" && m.round === liveRoundNumber);
+  const spokenThisRound =
+    liveRoundNumber === null ? [] : Array.from(new Set(liveRoundTurns.map((m) => m.speaker.role)));
+  // 2A header — position against the plan + turns landed this round. Sourced
+  // from the round's own phase event, the only place carrying a start stamp.
+  const liveRoundStartedAt =
+    liveRoundNumber === null
+      ? null
+      : (councilPhases.find((p) => p.phaseId === `phase:round-${liveRoundNumber}`)?.startedAt ?? null);
+  const scoreboardProgress =
+    liveRoundNumber === null || !councilLastRound
+      ? null
+      : {
+          round: liveRoundNumber,
+          budget: councilMeta?.roundBudget ?? null,
+          ceiling: councilMeta?.roundCeiling ?? null,
+          emergent: councilLastRound.emergent,
+          startedAt: liveRoundStartedAt,
+          turnsDone: liveRoundTurns.length,
+          turnsExpected: councilLastRound.turnsExpected ?? null,
+        };
+  return { scoreboardStanceRows, councilLedger, scoreboardRoster, spokenThisRound, scoreboardProgress };
+}
+
+function deriveStanceSelection(
+  {
+    stanceMatrixOpen,
+    stanceCell,
+    councilMessages,
+  }: Pick<CouncilRailModelInput, "stanceMatrixOpen" | "stanceCell" | "councilMessages">,
+  scoreboardStanceRows: CouncilStanceRow[],
+  scoreboardRoster: string[],
+) {
+  // Panelists who ended the run still opposing — the conclusion card's Dissent
+  // section. Derived from the SAME stance rows the rail and matrix render, so
+  // the verdict cannot claim a consensus the matrix contradicts.
+  const councilDissent = collectDissent(scoreboardStanceRows, scoreboardRoster);
+  // S4 — the selected cell and the passage behind it. Clamped HERE as well as in
+  // the reducer, because the roster can shrink between keypresses (a panelist
+  // dropped by the circuit breaker) and a stale column would read another
+  // panelist's stance under the wrong name.
+  const stanceSelection =
+    stanceMatrixOpen && scoreboardStanceRows.length > 0 && scoreboardRoster.length > 0
+      ? {
+          row: Math.max(0, Math.min(stanceCell.row, scoreboardStanceRows.length - 1)),
+          col: Math.max(0, Math.min(stanceCell.col, scoreboardRoster.length - 1)),
+        }
+      : null;
+  const stanceQuote = stanceSelection
+    ? pickStanceQuote({
+        criterion: scoreboardStanceRows[stanceSelection.row]?.criterion ?? "",
+        role: scoreboardRoster[stanceSelection.col] ?? "",
+        mark: scoreboardStanceRows[stanceSelection.row]?.stances[scoreboardRoster[stanceSelection.col] ?? ""] ?? null,
+        turns: councilMessages
+          .filter((m) => m.kind === "debate")
+          .map((m) => ({ role: m.speaker.role, text: m.text, round: m.round, model: m.speaker.model })),
+      })
+    : null;
+  // Roles holding an unresolved objection on ANY criterion — marks their turns
+  // `◐ contested` in the transcript, so the disagreement is visible where it was
+  // argued rather than only in the rail's aggregate.
+  const contestedRoles = new Set(councilDissent.map((d) => d.role));
+  return { councilDissent, stanceSelection, stanceQuote, contestedRoles };
 }

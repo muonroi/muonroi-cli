@@ -247,53 +247,21 @@ export function buildFlowVerifyTool(ctx: FlowToolContext): Tool {
       }
 
       abortSignal?.throwIfAborted();
-      const verdictLine = effectivePassed ? "verdict: pass" : "verdict: fail";
-      // FC4 — mirrors the plan-review exhaustion policy: `proceed` carries on, `stop` ends and reports.
-      const verifyCapPolicy = resolvePlanReviewExhaustionPolicy(cwd);
-      const verifyCapMessage = verifyCapReached
-        ? `Verify-council cap reached (${verifyCapCount}/${verifyCouncilCap()}): no further verify council is bought for this run. ` +
-          verifyCapLead +
-          (verifyCapPolicy === "stop"
-            ? "Stop and report this to the user, naming the open concerns."
-            : effectivePassed
-              ? "Proceed."
-              : verifyCapRoute === "rereview"
-                ? "Re-run plan review (flow_plan_review): a newly admitted plan starts a fresh verify-council counter. Do not claim the goal verified."
-                : verifyCapRoute === "report_failures"
-                  ? "Stop and report the verify-council failures to the user; do not claim the goal verified."
-                  : "Proceed with the open concerns stated as open in the report; do not claim the goal verified.")
-        : "";
-      const verifyCapNextAction = verifyCapReached
-        ? verifyCapPolicy === "stop"
-          ? "stop_and_report"
-          : effectivePassed
-            ? "proceed"
-            : verifyCapRoute === "rereview"
-              ? "rerun_plan_review"
-              : verifyCapRoute === "report_failures"
-                ? "stop_and_report"
-                : "proceed_with_open_items"
-        : undefined;
-      const verifyStateMessage = verifyStateUnpersisted
-        ? "The verify-council attempt counter could not be persisted, so no council was bought (fail closed) and no pass is recorded. " +
-          (verifyCapPolicy === "stop"
-            ? "Stop and report this to the user."
-            : "Make the planning directory writable, then retry flow_verify.")
-        : "";
-      const councilBudgetNote = [
-        verifyCostLine,
-        verifyBudgetStop
-          ? `Council budget stop: optional steps skipped (${verifyBudgetStop.skipped.join(", ")}); this review is bounded, not exhaustive.`
-          : "",
-      ].filter(Boolean);
-      const concernBlock =
-        (verifyCapReached ? `\n\n## Verify council\n${verifyCapMessage}` : "") +
-        (verifyStateUnpersisted ? `\n\n## Verify council\n${verifyStateMessage}` : "") +
-        (councilBudgetNote.length ? `\n\n## Verify council cost\n${councilBudgetNote.join("\n")}` : "") +
-        (deliverableConcerns.length
-          ? `\n\n## Host deliverable check (unmet; measured from git and the filesystem)\n${deliverableConcerns.map((c) => `- ${c}`).join("\n")}`
-          : "") +
-        (councilConcerns.length ? `\n\n## Council concerns\n${councilConcerns.map((c) => `- ${c}`).join("\n")}` : "");
+      const { verdictLine, verifyCapPolicy, verifyCapMessage, verifyCapNextAction, verifyStateMessage, concernBlock } =
+        describeVerification({
+          cwd,
+          effectivePassed,
+          verifyCapReached,
+          verifyCapCount,
+          verifyCouncilCap,
+          verifyCapLead,
+          verifyCapRoute,
+          verifyStateUnpersisted,
+          verifyCostLine,
+          verifyBudgetStop,
+          deliverableConcerns,
+          councilConcerns,
+        });
       if (
         input.evidence?.trim() ||
         councilConcerns.length ||
@@ -358,4 +326,82 @@ export function buildFlowVerifyTool(ctx: FlowToolContext): Tool {
       });
     },
   });
+}
+
+/** Describe the observed verification outcome without buying a council or writing workflow state. */
+function describeVerification({
+  cwd,
+  effectivePassed,
+  verifyCapReached,
+  verifyCapCount,
+  verifyCouncilCap,
+  verifyCapLead,
+  verifyCapRoute,
+  verifyStateUnpersisted,
+  verifyCostLine,
+  verifyBudgetStop,
+  deliverableConcerns,
+  councilConcerns,
+}: {
+  cwd: string;
+  effectivePassed: boolean;
+  verifyCapReached: boolean;
+  verifyCapCount: number;
+  verifyCouncilCap: FlowToolContext["policy"]["verifyCouncilCap"];
+  verifyCapLead: string;
+  verifyCapRoute: "rereview" | "report_failures" | null;
+  verifyStateUnpersisted: boolean;
+  verifyCostLine: string;
+  verifyBudgetStop: import("../council/types.js").CouncilBudgetStop | undefined;
+  deliverableConcerns: readonly string[];
+  councilConcerns: readonly string[];
+}) {
+  const verdictLine = effectivePassed ? "verdict: pass" : "verdict: fail";
+  // FC4 — mirrors the plan-review exhaustion policy: `proceed` carries on, `stop` ends and reports.
+  const verifyCapPolicy = resolvePlanReviewExhaustionPolicy(cwd);
+  const verifyCapMessage = verifyCapReached
+    ? `Verify-council cap reached (${verifyCapCount}/${verifyCouncilCap()}): no further verify council is bought for this run. ` +
+      verifyCapLead +
+      (verifyCapPolicy === "stop"
+        ? "Stop and report this to the user, naming the open concerns."
+        : effectivePassed
+          ? "Proceed."
+          : verifyCapRoute === "rereview"
+            ? "Re-run plan review (flow_plan_review): a newly admitted plan starts a fresh verify-council counter. Do not claim the goal verified."
+            : verifyCapRoute === "report_failures"
+              ? "Stop and report the verify-council failures to the user; do not claim the goal verified."
+              : "Proceed with the open concerns stated as open in the report; do not claim the goal verified.")
+    : "";
+  const verifyCapNextAction = verifyCapReached
+    ? verifyCapPolicy === "stop"
+      ? "stop_and_report"
+      : effectivePassed
+        ? "proceed"
+        : verifyCapRoute === "rereview"
+          ? "rerun_plan_review"
+          : verifyCapRoute === "report_failures"
+            ? "stop_and_report"
+            : "proceed_with_open_items"
+    : undefined;
+  const verifyStateMessage = verifyStateUnpersisted
+    ? "The verify-council attempt counter could not be persisted, so no council was bought (fail closed) and no pass is recorded. " +
+      (verifyCapPolicy === "stop"
+        ? "Stop and report this to the user."
+        : "Make the planning directory writable, then retry flow_verify.")
+    : "";
+  const councilBudgetNote = [
+    verifyCostLine,
+    verifyBudgetStop
+      ? `Council budget stop: optional steps skipped (${verifyBudgetStop.skipped.join(", ")}); this review is bounded, not exhaustive.`
+      : "",
+  ].filter(Boolean);
+  const concernBlock =
+    (verifyCapReached ? `\n\n## Verify council\n${verifyCapMessage}` : "") +
+    (verifyStateUnpersisted ? `\n\n## Verify council\n${verifyStateMessage}` : "") +
+    (councilBudgetNote.length ? `\n\n## Verify council cost\n${councilBudgetNote.join("\n")}` : "") +
+    (deliverableConcerns.length
+      ? `\n\n## Host deliverable check (unmet; measured from git and the filesystem)\n${deliverableConcerns.map((c) => `- ${c}`).join("\n")}`
+      : "") +
+    (councilConcerns.length ? `\n\n## Council concerns\n${councilConcerns.map((c) => `- ${c}`).join("\n")}` : "");
+  return { verdictLine, verifyCapPolicy, verifyCapMessage, verifyCapNextAction, verifyStateMessage, concernBlock };
 }
