@@ -66,6 +66,7 @@
     "*.{ts,tsx,js,mjs,cjs,json}": "biome check --write --no-errors-on-unmatched --max-diagnostics=200"
   },
   "files": [
+    "browser-extension/",
     "dist/",
     "!dist/**/*.exe",
     "!dist/**/*.map",

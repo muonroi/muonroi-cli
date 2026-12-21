@@ -85,7 +85,7 @@ export function createBuiltinTools(bash: BashTool, mode: AgentMode, opts?: ToolR
 
   // Native research tools (fetch_url, web_search) — always available.
   // These are the in-process replacements for the old external MCP research servers.
-  registerNativeResearchTools(tools);
+  registerNativeResearchTools(tools, mode, opts);
 
   tools.read_file = buildReadFileTool(ctx);
   tools.grep = buildGrepTool(ctx);

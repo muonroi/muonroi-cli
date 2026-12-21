@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Muonroi Browser",
+  "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "description": "Share one selected tab with a local Muonroi CLI agent. Review actions before they run.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx9W065901MXINJmdlhPU+q42jKJI5FvtSQOnBf+VBybdaq2c7AoL0Blkj6G68L+brw3y8cLbkTdJ6BRVVN6A+I9JjWcPOHvpG0oG4b5QoruoWwm2ulNqR2tXrz7y6+xAWmShsr/+oL2y75FDeHrC2Q0NGmuZldBfGvHZV6aD+4hwfGr8acbe+Eos+rnZq3xX8sL9D+MWEBFOaUCl9o125scFlQwmrTOKtn/EeMEe7eVpNnglYgMkkjiXBkt7Ext/vNVGS8Oyk1RfovD4DO3SaxPiFyCJevgZO3s/SYQnSOKv1FjScSRqyKuaJ7yHsCvD8l60HxVke1Vxlq8/2drhHQIDAQAB",
+  "action": {
+    "default_title": "Share this tab with Muonroi"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["nativeMessaging", "activeTab", "scripting"]
+}

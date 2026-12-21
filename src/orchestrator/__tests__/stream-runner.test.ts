@@ -38,6 +38,7 @@ import {
 import type { BashTool } from "../../tools/bash";
 import { setLiveToolSet } from "../../tools/registry.js";
 import type { TaskRequest, ToolResult } from "../../types/index";
+import { withFileLock } from "../../utils/file-lock.js";
 import { logger } from "../../utils/logger.js";
 import * as settings from "../../utils/settings.js";
 import type { CrossTurnDedup } from "../cross-turn-dedup.js";
@@ -484,7 +485,9 @@ describe("StreamRunner provider errors (steady-copper-badger)", () => {
       // 100 x 10 ms poll budget ran out under CPU saturation; the test timeout bounds this.
       let view: ReturnType<typeof pendingWorkerApprovals>[number] | undefined;
       while (!completed) {
-        view = pendingWorkerApprovals(await loadDelegation(jobPath))[0];
+        // Mirror owner polling. On Windows an open reader can block the worker's job.json rename.
+        const record = await withFileLock(jobPath, () => loadDelegation(jobPath));
+        view = pendingWorkerApprovals(record)[0];
         if (view) break;
         await new Promise((resolve) => setTimeout(resolve, 10));
       }

@@ -15,7 +15,10 @@
 
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import TurndownService from "turndown";
+import { registerBrowserTool } from "../browser/tool.js";
 import { getMcpKey } from "../mcp/mcp-keychain.js";
+import type { AgentMode } from "../types/index.js";
+import type { ToolRegistryOpts } from "./builtin-types.js";
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -211,7 +214,8 @@ export async function webSearch(query: string, opts: WebSearchOptions = {}): Pro
 }
 
 /** Register the native research tools into the provided ToolSet. */
-export function registerNativeResearchTools(tools: ToolSet): ToolSet {
+export function registerNativeResearchTools(tools: ToolSet, mode: AgentMode, opts?: ToolRegistryOpts): ToolSet {
+  registerBrowserTool(tools, mode, opts);
   tools.fetch_url = dynamicTool({
     description:
       "Fetch a URL and return clean, readable content as markdown (default), plain text, or raw HTML. " +

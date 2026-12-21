@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Muonroi · Tab sharing</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+<header><strong>Muonroi</strong><span id="status">Connecting…</span></header>
+<main>
+<h1 id="site">Selected tab</h1>
+<p id="connection">Waiting for the local native host.</p>
+<section id="request" hidden>
+<small>REQUESTING AGENT</small><p id="agent"></p>
+<strong id="action"></strong><pre id="detail"></pre>
+<p id="notice"></p>
+<div><button type="button" id="deny">Deny</button><button type="button" id="allow">Allow</button></div>
+</section>
+<section id="idle"><h2>You're in control</h2><p>Only this tab can be shared. Review the session and model before allowing access. Never share a page containing secrets.</p></section>
+<p id="last" role="status"></p>
+</main>
+<footer><button type="button" id="stop">Stop sharing</button></footer>
+<script src="panel.js" type="module"></script></body></html>

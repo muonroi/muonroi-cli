@@ -384,6 +384,7 @@ export function workerMcpGrantError(request: TaskRequest): string | undefined {
 }
 
 export const ORCHESTRATION_TOOLS = new Set([
+  "browser",
   "read_file",
   "grep",
   "task",
@@ -437,6 +438,7 @@ const WORKER_FORBIDDEN = new Set([
   "run_delegation",
 ]);
 for (const name of [
+  "browser",
   "read_file",
   "grep",
   "ee_query",

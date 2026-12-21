@@ -8,6 +8,15 @@ import { createInterface } from "readline";
 import { exitBootError } from "./boot-exit.js";
 
 export function registerToolingCommands(program: Command, entryUrl: string): void {
+  program
+    .command("browser [action]")
+    .description("Install, inspect or uninstall the Muonroi Browser native host (install, status, uninstall)")
+    .option("--target <browser>", "chrome, edge or both", "both")
+    .action(async (action, options) => {
+      const { setupBrowser } = await import("../../browser/setup.js");
+      console.log(setupBrowser(action ?? "status", options.target));
+    });
+
   const ee = program.command("ee").description("Experience Engine brain helpers");
   ee.command("stop-local")
     .description(

@@ -90,6 +90,10 @@ After setup, role routing auto-balances across enabled providers:
 }
 ```
 
+### Browser extension
+
+Run `mu browser install --target chrome` or `mu browser install --target edge`, then [load Muonroi Browser](docs/browser-extension.md) in your current profile. Share a tab from the extension menu and approve requests from tool-capable CLI agents in the control window.
+
 ### Supported providers
 
 | Provider | Settings ID | Authentication |

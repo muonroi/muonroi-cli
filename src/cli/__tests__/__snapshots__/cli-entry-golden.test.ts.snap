@@ -855,6 +855,28 @@ Commands:
       "path": "muonroi-cli cost-forensics",
     },
     {
+      "commands": [],
+      "hasAction": true,
+      "help": "Usage: muonroi-cli browser [options] [action]
+
+Install, inspect or uninstall the Muonroi Browser native host (install, status,
+uninstall)
+
+Options:
+  --target <browser>  chrome, edge or both (default: "both")
+  -h, --help          display help for command
+",
+      "options": [
+        {
+          "default": ""both"",
+          "flags": "--target <browser>",
+          "mandatory": false,
+          "parser": null,
+        },
+      ],
+      "path": "muonroi-cli browser",
+    },
+    {
       "commands": [
         {
           "commands": [],
@@ -1205,6 +1227,9 @@ Commands:
                                  features without running them
   usage                          Inspect cost ledger and find spend bloat
   cost-forensics                 Cost forensics over recorded CLI telemetry
+  browser [options] [action]     Install, inspect or uninstall the Muonroi
+                                 Browser native host (install, status,
+                                 uninstall)
   ee                             Experience Engine brain helpers
   mcp                            Manage MCP server configuration
   mcp-driver                     Run the agent-harness MCP driver over stdio
