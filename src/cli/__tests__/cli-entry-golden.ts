@@ -28,6 +28,18 @@ export interface CliRun {
   files: Record<string, unknown>;
 }
 
+// The mock reply can finish while PIL is still enriching the turn. Only
+// normalize the supplement's own cancellation, never a timeout or a CLI error.
+export function headlessMockStderr(stderr: string, code: number | null): string {
+  if (code !== 0) return stderr;
+  const cancelled =
+    /^\[pil\] (?:preparation stopped|pipeline failed \([\w-]+\)|phase observer failed \([\w-]+\/error\)): PIL supplement no longer belongs to the active turn(?: \{"sessionId":"[0-9a-f]{12}"\})?$/;
+  return stderr
+    .split("\n")
+    .filter((line) => !cancelled.test(line))
+    .join("\n");
+}
+
 export interface CliScenario {
   args: string[];
   /** Extra env for the child (undefined deletes). */
@@ -181,7 +193,10 @@ export async function runCli(scenario: CliScenario): Promise<CliRun> {
     return {
       code,
       stdout: normalize(stdout, root),
-      stderr: normalize(stderr, root),
+      stderr:
+        scenario.args.includes(MOCK_ANSWERED) && scenario.args.includes("-p")
+          ? headlessMockStderr(normalize(stderr, root), code)
+          : normalize(stderr, root),
       log: log.map((row) => normalize(row, root)),
       files,
     };

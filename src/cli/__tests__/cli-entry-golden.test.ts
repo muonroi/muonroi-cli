@@ -11,7 +11,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadCatalog, MODELS } from "../../models/registry.js";
-import { type CliRun, type CliScenario, MOCK_ANSWERED, runCli, TREE_DUMP } from "./cli-entry-golden.js";
+import {
+  type CliRun,
+  type CliScenario,
+  headlessMockStderr,
+  MOCK_ANSWERED,
+  runCli,
+  TREE_DUMP,
+} from "./cli-entry-golden.js";
 
 const POSIX_SIGNALS = ["on:SIGINT", "on:SIGTERM", "on:SIGHUP", "on:SIGQUIT"];
 const WIN_SIGNALS = ["on:SIGINT", "on:SIGTERM", "on:SIGBREAK"];
@@ -159,6 +166,23 @@ async function treeDump(): Promise<NonNullable<typeof treeDoc>> {
 }
 
 describe("cli entry goldens", () => {
+  it("keeps real errors when the mock reply races PIL cancellation", () => {
+    const reason = "PIL supplement no longer belongs to the active turn";
+    const failure = "[pil] pipeline failed (layer3-ee-injection): timeout";
+    const stderr = [
+      "Session: <SID>",
+      `[pil] preparation stopped: ${reason}`,
+      `[pil] pipeline failed (layer3-ee-injection): ${reason} {"sessionId":"36b4ce37247e"}`,
+      `[pil] phase observer failed (layer3-ee-injection/error): ${reason}`,
+      failure,
+      `[cli] ${reason}`,
+      "",
+    ].join("\n");
+    expect(headlessMockStderr(stderr, 0)).toBe(`Session: <SID>\n${failure}\n[cli] ${reason}\n`);
+    expect(headlessMockStderr(stderr, 1)).toBe(stderr);
+    expect(headlessMockStderr(stderr, null)).toBe(stderr);
+  });
+
   it("commander tree, option parsers and process-listener registration order", async () => {
     const doc = await treeDump();
     // The entry body's own registrations follow every import-time one: SIGTERM (exit cleanly), the two
