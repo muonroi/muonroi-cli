@@ -169,16 +169,19 @@ describe("cli entry goldens", () => {
   it("keeps real errors when the mock reply races PIL cancellation", () => {
     const reason = "PIL supplement no longer belongs to the active turn";
     const failure = "[pil] pipeline failed (layer3-ee-injection): timeout";
+    const late = "[llm-deadline] PIL preparation: abandoned call rejected after the race settled: ";
     const stderr = [
       "Session: <SID>",
       `[pil] preparation stopped: ${reason}`,
       `[pil] pipeline failed (layer3-ee-injection): ${reason} {"sessionId":"36b4ce37247e"}`,
       `[pil] phase observer failed (layer3-ee-injection/error): ${reason}`,
+      `${late}${reason} {"label":"PIL preparation","deadlineMs":0,"stack":["Error: ${reason}"]}`,
+      `${late}timeout`,
       failure,
       `[cli] ${reason}`,
       "",
     ].join("\n");
-    expect(headlessMockStderr(stderr, 0)).toBe(`Session: <SID>\n${failure}\n[cli] ${reason}\n`);
+    expect(headlessMockStderr(stderr, 0)).toBe(`Session: <SID>\n${late}timeout\n${failure}\n[cli] ${reason}\n`);
     expect(headlessMockStderr(stderr, 1)).toBe(stderr);
     expect(headlessMockStderr(stderr, null)).toBe(stderr);
   });

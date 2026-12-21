@@ -34,9 +34,13 @@ export function headlessMockStderr(stderr: string, code: number | null): string 
   if (code !== 0) return stderr;
   const cancelled =
     /^\[pil\] (?:preparation stopped|pipeline failed \([\w-]+\)|phase observer failed \([\w-]+\/error\)): PIL supplement no longer belongs to the active turn(?: \{"sessionId":"[0-9a-f]{12}"\})?$/;
+  // If the abort wins the deadline race, llm-deadline also logs the late
+  // rejection with a stack whose locations vary with the build.
+  const lateCancellation =
+    '[llm-deadline] PIL preparation: abandoned call rejected after the race settled: PIL supplement no longer belongs to the active turn {"label":"PIL preparation","deadlineMs":0,';
   return stderr
     .split("\n")
-    .filter((line) => !cancelled.test(line))
+    .filter((line) => !cancelled.test(line) && !line.startsWith(lateCancellation))
     .join("\n");
 }
 
