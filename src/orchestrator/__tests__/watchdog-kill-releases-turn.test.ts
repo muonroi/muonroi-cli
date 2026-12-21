@@ -8,6 +8,7 @@ import { closeDatabase } from "../../storage/db.js";
 import type { StreamChunk } from "../../types/index.js";
 import * as settings from "../../utils/settings.js";
 import { Agent } from "../orchestrator.js";
+import * as turnProgress from "../turn-progress.js";
 
 /**
  * Session 7f24048ad75d (2026-11-09): the top-level turn watchdog killed a turn
@@ -28,13 +29,8 @@ import { Agent } from "../orchestrator.js";
  * survive. The first-token pinger ticks once when the hung request is issued and next at 15 s,
  * so the hang is killed after at most two windows.
  *
- * IDLE_MS must exceed the turn's longest UNPINGED stretch: the last `preStreamPhase` ping →
- * tool-engine setup → compaction's ping (compaction.ts:112). Measured per turn (instrumented):
- * idle box p50 54 / max 140 ms (20 turns); beside `vitest run src/orchestrator` at 2 workers
- * max 155 ms (40 turns); plus 4 busy processes max 162 ms (40 turns) — always the file's
- * cold first turn. At the old 300 ms a full window fit in that stretch on windows-latest
- * (CI run 50506870956): the second message's turn and the tool-first turn were killed before
- * answering / before draining steers. 1500 ms is 9× the loaded max and 5× what CI exceeded.
+ * A slow tool round can exceed this budget before the simulated hang. Keep
+ * setup alive until doStream reaches that call, then use the real watchdog.
  */
 const IDLE_MS = "1500";
 
@@ -74,6 +70,10 @@ async function withAgent(
   });
   const original = handle.model.doStream.bind(handle.model);
   const calls = { n: 0 };
+  const hasProgress = turnProgress.hasTurnProgressSince;
+  const setupProgress = vi
+    .spyOn(turnProgress, "hasTurnProgressSince")
+    .mockImplementation((since) => (opts.hangOnCall !== null && calls.n < opts.hangOnCall) || hasProgress(since));
   const doStreamSpy = vi.spyOn(handle.model, "doStream").mockImplementation(async (options) => {
     if (!options.tools?.length) return original(options);
     calls.n++;
@@ -89,6 +89,7 @@ async function withAgent(
     await run(agent, calls);
   } finally {
     doStreamSpy.mockRestore();
+    setupProgress.mockRestore();
     stallSpy.mockRestore();
     progressSpy.mockRestore();
     handle.uninstall();
@@ -131,12 +132,15 @@ describe("watchdog kill releases the turn", () => {
 
   it("hands back steering messages drained into the killed request", async () => {
     await withAgent(
-      async (agent) => {
+      async (agent, calls) => {
         const restored: string[][] = [];
         agent.setSteerDrain(() => [{ text: "typed while it was stuck" }]);
         agent.setSteerRestore((texts) => restored.push(texts));
         const first = await drain(agent, "hello, first message");
-        expect(first.some((c) => c.type === "error")).toBe(true);
+        expect(calls.n).toBe(2);
+        expect(first.filter((c) => c.type === "error").map((c) => c.content)).toEqual([
+          expect.stringContaining("Turn ended by watchdog"),
+        ]);
         expect(restored).toEqual([["typed while it was stuck"]]);
       },
       { hangOnCall: 2, toolFirst: true },
